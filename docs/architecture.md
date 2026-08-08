@@ -1,0 +1,182 @@
+# FluxNet architecture
+
+FluxNet is a modern, cross-platform AX.25 packet-radio stack: a Layer-2 connected-mode engine, a
+Layer-3 router/digipeater, IP-over-AX.25, and pluggable radio channels — built in **Elixir/OTP** with
+**Rust** at the native edges.
+
+## Clean-room note (read first)
+
+FluxNet is a **clean-room** implementation. This repository contains **only original work and
+public-protocol facts**:
+
+- **AX.25** (the on-air protocol) is an **open specification** — implementing it is not derived from
+  any proprietary product.
+- **Golden test vectors** (input → output pairs, e.g. a CRC of a known byte string) are **facts about
+  a protocol**, not copyrightable expression.
+
+No proprietary source code, binaries, or disassembly of any prior implementation is included here or
+in this repo's history. Where FluxNet interoperates with a legacy system (the Windows
+compatibility sidecar, §7), it re-expresses only the **public interoperability contract** required for
+two programs to talk — never lifted from disassembly. Historic reverse-engineering artifacts live in a
+**separate private analysis project** and are deliberately excluded.
+
+## 1. Goals / non-goals
+
+**Goals**
+- Faithful, standards-correct **AX.25 v2.x** connected-mode L2 (SABM/UA/DISC/DM/I/RR/RNR/REJ/FRMR),
+  timers (T1/T3), retransmission, and a table-driven state machine.
+- **L3 routing / digipeating** and **IP-over-AX.25** (AMPRNet 44/8).
+- **Cross-platform**: Windows (prime), Linux, macOS — user space only, no kernel driver.
+- **On-air interoperability** with existing AX.25 stations and networks, and **file-format
+  compatibility** for route/IP tables where useful (import/export).
+- On Windows, **run unmodified legacy 32-bit packet-radio client apps** on the FluxNet core (§7).
+
+**Non-goals (initially)**
+- Cloning any product's binary/DLL ABI (we provide an *IPC-contract* compatibility surface instead).
+- Raw hardware modems (parallel/soundcard/USB) in the first releases — target KISS/network first,
+  hardware later behind the same channel contract.
+- Depending on any OS-provided AX.25 stack (e.g. the Linux kernel `net/ax25`): it is unmaintained and
+  Linux-only. FluxNet owns its L2/L3.
+
+## 2. Why Elixir/OTP + Rust
+
+A packet stack is **many concurrent links, each a small state machine with timers, running forever,
+tolerant of faults** — the problem the BEAM (Erlang VM) was designed for.
+
+| Need | BEAM/OTP mechanism |
+|------|--------------------|
+| A protocol state machine per link | **`gen_statem`** — OTP's behaviour built for network FSMs (state/event/generic timeouts, event postponing) |
+| Thousands of concurrent links, isolated | one **lightweight process** per link (~300 B), private heap + GC |
+| Per-link timers (T1/T3, retransmit) | per-process timeouts — no global tick needed |
+| Never take the whole node down on one bad frame | **supervision trees**; a crashed link restarts, others unaffected |
+| Byte-exact frame/table parsing | Erlang **bit syntax** (`<<Dest:7/binary, Ctrl, PID, Info/binary>>`) |
+| Stay on the air across upgrades | **hot code loading** |
+| Windows + Linux + macOS | BEAM is officially supported on all three |
+
+**Rust** covers the native edges only (§6): pure hot paths as NIFs, and the Windows compatibility shim
+as an isolated sidecar. Everything else is idiomatic Elixir.
+
+## 3. Component overview
+
+```
+                      ┌──────────────────────────────────────────────┐
+   legacy 32-bit ───▶ │  win_compat sidecar (Rust, Windows only)      │
+   client apps        │  shared-memory IPC  ⇄  local socket           │
+                      └───────────────────────┬──────────────────────┘
+                                               │
+   modern clients ───▶ flux_client (CLI/API) ──┤
+                                               ▼
+                    ┌───────────────────────────────────────────────┐
+                    │  flux_core  (Elixir/OTP)                        │
+                    │   • L2 engine: one gen_statem per link          │
+                    │   • L3 router / digipeater                      │
+                    │   • link/QSO supervision + service lifecycle    │
+                    │   • IP-over-AX.25                                │
+                    │        uses flux_native (Rust NIF) for          │
+                    │        CRC / callsign / framing                 │
+                    └───────────────────────┬───────────────────────┘
+                                            ▼   (channel behaviour)
+                    ┌───────────────────────────────────────────────┐
+                    │  flux_channel: KISS(serial/TCP), AXUDP/AXIP … │
+                    └───────────────────────┬───────────────────────┘
+                                            ▼
+                                     radio / network
+```
+
+- **`flux_core`** (Elixir/OTP) — the brain. L2 `gen_statem` per link, L3 router, link supervision, the
+  service/daemon lifecycle (start / run / stop). Calls `flux_native` for byte-exact primitives.
+- **`flux_native`** (Rust NIF via `rustler`, shipped with `rustler_precompiled`) — pure, hot,
+  non-blocking primitives: **CRC-16/X-25**, **callsign codec**, **AX.25/KISS framer**.
+- **`flux_channel`** — the channel-driver behaviour (§5) plus built-in drivers: **KISS over serial**
+  (`circuits_uart`), **KISS over TCP** (`gen_tcp`), **AXUDP/AXIP** (`gen_udp`).
+- **`flux_client`** — a reference terminal + CLI over the core API (a modern `flextalk`).
+- **`sidecar/win_compat`** (Rust, Windows only) — the legacy-client compatibility surface (§7),
+  isolated in its own process.
+
+## 4. The L2 engine
+
+AX.25 connected-mode is a textbook protocol FSM, so each link is a **`gen_statem`** process holding
+that link's control block as its data (peer/own callsigns, V(S)/V(R)/V(A) sequence vars, the
+I-frame send queue, T1/T3 timers, retry counter, smoothed round-trip time). States follow the AX.25
+standard (disconnected → awaiting-connect → connected → awaiting-release, plus timer-recovery).
+Incoming events are decoded frames and timer expiries; outgoing actions enqueue frames to the channel.
+A `DynamicSupervisor` + `Registry` owns the set of live links (the modern equivalent of a fixed QSO
+table, but dynamic and isolated). This is standards-driven; FluxNet's FSM is written against the
+public AX.25 specification.
+
+## 5. Channel-driver contract
+
+All channels sit behind **one Elixir behaviour** so the core is transport-agnostic (probe / init /
+start / receive / send). Each channel is a supervised process; *how* it moves bytes is a local
+implementation choice:
+
+| Channel | Implementation | Native code? |
+|---------|----------------|--------------|
+| KISS over TCP | `gen_tcp` | none |
+| KISS over serial | `circuits_uart` (managed port) | none |
+| AXUDP / AXIP | `gen_udp` | none |
+| (future) soundcard/DSP modem | dirty NIF or sidecar | Rust |
+| (future) hardware modems | sidecar | Rust |
+
+KISS framing/escaping and the frame CRC are shared primitives from `flux_native`. Because everything
+hides behind the behaviour, a channel can change its transport (pure Elixir → port → NIF → sidecar)
+without touching the core.
+
+## 6. Native-code boundary policy (NIF vs. sidecar)
+
+Rust runs either **in-process** (a NIF, fast but shares fate with the VM — a crash or block hurts the
+whole node) or **out-of-process** (a sidecar, isolated and supervised, at the cost of an IPC hop that
+is negligible at packet-radio rates). FluxNet decides **per component**, by *blocking + trust +
+crash-blast-radius*:
+
+- **NIF** — only for *pure, short, non-blocking, trusted* compute: CRC, callsign codec, framer. A
+  future DSP modem (heavy but trusted compute) may use a **dirty NIF**.
+- **Sidecar** — for anything that *blocks, owns OS resources, or handles untrusted external input*:
+  the Windows compatibility shim (§7).
+- **Neither** — ordinary network/serial channels are pure Elixir or a managed port.
+
+Spectrum, most-coupled → most-isolated: normal NIF → dirty NIF → managed port → sidecar process →
+separate node. Pick the least isolation that is *safe* for the component.
+
+## 7. Windows legacy-client compatibility (optional, Windows only)
+
+On Windows, legacy 32-bit packet-radio clients talk to their kernel through a **user-space
+shared-memory RPC** (a named shared-memory region + request/reply events + a lock). FluxNet can serve
+that same contract so **unmodified legacy clients run on the FluxNet core**.
+
+- It is an **isolated Rust sidecar** (`sidecar/win_compat`) — it owns the Windows named objects, does
+  the fiddly platform FFI, and handles input from *untrusted external client processes*, so it must
+  not share fate with the core (per §6). It bridges to `flux_core` over a local socket.
+- A **64-bit core can serve 32-bit clients**: Windows named kernel objects are bitness-agnostic and
+  the shared record is a fixed-offset byte layout with no pointers crossing the boundary.
+- This is expressed strictly as an **interoperability contract** (what two programs must agree on to
+  talk), and it is **Windows-only** — the portable core carries no platform-specific code for it.
+
+## 8. Testing & acceptance
+
+- **Golden vectors** (`test/vectors/`) — authoritative input→output pairs for the pure primitives
+  (CRC-16/X-25, callsign codec, KISS/AX.25 framing) and protocol behaviours. They are **protocol
+  facts** and are the **acceptance gate**: the Rust NIFs and Elixir modules must reproduce them
+  bit-exactly. (Elixir: ExUnit; Rust: `cargo test`.)
+- **Property-based tests** (StreamData) for encode/decode round-trips and FSM invariants.
+- **Two-node lab** over KISS-loopback / AXUDP for connected-mode conformance.
+- **Differential testing** (Windows): drive the compat sidecar with a legacy client and compare
+  behaviour against the reference.
+
+## 9. Deployment
+
+- Ship a **`mix release`** (bundles the runtime). Windows service via **`erlsrv`**; Linux **systemd**;
+  macOS **launchd**; plus a `--foreground` console mode.
+- Rust NIFs shipped **precompiled** (`rustler_precompiled`) so end users need no Rust toolchain.
+- **Nerves** is an option for a turnkey Raspberry-Pi packet-node appliance.
+
+## 10. Roadmap
+
+1. **KISS-first vertical slice** (MVP): primitives (CRC/callsign/framer) as Rust NIFs → KISS channel
+   (serial + TCP) → minimal connected-mode L2 `gen_statem` (SABM/UA/I/RR + T1) → tiny CLI client;
+   one real QSO end-to-end, gated on the golden vectors.
+2. L3 router / digipeater; route-table import/export.
+3. More channels: AXUDP/AXIP, 6PACK.
+4. IP-over-AX.25 (TUN interface).
+5. Windows legacy-client compatibility sidecar.
+6. Hardware modems (soundcard/DSP, then USB/parallel) behind the channel contract.

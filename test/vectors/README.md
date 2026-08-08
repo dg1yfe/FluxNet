@@ -1,0 +1,32 @@
+# Golden vectors — the acceptance gate
+
+Authoritative **input → output** vectors for FluxNet's pure primitives and protocol behaviours. They
+are **facts about open protocols** (e.g. the AX.25 FCS of a known byte string), not code — and they
+are the bar the implementation must meet: every Rust NIF and Elixir module must reproduce them
+**bit-exactly**.
+
+## Planned vector sets (KISS-first MVP)
+
+| File | Covers | Notes |
+|------|--------|-------|
+| `crc16_x25.json` | AX.25 FCS (CRC-16/X-25) | incl. canonical `"123456789"` → `0x906E` |
+| `callsign.json` | callsign ⇄ 7-byte on-air / internal forms, SSID 0–15 | round-trips |
+| `kiss.json` | KISS framing/escaping (FEND/FESC) + the KISS-link checksum variant | |
+| `ax25_frame.json` | AX.25 address/control/PID encode + decode | connected-mode + UI |
+
+## Format
+
+Each file is a JSON array of `{ "name", "in": <hex/fields>, "out": <hex/fields> }` cases, consumable
+from both test suites:
+
+- **Rust:** `cargo test` loads the JSON and asserts the NIF output matches.
+- **Elixir:** ExUnit loads the same JSON and asserts the module output matches.
+
+Keeping one shared data file means the Rust primitive and its Elixir wrapper are held to the identical
+spec.
+
+## Provenance
+
+These vectors encode public protocol behaviour and are validated independently. They are mirrored here
+as plain data; FluxNet includes no proprietary artifacts (see `../../docs/architecture.md` §
+clean-room note).

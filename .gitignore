@@ -1,0 +1,28 @@
+# Elixir / Mix
+/_build/
+/cover/
+/deps/
+/doc/
+/.fetch
+erl_crash.dump
+*.ez
+*.beam
+/config/*.secret.exs
+.elixir_ls/
+
+# Rust
+target/
+**/*.rs.bk
+Cargo.lock  # (keep for the top-level app/sidecar once decided; ignore in library crates)
+
+# NIF build artifacts
+priv/native/
+*.so
+*.dll
+*.dylib
+
+# macOS / editor / scratch
+.DS_Store
+._*
+*.swp
+*~

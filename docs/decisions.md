@@ -1,0 +1,54 @@
+# FluxNet decisions (ADR-style)
+
+Concise records of the choices that shape FluxNet. Each: context, decision, consequences.
+
+## FD-1 — Runtime & language: Elixir/OTP core + Rust edges
+- **Context:** A packet stack is a soft-real-time, always-on system with many concurrent links, each a
+  small state machine with timers — the workload the BEAM (Erlang VM) was designed for.
+- **Decision:** Implement the engine in **Elixir on the BEAM** (`gen_statem` per link, supervision,
+  hot upgrades). Use **Rust** only at native edges: NIFs for pure hot paths, sidecars for
+  blocking/OS-resource/untrusted components (see FD-4).
+- **Consequences:** concurrency/fault-tolerance/upgrade come from the runtime; the native surface is
+  small. Deployment ships the BEAM (`mix release`); fine for a node/Pi (Nerves optional).
+
+## FD-2 — Target platforms: Windows prime, Linux & macOS first-class
+- **Context:** Packet radio's user base and the legacy-client compatibility value are on Windows; the
+  engine must still be portable.
+- **Decision:** **Windows is the prime target**, Linux and macOS first-class — all via the BEAM, user
+  space only, no kernel driver. Service host: `erlsrv` (Windows) / systemd (Linux) / launchd (macOS).
+
+## FD-3 — Own the AX.25 stack; interoperate on-air
+- **Context:** OS-provided AX.25 (e.g. Linux `net/ax25`) is unmaintained and Linux-only.
+- **Decision:** FluxNet implements **AX.25 L2 + L3 itself**, against the **public AX.25 spec**, with no
+  dependency on any OS AX.25 stack. Success = **on-air/on-wire interoperability** with existing AX.25
+  stations and networks, plus route/IP-table import/export for migration.
+
+## FD-4 — Native-code boundary: NIF vs. sidecar, decided per component
+- **Decision:** Isolate by *blocking + trust + crash-blast-radius*. **NIF** (`rustler`,
+  `rustler_precompiled`) only for pure/short/non-blocking/trusted compute (CRC, callsign, framer);
+  **dirty NIF** for heavy-but-trusted compute; **sidecar** for anything that blocks, owns OS
+  resources, or handles untrusted input; **pure Elixir / managed port** for ordinary channels.
+- **Consequences:** the fault-tolerance guarantee is preserved for untrusted paths; components can move
+  along the isolation spectrum without changing the core.
+
+## FD-5 — Windows legacy-client compatibility via an isolated sidecar
+- **Context:** Legacy 32-bit clients speak a user-space shared-memory RPC to their kernel.
+- **Decision:** Provide that contract (Windows only) as an **isolated Rust sidecar** bridging to the
+  core over a local socket, so **unmodified legacy clients run on FluxNet**. A 64-bit core can serve
+  32-bit clients (Windows named objects are bitness-agnostic; the record is a fixed-offset layout).
+  Expressed strictly as an **interoperability contract** (FD-6).
+
+## FD-6 — Clean-room boundary
+- **Decision:** FluxNet contains **only original work + public-protocol facts** (open AX.25 spec;
+  input→output vectors are facts). **No** proprietary source, binaries, or disassembly are included,
+  now or in history. Interop details are re-expressed from public interoperability contracts, never
+  lifted from disassembly. Historic reverse-engineering artifacts stay in a separate private project.
+
+## FD-7 — Golden vectors are the acceptance gate
+- **Decision:** Bit-exact input→output vectors (`test/vectors/`) for the pure primitives and protocol
+  behaviours are the acceptance criteria; Rust and Elixir suites must reproduce them exactly.
+
+## FD-8 — MVP: KISS-first vertical slice
+- **Decision:** First deliverable is one real connected-mode QSO end-to-end over KISS (serial + TCP):
+  primitives → KISS channel → minimal L2 `gen_statem` → CLI client, gated on the vectors. Then L3,
+  more channels, IP-over-AX, the Windows compat sidecar, and hardware.
