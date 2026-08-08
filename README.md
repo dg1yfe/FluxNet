@@ -54,8 +54,8 @@ fluxnet/
 
 ## License
 
-**TBD** before first publish — recommended **Apache-2.0** (patent grant) or **MIT**. Decide before
-pushing to GitHub.
+**BSD 3-Clause** — see [`LICENSE`](LICENSE). (Copyright line currently reads *"The FluxNet Authors"* —
+substitute your name/callsign before publishing if you prefer a personal attribution.)
 
 ## Interoperability & provenance
 

@@ -48,6 +48,11 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
 - **Decision:** Bit-exact input→output vectors (`test/vectors/`) for the pure primitives and protocol
   behaviours are the acceptance criteria; Rust and Elixir suites must reproduce them exactly.
 
+## FD-9 — License: BSD 3-Clause
+- **Decision:** FluxNet is released under the **BSD 3-Clause License** (see `../LICENSE`). Permissive,
+  GPL-compatible, and familiar in the amateur-radio / systems community; the non-endorsement clause
+  suits a named project. Copyright holder currently "The FluxNet Authors" (substitutable).
+
 ## FD-8 — MVP: KISS-first vertical slice
 - **Decision:** First deliverable is one real connected-mode QSO end-to-end over KISS (serial + TCP):
   primitives → KISS channel → minimal L2 `gen_statem` → CLI client, gated on the vectors. Then L3,
