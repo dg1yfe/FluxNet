@@ -14,17 +14,23 @@ defmodule FluxChannel.AXIP do
   same contract as the other channels.
 
   ## Privilege
-  Opening a raw socket requires elevated privileges — `CAP_NET_RAW` (Linux) or
-  root (Linux/macOS/BSD). Without them `start_link/1` stops with
-  `{:socket_open, :eperm | :eacces}`. Uses OTP's built-in `:socket` API — no C
-  port, no extra dependency. IPv4 only.
+  Opening a raw socket needs `CAP_NET_RAW` (Linux) or root. So that the FluxNet
+  core can stay **unprivileged**, by default AXIP does not open the socket itself —
+  it obtains the already-open fd from the tiny privileged `flux_rawfd` helper via
+  `FluxChannel.RawFd` (FD-4 / FD-12); only that helper carries the privilege. Set
+  `socket_source: :direct` to instead open `SOCK_RAW` in-process (which requires
+  the whole VM to be privileged). IPv4 only.
 
   ## Options (`start_link/1`)
     * `:peers` — hosts (`"1.2.3.4"` / `~c"host"` / `{a,b,c,d}`, or `{host, _port}`
       tuples whose port is ignored) to transmit to and accept datagrams from
+    * `:socket_source` — `:helper` (default; fd from `flux_rawfd`, core stays
+      unprivileged) or `:direct` (open `SOCK_RAW` in-process; needs the VM
+      privileged)
+    * `:helper` — path to the `flux_rawfd` binary (defaults to `priv/flux_rawfd`)
     * `:name` — optional GenServer name
-    * `:open?` — open the raw socket (default `true`); `false` builds the channel
-      without a socket, for feeding it received datagrams directly (used in tests)
+    * `:open?` — when `false`, build the channel without any socket, for feeding it
+      received datagrams directly (used in tests)
   """
   @behaviour FluxChannel
   use GenServer
@@ -58,18 +64,32 @@ defmodule FluxChannel.AXIP do
 
     state = %{sock: nil, receiver: nil, peers: peers, routes: %{}, monitors: []}
 
-    if Keyword.get(opts, :open?, true) do
-      case :socket.open(:inet, :raw, @proto) do
-        {:ok, sock} ->
-          parent = self()
-          receiver = spawn_link(fn -> recv_loop(sock, parent) end)
-          {:ok, %{state | sock: sock, receiver: receiver}}
+    case acquire_socket(opts) do
+      :none ->
+        {:ok, state}
 
-        {:error, reason} ->
-          {:stop, {:socket_open, reason}}
-      end
+      {:ok, sock} ->
+        parent = self()
+        receiver = spawn_link(fn -> recv_loop(sock, parent) end)
+        {:ok, %{state | sock: sock, receiver: receiver}}
+
+      {:error, reason} ->
+        {:stop, {:socket_open, reason}}
+    end
+  end
+
+  # How the raw socket is obtained (see the module doc):
+  #   open?: false  → :none      (no socket; datagrams fed directly, for tests)
+  #   :helper       → fd from the privileged flux_rawfd helper (core stays unpriv)
+  #   :direct       → open SOCK_RAW in-process (needs the whole VM privileged)
+  defp acquire_socket(opts) do
+    if Keyword.get(opts, :open?, true) == false do
+      :none
     else
-      {:ok, state}
+      case Keyword.get(opts, :socket_source, :helper) do
+        :helper -> FluxChannel.RawFd.open(mode: :raw, helper: opts[:helper])
+        :direct -> :socket.open(:inet, :raw, @proto)
+      end
     end
   end
 

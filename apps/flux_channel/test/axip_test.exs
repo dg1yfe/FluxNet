@@ -74,13 +74,13 @@ defmodule FluxChannel.AXIPTest do
     end
   end
 
-  describe "raw socket" do
-    test "opening tolerates either privilege state" do
+  describe "raw socket acquisition" do
+    test ":direct mode tolerates either privilege state" do
       Process.flag(:trap_exit, true)
 
-      case AXIP.start_link(peers: []) do
+      case AXIP.start_link(socket_source: :direct, peers: []) do
         {:ok, pid} ->
-          # running as root: a real raw socket opened
+          # running as root: a real raw socket opened in-process
           assert Process.alive?(pid)
           GenServer.stop(pid)
 
@@ -88,6 +88,13 @@ defmodule FluxChannel.AXIPTest do
           # unprivileged (the usual case): reported, not crashed
           assert reason in [:eperm, :eacces]
       end
+    end
+
+    test ":helper mode reports a missing helper binary" do
+      Process.flag(:trap_exit, true)
+
+      assert {:error, {:socket_open, {:helper_missing, _}}} =
+               AXIP.start_link(socket_source: :helper, helper: "/no/such/flux_rawfd", peers: [])
     end
   end
 end

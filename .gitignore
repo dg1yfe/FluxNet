@@ -24,6 +24,9 @@ priv/native/
 *.dll
 *.dylib
 
+# Built helper binary (produced by `mix flux.rawfd`); source is in sidecar/
+/apps/flux_channel/priv/flux_rawfd
+
 # macOS / editor / scratch
 .DS_Store
 ._*

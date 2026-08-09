@@ -1,0 +1,18 @@
+[package]
+name = "flux_rawfd"
+version = "0.1.0"
+edition = "2021"
+description = "FluxNet privileged fd-passing helper: opens an AX.25 raw IP socket (proto 93) and hands the file descriptor to the unprivileged FluxNet core over a Unix socket (SCM_RIGHTS). The only component that needs CAP_NET_RAW/root."
+license = "BSD-3-Clause"
+
+[[bin]]
+name = "flux_rawfd"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
