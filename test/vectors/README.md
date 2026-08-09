@@ -5,14 +5,15 @@ are **facts about open protocols** (e.g. the AX.25 FCS of a known byte string), 
 are the bar the implementation must meet: every Rust NIF and Elixir module must reproduce them
 **bit-exactly**.
 
-## Planned vector sets (KISS-first MVP)
+## Vector sets
 
 | File | Covers | Notes |
 |------|--------|-------|
 | `crc16_x25.json` | AX.25 FCS (CRC-16/X-25) | incl. canonical `"123456789"` → `0x906E` |
 | `callsign.json` | callsign ⇄ 7-byte on-air / internal forms, SSID 0–15 | round-trips |
 | `kiss.json` | KISS framing/escaping (FEND/FESC) + the KISS-link checksum variant | |
-| `ax25_frame.json` | AX.25 address/control/PID encode + decode | connected-mode + UI |
+| `sixpack.json` | 6PACK serial-TNC codec: 6-bit packing + additive checksum, `SOF … EOF` | encode + decode |
+| `ax25_frame.json` *(planned)* | AX.25 address/control/PID encode + decode | connected-mode + UI |
 
 ## Format
 

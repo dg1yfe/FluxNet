@@ -23,11 +23,12 @@ the byte-exact hot paths. Nothing depends on an OS-provided AX.25 stack.
                                                 ▼   (FluxChannel behaviour: send_frame/attach)
    ┌────────────────────────────────── flux_channel (transports) ──────────────────────────────┐
    │  KISS codec   KISS.TCP (gen_tcp, reconnect)   KISS.Serial (circuits_uart)                   │
+   │  AXUDP (gen_udp)   SixPack.Serial (circuits_uart)                                           │
    │  DigipeaterNode   Loopback / SharedBus+BusChannel (dev/test)                                │
    └───────────────────────────────────────────┬───────────────────────────────────────────────┘
                                                 ▼   (KISS framing via flux_native NIF)
    ┌────────────────────────── flux_native (Rust NIFs via rustler) ────────────────────────────┐
-   │  crc16_x25 · fcs_append/fcs_check · build_call/strcall · kiss_crc · kiss_frame              │
+   │  crc16_x25 · fcs_append/fcs_check · build_call/strcall · kiss_crc · kiss_frame · sixpack     │
    └───────────────────────────────────────────────────────────────────────────────────────────┘
                                                 ▼
                                          radio / network
@@ -80,9 +81,10 @@ function is held bit-exact to the golden vectors in `test/vectors/` (the accepta
 | `build_call/1`, `strcall/1` | text ⇄ 7-byte internal callsign (SSID, caret notation, space/comma rules) |
 | `kiss_crc/1` | FlexNet KISS/SMACK link checksum (non-standard CRC-16) |
 | `kiss_frame/3` | full KISS wire frame: FEND/FESC escaping + optional SMACK CRC |
+| `sixpack_encode/2`, `sixpack_decode/1` | 6PACK serial-TNC packet codec (6-bit packing + additive checksum; SOF/EOF framing) |
 
-Ported bit-exact from the reversed oracle reference; distributable via `rustler_precompiled` so end
-users need no Rust toolchain.
+Held bit-exact to the golden vectors (facts about the open protocols); distributable via
+`rustler_precompiled` so end users need no Rust toolchain.
 
 ## 3. `flux_core` — the protocol engine (Elixir/OTP)
 
@@ -116,11 +118,14 @@ frame is also fanned out to monitor subscribers.
 | `FluxChannel.KISS` | KISS framing/deframing codec (`frame/3` via `FluxNative.kiss_frame`; `deframe/1` de-escaper with partial-frame remainder) |
 | `FluxChannel.KISS.TCP` | KISS over `gen_tcp` (Direwolf/soundmodem/UZ7HO/another node); **opt-in auto-reconnect** for always-on service |
 | `FluxChannel.KISS.Serial` | KISS over a hardware TNC via `circuits_uart` |
+| `FluxChannel.AXUDP` | **AX.25 over UDP/IP** via `gen_udp` (port 93): appends/verifies the CRC-16/X-25 FCS, authenticates by source IP:port |
+| `FluxChannel.SixPack` | **6PACK** framing/deframing codec (`frame/2` via `FluxNative.sixpack_encode`; a streaming `deframe/2` that collects 6-bit data between SOF-class bytes and skips control bytes) |
+| `FluxChannel.SixPack.Serial` | 6PACK over a serial TNC via `circuits_uart` (emits the PTT/priority byte, strips TXD on RX) |
 | `FluxChannel.DigipeaterNode` | a standalone **digipeater**: subscribes to a channel's monitor stream, repeats frames whose next hop is us |
 | `FluxChannel.Loopback` | in-memory 2-endpoint channel (dev/test) — pipes A↔B through real KISS framing |
 | `FluxChannel.SharedBus` + `FluxChannel.BusChannel` | in-memory **shared medium with a reachability topology** + a `FluxChannel` over it — for multi-node/digipeater tests (e.g. A↔DIGI↔B) |
 
-Planned behind the same behaviour: **AXUDP/AXIP** (`gen_udp`), **6PACK**, and hardware modems.
+Planned behind the same behaviour: **AXIP** (raw IP proto 93) and hardware modems.
 
 ## 5. The L2 engine (`FluxCore.L2.Link`) in detail
 
@@ -189,7 +194,7 @@ The headless station a release runs as a service.
 
 | Module | Role |
 |--------|------|
-| `FluxStation` | supervisor: brings up the channel (`KISS.TCP` auto-reconnect, or `KISS.Serial`) named `FluxStation.Channel` and, if `config.digipeat`, a `DigipeaterNode` named `FluxStation.Digipeater` |
+| `FluxStation` | supervisor: brings up the channel chosen by `config.transport` (`KISS.TCP` auto-reconnect · `KISS.Serial` · `AXUDP` · `SixPack.Serial`) named `FluxStation.Channel` and, if `config.digipeat`, a `DigipeaterNode` named `FluxStation.Digipeater` |
 | `FluxStation.Application` | starts the station from `:flux_station, :station` app env (set by `config/runtime.exs` from `FLUXNET_CONFIG`); empty in dev/test so nothing opens a channel |
 | `Mix.Tasks.Flux.Station` | `mix flux.station --config …` — foreground runner for dev |
 

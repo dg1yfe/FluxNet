@@ -1,0 +1,641 @@
+# FluxNet User Manual
+
+*A friendly, practical guide for getting FluxNet on the air.*
+
+Welcome! FluxNet is a modern, cross-platform **AX.25 packet-radio stack** — a clean, from-scratch
+implementation of the kind of software that ran amateur packet networks for decades, rebuilt for
+64-bit Windows, Linux and macOS. It speaks the same on-air protocol as the classic stations still out
+there, so you can connect, chat, digipeat and route with the existing packet world.
+
+This manual is written for a **ham-radio operator**. You do *not* need to be an Elixir programmer to
+use FluxNet — but because it currently runs from a source checkout (or an OTP release you build once),
+you will meet a few `mix` commands along the way. Every command, flag, config key and default in this
+document has been checked against the actual source; where something is planned but not yet wired up,
+it says so plainly.
+
+---
+
+## Table of contents
+
+1. [Introduction — what FluxNet can do](#1-introduction--what-fluxnet-can-do)
+2. [Installing and building](#2-installing-and-building)
+3. [Configuring your station (the TOML file)](#3-configuring-your-station-the-toml-file)
+4. [The interactive terminal (`mix flux.client`)](#4-the-interactive-terminal-mix-fluxclient)
+5. [Connecting to a radio](#5-connecting-to-a-radio)
+6. [Running as an always-on service](#6-running-as-an-always-on-service)
+7. [Running a node (the optional `flux_node` app)](#7-running-a-node-the-optional-flux_node-app)
+8. [Troubleshooting](#8-troubleshooting)
+9. [Glossary](#9-glossary)
+
+---
+
+## 1. Introduction — what FluxNet can do
+
+FluxNet is a complete **user-space** AX.25 stack: it owns Layer 2 and Layer 3 itself and does not
+depend on any operating-system AX.25 stack. Today it can:
+
+| Capability | What it means for you |
+|------------|-----------------------|
+| **Connected-mode QSOs** | Reliable, acknowledged links (AX.25 v2.x, modulo-8): SABM/UA/DISC/DM, I-frames with a send window and RR acknowledgement, REJ error recovery, RNR flow control, timer recovery and the T3 idle keepalive. Type at one end, it appears at the other. |
+| **Digipeating** | Repeat frames on behalf of other stations — either *via a path* on your own links, or as a standalone digipeater running unattended. |
+| **UI beacons** | Send connectionless "unproto" frames (beacons, APRS-style traffic), optionally through a digipeater path. |
+| **An L3 router** | A distance-vector router (split-horizon route exchange, accumulating metric, aging) that can exchange routes with a neighbour over a real connected link and splice ("relay") a routed CONNECT. |
+| **An optional node** | A connectable command node/BBS personality (`flux_node`) that answers connects to its callsign, offers a command shell (INFO/NODES/USERS/MHEARD/CONNECT/BYE) and relays routed connects. It is optional — leave it out and you have a plain station. |
+| **Real radios or none** | Talk to any KISS TNC or soundmodem (Direwolf, UZ7HO, hardware TNCs) over **TCP** or **serial**, reach internet-linked stations over **AXUDP** (AX.25 over UDP), or drive a **6PACK** serial TNC — or try the whole thing with **no radio at all** using the Direwolf + BlackHole audio loopback. |
+
+**What you need**
+
+- To **build** FluxNet from source: an **Elixir / OTP** toolchain and a **Rust** toolchain. (An OTP
+  release, once built, bundles the runtime and a precompiled native library, so a target machine that
+  only *runs* the release needs neither.)
+- A way onto the air: a **KISS TNC** or a **soundmodem** such as [Direwolf](https://github.com/wb2osz/direwolf).
+- Or, just to try it: **Direwolf + a virtual audio loopback** (BlackHole on macOS, `snd-aloop` on
+  Linux) — a full QSO with no radio. See [§5](#5-connecting-to-a-radio).
+
+Here is the picture of a FluxNet station on the air:
+
+```mermaid
+flowchart LR
+  you["You<br/>(mix flux.client<br/>or the daemon)"] -->|"AX.25 frames"| fx["FluxNet<br/>L2 link + L3 router"]
+  fx -->|"KISS over TCP or serial"| tnc["TNC / soundmodem<br/>(Direwolf, UZ7HO, hardware)"]
+  tnc -->|"AFSK / audio + PTT"| radio["Radio"]
+  radio -->|"RF"| air(("The air / the network"))
+```
+
+FluxNet's job is everything from your keystrokes down to the KISS byte stream. The TNC or soundmodem
+owns PTT, TXDELAY and CSMA; the radio owns the RF.
+
+> **Status in a sentence.** Connected-mode QSO, digipeating, UI beacons, config/persistence, the
+> interactive terminal and the always-on daemon are implemented and verified end-to-end against
+> Direwolf 1.8.1. Four transports work — **KISS over TCP and serial**, **AXUDP** (AX.25 over UDP),
+> and **6PACK** over serial — all selectable from the config. The L3 router engine and its on-air
+> neighbour exchange, plus the optional node, are implemented and covered by tests. A few pieces are
+> not yet wired — they are called out honestly in [§5.4](#54-axudp-and-6pack) and
+> [§7](#7-running-a-node-the-optional-flux_node-app).
+
+---
+
+## 2. Installing and building
+
+FluxNet is an Elixir **umbrella** project (several small apps under one roof). You have two ways to
+run it: straight **from source** (best while you are learning it or developing), or as a **release**
+(best for an always-on station — see [§6](#6-running-as-an-always-on-service)).
+
+### 2.1 Get the code and dependencies
+
+```console
+$ cd fluxnet
+$ mix deps.get
+```
+
+### 2.2 Run from source
+
+Fetch dependencies once, then run the terminal or the daemon directly with `mix`:
+
+```console
+$ mix flux.client --mycall N0CALL-1 --call DB0ABC --host 127.0.0.1 --port 8001
+```
+
+Running from source compiles the small Rust native library (the CRC, callsign and KISS-framing hot
+paths) the first time — this is why a **Rust toolchain** is needed to build. You can confirm
+everything is healthy with the test suite:
+
+```console
+$ mix test
+```
+
+(At the time of writing the suite reports **292 tests passing, 0 warnings**, and FluxNet is verified
+interoperable with **Direwolf 1.8.1**.)
+
+### 2.3 Build a release (for a permanent station)
+
+For an unattended station you build a self-contained OTP release once and run *that* — it bundles the
+Erlang runtime **and** the precompiled native library, so the target host needs neither Elixir nor
+Rust installed:
+
+```console
+$ MIX_ENV=prod mix release
+# → _build/prod/rel/fluxnet
+```
+
+The release is named **`fluxnet`** and its launcher is `_build/prod/rel/fluxnet/bin/fluxnet`
+(`bin\fluxnet.bat` on Windows). See [§6](#6-running-as-an-always-on-service) for installing it as a
+service.
+
+> **A release is native to its OS and CPU.** Build the release *on the same OS/architecture you will
+> run it on* — build on Linux for Linux, macOS for macOS, Windows for Windows (or use a matching build
+> host).
+
+---
+
+## 3. Configuring your station (the TOML file)
+
+You can pass everything on the command line, but the tidy way to describe a station is a small
+**TOML** file that you hand-edit. Pass it with `--config`; any CLI flag you also give **overrides**
+the file. The precedence, lowest to highest, is:
+
+```
+built-in defaults  <  your TOML file  <  command-line flags
+```
+
+### 3.1 A complete, annotated example
+
+```toml
+# station.toml — everything below is optional; unset keys fall back to the defaults.
+
+mycall   = "N0CALL-1"      # your station callsign (with optional -SSID)
+path     = ["DB0REL-1"]    # default digipeater path for connects/beacons (list of calls)
+monitor  = false           # true = print every heard frame (same as --monitor)
+digipeat = false           # true = run a digipeater on this channel (daemon; needs mycall)
+
+[transport]
+type = "tcp"               # "tcp" (KISS over TCP) or "serial" (KISS over a serial TNC)
+host = "127.0.0.1"         # TCP: KISS host (e.g. Direwolf)
+port = 8001                # TCP: KISS port
+# serial = "/dev/ttyUSB0"  # serial: device path (COM3 on Windows). Presence implies serial.
+# speed  = 9600            # serial: baud rate
+
+[timing]
+t1     = 3000              # ms  — base retransmit / acknowledgement timer
+t3     = 180000            # ms  — idle keepalive timer
+t1_max = 30000             # ms  — upper bound on the adaptive retransmit timeout (RTO)
+n2     = 4                 # max retransmission attempts before giving up
+```
+
+### 3.2 Every key, its meaning and its default
+
+| Key | Section | Type | Default | Meaning |
+|-----|---------|------|---------|---------|
+| `mycall` | *(top level)* | string | `"N0CALL"` | Your station callsign (`-SSID` allowed). |
+| `path` | *(top level)* | list of strings | `[]` | Default digipeater path used for outgoing connects and beacons. |
+| `monitor` | *(top level)* | boolean | `false` | Print all heard frames (the terminal's monitor). |
+| `digipeat` | *(top level)* | boolean | `false` | Daemon: run a standalone digipeater on the channel (requires `mycall`). |
+| `data_dir` | *(top level)* | string | `nil` | Reserved. See the note below — the data directory is currently set by `FLUXNET_DATA`, not by this key. |
+| `type` | `[transport]` | `"tcp"` / `"serial"` / `"axudp"` / `"6pack"` | `"tcp"` | Which transport. If omitted, FluxNet infers `serial` when a `serial` device is given, else `tcp`. |
+| `host` | `[transport]` | string | `"127.0.0.1"` | KISS-over-TCP host. |
+| `port` | `[transport]` | integer | `8001` | KISS-over-TCP port; for `axudp`, the **local UDP bind** port (93 is the AXUDP port but privileged). |
+| `serial` | `[transport]` | string | `nil` | Serial device path (e.g. `/dev/ttyUSB0`, `COM3`) — for `serial` and `6pack`. |
+| `speed` | `[transport]` | integer | `9600` | Serial baud rate. |
+| `peers` | `[transport]` | list of `"host:port"` | `[]` | `axudp`: peers to transmit to and accept datagrams from (source-IP:port authenticated). |
+| `channel` | `[transport]` | integer 0–7 | `0` | `6pack`: TNC/ring address. |
+| `txd` | `[transport]` | integer | `0` | `6pack`: TX-delay sent with each packet (10 ms units). |
+| `t1` | `[timing]` | integer (ms) | `3000` | Base retransmit/ack timer. |
+| `t3` | `[timing]` | integer (ms) | `180000` | Idle keepalive timer (3 minutes). |
+| `t1_max` | `[timing]` | integer (ms) | `30000` | Upper bound on the adaptive RTO. |
+| `n2` | `[timing]` | integer | `4` | Max retransmit attempts before the link drops. |
+
+Unknown keys are ignored, so a stray typo won't stop the station — double-check spelling if a setting
+seems not to take effect.
+
+### 3.3 Where FluxNet stores its data
+
+Machine-written state (for example the node's heard-stations list) is saved atomically as JSON in a
+**data directory**:
+
+- `$FLUXNET_DATA` if that environment variable is set, otherwise
+- `~/.fluxnet` (your home directory).
+
+> **Honest note about `data_dir`.** The `data_dir` TOML key is parsed into the configuration, but the
+> store does **not** currently read it — the data directory is chosen only from `$FLUXNET_DATA` (else
+> `~/.fluxnet`). To relocate stored state today, set the **`FLUXNET_DATA`** environment variable.
+
+---
+
+## 4. The interactive terminal (`mix flux.client`)
+
+`mix flux.client` is FluxNet's console terminal — a modern *flextalk* / console-TNC. You give it your
+callsign and the station to call, it opens the channel, and then you drive it with a handful of
+slash-commands. Anything you type that does **not** begin with `/` is sent to the connected station.
+
+### 4.1 Command-line flags
+
+These are the exact flags the task accepts:
+
+| Flag | Value | Default | Meaning |
+|------|-------|---------|---------|
+| `--config` | path | *(none)* | Load a TOML station config first (CLI flags still override it). |
+| `--mycall` | callsign | `N0CALL` | Your callsign. |
+| `--call` | callsign | *(none)* | The station you intend to connect to. |
+| `--host` | host | `127.0.0.1` | KISS-over-TCP host (e.g. Direwolf). |
+| `--port` | integer | `8001` | KISS-over-TCP port. |
+| `--serial` | device | *(none)* | Use a serial TNC on this device. **Overrides `--host`/`--port`.** |
+| `--speed` | integer | `9600` | Serial baud rate. |
+| `--monitor` | *(flag)* | off | Print every heard frame while you work. |
+
+### 4.2 In-session commands
+
+Once running, type these (each also works by its first letter, and any unrecognised `/command` just
+prints the help):
+
+| Command | Aliases | What it does |
+|---------|---------|--------------|
+| `/connect` | `/c` | Establish the link to `--call`. (Nothing connects until you do this.) |
+| `/disconnect` | `/d`, `/bye` | Release the link (stay in the terminal). |
+| `/beacon TEXT` | `/b`, `/unproto TEXT`, `/u TEXT` | Send a connectionless **UI beacon**. Goes to your `--call` if set, otherwise to `BEACON`. |
+| `/monitor` | `/m` | Reminder only — monitor is enabled at **startup** with `--monitor`, not toggled here. |
+| `/help` | `/h`, `?` | Show the command list. |
+| `/quit` | `/q`, `/exit` | Disconnect and leave (prints `73!`). |
+
+Anything else you type is sent to the connected station (FluxNet appends the conventional carriage
+return for you).
+
+### 4.3 A worked session
+
+Starting the terminal against Direwolf, with monitor on:
+
+```console
+$ mix flux.client --mycall N0CALL-1 --call DB0ABC --host 127.0.0.1 --port 8001 --monitor
+FluxNet terminal — N0CALL-1 → DB0ABC via 127.0.0.1:8001
+Type /connect to call, /help for commands, /quit to exit.
+```
+
+Now call the station, chat, send a beacon, and leave:
+
+```text
+/connect
+*** Connected to DB0ABC
+Hello DB0ABC, de N0CALL-1
+...(their reply prints here as it arrives)...
+/beacon Testing FluxNet de N0CALL-1
+*** UI beacon sent to DB0ABC: "Testing FluxNet de N0CALL-1"
+/quit
+73!
+```
+
+With `--monitor` on, heard frames print alongside your QSO in this shape:
+
+```text
+MON DB0ABC>N0CALL-1 [i] "Good evening, de DB0ABC\r"
+MON N0CALL-1>DB0ABC [rr]
+```
+
+The `MON src>dst [type]` line shows the source, destination and frame type; for I-frames and UI
+frames the payload is appended.
+
+---
+
+## 5. Connecting to a radio
+
+FluxNet reaches the air through a **KISS** channel. It supports two transports today, plus a
+radio-less loopback for trying things out.
+
+### 5.1 KISS over TCP (Direwolf, soundmodems, UZ7HO)
+
+The default. Point FluxNet at your soundmodem's KISS-over-TCP port (Direwolf's default is **8001**):
+
+```console
+$ mix flux.client --mycall N0CALL-1 --call DB0ABC --host 127.0.0.1 --port 8001
+```
+
+Or in TOML:
+
+```toml
+[transport]
+type = "tcp"
+host = "127.0.0.1"
+port = 8001
+```
+
+For the always-on daemon this transport **auto-reconnects**, so the station rides out the soundmodem
+restarting.
+
+### 5.2 KISS over serial (a hardware TNC)
+
+For a hardware TNC on a serial port, give `--serial` (which overrides `--host`/`--port`) and optionally
+`--speed`:
+
+```console
+$ mix flux.client --mycall N0CALL-1 --call DB0ABC --serial /dev/ttyUSB0 --speed 9600
+```
+
+Typical device names: `/dev/ttyUSB0` or `/dev/ttyACM0` (Linux), `/dev/tty.usbserial-XXXX` (macOS),
+`COM3` (Windows). In TOML:
+
+```toml
+[transport]
+type   = "serial"
+serial = "/dev/ttyUSB0"
+speed  = 9600
+```
+
+> **Honest note.** The serial data path shares the same code as the TCP transport and passes the test
+> suite, but it has **not yet been exercised against physical TNC hardware**. Expect it to work; please
+> report anything that doesn't.
+
+### 5.3 Try it with no radio — Direwolf + BlackHole loopback
+
+You can run a complete connected-mode QSO with **no radio and no antenna** by looping Direwolf's
+transmit audio straight back into its own receiver through a virtual audio device. The ready-made
+setup lives in **[`integration/direwolf/`](../integration/direwolf/)**.
+
+```
+FluxNet ──KISS/TCP──▶ Direwolf ──1200 AFSK──▶ BlackHole ──▶ Direwolf ──KISS/TCP──▶ FluxNet
+ (L2 gen_statem)       (modulator)          (loopback)     (demodulator)      (L2 gen_statem)
+```
+
+On macOS:
+
+```console
+$ brew install direwolf
+$ brew install blackhole-2ch          # virtual audio loopback device
+```
+
+Then, from the `integration/direwolf/` directory, start Direwolf with the provided config:
+
+```console
+$ direwolf -t 0 -c direwolf.conf
+...
+Ready to accept KISS TCP client application 0 on port 8001 ...
+```
+
+And, from the umbrella root, run the QSO driver:
+
+```console
+$ mix run integration/direwolf/qso_loopback.exs
+```
+
+You should see two stations (`TEST-1`, `TEST-2`) connect, exchange a line of text, and disconnect —
+each frame genuinely modulated to 1200-baud AFSK and demodulated back:
+
+```text
+=== 1. Connect  TEST-1 -> TEST-2  (over Direwolf 1200 AFSK / BlackHole) ===
+    RF   TEST-1>TEST-2 [sabm]
+    L2   :connected
+    ...
+# RESULT: PASS — full connected-mode QSO over Direwolf
+```
+
+Two important details are baked into the supplied `direwolf.conf`:
+
+- **`FULLDUP ON` is required** — on a single-instance loopback the receiver must run while
+  transmitting, or Direwolf never hears its own audio.
+- The device name **`"BlackHole 2ch"` contains a space and must be quoted** in `ADEVICE`.
+
+(On Linux, use an `snd-aloop` ALSA loopback and set `ADEVICE plughw:Loopback,...`.)
+
+### 5.4 AXUDP and 6PACK
+
+Besides KISS, FluxNet speaks two more "port" transports that carry AX.25 onto a medium. Both are
+selected in the **station config** (they are used by the daemon, `mix flux.station` — see §6; the
+interactive `mix flux.client` currently opens KISS transports only).
+
+**AXUDP — AX.25 over UDP/IP.** This is the internet-linked packet path: each AX.25 frame travels as a
+UDP datagram (with the CRC-16/X-25 FCS appended), interoperating with other AXUDP/axip peers and
+Direwolf's AXUDP mode. Datagrams are accepted only from a configured peer (authenticated by source
+IP and port).
+
+```toml
+mycall = "N0CALL-1"
+[transport]
+type  = "axudp"
+port  = 10093               # local UDP bind (93 is the AXUDP port, but privileged)
+peers = ["44.0.0.1:93", "gw.example.net:10093"]
+```
+
+**6PACK — over serial to a 6PACK-compatible TNC.** The serial counterpart to KISS, for RMNC/
+TheNetNode-family TNCs. FluxNet packs each frame into a 6PACK channel-data packet (6-bit packing +
+additive checksum) and emits the PTT/priority byte; on receive it verifies the checksum and routes
+the frame.
+
+```toml
+mycall = "N0CALL-1"
+[transport]
+type    = "6pack"
+serial  = "/dev/ttyUSB0"
+speed   = 9600
+channel = 0                 # TNC/ring address 0–7
+txd     = 0                 # TX-delay, 10 ms units
+```
+
+> **Honest scope.** AXUDP is tested over real UDP sockets (two stations complete a QSO on localhost).
+> The 6PACK codec is golden-vector tested and round-trips through its deframer, but has **not yet been
+> driven by physical 6PACK hardware**, and the fuller real-time handshake (priority counters, DCD,
+> ring auto-config) is not modelled. **AXIP** (AX.25 over raw IP, protocol 93) shares AXUDP's framing
+> but needs a raw socket and is not yet implemented.
+
+---
+
+## 6. Running as an always-on service
+
+For an unattended station — a digipeater, a node, or just a station you leave connected — run the
+**daemon** (`flux_station`) instead of the terminal. It brings up a supervised, auto-reconnecting
+channel and, optionally, a digipeater.
+
+### 6.1 In development (foreground)
+
+```console
+$ mix flux.station --config station.toml
+FluxNet station up: N0CALL-1 via 127.0.0.1:8001 (digipeat=false)
+Ctrl-C to stop.
+```
+
+`mix flux.station` takes only `--config` (or the `FLUXNET_CONFIG` environment variable) — all other
+settings come from the TOML file.
+
+### 6.2 As a real service (build the release)
+
+Build the release once (see [§2.3](#23-build-a-release-for-a-permanent-station)), copy
+`_build/prod/rel/fluxnet` to the host (e.g. `/opt/fluxnet`), and point it at your config and data via
+environment variables:
+
+| Variable | Meaning |
+|----------|---------|
+| `FLUXNET_CONFIG` | Path to your `station.toml`. **Required** for the daemon to start a station — without it the release boots idle and opens no channel. |
+| `FLUXNET_DATA` | Data directory for persisted state (default `~/.fluxnet`). |
+
+A quick foreground test of the release:
+
+```console
+$ FLUXNET_CONFIG=/etc/fluxnet/station.toml _build/prod/rel/fluxnet/bin/fluxnet start
+```
+
+Then install it per platform (unit files and full steps are in **[`deploy/`](../deploy/)**):
+
+- **Linux — systemd.** Copy [`deploy/systemd/fluxnet.service`](../deploy/systemd/fluxnet.service) to
+  `/etc/systemd/system/`, adjust the paths and the `User`/`Group`, then:
+
+  ```console
+  $ sudo systemctl enable --now fluxnet
+  ```
+
+  The unit sets `FLUXNET_CONFIG` and `FLUXNET_DATA`, restarts on failure, and stops gracefully on
+  `SIGTERM`.
+
+- **macOS — launchd.** Copy [`deploy/launchd/de.eligs.fluxnet.plist`](../deploy/launchd/de.eligs.fluxnet.plist)
+  to `~/Library/LaunchAgents/` (or `/Library/LaunchDaemons/` for a system-wide service) and
+  `launchctl load` it. It runs at load, keeps the service alive, and logs to
+  `/usr/local/var/log/fluxnet.log`.
+
+- **Windows — erlsrv.** From an elevated Command Prompt in the release directory, set the environment
+  machine-wide and register the service:
+
+  ```bat
+  setx FLUXNET_CONFIG "C:\fluxnet\station.toml" /M
+  setx FLUXNET_DATA   "C:\fluxnet\data"        /M
+  bin\fluxnet.bat install
+  bin\fluxnet.bat start
+  ```
+
+  Manage it later with `bin\fluxnet.bat stop` / `remove`, or the Services console. See
+  [`deploy/windows/README.md`](../deploy/windows/README.md).
+
+### 6.3 Running a digipeater
+
+To have your always-on station repeat other stations' frames, set one key:
+
+```toml
+mycall   = "DB0XYZ-1"
+digipeat = true
+
+[transport]
+type = "tcp"
+host = "127.0.0.1"
+port = 8001
+```
+
+With `digipeat = true` and a callsign set, the daemon starts a standalone digipeater on the channel.
+It watches every heard frame and, whenever your station is the next un-repeated hop in a frame's path,
+marks the "has-been-repeated" bit and re-sends it. Marking that bit is what naturally prevents loops.
+
+---
+
+## 7. Running a node (the optional `flux_node` app)
+
+`flux_node` is FluxNet's optional **node / BBS personality** — the analogue of loading `FLXNOD32.DLL`
+on a classic FlexNet install. Include and start it, and your station also **answers connects** with a
+command shell; leave it out (the default) and you have a plain station. Nothing else depends on it.
+
+### 7.1 What a node does
+
+- **Listens for connects to its SSID range.** A node serves its base callsign across a range of SSIDs
+  (`ssid_lo`..`ssid_hi`, default **0..15**). This is how a node and an ordinary terminal can share one
+  station: the node picks up connects addressed to a call **within its SSID range**, and connects to
+  *other* SSIDs are left for whichever client owns them.
+- **Greets each user** with a banner and a `=>` prompt, then runs a command shell.
+- **Relays routed connects.** `CONNECT <call>` asks the L3 router to resolve the destination and, if
+  reachable, opens an outbound link and splices the two connections together until either side drops.
+- **Tracks heard stations** (MHeard), persisted via the data store.
+
+### 7.2 The on-air command set your users see
+
+Commands are **prefix-matched** and case-insensitive, exactly as on FlexNet — so `C`, `CO` and
+`CONNECT` all connect. These are the exact commands:
+
+| Command | Abbreviation | What it does |
+|---------|--------------|--------------|
+| `CONNECT <call>` | `C <call>` | Connect (routed) to another station via the node. |
+| `NODES` (or `DESTINATIONS`) | `N` | List known destinations from the route table. |
+| `USERS` | `U` | List users currently connected to the node. |
+| `MHEARD` | `MH` | List stations the node has heard. |
+| `INFO` | `I` | Node information (callsign, served SSID range, uptime). |
+| `HELP` | `H` or `?` | Show the command list. |
+| `BYE` (or `QUIT`) | `B` | Disconnect from the node (sends `73!`). |
+
+A session looks like this from the user's side:
+
+```text
+[FluxNet node DB0XYZ-1]  type HELP
+=> I
+FluxNet node DB0XYZ-1  SSIDs: 0-15
+uptime: 0d 3h 12m
+=> C DB0ABC
+*** trying DB0ABC ...
+*** connected to DB0ABC
+...(now relayed to DB0ABC until either side drops)...
+=> BYE
+73!
+```
+
+### 7.3 Current limitations / not yet wired
+
+Please read this before relying on the node:
+
+- **No auto-start from the station config yet.** The station daemon (`flux_station`) starts only the
+  channel and the optional digipeater. There is currently **no config key or CLI flag** to turn the
+  node on; it must be started programmatically via `FluxNode.start_link/1` (supplying the channel,
+  router, node callsign and SSID range). Wiring the node into the station config is a planned next step.
+- **Field testing is deferred.** The node is covered by unit and loopback tests, but has **not been
+  field-tested on real RF**.
+- **Reactive `FIND` search is pending.** The proactive distance-vector exchange and route relaying are
+  implemented; the on-demand `FIND` UI flood (for searching out a destination not yet in the table) is
+  not yet built.
+- **Legacy wire-compatibility is optional and future.** Bit-exact compatibility with the original
+  inter-node exchange format is a possible later addition.
+
+---
+
+## 8. Troubleshooting
+
+**"Connection refused" / can't reach the KISS port.**
+FluxNet's TCP transport defaults to `127.0.0.1:8001`. Make sure your soundmodem is actually running
+and listening on that port — in Direwolf, that is the `KISSPORT` line (the interop config uses
+`KISSPORT 8001`), and you should see `Ready to accept KISS TCP client ... on port 8001` in its log.
+Check `--host`/`--port` (or the `[transport]` section) match.
+
+**The radio-less loopback connects but nothing comes back.**
+On a single Direwolf instance feeding its own audio back, the receiver must run while transmitting.
+Ensure **`FULLDUP ON`** is in the Direwolf config, and that the audio device name is **quoted** if it
+contains a space (`ADEVICE "BlackHole 2ch"`).
+
+**Serial device won't open.**
+Check the exact device name for your OS (`/dev/ttyUSB0` or `/dev/ttyACM0` on Linux,
+`/dev/tty.usbserial-XXXX` on macOS, `COM3` on Windows) and that you have permission to open it (on
+Linux, your user may need to be in the `dialout` group). Remember `--serial` overrides `--host`/`--port`.
+
+**Links time out or drop on a slow / busy channel.**
+FluxNet adapts its retransmit timer automatically (it measures round-trip time and backs off per
+retry), but the defaults assume a reasonably prompt link. On a slow or heavily contended half-duplex
+channel, raise the timing values in `[timing]` — increase `t1` (base timer) and `t1_max` (the upper
+bound), and if needed `n2` (retry count). Remember the TNC/soundmodem owns TXDELAY, CSMA and PTT;
+FluxNet's timers sit *above* that turnaround, so give them enough headroom to cover one TXDELAY plus
+the transmit time of a frame.
+
+**"config error (...)" and the program exits.**
+The TOML file couldn't be parsed or read. The message includes the path and the reason — check for
+TOML syntax mistakes (quotes around strings, `path` written as a list `["DB0REL-1"]`, section headers
+like `[transport]`).
+
+**A config setting seems to be ignored.**
+Two common causes: (1) a **CLI flag overrides the file** — flags always win; and (2) an unknown/typo
+key is silently ignored. Re-check the key names against the table in [§3.2](#32-every-key-its-meaning-and-its-default).
+
+**Where did my saved state go?**
+Persisted state lives under `$FLUXNET_DATA`, or `~/.fluxnet` if that isn't set. (The `data_dir` TOML
+key is not consumed today — use `FLUXNET_DATA`.)
+
+---
+
+## 9. Glossary
+
+- **AX.25** — the amateur-radio data-link protocol FluxNet implements. FluxNet supports v2.x,
+  modulo-8, connected mode.
+- **KISS** — "Keep It Simple, Stupid": the simple framing used to shuttle raw AX.25 frames between a
+  computer and a TNC/soundmodem, over serial or TCP. FluxNet speaks KISS to the radio side.
+- **SSID** — the `-1`..`-15` suffix on a callsign (e.g. `N0CALL-1`), letting one operator run several
+  distinct stations. A node serves a *range* of SSIDs.
+- **Digipeater** — a station that repeats ("digipeats") frames on behalf of others to extend range.
+  Each hop in a frame's path carries a "has-been-repeated" (H) bit so a frame isn't repeated twice.
+- **Node** — a connectable station offering a command shell (INFO/NODES/USERS/…) and routing/relaying
+  connections onward. In FluxNet this is the optional `flux_node` app.
+- **QSO** — a contact/conversation. In FluxNet, a *connected-mode* QSO is a reliable, acknowledged
+  AX.25 link.
+- **UI frame** — an "Unnumbered Information" (unproto/connectionless) frame: one-shot, unacknowledged
+  traffic such as a beacon. FluxNet sends these with `/beacon`.
+- **PID** — the Protocol IDentifier byte in an AX.25 frame, saying what the payload is (plain text,
+  IP, an inter-node routing exchange, etc.). FluxNet's router uses a dedicated inter-node PID.
+- **T1** — the retransmit / acknowledgement timer. If an I-frame isn't acknowledged within T1, FluxNet
+  polls and, if needed, retransmits. Default base **3000 ms**; the effective timeout adapts (see SRTT)
+  and is bounded above by `t1_max` (default **30000 ms**).
+- **T3** — the idle "keepalive" timer: on a quiet but still-connected link, FluxNet periodically checks
+  the peer is still there. Default **180000 ms** (3 minutes).
+- **N2** — the maximum number of retransmission attempts before the link is declared dead. Default **4**.
+- **SRTT** — Smoothed Round-Trip Time: FluxNet measures how long acknowledgements actually take and
+  keeps a smoothed estimate (α = 7/8), using it to set the retransmit timeout (`RTO`), doubling it per
+  retry (exponential backoff) and applying **Karn's algorithm** (a retransmitted frame's ack is
+  ambiguous, so it isn't measured). This keeps a fast link snappy and a slow link forgiving.
+
+---
+
+*Happy operating, and 73! Questions, corrections and on-air reports are all welcome — this manual is
+kept in step with the code, so if something here doesn't match what you see, that's a bug worth
+filing.*

@@ -22,9 +22,11 @@ networks and even the original client applications that are still on the air.
 >   Plus an **L3 distance-vector router** (`L3.Router`/`RouteTable`/`Protocol`): split-horizon route
 >   exchange, accumulating metric, aging — with **on-air binding** (`L3.Neighbor` runs the exchange
 >   over real connected L2 links on the inter-node PID; `L3.Relay` splices a routed CONNECT).
-> - **`flux_channel`**: KISS codec + real transports — **KISS-over-TCP** (`gen_tcp`; Direwolf,
->   soundmodem, UZ7HO, or another node) and **KISS-over-serial** (`circuits_uart`; hardware TNCs) —
->   plus a `DigipeaterNode`, an in-memory loopback, and a shared-medium bus for tests.
+> - **`flux_channel`**: four real transports behind one behaviour — **KISS-over-TCP** (`gen_tcp`;
+>   Direwolf, soundmodem, UZ7HO, or another node), **KISS-over-serial** (`circuits_uart`; hardware
+>   TNCs), **AXUDP** (`gen_udp`; AX.25-over-UDP with the CRC-16/X-25 FCS + source-peer auth, the
+>   internet-linked path), and **6PACK-over-serial** (a 6PACK-compatible TNC; 6-bit packing + additive
+>   checksum) — plus a `DigipeaterNode`, an in-memory loopback, and a shared-medium bus for tests.
 > - **`flux_client`**: an interactive terminal (`mix flux.client`) — connect, type, beacon, monitor.
 > - **`flux_station`**: the headless always-on **daemon** — a supervised channel (auto-reconnecting)
 >   + optional digipeater, packaged as a `mix release` and installable as a service.
@@ -34,9 +36,12 @@ networks and even the original client applications that are still on the air.
 >
 > Two nodes complete a real connected-mode QSO over **actual TCP sockets** and (in a 3-station test)
 > **through a digipeater**; the L3 router converges over real links and relays a routed CONNECT; the
-> node answers connects to its SSID range and relays. Covered by unit/property/integration tests
-> (`mix test`: **264 passing**, 0 warnings). Verified interoperable with **Direwolf 1.8.1**.
-> *(Live/field testing of the node personality is deferred.)* See [`docs/architecture.md`](docs/architecture.md)
+> node answers connects to its SSID range and relays. Two stations also complete a QSO over **real UDP
+> sockets** (AXUDP), and the 6PACK serial codec round-trips through its deframer. Covered by
+> unit/property/integration tests (`mix test`: **292 passing**, 0 warnings). Verified interoperable
+> with **Direwolf 1.8.1**.
+> *(Live/field testing of the node personality is deferred.)* New to it? Start with the
+> **[User Manual](docs/user-manual.md)**. For the design, see [`docs/architecture.md`](docs/architecture.md)
 > and the module map in [`docs/stack.md`](docs/stack.md).
 
 ## Try it
@@ -71,9 +76,12 @@ mycall = "N0CALL-1"
 path   = ["DB0REL-1"]      # default digipeater path
 
 [transport]
-type = "tcp"               # or "serial" (with serial = "/dev/ttyUSB0")
+type = "tcp"               # "tcp" | "serial" | "axudp" | "6pack"
 host = "127.0.0.1"
 port = 8001
+# serial:  serial = "/dev/ttyUSB0"   speed = 9600
+# axudp:   port = 93                  peers = ["44.0.0.1:93"]
+# 6pack:   serial = "/dev/ttyUSB0"    channel = 0   txd = 0
 
 [timing]
 t1 = 3000
@@ -119,7 +127,8 @@ loopback, no radio required. Reproduce it with [`integration/direwolf/`](integra
   retransmission), a **Layer-3 router/digipeater**, and **IP-over-AX.25** — all in user space, no
   kernel driver, no dependency on any OS-provided AX.25 stack.
 - **Channels** for talking to the radio: **KISS** (over serial and TCP — Direwolf, soundmodems,
-  hardware TNCs) and **AXUDP / AXIP** (internet-linked nodes) first; more later.
+  hardware TNCs), **AXUDP** (internet-linked nodes), and **6PACK** (over serial to a 6PACK-compatible
+  TNC) — all selectable from the station config; AXIP and hardware modems later.
 - On Windows, an optional **compatibility surface** that lets unmodified legacy 32-bit packet-radio
   client applications run on top of the FluxNet core.
 

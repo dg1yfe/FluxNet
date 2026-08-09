@@ -80,7 +80,7 @@ as an isolated sidecar. Everything else is idiomatic Elixir.
                     └───────────────────────┬───────────────────────┘
                                             ▼   (channel behaviour)
                     ┌───────────────────────────────────────────────┐
-                    │  flux_channel: KISS(serial/TCP), AXUDP/AXIP … │
+                    │ flux_channel: KISS(serial/TCP), AXUDP, 6PACK  │
                     └───────────────────────┬───────────────────────┘
                                             ▼
                                      radio / network
@@ -89,9 +89,10 @@ as an isolated sidecar. Everything else is idiomatic Elixir.
 - **`flux_core`** (Elixir/OTP) — the brain. L2 `gen_statem` per link, L3 router, link supervision, the
   service/daemon lifecycle (start / run / stop). Calls `flux_native` for byte-exact primitives.
 - **`flux_native`** (Rust NIF via `rustler`, shipped with `rustler_precompiled`) — pure, hot,
-  non-blocking primitives: **CRC-16/X-25**, **callsign codec**, **AX.25/KISS framer**.
+  non-blocking primitives: **CRC-16/X-25**, **callsign codec**, **AX.25/KISS framer**, **6PACK codec**.
 - **`flux_channel`** — the channel-driver behaviour (§5) plus built-in drivers: **KISS over serial**
-  (`circuits_uart`), **KISS over TCP** (`gen_tcp`), **AXUDP/AXIP** (`gen_udp`).
+  (`circuits_uart`), **KISS over TCP** (`gen_tcp`), **AXUDP** (`gen_udp`), **6PACK over serial**
+  (`circuits_uart`).
 - **`flux_client`** — a reference terminal + CLI over the core API (a modern `flextalk`).
 - **`sidecar/win_compat`** (Rust, Windows only) — the legacy-client compatibility surface (§7),
   isolated in its own process.
@@ -139,15 +140,20 @@ implementation choice:
 
 | Channel | Implementation | Native code? |
 |---------|----------------|--------------|
-| KISS over TCP | `gen_tcp` | none |
-| KISS over serial | `circuits_uart` (managed port) | none |
-| AXUDP / AXIP | `gen_udp` | none |
+| KISS over TCP | `gen_tcp` (`KISS.TCP`, reconnecting) | none |
+| KISS over serial | `circuits_uart` (`KISS.Serial`) | none |
+| AXUDP | `gen_udp` (`AXUDP`; UDP port 93, FCS + source-peer auth) | FCS NIF |
+| 6PACK over serial | `circuits_uart` (`SixPack.Serial`) | 6PACK codec NIF |
+| AXIP (raw IP proto 93) | raw socket — *not yet implemented* | — |
 | (future) soundcard/DSP modem | dirty NIF or sidecar | Rust |
 | (future) hardware modems | sidecar | Rust |
 
-KISS framing/escaping and the frame CRC are shared primitives from `flux_native`. Because everything
-hides behind the behaviour, a channel can change its transport (pure Elixir → port → NIF → sidecar)
-without touching the core.
+KISS framing/escaping and the AX.25 frame CRC are shared primitives from `flux_native`; **AXUDP**
+appends/verifies the CRC-16/X-25 FCS (reusing `fcs_append/fcs_check`) and authenticates datagrams by
+source IP:port; **6PACK** uses the `sixpack_encode/decode` NIFs (6-bit packing + additive checksum)
+behind a pure `FluxChannel.SixPack` framer/deframer. Because everything hides behind the behaviour, a
+channel can change its transport (pure Elixir → port → NIF → sidecar) without touching the core. All
+four working channels are selectable from `station.toml` (`[transport] type = "tcp"|"serial"|"axudp"|"6pack"`).
 
 ## 6. Native-code boundary policy (NIF vs. sidecar)
 
@@ -182,9 +188,9 @@ that same contract so **unmodified legacy clients run on the FluxNet core**.
 ## 8. Testing & acceptance
 
 - **Golden vectors** (`test/vectors/`) — authoritative input→output pairs for the pure primitives
-  (CRC-16/X-25, callsign codec, KISS/AX.25 framing) and protocol behaviours. They are **protocol
-  facts** and are the **acceptance gate**: the Rust NIFs and Elixir modules must reproduce them
-  bit-exactly. (Elixir: ExUnit; Rust: `cargo test`.)
+  (CRC-16/X-25, callsign codec, KISS/AX.25 framing, **6PACK codec**) and protocol behaviours. They are
+  **protocol facts** and are the **acceptance gate**: the Rust NIFs and Elixir modules must reproduce
+  them bit-exactly. (Elixir: ExUnit; Rust: `cargo test`.)
 - **Property-based tests** (StreamData) for encode/decode round-trips and FSM invariants.
 - **Two-node lab** over KISS-loopback / AXUDP for connected-mode conformance.
 - **Differential testing** (Windows): drive the compat sidecar with a legacy client and compare
@@ -214,7 +220,10 @@ that same contract so **unmodified legacy clients run on the FluxNet core**.
 4. ✅ **Optional node/BBS personality** (`flux_node`) — SSID-range demux, command shell, MHeard.
    *(Live/field testing of the node, auto-start from station config, and the reactive `FIND` UI flood
    are deferred.)*
-5. ⏳ More channels: AXUDP/AXIP, 6PACK.
+5. ✅ **More channels: AXUDP** (`gen_udp`, port 93, FCS + source-peer auth) and **6PACK** over serial
+   (`SixPack.Serial` + `sixpack_encode/decode` NIFs) — both selectable from `station.toml`.
+   *(AXIP over raw IP shares the framing; deferred pending raw sockets. 6PACK not yet driven by physical
+   TNC hardware.)*
 6. ⏳ IP-over-AX.25 (TUN interface).
 7. ⏳ Windows legacy-client compatibility sidecar.
 8. ⏳ Hardware modems (soundcard/DSP, then USB/parallel) behind the channel contract.
