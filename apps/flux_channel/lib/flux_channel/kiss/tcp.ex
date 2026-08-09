@@ -32,6 +32,9 @@ defmodule FluxChannel.KISS.TCP do
   def attach(channel, local, remote, link),
     do: GenServer.call(channel, {:attach, key(local, remote), link})
 
+  @doc "Subscribe `pid` to every received frame as `{:ax25_monitor, frame}`."
+  def monitor(channel, pid), do: GenServer.call(channel, {:monitor, pid})
+
   # ---- GenServer ---------------------------------------------------------------
   @impl GenServer
   def init(opts) do
@@ -41,7 +44,7 @@ defmodule FluxChannel.KISS.TCP do
 
     case :gen_tcp.connect(host, port, [:binary, active: true, packet: :raw]) do
       {:ok, sock} ->
-        {:ok, %{sock: sock, buf: <<>>, routes: %{}, checksum: checksum}}
+        {:ok, %{sock: sock, buf: <<>>, routes: %{}, monitors: [], checksum: checksum}}
 
       {:error, reason} ->
         {:stop, {:tcp_connect, reason}}
@@ -52,6 +55,9 @@ defmodule FluxChannel.KISS.TCP do
   def handle_call({:attach, k, link}, _from, s),
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
 
+  def handle_call({:monitor, pid}, _from, s),
+    do: {:reply, :ok, %{s | monitors: [pid | s.monitors]}}
+
   @impl GenServer
   def handle_cast({:tx, ax25}, s) do
     :ok = :gen_tcp.send(s.sock, KISS.frame(ax25, 0x00, s.checksum))
@@ -61,7 +67,7 @@ defmodule FluxChannel.KISS.TCP do
   @impl GenServer
   def handle_info({:tcp, sock, data}, %{sock: sock} = s) do
     {frames, rest} = KISS.deframe(s.buf <> data)
-    Enum.each(frames, fn {_cmd, payload} -> route(payload, s.routes) end)
+    Enum.each(frames, fn {_cmd, payload} -> dispatch(payload, s) end)
     {:noreply, %{s | buf: rest}}
   end
 
@@ -72,13 +78,15 @@ defmodule FluxChannel.KISS.TCP do
 
   def handle_info({:tcp_error, _sock, reason}, s), do: {:stop, {:tcp_error, reason}, s}
 
-  # ---- routing -----------------------------------------------------------------
-  defp route(<<>>, _routes), do: :ok
+  # ---- routing + monitor -------------------------------------------------------
+  defp dispatch(<<>>, _s), do: :ok
 
-  defp route(payload, routes) do
+  defp dispatch(payload, s) do
     case Frame.decode(payload) do
       {:ok, f} ->
-        case Map.get(routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
+        Enum.each(s.monitors, &send(&1, {:ax25_monitor, f}))
+
+        case Map.get(s.routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
           nil -> :ok
           link -> Link.deliver(link, payload)
         end

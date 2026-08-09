@@ -21,10 +21,32 @@ networks and even the original client applications that are still on the air.
 > - **`flux_channel`**: KISS codec + real transports — **KISS-over-TCP** (`gen_tcp`; Direwolf,
 >   soundmodem, UZ7HO, or another node) and **KISS-over-serial** (`circuits_uart`; hardware TNCs) —
 >   plus an in-memory loopback for tests.
+> - **`flux_client`**: an interactive terminal (`mix flux.client`) — connect, type, monitor.
 >
 > Two nodes complete a real connected-mode QSO over **actual TCP sockets** (and via the loopback);
-> the recovery paths are covered by direct FSM tests plus property tests (`mix test`: **192 passing**,
+> the recovery paths are covered by direct FSM tests plus property tests (`mix test`: **209 passing**,
 > 0 warnings). Next: L3 routing / digipeater. See [`docs/architecture.md`](docs/architecture.md).
+
+## Try it
+
+FluxNet can talk to a real radio through any KISS TNC or soundmodem. With
+[Direwolf](https://github.com/wb2osz/direwolf) running its KISS-over-TCP port (default 8001):
+
+```console
+$ mix flux.client --mycall N0CALL-1 --call DB0ABC --host 127.0.0.1 --port 8001 --monitor
+FluxNet terminal — N0CALL-1 → DB0ABC via 127.0.0.1:8001
+Type /connect to call, /help for commands, /quit to exit.
+/connect
+*** Connected to DB0ABC
+...type to send; received text prints inline...
+/quit
+```
+
+Or point it at a hardware TNC on a serial port:
+
+```console
+$ mix flux.client --mycall N0CALL-1 --call DB0ABC --serial /dev/ttyUSB0 --speed 9600
+```
 >
 > **Build:** requires Elixir/OTP and a Rust toolchain. `mix deps.get && mix test`.
 

@@ -57,4 +57,40 @@ defmodule FluxChannel.KISS.TCPTest do
     assert_receive {:l2, ^la, {:disconnected, _}}, 2_000
     assert_receive {:l2, ^lb, {:disconnected, _}}, 2_000
   end
+
+  test "monitor/2 delivers heard frames to a subscriber" do
+    {:ok, _relay, port} = TestRelay.start_link()
+    me = self()
+
+    {:ok, cha} = TCP.start_link(host: ~c"127.0.0.1", port: port)
+    {:ok, chb} = TCP.start_link(host: ~c"127.0.0.1", port: port)
+
+    {:ok, la} =
+      Link.start_link(
+        local: "AAA-1",
+        remote: "BBB-2",
+        owner: me,
+        tx: fn b -> TCP.send_frame(cha, b) end,
+        t1: 1_000,
+        n2: 6
+      )
+
+    {:ok, lb} =
+      Link.start_link(
+        local: "BBB-2",
+        remote: "AAA-1",
+        owner: me,
+        tx: fn b -> TCP.send_frame(chb, b) end,
+        t1: 1_000,
+        n2: 6
+      )
+
+    :ok = TCP.attach(cha, "AAA-1", "BBB-2", la)
+    :ok = TCP.attach(chb, "BBB-2", "AAA-1", lb)
+    :ok = TCP.monitor(cha, me)
+
+    Link.connect(la)
+    # B's UA (a response to our SABM) is heard at A's channel
+    assert_receive {:ax25_monitor, %FluxCore.AX25.Frame{type: :ua}}, 2_000
+  end
 end
