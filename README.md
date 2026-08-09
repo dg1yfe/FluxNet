@@ -17,15 +17,17 @@ networks and even the original client applications that are still on the air.
 > - **`flux_core`**: AX.25 address/frame codec + the **L2 link as a `gen_statem`** — a fairly complete
 >   AX.25 v2.x connected mode: SABM/UA/DISC/DM, I-frames with V(S)/V(R)/V(A) and a k-window, **REJ**
 >   recovery (both directions), **RNR** flow control, a **timer-recovery** state with polled RR(P=1)
->   enquiry up to N2, the **T3** idle keepalive, N(R) validation, and P/F handling.
+>   enquiry up to N2, the **T3** idle keepalive, N(R) validation, P/F handling, **digipeating** (via
+>   paths with auto-reversal), **UI** beacons, and **adaptive T1** (SRTT + backoff, Karn's algorithm).
 > - **`flux_channel`**: KISS codec + real transports — **KISS-over-TCP** (`gen_tcp`; Direwolf,
 >   soundmodem, UZ7HO, or another node) and **KISS-over-serial** (`circuits_uart`; hardware TNCs) —
->   plus an in-memory loopback for tests.
-> - **`flux_client`**: an interactive terminal (`mix flux.client`) — connect, type, monitor.
+>   plus a `DigipeaterNode`, an in-memory loopback, and a shared-medium bus for tests.
+> - **`flux_client`**: an interactive terminal (`mix flux.client`) — connect, type, beacon, monitor.
 >
-> Two nodes complete a real connected-mode QSO over **actual TCP sockets** (and via the loopback);
-> the recovery paths are covered by direct FSM tests plus property tests (`mix test`: **209 passing**,
-> 0 warnings). Next: L3 routing / digipeater. See [`docs/architecture.md`](docs/architecture.md).
+> Two nodes complete a real connected-mode QSO over **actual TCP sockets** and (in a 3-station test)
+> **through a digipeater**; recovery/timing paths are covered by direct FSM tests plus property tests
+> (`mix test`: **219 passing**, 0 warnings). Verified interoperable with **Direwolf 1.8.1**.
+> See [`docs/architecture.md`](docs/architecture.md).
 
 ## Try it
 

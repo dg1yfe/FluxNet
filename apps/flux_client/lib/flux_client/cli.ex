@@ -11,7 +11,7 @@ defmodule FluxClient.CLI do
   first letter, e.g. `/c`).
   """
   alias FluxChannel.KISS
-  alias FluxCore.AX25.Address
+  alias FluxCore.AX25.{Address, Frame}
   alias FluxClient.Session
 
   @default_host "127.0.0.1"
@@ -37,27 +37,44 @@ defmodule FluxClient.CLI do
     if cfg.monitor, do: mod.monitor(ch, printer)
 
     banner(cfg)
-    loop(session)
+    loop(%{session: session, mod: mod, ch: ch, cfg: cfg})
   end
 
   # ---- pure command parsing (testable) ----------------------------------------
   @doc "Interpret one input line into an action."
   @spec interpret(String.t()) ::
-          :ignore | :connect | :disconnect | :quit | :help | :monitor | {:data, String.t()}
+          :ignore
+          | :connect
+          | :disconnect
+          | :quit
+          | :help
+          | :monitor
+          | {:beacon, String.t()}
+          | {:data, String.t()}
   def interpret(""), do: :ignore
 
-  def interpret("/" <> cmd) do
-    case cmd |> String.trim() |> String.downcase() do
-      c when c in ["c", "connect"] -> :connect
-      c when c in ["d", "disconnect", "bye"] -> :disconnect
-      c when c in ["q", "quit", "exit"] -> :quit
-      c when c in ["m", "monitor"] -> :monitor
-      c when c in ["h", "help", "?"] -> :help
-      _ -> :help
+  def interpret("/" <> rest) do
+    case String.split(String.trim(rest), " ", parts: 2) do
+      [cmd] -> command(String.downcase(cmd), "")
+      [cmd, args] -> command(String.downcase(cmd), args)
     end
   end
 
   def interpret(text), do: {:data, text}
+
+  defp command(c, _args) when c in ["c", "connect"], do: :connect
+  defp command(c, _args) when c in ["d", "disconnect", "bye"], do: :disconnect
+  defp command(c, _args) when c in ["q", "quit", "exit"], do: :quit
+  defp command(c, _args) when c in ["m", "monitor"], do: :monitor
+  defp command(c, args) when c in ["b", "beacon", "u", "unproto"], do: {:beacon, args}
+  defp command(_c, _args), do: :help
+
+  @doc false
+  # Build an encoded UI (beacon) frame — pure, for testing and the loop.
+  def beacon_frame(mycall, dest, text) do
+    %{Frame.ui(text) | dest: Address.parse(dest), src: Address.parse(mycall)}
+    |> Frame.encode()
+  end
 
   @doc "Parse CLI opts (keyword list) into a config map with defaults."
   def parse(opts) do
@@ -73,45 +90,55 @@ defmodule FluxClient.CLI do
   end
 
   # ---- interactive loop --------------------------------------------------------
-  defp loop(session) do
+  defp loop(ctx) do
     case IO.gets("") do
       :eof ->
-        Session.disconnect(session)
+        Session.disconnect(ctx.session)
 
       {:error, _} ->
-        Session.disconnect(session)
+        Session.disconnect(ctx.session)
 
       line ->
         case interpret(String.trim_trailing(line)) do
           :quit ->
-            Session.disconnect(session)
+            Session.disconnect(ctx.session)
             IO.puts("73!")
 
           :connect ->
-            Session.connect(session)
-            loop(session)
+            Session.connect(ctx.session)
+            loop(ctx)
 
           :disconnect ->
-            Session.disconnect(session)
-            loop(session)
+            Session.disconnect(ctx.session)
+            loop(ctx)
 
           :help ->
             print_help()
-            loop(session)
+            loop(ctx)
 
           :monitor ->
             IO.puts("*** monitor is set at startup with --monitor")
-            loop(session)
+            loop(ctx)
+
+          {:beacon, text} ->
+            send_beacon(ctx, text)
+            loop(ctx)
 
           :ignore ->
-            loop(session)
+            loop(ctx)
 
           {:data, text} ->
             # AX.25 text lines are conventionally CR-terminated.
-            Session.send_text(session, text <> "\r")
-            loop(session)
+            Session.send_text(ctx.session, text <> "\r")
+            loop(ctx)
         end
     end
+  end
+
+  defp send_beacon(ctx, text) do
+    dest = if ctx.cfg.call == "", do: "BEACON", else: ctx.cfg.call
+    ctx.mod.send_frame(ctx.ch, beacon_frame(ctx.cfg.mycall, dest, text))
+    IO.puts("*** UI beacon sent to #{dest}: #{inspect(text)}")
   end
 
   # ---- printer (async output) --------------------------------------------------
@@ -171,6 +198,7 @@ defmodule FluxClient.CLI do
     Commands:
       /connect     (/c)   establish the link
       /disconnect  (/d)   release the link
+      /beacon TEXT (/b)   send a connectionless UI beacon
       /monitor     (/m)   (monitor is enabled at startup with --monitor)
       /help        (/h ?) this help
       /quit        (/q)   disconnect and exit

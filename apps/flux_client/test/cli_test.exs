@@ -29,6 +29,11 @@ defmodule FluxClient.CLITest do
       # a leading space means it is not a command
       assert CLI.interpret(" /notacommand") == {:data, " /notacommand"}
     end
+
+    test "beacon carries its text (case preserved)" do
+      assert CLI.interpret("/beacon Hello de N0CALL") == {:beacon, "Hello de N0CALL"}
+      assert CLI.interpret("/b QST QST") == {:beacon, "QST QST"}
+    end
   end
 
   describe "parse/1 defaults" do
@@ -61,6 +66,16 @@ defmodule FluxClient.CLITest do
       assert line =~ "MON N0CALL-1>DB0ABC"
       assert line =~ "[i]"
       assert line =~ ~s("hi")
+    end
+  end
+
+  describe "beacon_frame/3" do
+    test "builds a decodable UI frame" do
+      {:ok, f} = CLI.beacon_frame("N0CALL-1", "CQ", "hello world") |> Frame.decode()
+      assert f.type == :ui
+      assert f.dest.call == "CQ"
+      assert f.src.call == "N0CALL" and f.src.ssid == 1
+      assert f.info == "hello world"
     end
   end
 end

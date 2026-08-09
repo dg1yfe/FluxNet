@@ -39,8 +39,11 @@ defmodule FluxCore.L2.Link do
 
   @default_t1 3_000
   @default_t3 180_000
+  @default_t1_max 30_000
   @default_n2 4
   @window 4
+  # Never retransmit faster than this, however small the measured RTT.
+  @t1_floor 100
 
   # Non-nil defaults give the type checker real field types (init/1 overwrites
   # local/remote/tx/owner/t1/t3/n2 with the caller's values).
@@ -50,8 +53,11 @@ defmodule FluxCore.L2.Link do
             owner: nil,
             t1: @default_t1,
             t3: @default_t3,
+            t1_max: @default_t1_max,
             n2: @default_n2,
             path: [],
+            srtt: @default_t1,
+            sent_at: nil,
             vs: 0,
             vr: 0,
             va: 0,
@@ -83,8 +89,11 @@ defmodule FluxCore.L2.Link do
       owner: Keyword.get(opts, :owner, self()),
       t1: Keyword.get(opts, :t1, @default_t1),
       t3: Keyword.get(opts, :t3, @default_t3),
+      t1_max: Keyword.get(opts, :t1_max, @default_t1_max),
       n2: Keyword.get(opts, :n2, @default_n2),
-      path: parse_path(Keyword.get(opts, :path, []))
+      path: parse_path(Keyword.get(opts, :path, [])),
+      # SRTT starts at the configured T1 and adapts to the measured round trip.
+      srtt: Keyword.get(opts, :t1, @default_t1)
     }
 
     {:ok, :disconnected, data}
@@ -424,23 +433,36 @@ defmodule FluxCore.L2.Link do
       tx(data, Frame.info(ns, data.vr, payload, false))
 
       %{data | sendq: q, vs: rem(data.vs + 1, 8), unacked: data.unacked ++ [{ns, payload}]}
+      |> mark_sent()
       |> flush_sendq()
     else
       data
     end
   end
 
+  # Record the start of an RTT sample when the first outstanding frame goes out.
+  defp mark_sent(%{sent_at: nil} = data), do: %{data | sent_at: now_ms()}
+  defp mark_sent(data), do: data
+
   defp retransmit(data) do
     Enum.each(data.unacked, fn {ns, info} -> tx(data, Frame.info(ns, data.vr, info, false)) end)
-    data
+    # Karn's algorithm: a retransmitted frame's ack is ambiguous — don't measure it.
+    %{data | sent_at: nil}
   end
 
-  # Drop acknowledged frames and advance V(A).
+  # Drop acknowledged frames and advance V(A); sample the RTT when the window empties.
   defp ack(data, nr) do
     n = rem(nr - data.va + 8, 8)
     {_dropped, rest} = Enum.split(data.unacked, n)
-    %{data | va: nr, unacked: rest, retries: 0}
+    data = %{data | va: nr, unacked: rest, retries: 0}
+
+    if rest == [], do: measure_rtt(data), else: data
   end
+
+  defp measure_rtt(%{sent_at: nil} = data), do: data
+
+  defp measure_rtt(%{sent_at: t} = data),
+    do: %{data | srtt: update_srtt(data.srtt, now_ms() - t), sent_at: nil}
 
   defp outstanding(%{vs: vs, va: va}), do: rem(vs - va + 8, 8)
 
@@ -454,12 +476,27 @@ defmodule FluxCore.L2.Link do
         unacked: [],
         sendq: :queue.new(),
         peer_busy: false,
-        reject_sent: false
+        reject_sent: false,
+        sent_at: nil
     }
   end
 
+  # ---- adaptive timing (SRTT + exponential backoff) ---------------------------
+  @doc false
+  # RFC-793-style smoothing (α = 7/8): srtt' = 7/8·srtt + 1/8·rtt.
+  def update_srtt(srtt, rtt) when is_integer(rtt) and rtt >= 0, do: div(srtt * 7 + rtt, 8)
+
+  @doc false
+  # Retransmit timeout: SRTT (floored/capped) doubled per retry, bounded by t1_max.
+  def rto(srtt, retries, t1_max) do
+    base = srtt |> max(@t1_floor) |> min(t1_max)
+    min(base * Integer.pow(2, retries), t1_max)
+  end
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
+
   # ---- timers (named generic timeouts; not auto-cancelled on state change) -----
-  defp t1_start(d), do: {{:timeout, :t1}, d.t1, :t1}
+  defp t1_start(d), do: {{:timeout, :t1}, rto(d.srtt, d.retries, d.t1_max), :t1}
   defp t1_stop, do: {{:timeout, :t1}, :cancel}
   defp t3_start(d), do: {{:timeout, :t3}, d.t3, :t3}
   defp t3_stop, do: {{:timeout, :t3}, :cancel}

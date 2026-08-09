@@ -118,6 +118,16 @@ un-repeated hop; set the H bit — natural loop prevention), and `FluxChannel.Di
 standalone digipeater over any channel's monitor stream. **UI** (unnumbered information) frames provide
 connectionless traffic (beacons/APRS-style), also over a digipeater path.
 
+**Adaptive timing & half-duplex.** The retransmit timeout is not fixed: the link measures the
+round-trip time of acknowledged I-frames and keeps a smoothed estimate (**SRTT**, α = 7/8 — the same
+adaptive-timing idea as the reversed FlexNet LCB), applying **Karn's algorithm** (a retransmitted
+frame's ack is ambiguous, so it is not measured). The effective timeout is `RTO = SRTT`, **doubled per
+retry** (exponential backoff) and bounded to `[100 ms, t1_max]`. This keeps a fast link responsive
+while backing off gracefully on a slow/contended **half-duplex** channel. On real half-duplex radio
+the TNC/modem owns PTT, TXDELAY and CSMA (e.g. Direwolf); FluxNet's job is the L2 timing above it, so
+`t1`/`t1_max` are set generously enough to cover one TXDELAY + turnaround (the defaults, and Direwolf's
+`FULLDUP`, are discussed in [`integration/direwolf/`](../integration/direwolf/)).
+
 ## 5. Channel-driver contract
 
 All channels sit behind **one Elixir behaviour** so the core is transport-agnostic (probe / init /
