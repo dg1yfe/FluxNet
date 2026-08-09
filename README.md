@@ -10,12 +10,17 @@ The name is a nod to the **flux capacitor**: it's what makes packet radio time-t
 carrying a 1990s protocol into the present without losing interoperability with the stations,
 networks and even the original client applications that are still on the air.
 
-> **Status: KISS-first vertical slice in progress.** The `mix` umbrella is up and the native
-> primitives are live as Rust NIFs — **CRC-16/X-25** (AX.25 FCS), the **callsign codec**
-> (`build_call`/`strcall`), and **KISS framing + SMACK checksum** — all green against the golden
-> vectors (`mix test`, **160 cases** via the Elixir⇄Rust boundary). Next: a minimal L2 `gen_statem`
-> and the KISS channel (serial + TCP) → one real QSO. See [`docs/architecture.md`](docs/architecture.md)
-> and [`docs/decisions.md`](docs/decisions.md).
+> **Status: KISS-first vertical slice — connected-mode QSO working end-to-end.** The `mix` umbrella
+> runs the full spine:
+> - **`flux_native`** (Rust NIFs): CRC-16/X-25, callsign codec, KISS framing + SMACK checksum —
+>   golden-vector gated.
+> - **`flux_core`**: AX.25 address/frame codec + the **L2 link as a `gen_statem`** (SABM/UA/DISC/DM,
+>   I-frames with V(S)/V(R)/V(A), RR acks, T1 retransmit, k-window).
+> - **`flux_channel`**: KISS codec + a loopback channel.
+>
+> Two link state machines complete a real connected-mode QSO — connect, bidirectional data, disconnect
+> — through the KISS codec (`mix test`: **174 passing**, 0 warnings). Next: a real KISS transport
+> (serial + TCP), then L3 routing. See [`docs/architecture.md`](docs/architecture.md).
 >
 > **Build:** requires Elixir/OTP and a Rust toolchain. `mix deps.get && mix test`.
 

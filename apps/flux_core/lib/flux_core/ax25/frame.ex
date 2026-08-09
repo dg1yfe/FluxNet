@@ -1,0 +1,164 @@
+defmodule FluxCore.AX25.Frame do
+  @moduledoc """
+  AX.25 (v2.0, modulo-8) frame encode/decode — the on-air frame *without* the
+  FCS (the TNC/modem appends the CRC-16/X-25; see `FluxNative.fcs_append/1`).
+
+  Supported control types: `:i` (information), `:rr`/`:rnr`/`:rej` (supervisory),
+  and the unnumbered frames `:sabm`/`:disc`/`:ua`/`:dm`/`:ui`/`:frmr`. Only the
+  no-layer-3 PID `0xF0` is used by the L2 engine; other PIDs round-trip verbatim.
+
+  Command/response encoding follows AX.25 v2.2: in a *command* frame the
+  destination C-bit is 1 and the source C-bit is 0; in a *response* it is
+  reversed. `command:` on the struct drives both.
+  """
+  import Bitwise
+  alias FluxCore.AX25.Address
+
+  @pid_no_l3 0xF0
+
+  # dest/src default to an empty address (the L2 engine fills them before TX);
+  # non-nil defaults also give the type checker real field types.
+  defstruct dest: %Address{},
+            src: %Address{},
+            digis: [],
+            type: nil,
+            command: false,
+            pf: false,
+            ns: 0,
+            nr: 0,
+            pid: @pid_no_l3,
+            info: <<>>
+
+  @type t :: %__MODULE__{}
+
+  @doc "Encode a frame to on-air bytes (no FCS). Requires `dest`/`src` addresses."
+  @spec encode(t()) :: binary()
+  def encode(%__MODULE__{dest: %Address{} = d, src: %Address{} = s} = f) do
+    dest = Address.encode(%Address{d | command: f.command, last: false})
+    src = Address.encode(%Address{s | command: not f.command, last: true})
+    ctrl = control_encode(f)
+
+    tail =
+      case f.type do
+        t when t in [:i, :ui] -> <<f.pid || @pid_no_l3>> <> (f.info || <<>>)
+        _ -> <<>>
+      end
+
+    dest <> src <> <<ctrl>> <> tail
+  end
+
+  @doc "Decode on-air bytes into a frame struct."
+  @spec decode(binary()) :: {:ok, t()} | {:error, atom()}
+  def decode(bin) when is_binary(bin) do
+    case decode_addresses(bin, []) do
+      {:ok, [dest, src | digis], <<ctrl, tail::binary>>} ->
+        base = classify(ctrl, tail)
+
+        {:ok,
+         %__MODULE__{
+           dest: dest,
+           src: src,
+           digis: digis,
+           command: dest.command,
+           type: base.type,
+           pf: base.pf,
+           ns: Map.get(base, :ns, 0),
+           nr: Map.get(base, :nr, 0),
+           pid: Map.get(base, :pid, @pid_no_l3),
+           info: Map.get(base, :info, <<>>)
+         }}
+
+      _ ->
+        {:error, :malformed}
+    end
+  end
+
+  # ---- convenience constructors ------------------------------------------------
+  def sabm(pf \\ true), do: %__MODULE__{type: :sabm, command: true, pf: pf}
+  def disc(pf \\ true), do: %__MODULE__{type: :disc, command: true, pf: pf}
+  def ua(pf \\ true), do: %__MODULE__{type: :ua, command: false, pf: pf}
+  def dm(pf \\ true), do: %__MODULE__{type: :dm, command: false, pf: pf}
+  def rr(nr, command, pf), do: %__MODULE__{type: :rr, command: command, pf: pf, nr: nr}
+
+  def info(ns, nr, payload, pid \\ @pid_no_l3),
+    do: %__MODULE__{type: :i, command: true, pf: false, ns: ns, nr: nr, pid: pid, info: payload}
+
+  # ---- control-byte encode -----------------------------------------------------
+  defp control_encode(%{type: :i, ns: ns, nr: nr, pf: pf}),
+    do: (nr &&& 7) <<< 5 ||| pfbit(pf) ||| (ns &&& 7) <<< 1
+
+  defp control_encode(%{type: :rr, nr: nr, pf: pf}), do: (nr &&& 7) <<< 5 ||| pfbit(pf) ||| 0x01
+  defp control_encode(%{type: :rnr, nr: nr, pf: pf}), do: (nr &&& 7) <<< 5 ||| pfbit(pf) ||| 0x05
+  defp control_encode(%{type: :rej, nr: nr, pf: pf}), do: (nr &&& 7) <<< 5 ||| pfbit(pf) ||| 0x09
+
+  defp control_encode(%{type: :sabm, pf: pf}), do: 0x2F ||| pfbit(pf)
+  defp control_encode(%{type: :disc, pf: pf}), do: 0x43 ||| pfbit(pf)
+  defp control_encode(%{type: :ua, pf: pf}), do: 0x63 ||| pfbit(pf)
+  defp control_encode(%{type: :dm, pf: pf}), do: 0x0F ||| pfbit(pf)
+  defp control_encode(%{type: :ui, pf: pf}), do: 0x03 ||| pfbit(pf)
+  defp control_encode(%{type: :frmr, pf: pf}), do: 0x87 ||| pfbit(pf)
+
+  defp pfbit(true), do: 0x10
+  defp pfbit(false), do: 0x00
+
+  # ---- decode helpers ----------------------------------------------------------
+  defp decode_addresses(<<a::binary-size(7), rest::binary>>, acc) do
+    addr = Address.decode(a)
+    acc = acc ++ [addr]
+
+    cond do
+      addr.last -> {:ok, acc, rest}
+      # safety bound (2 endpoints + up to 8 digipeaters)
+      length(acc) >= 10 -> {:error, :too_many_addresses}
+      true -> decode_addresses(rest, acc)
+    end
+  end
+
+  defp decode_addresses(_, _), do: {:error, :short}
+
+  defp classify(ctrl, tail) do
+    cond do
+      (ctrl &&& 1) == 0 ->
+        {pid, info} = split_pid(tail)
+
+        %{
+          type: :i,
+          pf: pf?(ctrl),
+          ns: ctrl >>> 1 &&& 7,
+          nr: ctrl >>> 5 &&& 7,
+          pid: pid,
+          info: info
+        }
+
+      (ctrl &&& 3) == 1 ->
+        %{type: s_type(ctrl >>> 2 &&& 3), pf: pf?(ctrl), nr: ctrl >>> 5 &&& 7}
+
+      true ->
+        case u_type(ctrl &&& 0xEF) do
+          :ui ->
+            {pid, info} = split_pid(tail)
+            %{type: :ui, pf: pf?(ctrl), pid: pid, info: info}
+
+          other ->
+            %{type: other, pf: pf?(ctrl)}
+        end
+    end
+  end
+
+  defp pf?(ctrl), do: (ctrl &&& 0x10) != 0
+  defp split_pid(<<pid, info::binary>>), do: {pid, info}
+  defp split_pid(<<>>), do: {@pid_no_l3, <<>>}
+
+  defp s_type(0), do: :rr
+  defp s_type(1), do: :rnr
+  defp s_type(2), do: :rej
+  defp s_type(3), do: :srej
+
+  defp u_type(0x2F), do: :sabm
+  defp u_type(0x43), do: :disc
+  defp u_type(0x63), do: :ua
+  defp u_type(0x0F), do: :dm
+  defp u_type(0x03), do: :ui
+  defp u_type(0x87), do: :frmr
+  defp u_type(_), do: :unknown
+end

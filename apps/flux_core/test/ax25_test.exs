@@ -1,0 +1,83 @@
+defmodule FluxCore.AX25Test do
+  use ExUnit.Case, async: true
+  alias FluxCore.AX25.{Address, Frame}
+
+  describe "Address" do
+    test "encodes on-air form with <<1 shift and SSID octet (hand-checked)" do
+      # "AB" (padded "AB    "), ssid 0, response (C=0), last address.
+      # 'A'=0x41<<1=0x82, 'B'=0x42<<1=0x84, ' '=0x20<<1=0x40, octet=0x60|last(1)=0x61
+      addr = %Address{call: "AB", ssid: 0, command: false, last: true}
+      assert Address.encode(addr) == <<0x82, 0x84, 0x40, 0x40, 0x40, 0x40, 0x61>>
+    end
+
+    test "SSID and command bit in the octet" do
+      addr = %Address{call: "DB0TTM", ssid: 10, command: true, last: false}
+      <<_::binary-size(6), octet>> = Address.encode(addr)
+      # C=1 (0x80) | reserved (0x60) | ssid 10<<1 (0x14) | last=0  == 0xF4
+      assert octet == 0xF4
+    end
+
+    test "round-trips call/ssid" do
+      for spec <- ["DB0TTM-5", "N0CALL", "OE3XSR-10", "W1AW"] do
+        a = Address.parse(spec)
+        rt = a |> Map.put(:last, true) |> Address.encode() |> Address.decode()
+        assert rt.call == a.call
+        assert rt.ssid == a.ssid
+      end
+    end
+  end
+
+  describe "Frame round-trips" do
+    setup do
+      %{dest: Address.parse("BBB-2"), src: Address.parse("AAA-1")}
+    end
+
+    test "SABM command", %{dest: d, src: s} do
+      {:ok, f} = %{Frame.sabm() | dest: d, src: s} |> Frame.encode() |> Frame.decode()
+      assert f.type == :sabm
+      assert f.command == true
+      assert f.pf == true
+      assert f.src.call == "AAA" and f.src.ssid == 1
+      assert f.dest.call == "BBB" and f.dest.ssid == 2
+    end
+
+    test "UA response", %{dest: d, src: s} do
+      {:ok, f} = %{Frame.ua() | dest: d, src: s} |> Frame.encode() |> Frame.decode()
+      assert f.type == :ua
+      assert f.command == false
+    end
+
+    test "DISC / DM", %{dest: d, src: s} do
+      {:ok, disc} = %{Frame.disc() | dest: d, src: s} |> Frame.encode() |> Frame.decode()
+      {:ok, dm} = %{Frame.dm() | dest: d, src: s} |> Frame.encode() |> Frame.decode()
+      assert disc.type == :disc and disc.command == true
+      assert dm.type == :dm and dm.command == false
+    end
+
+    test "RR carries N(R)", %{dest: d, src: s} do
+      {:ok, f} = %{Frame.rr(5, false, true) | dest: d, src: s} |> Frame.encode() |> Frame.decode()
+      assert f.type == :rr and f.nr == 5 and f.pf == true
+    end
+
+    test "I-frame carries N(S)/N(R), PID and info", %{dest: d, src: s} do
+      payload = "Hello, OM!"
+
+      {:ok, f} =
+        %{Frame.info(3, 5, payload) | dest: d, src: s} |> Frame.encode() |> Frame.decode()
+
+      assert f.type == :i
+      assert f.ns == 3 and f.nr == 5
+      assert f.pid == 0xF0
+      assert f.info == payload
+    end
+
+    test "I-frame sequence numbers wrap correctly at modulo-8", %{dest: d, src: s} do
+      for ns <- 0..7, nr <- 0..7 do
+        {:ok, f} =
+          %{Frame.info(ns, nr, "x") | dest: d, src: s} |> Frame.encode() |> Frame.decode()
+
+        assert f.ns == ns and f.nr == nr
+      end
+    end
+  end
+end
