@@ -258,7 +258,7 @@ reserved for the future Windows legacy-client compat shim and any DSP modem.
 | Config + persistence | `Config`, `Store` | ✅ |
 | Interactive client | `flux_client` | ✅ |
 | Always-on daemon + release + services | `flux_station`, `deploy/` | ✅ (Direwolf-verified) |
-| **L3 routing / node personality** | — | ⏳ deferred (FD-10) — reference recovered, design pending |
+| **L3 routing / node personality** | — | ⏳ unblocked (FD-10) — reference analysed, design sketched; implementation to schedule |
 | AXUDP/AXIP, 6PACK, IP-over-AX | — | ⏳ planned |
 | Windows legacy-client compat sidecar | `sidecar/win_compat` | ⏳ planned |
 | Hardware modems (soundcard/USB/parallel) | — | ⏳ planned |

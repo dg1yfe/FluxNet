@@ -53,16 +53,36 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   GPL-compatible, and familiar in the amateur-radio / systems community; the non-endorsement clause
   suits a named project. Copyright holder currently "The FluxNet Authors" (substitutable).
 
-## FD-10 — L3 routing deferred pending FLXNOD32.DLL
-- **Status:** Deferred (2026-08-09), by the maintainer's direction.
-- **Context:** The L3 router / node layer corresponds to the original's node module
-  **`FLXNOD32.DLL`**, which is not yet in our possession (its ABI is known — `node` export,
-  `node(0)==2` probe — but not its internals). Rather than reverse-engineer routing behaviour from
-  the partial `axr_*` surface alone, we wait until the DLL is available to build FluxNet's router
-  against a faithful reference.
-- **Decision:** Do **not** implement L3 routing yet. Build the **persistence layer now** (FD-11) so
-  the route/`.FPR`-equivalent tables slot into it when routing lands. AX.25 **digipeating** (L2
-  store-and-forward, already implemented) is independent of this and stands.
+## FD-10 — L3 routing: unblocked (reference in hand), design direction
+- **Status:** **Unblocked (2026-08-09)** — was deferred pending the node module; the reference now
+  exists. Implementation still to be scheduled.
+- **Context:** The L3 router / node layer corresponds to the original's node module. That reference has
+  now been recovered and fully analysed **in the separate private analysis project** (not in this
+  repo). The FlexNet routing model is now understood well enough to design a faithful, interoperable
+  FluxNet router. Per the clean-room boundary (FD-6), only the **public on-air interoperability
+  facts** are stated here; reversed internals stay private.
+- **The FlexNet routing model** (interoperability facts):
+  - **Auto-router = distance-vector.** A node keeps a **permanent connected-mode link to each
+    configured neighbour** and continuously exchanges its routing table with them as line-oriented
+    ASCII messages over a **dedicated inter-node PID** (distinct from user/IP PIDs). The metric is an
+    **RTT-derived cost that accumulates per hop**, with split-horizon and an adaptive poll interval.
+  - **On-demand search.** A `FIND`-style query floods as a **UI (unproto) frame** carrying a search
+    marker to a neighbour list; a node that owns/can-reach the destination answers "found via …".
+  - **Volatile table.** The route table is **rebuilt live** and **not persisted** — only the
+    heard-stations (MHeard) list is saved. A user CONNECT resolves the destination through the live
+    table to a next-hop and **relays** (splices) the connection.
+- **Design direction for FluxNet** (to be detailed in a future design doc):
+  - A **`flux_core` router**: a `Router` GenServer owning a route table (ETS/agent), fed by
+    per-neighbour link processes (reuse `L2.Link`) that run the distance-vector exchange; a `find/1`
+    that emits the UI search; `connect_via/1` that resolves + relays through the existing L2/channel
+    stack. Metric derived from the link's SRTT (already measured, FD-5/L2).
+  - **Persistence**: routes stay ephemeral (matching the original); the **MHeard** list persists via
+    `FluxCore.Store` (FD-11). No `.FPR` route file is needed.
+  - **Interop**: match the on-air inter-node exchange + search frames so FluxNet routes with real
+    FlexNet nodes. A **node/BBS personality** (answer incoming connects with a command prompt) is a
+    natural sibling deliverable.
+- **Independent of this:** AX.25 **digipeating** (L2 store-and-forward) is already implemented and
+  stands on its own.
 
 ## FD-11 — Persistence: atomic JSON store + station config
 - **Status:** Accepted (2026-08-09).
