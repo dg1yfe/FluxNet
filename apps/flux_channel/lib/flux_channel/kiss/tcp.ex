@@ -9,6 +9,9 @@ defmodule FluxChannel.KISS.TCP do
     * `:host` — hostname/IP (string or charlist), `:port` — TCP port (required)
     * `:checksum` — use the FlexNet SMACK checksum (`cmd 0x20`); default `false`
       (plain KISS `cmd 0x00`, as a standard TNC expects)
+    * `:reconnect` — keep the channel alive and retry when the endpoint is down
+      (for always-on service use); default `false` (connect once, stop on close)
+    * `:reconnect_ms` — retry interval when `:reconnect` (default 5000)
     * `:name` — optional GenServer name
   """
   @behaviour FluxChannel
@@ -25,8 +28,7 @@ defmodule FluxChannel.KISS.TCP do
   end
 
   @impl FluxChannel
-  def send_frame(channel, ax25) when is_binary(ax25),
-    do: GenServer.cast(channel, {:tx, ax25})
+  def send_frame(channel, ax25) when is_binary(ax25), do: GenServer.cast(channel, {:tx, ax25})
 
   @impl FluxChannel
   def attach(channel, local, remote, link),
@@ -35,21 +37,37 @@ defmodule FluxChannel.KISS.TCP do
   @doc "Subscribe `pid` to every received frame as `{:ax25_monitor, frame}`."
   def monitor(channel, pid), do: GenServer.call(channel, {:monitor, pid})
 
+  @doc "Whether the underlying socket is currently connected."
+  def connected?(channel), do: GenServer.call(channel, :connected?)
+
   # ---- GenServer ---------------------------------------------------------------
   @impl GenServer
   def init(opts) do
-    host = opts |> Keyword.fetch!(:host) |> host_charlist()
-    port = Keyword.fetch!(opts, :port)
-    checksum = Keyword.get(opts, :checksum, false)
+    state = %{
+      host: opts |> Keyword.fetch!(:host) |> host_charlist(),
+      port: Keyword.fetch!(opts, :port),
+      checksum: Keyword.get(opts, :checksum, false),
+      reconnect: Keyword.get(opts, :reconnect, false),
+      reconnect_ms: Keyword.get(opts, :reconnect_ms, 5_000),
+      sock: nil,
+      buf: <<>>,
+      routes: %{},
+      monitors: []
+    }
 
-    case :gen_tcp.connect(host, port, [:binary, active: true, packet: :raw]) do
-      {:ok, sock} ->
-        {:ok, %{sock: sock, buf: <<>>, routes: %{}, monitors: [], checksum: checksum}}
-
-      {:error, reason} ->
-        {:stop, {:tcp_connect, reason}}
+    if state.reconnect do
+      # Non-fatal connect: come up even if the endpoint is down, then retry.
+      {:ok, state, {:continue, :connect}}
+    else
+      case connect(state) do
+        {:ok, connected} -> {:ok, connected}
+        {:error, reason} -> {:stop, {:tcp_connect, reason}}
+      end
     end
   end
+
+  @impl GenServer
+  def handle_continue(:connect, state), do: {:noreply, ensure_connected(state)}
 
   @impl GenServer
   def handle_call({:attach, k, link}, _from, s),
@@ -58,9 +76,14 @@ defmodule FluxChannel.KISS.TCP do
   def handle_call({:monitor, pid}, _from, s),
     do: {:reply, :ok, %{s | monitors: [pid | s.monitors]}}
 
+  def handle_call(:connected?, _from, s), do: {:reply, s.sock != nil, s}
+
   @impl GenServer
+  def handle_cast({:tx, _ax25}, %{sock: nil} = s), do: {:noreply, s}
+
   def handle_cast({:tx, ax25}, s) do
-    :ok = :gen_tcp.send(s.sock, KISS.frame(ax25, 0x00, s.checksum))
+    # Ignore send errors; a broken socket will surface as tcp_closed/tcp_error.
+    _ = :gen_tcp.send(s.sock, KISS.frame(ax25, 0x00, s.checksum))
     {:noreply, s}
   end
 
@@ -71,12 +94,42 @@ defmodule FluxChannel.KISS.TCP do
     {:noreply, %{s | buf: rest}}
   end
 
-  def handle_info({:tcp_closed, _sock}, s) do
-    Logger.info("KISS.TCP: connection closed")
-    {:stop, :normal, s}
+  def handle_info({:tcp_closed, _sock}, s), do: closed(s, :normal)
+  def handle_info({:tcp_error, _sock, reason}, s), do: closed(s, {:tcp_error, reason})
+  def handle_info(:reconnect, s), do: {:noreply, ensure_connected(s)}
+  def handle_info(_msg, s), do: {:noreply, s}
+
+  # ---- connection management --------------------------------------------------
+  defp connect(state) do
+    case :gen_tcp.connect(state.host, state.port, [:binary, active: true, packet: :raw]) do
+      {:ok, sock} -> {:ok, %{state | sock: sock, buf: <<>>}}
+      {:error, reason} -> {:error, reason}
+    end
   end
 
-  def handle_info({:tcp_error, _sock, reason}, s), do: {:stop, {:tcp_error, reason}, s}
+  defp ensure_connected(state) do
+    case connect(state) do
+      {:ok, connected} ->
+        connected
+
+      {:error, reason} ->
+        Logger.debug(
+          "KISS.TCP #{state.host}:#{state.port} connect failed (#{inspect(reason)}); retrying"
+        )
+
+        Process.send_after(self(), :reconnect, state.reconnect_ms)
+        state
+    end
+  end
+
+  # Socket dropped: retry if reconnecting, else stop.
+  defp closed(%{reconnect: true} = s, _reason) do
+    Process.send_after(self(), :reconnect, s.reconnect_ms)
+    {:noreply, %{s | sock: nil, buf: <<>>}}
+  end
+
+  defp closed(%{reconnect: false} = s, :normal), do: {:stop, :normal, s}
+  defp closed(%{reconnect: false} = s, reason), do: {:stop, reason, s}
 
   # ---- routing + monitor -------------------------------------------------------
   defp dispatch(<<>>, _s), do: :ok

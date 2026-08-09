@@ -1,0 +1,23 @@
+[Unit]
+Description=FluxNet AX.25 packet-radio station
+Documentation=https://github.com/  # set your repo URL
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Adjust paths to where you installed the release and config.
+Environment=FLUXNET_CONFIG=/etc/fluxnet/station.toml
+Environment=FLUXNET_DATA=/var/lib/fluxnet
+ExecStart=/opt/fluxnet/bin/fluxnet start
+Restart=on-failure
+RestartSec=5
+# Run as an unprivileged account (create it: useradd -r -s /usr/sbin/nologin fluxnet).
+User=fluxnet
+Group=fluxnet
+# The BEAM handles its own shutdown on SIGTERM.
+KillSignal=SIGTERM
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

@@ -36,6 +36,7 @@ defmodule FluxCore.Config do
             n2: 4,
             path: [],
             monitor: false,
+            digipeat: false,
             data_dir: nil
 
   @type t :: %__MODULE__{}
@@ -77,6 +78,7 @@ defmodule FluxCore.Config do
       n2: get(timing, "n2", d.n2),
       path: get(map, "path", d.path),
       monitor: get(map, "monitor", d.monitor),
+      digipeat: get(map, "digipeat", d.digipeat),
       data_dir: get(map, "data_dir", d.data_dir)
     }
   end

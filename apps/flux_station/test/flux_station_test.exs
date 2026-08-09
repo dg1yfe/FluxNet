@@ -1,0 +1,51 @@
+defmodule FluxStationTest do
+  @moduledoc "The station supervisor brings up the channel + optional digipeater from config."
+  use ExUnit.Case, async: false
+  alias FluxCore.Config
+
+  setup do
+    # A TCP listener for the station's KISS.TCP channel to connect to.
+    {:ok, listen} = :gen_tcp.listen(0, [:binary, active: false, reuseaddr: true])
+    {:ok, {_ip, port}} = :inet.sockname(listen)
+    spawn_link(fn -> accept_loop(listen) end)
+    on_exit(fn -> :gen_tcp.close(listen) end)
+    %{port: port}
+  end
+
+  test "starts a channel and a digipeater when digipeat is enabled", %{port: port} do
+    config = %Config{
+      mycall: "DIGI-1",
+      transport: :tcp,
+      host: "127.0.0.1",
+      port: port,
+      digipeat: true
+    }
+
+    # start_supervised tears the station down synchronously between tests.
+    sup = start_supervised!({FluxStation, config})
+    assert Process.alive?(sup)
+    assert Process.whereis(FluxStation.Channel) != nil
+    assert Process.whereis(FluxStation.Digipeater) != nil
+  end
+
+  test "starts only the channel when digipeat is disabled", %{port: port} do
+    config = %Config{
+      mycall: "N0CALL",
+      transport: :tcp,
+      host: "127.0.0.1",
+      port: port,
+      digipeat: false
+    }
+
+    start_supervised!({FluxStation, config})
+    assert Process.whereis(FluxStation.Channel) != nil
+    assert Process.whereis(FluxStation.Digipeater) == nil
+  end
+
+  defp accept_loop(listen) do
+    case :gen_tcp.accept(listen) do
+      {:ok, _sock} -> accept_loop(listen)
+      _ -> :ok
+    end
+  end
+end

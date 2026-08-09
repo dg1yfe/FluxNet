@@ -23,6 +23,8 @@ networks and even the original client applications that are still on the air.
 >   soundmodem, UZ7HO, or another node) and **KISS-over-serial** (`circuits_uart`; hardware TNCs) —
 >   plus a `DigipeaterNode`, an in-memory loopback, and a shared-medium bus for tests.
 > - **`flux_client`**: an interactive terminal (`mix flux.client`) — connect, type, beacon, monitor.
+> - **`flux_station`**: the headless always-on **daemon** — a supervised channel (auto-reconnecting)
+>   + optional digipeater, packaged as a `mix release` and installable as a service.
 >
 > Two nodes complete a real connected-mode QSO over **actual TCP sockets** and (in a 3-station test)
 > **through a digipeater**; recovery/timing paths are covered by direct FSM tests plus property tests
@@ -74,6 +76,25 @@ n2 = 4
 ```console
 $ mix flux.client --config station.toml --call DB0ABC
 ```
+
+### Run as an always-on service
+
+For an unattended station (e.g. a digipeater), run the **daemon** instead of the terminal. In dev:
+
+```console
+$ mix flux.station --config station.toml     # channel + optional digipeater, foreground
+```
+
+For production, build the release and install it as a service (systemd / launchd / Windows) — the
+channel auto-reconnects, so it rides out the TNC restarting:
+
+```console
+$ MIX_ENV=prod mix release                   # → _build/prod/rel/fluxnet
+$ FLUXNET_CONFIG=station.toml _build/prod/rel/fluxnet/bin/fluxnet start
+```
+
+Service unit files and per-OS install steps are in [`deploy/`](deploy/). Set `digipeat = true` in the
+config to run a digipeater on the channel.
 
 ### Verified against Direwolf
 
