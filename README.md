@@ -18,12 +18,13 @@ networks and even the original client applications that are still on the air.
 >   AX.25 v2.x connected mode: SABM/UA/DISC/DM, I-frames with V(S)/V(R)/V(A) and a k-window, **REJ**
 >   recovery (both directions), **RNR** flow control, a **timer-recovery** state with polled RR(P=1)
 >   enquiry up to N2, the **T3** idle keepalive, N(R) validation, and P/F handling.
-> - **`flux_channel`**: KISS codec + a loopback channel.
+> - **`flux_channel`**: KISS codec + real transports — **KISS-over-TCP** (`gen_tcp`; Direwolf,
+>   soundmodem, UZ7HO, or another node) and **KISS-over-serial** (`circuits_uart`; hardware TNCs) —
+>   plus an in-memory loopback for tests.
 >
-> Two link state machines complete a real connected-mode QSO — connect, bidirectional data, disconnect
-> — through the KISS codec; the recovery paths are covered by direct FSM tests plus property tests
-> (`mix test`: **189 passing**, 0 warnings). Next: a real KISS transport (serial + TCP), then L3
-> routing. See [`docs/architecture.md`](docs/architecture.md).
+> Two nodes complete a real connected-mode QSO over **actual TCP sockets** (and via the loopback);
+> the recovery paths are covered by direct FSM tests plus property tests (`mix test`: **192 passing**,
+> 0 warnings). Next: L3 routing / digipeater. See [`docs/architecture.md`](docs/architecture.md).
 >
 > **Build:** requires Elixir/OTP and a Rust toolchain. `mix deps.get && mix test`.
 

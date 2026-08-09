@@ -13,10 +13,14 @@ defmodule FluxChannel.MixProject do
       deps_path: "../../deps",
       lockfile: "../../mix.lock",
       elixir: "~> 1.18",
+      elixirc_paths: elixirc_paths(Mix.env()),
       start_permanent: Mix.env() == :prod,
       deps: deps()
     ]
   end
+
+  defp elixirc_paths(:test), do: ["lib", "test/support"]
+  defp elixirc_paths(_), do: ["lib"]
 
   def application do
     [extra_applications: [:logger]]
@@ -25,7 +29,8 @@ defmodule FluxChannel.MixProject do
   defp deps do
     [
       {:flux_native, in_umbrella: true},
-      {:flux_core, in_umbrella: true}
+      {:flux_core, in_umbrella: true},
+      {:circuits_uart, "~> 1.5"}
     ]
   end
 end
