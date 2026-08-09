@@ -13,6 +13,8 @@ defmodule FluxNative do
     * `build_call/1` / `strcall/1` — text ⇄ FlexNet internal 7-byte callsign.
     * `kiss_crc/1` — FlexNet KISS/SMACK link checksum.
     * `kiss_frame/3` — full KISS wire frame (FEND/FESC framing + optional CRC).
+    * `sixpack_encode/2` / `sixpack_decode/1` — 6PACK serial-TNC packet codec
+      (6-bit packing + additive checksum, per the public DG2FEF/DK7WJ spec).
   """
   use Rustler, otp_app: :flux_native, crate: "flux_native"
 
@@ -74,4 +76,21 @@ defmodule FluxNative do
   """
   @spec kiss_frame(byte(), binary(), boolean()) :: binary()
   def kiss_frame(_cmd, _payload, _checksum), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc """
+  Encode a 6PACK channel-data packet for a serial TNC. `payload` is the packet
+  body `TXD · DATA…` (TX-delay byte first); the returned binary is the full
+  on-wire frame `SOF · <6-bit-packed payload+CS> · EOF` for the given `channel`
+  (0..7). The additive checksum makes `channel + Σ(payload) + CS ≡ 0xFF`.
+  """
+  @spec sixpack_encode(byte(), binary()) :: binary()
+  def sixpack_encode(_channel, _payload), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc """
+  Decode one on-wire 6PACK frame (`SOF … EOF`). Returns `{:ok, {channel,
+  payload}}` when the checksum validates (`payload` = `TXD · DATA…`), or
+  `{:error, reason}` (`:bad_frame` | `:bad_sof` | `:bad_checksum`).
+  """
+  @spec sixpack_decode(binary()) :: {:ok, {byte(), binary()}} | {:error, atom()}
+  def sixpack_decode(_wire), do: :erlang.nif_error(:nif_not_loaded)
 end

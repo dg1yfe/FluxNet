@@ -5,7 +5,7 @@
 //! is a direct port of the verified executable spec (the FlexNet oracle's
 //! `reference.py`), which was validated against the original binaries.
 
-use rustler::{Binary, Env, OwnedBinary};
+use rustler::{Binary, Encoder, Env, OwnedBinary, Term};
 use std::sync::OnceLock;
 
 // --- helper: build an Erlang binary term from bytes ---------------------------
@@ -183,6 +183,124 @@ fn kiss_crc(data: Binary) -> u16 {
 #[rustler::nif]
 fn kiss_frame<'a>(env: Env<'a>, cmd: u8, payload: Binary, checksum: bool) -> Binary<'a> {
     to_binary(env, &kiss_frame_calc(cmd, payload.as_slice(), checksum))
+}
+
+// =============================================================================
+// 4. 6PACK serial TNC codec (public DG2FEF/DK7WJ "6PACK" spec)
+//    A channel-data packet `TXD · DATA… · CS` is carried between two SOF control
+//    bytes. On the wire the packet bytes are packed 6 bits per serial byte (top
+//    two bits reserved for control classes): three 8-bit bytes spread across four
+//    6-bit groups. The additive checksum makes `channel + Σ(payload) + CS ≡ 0xFF`.
+//      SOF   = 0100 0ccc  (0x40 | channel, channel 0..7)
+//      data  = 00xxxxxx   (6 payload bits)
+//      EOF   = 0x40       (closing SOF)
+// =============================================================================
+
+/// Pack 8-bit bytes into 6-bit groups (3 bytes -> 4 groups), streaming so a
+/// trailing partial group emits the minimum number of 6-bit bytes.
+fn sixpack_pack(payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(payload.len() * 4 / 3 + 2);
+    let mut carry: u8 = 0;
+    for (i, &b) in payload.iter().enumerate() {
+        match i % 3 {
+            0 => {
+                out.push(b & 0x3F);
+                carry = (b >> 2) & 0x30;
+            }
+            1 => {
+                out.push(carry | (b & 0x0F));
+                carry = (b >> 2) & 0x3C;
+            }
+            _ => {
+                out.push(carry | (b & 0x03));
+                out.push((b >> 2) & 0x3F);
+                carry = 0;
+            }
+        }
+    }
+    if !payload.is_empty() && !payload.len().is_multiple_of(3) {
+        out.push(carry); // flush the pending partial group
+    }
+    out
+}
+
+/// Inverse of `sixpack_pack`: 6-bit groups (4) -> 8-bit bytes (3), streaming.
+fn sixpack_unpack(packed: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(packed.len() * 3 / 4 + 1);
+    let mut hold: u8 = 0;
+    for (i, &g) in packed.iter().enumerate() {
+        match i % 4 {
+            0 => hold = g & 0x3F,
+            1 => {
+                out.push(hold | ((g & 0x30) << 2));
+                hold = g & 0x0F;
+            }
+            2 => {
+                out.push(hold | ((g & 0x3C) << 2));
+                hold = g & 0x03;
+            }
+            _ => out.push(hold | (g << 2)),
+        }
+    }
+    out
+}
+
+fn sixpack_encode_calc(channel: u8, payload: &[u8]) -> Vec<u8> {
+    let sum: u32 = channel as u32 + payload.iter().map(|&b| b as u32).sum::<u32>();
+    let cs = !(sum as u8); // channel + Σpayload + cs ≡ 0xFF (one's complement)
+    let mut inner: Vec<u8> = payload.to_vec();
+    inner.push(cs);
+
+    let mut wire = Vec::with_capacity(inner.len() * 4 / 3 + 3);
+    wire.push(0x40 | (channel & 0x07)); // SOF
+    wire.extend_from_slice(&sixpack_pack(&inner));
+    wire.push(0x40); // EOF
+    wire
+}
+
+// (channel, payload) on success; an error atom otherwise.
+mod sixpack_err {
+    rustler::atoms! { bad_frame, bad_sof, bad_checksum }
+}
+
+fn sixpack_decode_calc(wire: &[u8]) -> Result<(u8, Vec<u8>), rustler::types::atom::Atom> {
+    if wire.len() < 2 {
+        return Err(sixpack_err::bad_frame());
+    }
+    let sof = wire[0];
+    if sof & 0xF8 != 0x40 {
+        return Err(sixpack_err::bad_sof()); // not 0100 0ccc
+    }
+    let channel = sof & 0x07;
+    if wire[wire.len() - 1] & 0xF8 != 0x40 {
+        return Err(sixpack_err::bad_frame()); // missing closing SOF
+    }
+    let unpacked = sixpack_unpack(&wire[1..wire.len() - 1]);
+    if unpacked.is_empty() {
+        return Err(sixpack_err::bad_frame());
+    }
+    let sum: u32 = channel as u32 + unpacked.iter().map(|&b| b as u32).sum::<u32>();
+    if sum & 0xFF != 0xFF {
+        return Err(sixpack_err::bad_checksum());
+    }
+    let payload = unpacked[..unpacked.len() - 1].to_vec(); // drop CS
+    Ok((channel, payload))
+}
+
+#[rustler::nif]
+fn sixpack_encode<'a>(env: Env<'a>, channel: u8, payload: Binary) -> Binary<'a> {
+    to_binary(env, &sixpack_encode_calc(channel, payload.as_slice()))
+}
+
+#[rustler::nif]
+fn sixpack_decode<'a>(env: Env<'a>, wire: Binary) -> Term<'a> {
+    match sixpack_decode_calc(wire.as_slice()) {
+        Ok((channel, payload)) => {
+            let bin = to_binary(env, &payload);
+            (rustler::types::atom::ok(), (channel, bin)).encode(env)
+        }
+        Err(reason) => (rustler::types::atom::error(), reason).encode(env),
+    }
 }
 
 rustler::init!("Elixir.FluxNative");
