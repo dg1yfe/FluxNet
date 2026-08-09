@@ -28,6 +28,9 @@ networks and even the original client applications that are still on the air.
 > - **`flux_client`**: an interactive terminal (`mix flux.client`) — connect, type, beacon, monitor.
 > - **`flux_station`**: the headless always-on **daemon** — a supervised channel (auto-reconnecting)
 >   + optional digipeater, packaged as a `mix release` and installable as a service.
+> - **`flux_node`** *(optional app)*: the node/BBS personality — answers connects to its SSID range
+>   with a command shell (INFO/NODES/USERS/MHEARD/CONNECT→relay). Omit it → a plain station (like a
+>   FlexNet install without `flxnod32.dll`).
 >
 > Two nodes complete a real connected-mode QSO over **actual TCP sockets** and (in a 3-station test)
 > **through a digipeater**; recovery/timing paths are covered by direct FSM tests plus property tests

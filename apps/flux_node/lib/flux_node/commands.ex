@@ -1,0 +1,115 @@
+defmodule FluxNode.Commands do
+  @moduledoc """
+  The node's user-facing command language (pure). Mirrors the FlexNet node's
+  prefix-matched command set: the first whitespace token is upper-cased and
+  matched as a prefix of a command name (so `C`, `CO`, `CONNECT` all connect).
+
+  `parse/1` returns an action; the render helpers produce the reply text. Kept
+  pure so it is exhaustively unit-testable; `FluxNode.Session` wires it to a live
+  link, the router, MHeard and the users list.
+  """
+  alias FluxCore.L3.Route
+
+  @commands [
+    {"CONNECT", :connect},
+    {"NODES", :nodes},
+    {"DESTINATIONS", :nodes},
+    {"USERS", :users},
+    {"MHEARD", :mheard},
+    {"INFO", :info},
+    {"HELP", :help},
+    {"BYE", :bye},
+    {"QUIT", :bye}
+  ]
+
+  @type action ::
+          :ignore
+          | :info
+          | :nodes
+          | :users
+          | :mheard
+          | :help
+          | :bye
+          | {:connect, String.t()}
+          | {:error, String.t()}
+
+  @doc "Parse one input line into an action."
+  @spec parse(binary()) :: action()
+  def parse(line) do
+    case line |> to_string() |> String.trim() |> String.split(~r/\s+/, parts: 2) do
+      [""] -> :ignore
+      ["?"] -> :help
+      [word] -> build(word, "")
+      [word, rest] -> build(word, String.trim(rest))
+    end
+  end
+
+  defp build(word, rest) do
+    case match(String.upcase(word)) do
+      :connect -> if rest == "", do: {:error, "connect to?"}, else: {:connect, rest}
+      nil -> {:error, "invalid command (try HELP)"}
+      action -> action
+    end
+  end
+
+  defp match(""), do: nil
+
+  defp match(key) do
+    Enum.find_value(@commands, fn {name, action} ->
+      if String.starts_with?(name, key), do: action
+    end)
+  end
+
+  # ---- renderers --------------------------------------------------------------
+  @doc "Help text."
+  def help do
+    """
+    Commands (abbreviations ok):
+      C(onnect) <call>   connect to a station (routed)
+      N(odes)            known destinations
+      U(sers)            connected users
+      MH(eard)           stations heard
+      I(nfo)             node information
+      H(elp) / ?         this text
+      B(ye)              disconnect
+    """
+  end
+
+  @doc "Node info block."
+  def info(node_call, ssid_lo, ssid_hi, uptime_s) do
+    "FluxNet node #{node_call}  SSIDs: #{ssid_lo}-#{ssid_hi}\r" <>
+      "uptime: #{format_uptime(uptime_s)}\r"
+  end
+
+  @doc "Destinations from the route table (`[%Route{}]`)."
+  def nodes([]), do: "no destinations\r"
+
+  def nodes(routes) do
+    body =
+      Enum.map_join(routes, "\r", fn %Route{} = r ->
+        "  #{r.dest} via #{via(r.next_hop)} (#{r.cost})"
+      end)
+
+    "Destinations:\r" <> body <> "\r"
+  end
+
+  @doc "Connected users (`[{call, _}]`)."
+  def users([]), do: "no users\r"
+
+  def users(list),
+    do: "Users:\r" <> Enum.map_join(list, "\r", fn {call, _} -> "  #{call}" end) <> "\r"
+
+  @doc "Heard stations (`[{call, count, _last}]`)."
+  def mheard([]), do: "nothing heard\r"
+
+  def mheard(list) do
+    "Heard:\r" <> Enum.map_join(list, "\r", fn {call, n, _} -> "  #{call} (#{n})" end) <> "\r"
+  end
+
+  defp via(:local), do: "local"
+  defp via(next_hop), do: next_hop
+
+  defp format_uptime(s) do
+    "#{div(s, 86_400)}d #{rem(div(s, 3600), 24)}h #{rem(div(s, 60), 60)}m"
+  end
+end

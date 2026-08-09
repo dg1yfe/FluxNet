@@ -1,0 +1,159 @@
+defmodule FluxNode.Session do
+  @moduledoc """
+  One connected user's node session — the FlexNet node's per-user command shell.
+
+  It owns the inbound user link, greets with a banner + `=>` prompt, parses each
+  received line via `FluxNode.Commands`, and answers. `CONNECT <call>` resolves
+  the destination through the router and, if reachable, opens an outbound link and
+  **relays** the two connections (data both ways) until either drops — then
+  returns the user to the command prompt.
+
+  The session is transport-agnostic: the caller (the listener) supplies `:tx`
+  (channel send) and `:attach` (wire a link into the channel's routing). It is
+  created in response to an incoming SABM, which it feeds to the user link to
+  bring it up.
+  """
+  # a finished session (BYE / disconnect) must not be restarted
+  use GenServer, restart: :temporary
+  alias FluxCore.L2.Link
+  alias FluxCore.L3.Router
+  alias FluxNode.{Commands, MHeard}
+
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
+
+  @impl true
+  def init(opts) do
+    node_call = Keyword.fetch!(opts, :node_call)
+    remote = Keyword.fetch!(opts, :remote)
+    tx = Keyword.fetch!(opts, :tx)
+    attach = Keyword.fetch!(opts, :attach)
+    link_opts = Keyword.get(opts, :link_opts, [])
+
+    {:ok, user} =
+      Link.start_link([local: node_call, remote: remote, owner: self(), tx: tx] ++ link_opts)
+
+    attach.(user, node_call, remote)
+    if sabm = Keyword.get(opts, :sabm), do: Link.deliver(user, sabm)
+
+    {:ok,
+     %{
+       user: user,
+       out: nil,
+       mode: :command,
+       dest: nil,
+       node_call: node_call,
+       remote: remote,
+       tx: tx,
+       attach: attach,
+       link_opts: link_opts,
+       router: Keyword.fetch!(opts, :router),
+       mheard: Keyword.get(opts, :mheard),
+       users_fun: Keyword.get(opts, :users_fun, fn -> [] end),
+       info: Keyword.get(opts, :node_info, %{})
+     }}
+  end
+
+  @impl true
+  def handle_info({:l2, link, event}, s) do
+    cond do
+      link == s.user -> from_user(event, s)
+      link == s.out -> from_out(event, s)
+      true -> {:noreply, s}
+    end
+  end
+
+  def handle_info(_msg, s), do: {:noreply, s}
+
+  # ---- events from the user link ----------------------------------------------
+  defp from_user(:connected, s) do
+    reply(s, "[FluxNet node #{s.node_call}]  type HELP\r")
+    {:noreply, s}
+  end
+
+  defp from_user({:data, line}, %{mode: :relaying} = s) do
+    if s.out, do: Link.send_data(s.out, line)
+    {:noreply, s}
+  end
+
+  defp from_user({:data, line}, %{mode: :command} = s) do
+    {:noreply, dispatch(Commands.parse(line), s)}
+  end
+
+  defp from_user({:disconnected, _reason}, s) do
+    if s.out, do: Link.disconnect(s.out)
+    {:stop, :normal, s}
+  end
+
+  defp from_user(_event, s), do: {:noreply, s}
+
+  # ---- events from the outbound (relayed) link --------------------------------
+  defp from_out(:connected, %{mode: :connecting} = s) do
+    send_line(s, "*** connected to #{s.dest}\r")
+    {:noreply, %{s | mode: :relaying}}
+  end
+
+  defp from_out({:data, data}, %{mode: :relaying} = s) do
+    Link.send_data(s.user, data)
+    {:noreply, s}
+  end
+
+  defp from_out({:disconnected, reason}, s) do
+    reply(s, "*** disconnected from #{s.dest} (#{inspect(reason)})\r")
+    {:noreply, %{s | out: nil, dest: nil, mode: :command}}
+  end
+
+  defp from_out(_event, s), do: {:noreply, s}
+
+  # ---- command dispatch -------------------------------------------------------
+  defp dispatch(:info, s), do: reply(s, info_text(s))
+  defp dispatch(:nodes, s), do: reply(s, Commands.nodes(Router.routes(s.router)))
+  defp dispatch(:users, s), do: reply(s, Commands.users(s.users_fun.()))
+  defp dispatch(:mheard, s), do: reply(s, Commands.mheard(mheard_list(s)))
+  defp dispatch(:help, s), do: reply(s, Commands.help())
+  defp dispatch(:ignore, s), do: reply(s, "")
+  defp dispatch({:error, msg}, s), do: reply(s, "*** #{msg}\r")
+
+  defp dispatch(:bye, s) do
+    send_line(s, "73!\r")
+    Link.disconnect(s.user)
+    s
+  end
+
+  defp dispatch({:connect, target}, s) do
+    call = target |> String.split(~r/\s+/) |> hd()
+
+    case Router.resolve(s.router, call) do
+      {:ok, _route} ->
+        {:ok, out} =
+          Link.start_link(
+            [local: s.node_call, remote: call, owner: self(), tx: s.tx] ++ s.link_opts
+          )
+
+        s.attach.(out, s.node_call, call)
+        Link.connect(out)
+        send_line(s, "*** trying #{call} ...\r")
+        %{s | out: out, dest: call, mode: :connecting}
+
+      :no_route ->
+        reply(s, "*** no route to #{call}\r")
+    end
+  end
+
+  # ---- helpers ----------------------------------------------------------------
+  defp info_text(s) do
+    i = s.info
+    up = if i[:started_at], do: System.monotonic_time(:second) - i.started_at, else: 0
+    Commands.info(i[:call] || s.node_call, i[:ssid_lo] || 0, i[:ssid_hi] || 0, up)
+  end
+
+  defp mheard_list(%{mheard: nil}), do: []
+  defp mheard_list(%{mheard: mh}), do: MHeard.list(mh)
+
+  defp send_line(s, text), do: Link.send_data(s.user, text)
+
+  # send `text` then the command prompt
+  defp reply(s, text) do
+    Link.send_data(s.user, text <> "=> ")
+    s
+  end
+end

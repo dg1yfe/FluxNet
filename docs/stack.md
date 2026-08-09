@@ -39,6 +39,7 @@ the byte-exact hot paths. Nothing depends on an OS-provided AX.25 stack.
 graph TD
   client[flux_client<br/>terminal]
   station[flux_station<br/>daemon]
+  node[flux_node<br/>node personality — OPTIONAL]
   core[flux_core<br/>engine]
   chan[flux_channel<br/>transports]
   native[flux_native<br/>Rust NIFs]
@@ -49,11 +50,18 @@ graph TD
   client --> chan
   station --> core
   station --> chan
+  node --> core
+  node --> chan
   chan --> core
   chan --> native
   core --> toml
   native --> rustler
 ```
+
+**`flux_node` is optional** — it is a self-contained OTP application that nothing else depends on, so a
+release that doesn't include it (the default) is a plain station (L2/L3/channels/client). Include and
+start it and the station also answers connects to its SSID range with a command node. This mirrors a
+FlexNet install *with* vs *without* `flxnod32.dll`.
 
 Note the deliberate seam: **`flux_core` does not depend on `flux_native`.** On-air AX.25 frames carry
 no FCS (the TNC/modem appends it), so the L2 frame codec is pure Elixir; the Rust primitives
@@ -188,6 +196,19 @@ The headless station a release runs as a service.
 Packaged as the `mix release` **`fluxnet`**; service units for systemd/launchd/Windows live in
 [`deploy/`](../deploy/) (config via `FLUXNET_CONFIG`, data via `FLUXNET_DATA`, graceful stop on SIGTERM).
 
+## 7a. `flux_node` — the optional node/BBS personality
+
+A separate OTP application (the FluxNet analogue of `FLXNOD32.DLL`): start it against a live channel +
+router and the station becomes a connectable command node; omit it and the station is plain.
+
+| Module | Role |
+|--------|------|
+| `FluxNode` | supervisor: starts MHeard + a session `DynamicSupervisor` + the Listener |
+| `FluxNode.Listener` | **SSID-range demux**: watches the channel monitor; a SABM to our call within `[ssid_lo, ssid_hi]` spawns a session (connects to other SSIDs are left for other clients — how a node and a terminal coexist) |
+| `FluxNode.Session` | per-user **command shell**: banner + `=>` prompt; `CONNECT` → `Router.resolve` → outbound link + **relay**; INFO/NODES/USERS/MHEARD/HELP/BYE |
+| `FluxNode.Commands` | pure command parser + reply renderers (prefix-matched, as FlexNet) |
+| `FluxNode.MHeard` | heard-stations list, persisted via `FluxCore.Store` (the `MH.FPR` analogue) |
+
 ## 8. Runtime process trees
 
 **Interactive client** (`mix flux.client`):
@@ -281,7 +302,8 @@ reserved for the future Windows legacy-client compat shim and any DSP modem.
 | Interactive client | `flux_client` | ✅ |
 | Always-on daemon + release + services | `flux_station`, `deploy/` | ✅ (Direwolf-verified) |
 | **L3 routing** (distance-vector) | `L3.RouteTable/Router/Protocol/Neighbor/Relay` | ✅ engine + on-air neighbour exchange + relay (tested) |
-| L3 reactive search + node/BBS personality | — | ⏳ next: `FIND` UI flood, incoming-connect session (`C <dest>`→resolve→relay), legacy wire-compat |
+| **Node/BBS personality** (optional app) | `flux_node` (`Listener/Session/Commands/MHeard`) | ✅ SSID-range demux, command shell, CONNECT→relay, MHeard (tested) |
+| L3 reactive search + station wiring | — | ⏳ next: `FIND` UI flood; auto-start `flux_node` from station config; legacy wire-compat |
 | AXUDP/AXIP, 6PACK, IP-over-AX | — | ⏳ planned |
 | Windows legacy-client compat sidecar | `sidecar/win_compat` | ⏳ planned |
 | Hardware modems (soundcard/USB/parallel) | — | ⏳ planned |
