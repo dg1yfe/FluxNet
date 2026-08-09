@@ -1,6 +1,6 @@
 defmodule FluxChannel.SixPack do
   @moduledoc """
-  6PACK framing/deframing for the serial channel (public DG2FEF/DK7WJ spec).
+  6PACK framing/deframing for the serial channel (public 6PACK spec by DG2FEF).
 
   TX (`frame/2`) wraps an AX.25 frame in a 6PACK channel-data packet via
   `FluxNative.sixpack_encode/2` — a TX-delay (`TXD`) byte is prepended to the

@@ -14,7 +14,7 @@ defmodule FluxNative do
     * `kiss_crc/1` — FlexNet KISS/SMACK link checksum.
     * `kiss_frame/3` — full KISS wire frame (FEND/FESC framing + optional CRC).
     * `sixpack_encode/2` / `sixpack_decode/1` — 6PACK serial-TNC packet codec
-      (6-bit packing + additive checksum, per the public DG2FEF/DK7WJ spec).
+      (6-bit packing + additive checksum, per the public 6PACK spec by DG2FEF).
   """
   use Rustler, otp_app: :flux_native, crate: "flux_native"
 

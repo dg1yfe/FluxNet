@@ -186,7 +186,7 @@ fn kiss_frame<'a>(env: Env<'a>, cmd: u8, payload: Binary, checksum: bool) -> Bin
 }
 
 // =============================================================================
-// 4. 6PACK serial TNC codec (public DG2FEF/DK7WJ "6PACK" spec)
+// 4. 6PACK serial TNC codec (public 6PACK protocol; spec by Welwarsky DG2FEF)
 //    A channel-data packet `TXD · DATA… · CS` is carried between two SOF control
 //    bytes. On the wire the packet bytes are packed 6 bits per serial byte (top
 //    two bits reserved for control classes): three 8-bit bytes spread across four
