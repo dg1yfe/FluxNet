@@ -21,7 +21,8 @@ defmodule FluxNativeTest do
             assert FluxNative.crc16_x25(unhex(v["in"]["data_hex"])) == parse_hex(v["out"]["crc"])
 
           "fcs_append" ->
-            assert FluxNative.fcs_append(unhex(v["in"]["data_hex"])) == unhex(v["out"]["frame_hex"])
+            assert FluxNative.fcs_append(unhex(v["in"]["data_hex"])) ==
+                     unhex(v["out"]["frame_hex"])
 
           "fcs_check" ->
             assert FluxNative.fcs_check(unhex(v["in"]["frame_hex"])) == v["out"]["valid"]

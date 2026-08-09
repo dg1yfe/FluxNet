@@ -18,7 +18,14 @@ defmodule FluxNative.KissTest do
 
           "kiss_frame" ->
             expected = unhex(v["out"]["frame_hex"])
-            got = FluxNative.kiss_frame(v["in"]["cmd"], unhex(v["in"]["payload_hex"]), v["in"]["checksum"])
+
+            got =
+              FluxNative.kiss_frame(
+                v["in"]["cmd"],
+                unhex(v["in"]["payload_hex"]),
+                v["in"]["checksum"]
+              )
+
             assert got == expected
         end
       end

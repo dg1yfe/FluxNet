@@ -45,20 +45,18 @@ fn crc16_x25(data: Binary) -> u16 {
 // =============================================================================
 fn build_call_calc(s: &str) -> [u8; 7] {
     let chars: Vec<char> = s.chars().collect();
-    let mut out = [0x20u8; 7];
+    let mut out = [0x20u8; 7]; // space-initialised; padding falls through
     let mut i = 0usize; // source index (may not advance on '-'/','/non-printable)
-    for k in 0..6 {
+    for slot in out[..6].iter_mut() {
         if i < chars.len() {
             let c = chars[i];
             let cu = c as u32;
             if c == '-' || c == ',' || !(0x21..=0x7E).contains(&cu) {
-                out[k] = 0x20; // non-advancing: stays on the same source char
+                // non-advancing: stays on the same source char, slot left as space
             } else {
-                out[k] = (c.to_ascii_uppercase() as u32 & 0xFF) as u8;
+                *slot = (c.to_ascii_uppercase() as u32 & 0xFF) as u8;
                 i += 1;
             }
-        } else {
-            out[k] = 0x20;
         }
     }
     let mut ssid: u8 = 0;
@@ -109,7 +107,7 @@ fn strcall(c7: Binary) -> String {
 // =============================================================================
 fn kiss_build_table() -> [u16; 256] {
     let mut t = [0u16; 256];
-    for i in 0..256usize {
+    for (i, slot) in t.iter_mut().enumerate() {
         let mut di: u16 = 0xFFFF;
         let mut ax = i as u16;
         for _ in 0..8 {
@@ -120,7 +118,7 @@ fn kiss_build_table() -> [u16; 256] {
             }
             ax >>= 1;
         }
-        t[i] = di;
+        *slot = di;
     }
     t
 }
