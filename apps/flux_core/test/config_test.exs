@@ -51,6 +51,12 @@ defmodule FluxCore.ConfigTest do
       assert c.peers == [{~c"44.0.0.1", 93}, {~c"gw.example", 10_093}]
     end
 
+    test "parses an AXIP transport (peers reused; ports ignored by the driver)" do
+      c = Config.from_map(%{"transport" => %{"type" => "axip", "peers" => ["44.0.0.1"]}})
+      assert c.transport == :axip
+      assert c.peers == [{~c"44.0.0.1", 93}]
+    end
+
     test "parses a 6PACK transport (both type spellings)" do
       for type <- ["6pack", "sixpack"] do
         c =

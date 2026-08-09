@@ -6,7 +6,7 @@ defmodule FluxStation do
 
   Children (all `:one_for_one`, started in order):
     * the channel, chosen by `config.transport`, named `FluxStation.Channel`:
-      `KISS.TCP` (reconnecting), `KISS.Serial`, `AXUDP`, or `SixPack.Serial`
+      `KISS.TCP` (reconnecting), `KISS.Serial`, `AXUDP`, `AXIP`, or `SixPack.Serial`
     * (if `config.digipeat` and a callsign is set) `FluxChannel.DigipeaterNode`,
       named `FluxStation.Digipeater`
 
@@ -15,7 +15,7 @@ defmodule FluxStation do
   `FLUXNET_CONFIG`).
   """
   use Supervisor
-  alias FluxChannel.{AXUDP, DigipeaterNode, KISS, SixPack}
+  alias FluxChannel.{AXIP, AXUDP, DigipeaterNode, KISS, SixPack}
   alias FluxCore.Config
 
   @channel FluxStation.Channel
@@ -39,6 +39,9 @@ defmodule FluxStation do
   defp channel_spec(%Config{transport: :axudp} = c),
     do: {AXUDP, [port: c.port, peers: c.peers, name: @channel]}
 
+  defp channel_spec(%Config{transport: :axip} = c),
+    do: {AXIP, [peers: c.peers, name: @channel]}
+
   defp channel_spec(%Config{transport: :sixpack} = c),
     do:
       {SixPack.Serial,
@@ -58,6 +61,7 @@ defmodule FluxStation do
 
   defp transport_mod(:serial), do: KISS.Serial
   defp transport_mod(:axudp), do: AXUDP
+  defp transport_mod(:axip), do: AXIP
   defp transport_mod(:sixpack), do: SixPack.Serial
   defp transport_mod(_), do: KISS.TCP
 end

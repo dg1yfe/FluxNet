@@ -14,7 +14,7 @@ defmodule FluxCore.Config do
       path   = ["DB0REL-1"]
 
       [transport]
-      type = "tcp"        # "tcp" | "serial" | "axudp" | "6pack"
+      type = "tcp"        # "tcp" | "serial" | "axudp" | "axip" | "6pack"
       host = "127.0.0.1"
       port = 8001
 
@@ -120,6 +120,7 @@ defmodule FluxCore.Config do
   defp transport_type("serial", _serial), do: :serial
   defp transport_type("tcp", _serial), do: :tcp
   defp transport_type("axudp", _serial), do: :axudp
+  defp transport_type("axip", _serial), do: :axip
   defp transport_type("6pack", _serial), do: :sixpack
   defp transport_type("sixpack", _serial), do: :sixpack
   # No explicit type: infer serial if a device was given, else TCP.
