@@ -187,8 +187,15 @@ that same contract so **unmodified legacy clients run on the FluxNet core**.
 - **Differential testing** (Windows): drive the compat sidecar with a legacy client and compare
   behaviour against the reference.
 
-## 9. Deployment
+## 9. Deployment & persistence
 
+- **Config**: a station is described in a user-editable **TOML** file (`FluxCore.Config`) —
+  identity, transport, timing, default digipeater path — passed with `--config`; CLI flags override
+  it (defaults < file < flags).
+- **State**: machine-written state persists atomically as JSON under a data directory
+  (`$FLUXNET_DATA`, else `~/.fluxnet`) via `FluxCore.Store` (temp-file + rename). The store is the
+  foundation the future route table (L3) will reuse; heard-station logs and similar tables layer on
+  the same primitive.
 - Ship a **`mix release`** (bundles the runtime). Windows service via **`erlsrv`**; Linux **systemd**;
   macOS **launchd**; plus a `--foreground` console mode.
 - Rust NIFs shipped **precompiled** (`rustler_precompiled`) so end users need no Rust toolchain.

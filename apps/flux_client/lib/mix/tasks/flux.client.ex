@@ -4,9 +4,11 @@ defmodule Mix.Tasks.Flux.Client do
   Interactive FluxNet terminal — a modern flextalk / console TNC.
 
       mix flux.client --mycall N0CALL-1 --call DB0ABC --host 127.0.0.1 --port 8001
+      mix flux.client --config station.toml --call DB0ABC
       mix flux.client --mycall N0CALL-1 --call DB0ABC --serial /dev/ttyUSB0 --speed 9600 --monitor
 
   Options:
+    * `--config`  path to a TOML station config (see `FluxCore.Config`); CLI flags override it
     * `--mycall`  your callsign (default N0CALL)
     * `--call`    the station to connect to
     * `--host`    KISS-over-TCP host (default 127.0.0.1 — e.g. Direwolf)
@@ -27,6 +29,7 @@ defmodule Mix.Tasks.Flux.Client do
     {opts, _rest, _invalid} =
       OptionParser.parse(argv,
         strict: [
+          config: :string,
           mycall: :string,
           call: :string,
           host: :string,

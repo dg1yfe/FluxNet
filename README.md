@@ -50,6 +50,31 @@ Or point it at a hardware TNC on a serial port:
 $ mix flux.client --mycall N0CALL-1 --call DB0ABC --serial /dev/ttyUSB0 --speed 9600
 ```
 
+### Station config
+
+Instead of long command lines, describe the station in a TOML file and pass `--config` (CLI flags
+still override it). Machine-written state persists under `$FLUXNET_DATA` (default `~/.fluxnet`).
+
+```toml
+# station.toml
+mycall = "N0CALL-1"
+path   = ["DB0REL-1"]      # default digipeater path
+
+[transport]
+type = "tcp"               # or "serial" (with serial = "/dev/ttyUSB0")
+host = "127.0.0.1"
+port = 8001
+
+[timing]
+t1 = 3000
+t3 = 180000
+n2 = 4
+```
+
+```console
+$ mix flux.client --config station.toml --call DB0ABC
+```
+
 ### Verified against Direwolf
 
 FluxNet has been tested end-to-end against **Direwolf 1.8.1** — its KISS + AX.25 wire format is

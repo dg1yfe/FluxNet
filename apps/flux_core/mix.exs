@@ -30,6 +30,7 @@ defmodule FluxCore.MixProject do
 
   defp deps do
     [
+      {:toml, "~> 0.7"},
       {:stream_data, "~> 1.0", only: [:dev, :test]}
     ]
   end

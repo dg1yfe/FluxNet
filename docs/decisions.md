@@ -53,6 +53,27 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   GPL-compatible, and familiar in the amateur-radio / systems community; the non-endorsement clause
   suits a named project. Copyright holder currently "The FluxNet Authors" (substitutable).
 
+## FD-10 — L3 routing deferred pending FLXNOD32.DLL
+- **Status:** Deferred (2026-08-09), by the maintainer's direction.
+- **Context:** The L3 router / node layer corresponds to the original's node module
+  **`FLXNOD32.DLL`**, which is not yet in our possession (its ABI is known — `node` export,
+  `node(0)==2` probe — but not its internals). Rather than reverse-engineer routing behaviour from
+  the partial `axr_*` surface alone, we wait until the DLL is available to build FluxNet's router
+  against a faithful reference.
+- **Decision:** Do **not** implement L3 routing yet. Build the **persistence layer now** (FD-11) so
+  the route/`.FPR`-equivalent tables slot into it when routing lands. AX.25 **digipeating** (L2
+  store-and-forward, already implemented) is independent of this and stands.
+
+## FD-11 — Persistence: atomic JSON store + station config
+- **Status:** Accepted (2026-08-09).
+- **Decision:** FluxNet persists to a **data directory** (`$FLUXNET_DATA`, else `~/.fluxnet`) via
+  `FluxCore.Store` — atomic write (temp + rename), JSON on disk (built-in `JSON`, no dep). Station
+  identity/transport/timing live in a user-editable **TOML** config (`FluxCore.Config`, decode-only
+  via the pure-Elixir `toml` dep). Scope now is **config + store only**; the store's first consumer
+  will be the future route table (FD-10), and heard-station logs and similar tables use the same store
+  as they are added.
+- **Consequences:** state survives restarts; the persistence contract is fixed before routing needs it.
+
 ## FD-8 — MVP: KISS-first vertical slice
 - **Decision:** First deliverable is one real connected-mode QSO end-to-end over KISS (serial + TCP):
   primitives → KISS channel → minimal L2 `gen_statem` → CLI client, gated on the vectors. Then L3,

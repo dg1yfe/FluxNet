@@ -12,14 +12,11 @@ defmodule FluxClient.CLI do
   """
   alias FluxChannel.KISS
   alias FluxCore.AX25.{Address, Frame}
+  alias FluxCore.Config
   alias FluxClient.Session
 
-  @default_host "127.0.0.1"
-  # Direwolf's default KISS-over-TCP port.
-  @default_port 8001
-
   @doc "Entry point. `opts` is a keyword list (see `Mix.Tasks.Flux.Client`)."
-  def main(opts) when is_list(opts), do: main(parse(opts))
+  def main(opts) when is_list(opts), do: main(resolve(opts))
 
   def main(%{} = cfg) do
     {mod, ch} = start_transport(cfg)
@@ -30,7 +27,8 @@ defmodule FluxClient.CLI do
         local: cfg.mycall,
         remote: cfg.call,
         notify: printer,
-        tx: fn bytes -> mod.send_frame(ch, bytes) end
+        tx: fn bytes -> mod.send_frame(ch, bytes) end,
+        link_opts: [t1: cfg.t1, t3: cfg.t3, t1_max: cfg.t1_max, n2: cfg.n2, path: cfg.path]
       )
 
     mod.attach(ch, cfg.mycall, cfg.call, Session.link(session))
@@ -76,16 +74,56 @@ defmodule FluxClient.CLI do
     |> Frame.encode()
   end
 
-  @doc "Parse CLI opts (keyword list) into a config map with defaults."
-  def parse(opts) do
+  @doc "Assemble the runtime config map from CLI opts only (defaults < CLI, no file)."
+  def parse(opts), do: to_cfg(station(Config.defaults(), opts), opts)
+
+  # Resolve config file (if any) then apply CLI overrides → runtime cfg map.
+  defp resolve(opts) do
+    base =
+      case Keyword.get(opts, :config) do
+        nil ->
+          Config.defaults()
+
+        path ->
+          case Config.load(path) do
+            {:ok, c} ->
+              c
+
+            {:error, reason} ->
+              IO.puts(:stderr, "config error (#{path}): #{inspect(reason)}")
+              System.halt(2)
+          end
+      end
+
+    to_cfg(station(base, opts), opts)
+  end
+
+  defp station(base, opts) do
+    base
+    |> Config.merge(Keyword.take(opts, [:mycall, :host, :port, :serial, :speed, :monitor]))
+    |> normalize_transport()
+  end
+
+  defp normalize_transport(%Config{serial: s} = c) when is_binary(s),
+    do: %{c | transport: :serial}
+
+  defp normalize_transport(%Config{} = c), do: %{c | transport: :tcp}
+
+  defp to_cfg(%Config{} = station, opts) do
     %{
-      mycall: Keyword.get(opts, :mycall, "N0CALL"),
+      mycall: station.mycall,
       call: Keyword.get(opts, :call, ""),
-      host: Keyword.get(opts, :host, @default_host),
-      port: Keyword.get(opts, :port, @default_port),
-      serial: Keyword.get(opts, :serial),
-      speed: Keyword.get(opts, :speed, 9600),
-      monitor: Keyword.get(opts, :monitor, false)
+      transport: station.transport,
+      host: station.host,
+      port: station.port,
+      serial: station.serial,
+      speed: station.speed,
+      monitor: Keyword.get(opts, :monitor, station.monitor),
+      t1: station.t1,
+      t3: station.t3,
+      t1_max: station.t1_max,
+      n2: station.n2,
+      path: station.path
     }
   end
 
@@ -175,8 +213,8 @@ defmodule FluxClient.CLI do
   end
 
   # ---- transport setup ---------------------------------------------------------
-  defp start_transport(%{serial: device} = cfg) when is_binary(device) do
-    {:ok, ch} = KISS.Serial.start_link(device: device, speed: cfg.speed)
+  defp start_transport(%{transport: :serial} = cfg) do
+    {:ok, ch} = KISS.Serial.start_link(device: cfg.serial, speed: cfg.speed)
     {KISS.Serial, ch}
   end
 
@@ -187,7 +225,9 @@ defmodule FluxClient.CLI do
 
   defp banner(cfg) do
     where =
-      if cfg.serial, do: "serial #{cfg.serial}@#{cfg.speed}", else: "#{cfg.host}:#{cfg.port}"
+      if cfg.transport == :serial,
+        do: "serial #{cfg.serial}@#{cfg.speed}",
+        else: "#{cfg.host}:#{cfg.port}"
 
     IO.puts("FluxNet terminal — #{cfg.mycall} → #{cfg.call} via #{where}")
     IO.puts("Type /connect to call, /help for commands, /quit to exit.")

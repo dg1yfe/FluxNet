@@ -6,6 +6,9 @@
 /.fetch
 erl_crash.dump
 *.ez
+
+# ExUnit @tag :tmp_dir scratch (created under each app)
+tmp/
 *.beam
 /config/*.secret.exs
 .elixir_ls/

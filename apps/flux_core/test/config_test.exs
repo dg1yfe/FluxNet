@@ -1,0 +1,81 @@
+defmodule FluxCore.ConfigTest do
+  use ExUnit.Case, async: true
+  alias FluxCore.Config
+
+  describe "from_map/1" do
+    test "fills defaults from a partial map" do
+      c = Config.from_map(%{"mycall" => "N0CALL-1"})
+      assert c.mycall == "N0CALL-1"
+      # untouched fields keep defaults
+      assert c.host == "127.0.0.1"
+      assert c.port == 8001
+      assert c.transport == :tcp
+      assert c.t1 == 3_000
+      assert c.path == []
+    end
+
+    test "flattens [transport] and [timing] sections" do
+      c =
+        Config.from_map(%{
+          "mycall" => "DL0XYZ",
+          "path" => ["DB0REL-1", "DB0FOO"],
+          "transport" => %{"type" => "tcp", "host" => "10.0.0.5", "port" => 8010},
+          "timing" => %{"t1" => 5000, "t3" => 60_000, "n2" => 6}
+        })
+
+      assert c.mycall == "DL0XYZ"
+      assert c.host == "10.0.0.5" and c.port == 8010
+      assert c.t1 == 5000 and c.t3 == 60_000 and c.n2 == 6
+      assert c.path == ["DB0REL-1", "DB0FOO"]
+    end
+
+    test "infers serial transport from a device without an explicit type" do
+      c = Config.from_map(%{"transport" => %{"serial" => "/dev/ttyUSB0", "speed" => 19_200}})
+      assert c.transport == :serial
+      assert c.serial == "/dev/ttyUSB0"
+      assert c.speed == 19_200
+    end
+  end
+
+  describe "load/1" do
+    @tag :tmp_dir
+    test "parses a TOML file", %{tmp_dir: dir} do
+      path = Path.join(dir, "station.toml")
+
+      File.write!(path, """
+      mycall = "N0CALL-7"
+      path = ["DB0REL-1"]
+
+      [transport]
+      type = "tcp"
+      host = "192.168.1.2"
+      port = 9001
+
+      [timing]
+      t1 = 4000
+      n2 = 5
+      """)
+
+      assert {:ok, c} = Config.load(path)
+      assert c.mycall == "N0CALL-7"
+      assert c.host == "192.168.1.2" and c.port == 9001
+      assert c.t1 == 4000 and c.n2 == 5
+      assert c.path == ["DB0REL-1"]
+    end
+
+    test "returns an error for a missing file" do
+      assert {:error, _} = Config.load("/no/such/station.toml")
+    end
+  end
+
+  describe "merge/2 (CLI overrides win)" do
+    test "present keys override, nil/unknown keys ignored" do
+      base = Config.from_map(%{"mycall" => "FROMFILE", "transport" => %{"port" => 8001}})
+      merged = Config.merge(base, mycall: "FROMCLI", port: 8010, call: nil, bogus: 1)
+      assert merged.mycall == "FROMCLI"
+      assert merged.port == 8010
+      # a nil override does not clobber the file value
+      assert merged.host == "127.0.0.1"
+    end
+  end
+end
