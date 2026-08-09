@@ -1,0 +1,332 @@
+{
+  "primitive": "kiss",
+  "title": "KISS framing + FlexNet checksummed (SMACK-like) CRC",
+  "source": "emulated:KISS.DLL:crc_table_build@0x100011C9,kiss_emit_byte@0x100018F0",
+  "authoritative": true,
+  "params": {
+    "crc_table_poly": "0x8408",
+    "crc_table_init_per_entry": "0xFFFF",
+    "crc_update": "crc = table[(crc>>8) ^ b] ^ (crc<<8), init 0xFFFF",
+    "standard_match": "none (neither CRC-16/X-25 nor textbook CRC-16/CCITT)",
+    "crc_covers": "cmd + payload",
+    "crc_emit_order": "high byte then low byte",
+    "accept_residual": "0x7070",
+    "escape": {
+      "0xC0": "0xDB 0xDC",
+      "0xDB": "0xDB 0xDD"
+    },
+    "cmd": {
+      "0x00": "plain KISS data",
+      "0x20": "FlexNet checksummed"
+    }
+  },
+  "notes": "func=kiss_crc: FlexNet KISS CRC over the given bytes (data_hex = cmd+payload). func=kiss_frame: full wire frame incl. leading/trailing FEND, FEND/FESC escaping, and (checksum=true) the CRC hi,lo. The runtime CRC table was built by emulating the binary and matches the reference.",
+  "vectors": [
+    {
+      "name": "empty",
+      "func": "kiss_crc",
+      "in": {
+        "data_hex": "20"
+      },
+      "out": {
+        "crc": "0xdefd"
+      }
+    },
+    {
+      "name": "empty_chk",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 32,
+        "payload_hex": "",
+        "checksum": true
+      },
+      "out": {
+        "frame_hex": "c020defdc0"
+      }
+    },
+    {
+      "name": "empty_plain",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 0,
+        "payload_hex": "",
+        "checksum": false
+      },
+      "out": {
+        "frame_hex": "c000c0"
+      }
+    },
+    {
+      "name": "A",
+      "func": "kiss_crc",
+      "in": {
+        "data_hex": "2041"
+      },
+      "out": {
+        "crc": "0x9ef9"
+      }
+    },
+    {
+      "name": "A_chk",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 32,
+        "payload_hex": "41",
+        "checksum": true
+      },
+      "out": {
+        "frame_hex": "c020419ef9c0"
+      }
+    },
+    {
+      "name": "A_plain",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 0,
+        "payload_hex": "41",
+        "checksum": false
+      },
+      "out": {
+        "frame_hex": "c00041c0"
+      }
+    },
+    {
+      "name": "ax25_ui",
+      "func": "kiss_crc",
+      "in": {
+        "data_hex": "2082a0b4846260e0888a404040406103f04869"
+      },
+      "out": {
+        "crc": "0xb1d5"
+      }
+    },
+    {
+      "name": "ax25_ui_chk",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 32,
+        "payload_hex": "82a0b4846260e0888a404040406103f04869",
+        "checksum": true
+      },
+      "out": {
+        "frame_hex": "c02082a0b4846260e0888a404040406103f04869b1d5c0"
+      }
+    },
+    {
+      "name": "ax25_ui_plain",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 0,
+        "payload_hex": "82a0b4846260e0888a404040406103f04869",
+        "checksum": false
+      },
+      "out": {
+        "frame_hex": "c00082a0b4846260e0888a404040406103f04869c0"
+      }
+    },
+    {
+      "name": "has_fend",
+      "func": "kiss_crc",
+      "in": {
+        "data_hex": "2001c002"
+      },
+      "out": {
+        "crc": "0xebdf"
+      }
+    },
+    {
+      "name": "has_fend_chk",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 32,
+        "payload_hex": "01c002",
+        "checksum": true
+      },
+      "out": {
+        "frame_hex": "c02001dbdc02ebdfc0"
+      }
+    },
+    {
+      "name": "has_fend_plain",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 0,
+        "payload_hex": "01c002",
+        "checksum": false
+      },
+      "out": {
+        "frame_hex": "c00001dbdc02c0"
+      }
+    },
+    {
+      "name": "has_fesc",
+      "func": "kiss_crc",
+      "in": {
+        "data_hex": "2001db02"
+      },
+      "out": {
+        "crc": "0xf5ab"
+      }
+    },
+    {
+      "name": "has_fesc_chk",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 32,
+        "payload_hex": "01db02",
+        "checksum": true
+      },
+      "out": {
+        "frame_hex": "c02001dbdd02f5abc0"
+      }
+    },
+    {
+      "name": "has_fesc_plain",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 0,
+        "payload_hex": "01db02",
+        "checksum": false
+      },
+      "out": {
+        "frame_hex": "c00001dbdd02c0"
+      }
+    },
+    {
+      "name": "has_both",
+      "func": "kiss_crc",
+      "in": {
+        "data_hex": "20c0dbc0db"
+      },
+      "out": {
+        "crc": "0x68e1"
+      }
+    },
+    {
+      "name": "has_both_chk",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 32,
+        "payload_hex": "c0dbc0db",
+        "checksum": true
+      },
+      "out": {
+        "frame_hex": "c020dbdcdbdddbdcdbdd68e1c0"
+      }
+    },
+    {
+      "name": "has_both_plain",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 0,
+        "payload_hex": "c0dbc0db",
+        "checksum": false
+      },
+      "out": {
+        "frame_hex": "c000dbdcdbdddbdcdbddc0"
+      }
+    },
+    {
+      "name": "all_specials",
+      "func": "kiss_crc",
+      "in": {
+        "data_hex": "20c0dbdcdd"
+      },
+      "out": {
+        "crc": "0x9900"
+      }
+    },
+    {
+      "name": "all_specials_chk",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 32,
+        "payload_hex": "c0dbdcdd",
+        "checksum": true
+      },
+      "out": {
+        "frame_hex": "c020dbdcdbdddcdd9900c0"
+      }
+    },
+    {
+      "name": "all_specials_plain",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 0,
+        "payload_hex": "c0dbdcdd",
+        "checksum": false
+      },
+      "out": {
+        "frame_hex": "c000dbdcdbdddcddc0"
+      }
+    },
+    {
+      "name": "range64",
+      "func": "kiss_crc",
+      "in": {
+        "data_hex": "20000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+      },
+      "out": {
+        "crc": "0xb808"
+      }
+    },
+    {
+      "name": "range64_chk",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 32,
+        "payload_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+        "checksum": true
+      },
+      "out": {
+        "frame_hex": "c020000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3fb808c0"
+      }
+    },
+    {
+      "name": "range64_plain",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 0,
+        "payload_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
+        "checksum": false
+      },
+      "out": {
+        "frame_hex": "c000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3fc0"
+      }
+    },
+    {
+      "name": "hi_bytes",
+      "func": "kiss_crc",
+      "in": {
+        "data_hex": "20fffec0db007f"
+      },
+      "out": {
+        "crc": "0xe770"
+      }
+    },
+    {
+      "name": "hi_bytes_chk",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 32,
+        "payload_hex": "fffec0db007f",
+        "checksum": true
+      },
+      "out": {
+        "frame_hex": "c020fffedbdcdbdd007fe770c0"
+      }
+    },
+    {
+      "name": "hi_bytes_plain",
+      "func": "kiss_frame",
+      "in": {
+        "cmd": 0,
+        "payload_hex": "fffec0db007f",
+        "checksum": false
+      },
+      "out": {
+        "frame_hex": "c000fffedbdcdbdd007fc0"
+      }
+    }
+  ]
+}

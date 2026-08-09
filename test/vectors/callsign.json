@@ -1,0 +1,800 @@
+{
+  "primitive": "callsign",
+  "title": "FlexNet internal 7-byte callsign codec",
+  "source": "emulated:Flxapi32.dll:build_call@0x10003ea0,strcall@0x10003e40",
+  "authoritative": true,
+  "format": "[0..5]=6 UC ASCII space-padded, [6]=0x30|(ssid&0x0F)",
+  "notes": "func=build_call: text->internal_hex. func=strcall: internal_hex->text. The axrfpr:* vectors decode real callsigns from the shipped AXR.FPR.",
+  "vectors": [
+    {
+      "name": "DB0TTM",
+      "func": "build_call",
+      "in": {
+        "callsign": "DB0TTM"
+      },
+      "out": {
+        "internal_hex": "44423054544d30"
+      }
+    },
+    {
+      "name": "DL1ABC-5",
+      "func": "build_call",
+      "in": {
+        "callsign": "DL1ABC-5"
+      },
+      "out": {
+        "internal_hex": "444c3141424335"
+      }
+    },
+    {
+      "name": "DB0AIS-10",
+      "func": "build_call",
+      "in": {
+        "callsign": "DB0AIS-10"
+      },
+      "out": {
+        "internal_hex": "4442304149533a"
+      }
+    },
+    {
+      "name": "DB0TTM-8",
+      "func": "build_call",
+      "in": {
+        "callsign": "DB0TTM-8"
+      },
+      "out": {
+        "internal_hex": "44423054544d38"
+      }
+    },
+    {
+      "name": "N0CALL-15",
+      "func": "build_call",
+      "in": {
+        "callsign": "N0CALL-15"
+      },
+      "out": {
+        "internal_hex": "4e3043414c4c3f"
+      }
+    },
+    {
+      "name": "W1AW",
+      "func": "build_call",
+      "in": {
+        "callsign": "W1AW"
+      },
+      "out": {
+        "internal_hex": "57314157202030"
+      }
+    },
+    {
+      "name": "DK7WJ",
+      "func": "build_call",
+      "in": {
+        "callsign": "DK7WJ"
+      },
+      "out": {
+        "internal_hex": "444b37574a2030"
+      }
+    },
+    {
+      "name": "OE3XSR-10",
+      "func": "build_call",
+      "in": {
+        "callsign": "OE3XSR-10"
+      },
+      "out": {
+        "internal_hex": "4f45335853523a"
+      }
+    },
+    {
+      "name": "DB0BRI-10",
+      "func": "build_call",
+      "in": {
+        "callsign": "DB0BRI-10"
+      },
+      "out": {
+        "internal_hex": "4442304252493a"
+      }
+    },
+    {
+      "name": "<empty>",
+      "func": "build_call",
+      "in": {
+        "callsign": ""
+      },
+      "out": {
+        "internal_hex": "20202020202030"
+      }
+    },
+    {
+      "name": "-5",
+      "func": "build_call",
+      "in": {
+        "callsign": "-5"
+      },
+      "out": {
+        "internal_hex": "20202020202035"
+      }
+    },
+    {
+      "name": "db0ttm-3",
+      "func": "build_call",
+      "in": {
+        "callsign": "db0ttm-3"
+      },
+      "out": {
+        "internal_hex": "44423054544d33"
+      }
+    },
+    {
+      "name": "ABCDEFGH",
+      "func": "build_call",
+      "in": {
+        "callsign": "ABCDEFGH"
+      },
+      "out": {
+        "internal_hex": "41424344454630"
+      }
+    },
+    {
+      "name": "AB CD",
+      "func": "build_call",
+      "in": {
+        "callsign": "AB CD"
+      },
+      "out": {
+        "internal_hex": "41422020202030"
+      }
+    },
+    {
+      "name": "A,B",
+      "func": "build_call",
+      "in": {
+        "callsign": "A,B"
+      },
+      "out": {
+        "internal_hex": "41202020202030"
+      }
+    },
+    {
+      "name": "K1-16",
+      "func": "build_call",
+      "in": {
+        "callsign": "K1-16"
+      },
+      "out": {
+        "internal_hex": "4b312020202030"
+      }
+    },
+    {
+      "name": "K1-31",
+      "func": "build_call",
+      "in": {
+        "callsign": "K1-31"
+      },
+      "out": {
+        "internal_hex": "4b31202020203f"
+      }
+    },
+    {
+      "name": "VK2ABC-0",
+      "func": "build_call",
+      "in": {
+        "callsign": "VK2ABC-0"
+      },
+      "out": {
+        "internal_hex": "564b3241424330"
+      }
+    },
+    {
+      "name": "F",
+      "func": "build_call",
+      "in": {
+        "callsign": "F"
+      },
+      "out": {
+        "internal_hex": "46202020202030"
+      }
+    },
+    {
+      "name": "123456",
+      "func": "build_call",
+      "in": {
+        "callsign": "123456"
+      },
+      "out": {
+        "internal_hex": "31323334353630"
+      }
+    },
+    {
+      "name": "DB0TTM0",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "44423054544d30"
+      },
+      "out": {
+        "callsign": "DB0TTM"
+      }
+    },
+    {
+      "name": "DB0AIS:",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "4442304149533a"
+      },
+      "out": {
+        "callsign": "DB0AIS-10"
+      }
+    },
+    {
+      "name": "N0CALL?",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "4e3043414c4c3f"
+      },
+      "out": {
+        "callsign": "N0CALL-15"
+      }
+    },
+    {
+      "name": "DB0BM 8",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "444230424d2038"
+      },
+      "out": {
+        "callsign": "DB0BM-8"
+      }
+    },
+    {
+      "name": "W1AW  0",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "57314157202030"
+      },
+      "out": {
+        "callsign": "W1AW"
+      }
+    },
+    {
+      "name": "\u0001BCDE 0",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "01424344452030"
+      },
+      "out": {
+        "callsign": "^ABCDE"
+      }
+    },
+    {
+      "name": "AB,CD 0",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "41422c43442030"
+      },
+      "out": {
+        "callsign": "ABCD"
+      }
+    },
+    {
+      "name": "\u001fZZ   0",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "1f5a5a20202030"
+      },
+      "out": {
+        "callsign": "^_ZZ"
+      }
+    },
+    {
+      "name": "ABCDEF9",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "41424344454639"
+      },
+      "out": {
+        "callsign": "ABCDEF-9"
+      }
+    },
+    {
+      "name": "axrfpr:DB0AAB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "44423041414230"
+      },
+      "out": {
+        "callsign": "DB0AAB"
+      }
+    },
+    {
+      "name": "axrfpr:AAB0DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "41414230444230"
+      },
+      "out": {
+        "callsign": "AAB0DB"
+      }
+    },
+    {
+      "name": "axrfpr:DB0TTM",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "44423054544d30"
+      },
+      "out": {
+        "callsign": "DB0TTM"
+      }
+    },
+    {
+      "name": "axrfpr:DB0AIS-10",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "4442304149533a"
+      },
+      "out": {
+        "callsign": "DB0AIS-10"
+      }
+    },
+    {
+      "name": "axrfpr:AIS:DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "4149533a444230"
+      },
+      "out": {
+        "callsign": "AIS:DB"
+      }
+    },
+    {
+      "name": "axrfpr:DB0ANP",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "444230414e5030"
+      },
+      "out": {
+        "callsign": "DB0ANP"
+      }
+    },
+    {
+      "name": "axrfpr:ANP0DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "414e5030444230"
+      },
+      "out": {
+        "callsign": "ANP0DB"
+      }
+    },
+    {
+      "name": "axrfpr:DB0BM-8",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "444230424d2038"
+      },
+      "out": {
+        "callsign": "DB0BM-8"
+      }
+    },
+    {
+      "name": "axrfpr:BM8DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "424d2038444230"
+      },
+      "out": {
+        "callsign": "BM8DB"
+      }
+    },
+    {
+      "name": "axrfpr:DB0BRI-10",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "4442304252493a"
+      },
+      "out": {
+        "callsign": "DB0BRI-10"
+      }
+    },
+    {
+      "name": "axrfpr:BRI:DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "4252493a444230"
+      },
+      "out": {
+        "callsign": "BRI:DB"
+      }
+    },
+    {
+      "name": "axrfpr:DB0EQ",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "44423045512030"
+      },
+      "out": {
+        "callsign": "DB0EQ"
+      }
+    },
+    {
+      "name": "axrfpr:EQ0DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "45512030444230"
+      },
+      "out": {
+        "callsign": "EQ0DB"
+      }
+    },
+    {
+      "name": "axrfpr:DB0HOB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "444230484f4230"
+      },
+      "out": {
+        "callsign": "DB0HOB"
+      }
+    },
+    {
+      "name": "axrfpr:HOB0DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "484f4230444230"
+      },
+      "out": {
+        "callsign": "HOB0DB"
+      }
+    },
+    {
+      "name": "axrfpr:DB0II",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "44423049492030"
+      },
+      "out": {
+        "callsign": "DB0II"
+      }
+    },
+    {
+      "name": "axrfpr:II0DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "49492030444230"
+      },
+      "out": {
+        "callsign": "II0DB"
+      }
+    },
+    {
+      "name": "axrfpr:DB0LX",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "4442304c582030"
+      },
+      "out": {
+        "callsign": "DB0LX"
+      }
+    },
+    {
+      "name": "axrfpr:LX0DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "4c582030444230"
+      },
+      "out": {
+        "callsign": "LX0DB"
+      }
+    },
+    {
+      "name": "axrfpr:DB0SWR-1",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "44423053575231"
+      },
+      "out": {
+        "callsign": "DB0SWR-1"
+      }
+    },
+    {
+      "name": "axrfpr:SWR1DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "53575231444230"
+      },
+      "out": {
+        "callsign": "SWR1DB"
+      }
+    },
+    {
+      "name": "axrfpr:DB0TTM-1",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "44423054544d31"
+      },
+      "out": {
+        "callsign": "DB0TTM-1"
+      }
+    },
+    {
+      "name": "axrfpr:DB0TTM-8",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "44423054544d38"
+      },
+      "out": {
+        "callsign": "DB0TTM-8"
+      }
+    },
+    {
+      "name": "axrfpr:DB0TTM-10",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "44423054544d3a"
+      },
+      "out": {
+        "callsign": "DB0TTM-10"
+      }
+    },
+    {
+      "name": "axrfpr:DB0UNI-9",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "444230554e4939"
+      },
+      "out": {
+        "callsign": "DB0UNI-9"
+      }
+    },
+    {
+      "name": "axrfpr:UNI9DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "554e4939444230"
+      },
+      "out": {
+        "callsign": "UNI9DB"
+      }
+    },
+    {
+      "name": "axrfpr:DD1UN",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "444431554e2030"
+      },
+      "out": {
+        "callsign": "DD1UN"
+      }
+    },
+    {
+      "name": "axrfpr:UN0DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "554e2030444230"
+      },
+      "out": {
+        "callsign": "UN0DB"
+      }
+    },
+    {
+      "name": "axrfpr:DF2UN",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "444632554e2030"
+      },
+      "out": {
+        "callsign": "DF2UN"
+      }
+    },
+    {
+      "name": "axrfpr:UN0HG-3",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "554e2030484733"
+      },
+      "out": {
+        "callsign": "UN0HG-3"
+      }
+    },
+    {
+      "name": "axrfpr:HG3PHB-2",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "48473350484232"
+      },
+      "out": {
+        "callsign": "HG3PHB-2"
+      }
+    },
+    {
+      "name": "axrfpr:DG1SFM",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "44473153464d30"
+      },
+      "out": {
+        "callsign": "DG1SFM"
+      }
+    },
+    {
+      "name": "axrfpr:SFM0DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "53464d30444230"
+      },
+      "out": {
+        "callsign": "SFM0DB"
+      }
+    },
+    {
+      "name": "axrfpr:DG1SFM-2",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "44473153464d32"
+      },
+      "out": {
+        "callsign": "DG1SFM-2"
+      }
+    },
+    {
+      "name": "axrfpr:SFM2DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "53464d32444230"
+      },
+      "out": {
+        "callsign": "SFM2DB"
+      }
+    },
+    {
+      "name": "axrfpr:DG4SDR-1",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "44473453445231"
+      },
+      "out": {
+        "callsign": "DG4SDR-1"
+      }
+    },
+    {
+      "name": "axrfpr:SDR1DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "53445231444230"
+      },
+      "out": {
+        "callsign": "SDR1DB"
+      }
+    },
+    {
+      "name": "axrfpr:DH5SE-1",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "44483553452031"
+      },
+      "out": {
+        "callsign": "DH5SE-1"
+      }
+    },
+    {
+      "name": "axrfpr:SE1DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "53452031444230"
+      },
+      "out": {
+        "callsign": "SE1DB"
+      }
+    },
+    {
+      "name": "axrfpr:DO1SCB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "444f3153434230"
+      },
+      "out": {
+        "callsign": "DO1SCB"
+      }
+    },
+    {
+      "name": "axrfpr:SCB0DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "53434230444230"
+      },
+      "out": {
+        "callsign": "SCB0DB"
+      }
+    },
+    {
+      "name": "axrfpr:PHB2IR-5",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "50484232495235"
+      },
+      "out": {
+        "callsign": "PHB2IR-5"
+      }
+    },
+    {
+      "name": "axrfpr:IR5PIT-7",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "49523550495437"
+      },
+      "out": {
+        "callsign": "IR5PIT-7"
+      }
+    },
+    {
+      "name": "axrfpr:PIT7DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "50495437444230"
+      },
+      "out": {
+        "callsign": "PIT7DB"
+      }
+    },
+    {
+      "name": "axrfpr:OE3XSR-10",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "4f45335853523a"
+      },
+      "out": {
+        "callsign": "OE3XSR-10"
+      }
+    },
+    {
+      "name": "axrfpr:XSR:DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "5853523a444230"
+      },
+      "out": {
+        "callsign": "XSR:DB"
+      }
+    },
+    {
+      "name": "axrfpr:OE6PKF-2",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "4f4536504b4632"
+      },
+      "out": {
+        "callsign": "OE6PKF-2"
+      }
+    },
+    {
+      "name": "axrfpr:PKF2OE-6",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "504b46324f4536"
+      },
+      "out": {
+        "callsign": "PKF2OE-6"
+      }
+    },
+    {
+      "name": "axrfpr:OE6XSR-9",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "4f453658535239"
+      },
+      "out": {
+        "callsign": "OE6XSR-9"
+      }
+    },
+    {
+      "name": "axrfpr:XSR9DB",
+      "func": "strcall",
+      "in": {
+        "internal_hex": "58535239444230"
+      },
+      "out": {
+        "callsign": "XSR9DB"
+      }
+    }
+  ]
+}

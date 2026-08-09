@@ -10,6 +10,9 @@ defmodule FluxNative do
     * `crc16_x25/1` — AX.25 frame-check sequence (CRC-16/X-25): poly `0x8408`
       (reflected), init `0xFFFF`, xorout `0xFFFF`, residual `0xF0B8`.
     * `fcs_append/1` / `fcs_check/1` — append / verify the little-endian FCS.
+    * `build_call/1` / `strcall/1` — text ⇄ FlexNet internal 7-byte callsign.
+    * `kiss_crc/1` — FlexNet KISS/SMACK link checksum.
+    * `kiss_frame/3` — full KISS wire frame (FEND/FESC framing + optional CRC).
   """
   use Rustler, otp_app: :flux_native, crate: "flux_native"
 
@@ -43,4 +46,32 @@ defmodule FluxNative do
   end
 
   def fcs_check(_frame), do: false
+
+  @doc """
+  Encode text `"CALL[-SSID]"` into the FlexNet internal 7-byte callsign form
+  (`[0..5]` = 6 uppercase ASCII, space-padded; `[6]` = `0x30 | (ssid &&& 0x0F)`).
+  """
+  @spec build_call(String.t()) :: binary()
+  def build_call(_text), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc """
+  Decode a 7-byte internal callsign back to text `"CALL[-SSID]"` (control chars
+  in caret notation; space/comma dropped; SSID 0 has no suffix).
+  """
+  @spec strcall(binary()) :: String.t()
+  def strcall(_internal), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc """
+  FlexNet KISS/SMACK link checksum over `data`. Non-standard CRC-16 (not the
+  AX.25 FCS) — host↔TNC link integrity only.
+  """
+  @spec kiss_crc(binary()) :: non_neg_integer()
+  def kiss_crc(_data), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc """
+  Build a full KISS wire frame: leading `FEND`, `cmd` + `payload` with FEND/FESC
+  escaping, an optional SMACK CRC (checksummed mode, `cmd 0x20`), trailing `FEND`.
+  """
+  @spec kiss_frame(byte(), binary(), boolean()) :: binary()
+  def kiss_frame(_cmd, _payload, _checksum), do: :erlang.nif_error(:nif_not_loaded)
 end
