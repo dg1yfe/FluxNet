@@ -94,6 +94,8 @@ as an isolated sidecar. Everything else is idiomatic Elixir.
   (`circuits_uart`), **KISS over TCP** (`gen_tcp`), **AXUDP** (`gen_udp`), **AXIP** (raw `:socket`),
   **6PACK over serial** (`circuits_uart`).
 - **`flux_client`** — a reference terminal + CLI over the core API (a modern `flextalk`).
+- **`sidecar/flux_rawfd`** (Rust) — the privileged fd-passing helper: opens the AXIP raw socket and
+  hands its fd to the unprivileged core (FD-12); the only component that needs `CAP_NET_RAW`/root.
 - **`sidecar/win_compat`** (Rust, Windows only) — the legacy-client compatibility surface (§7),
   isolated in its own process.
 
@@ -143,7 +145,7 @@ implementation choice:
 | KISS over TCP | `gen_tcp` (`KISS.TCP`, reconnecting) | none |
 | KISS over serial | `circuits_uart` (`KISS.Serial`) | none |
 | AXUDP | `gen_udp` (`AXUDP`; UDP port 93, FCS + source-peer auth) | FCS NIF |
-| AXIP | raw `:socket` (`AXIP`; IP proto 93, FCS + source-IP auth; needs `CAP_NET_RAW`/root) | FCS NIF |
+| AXIP | raw `:socket` (`AXIP`; IP proto 93, FCS + source-IP auth); fd from the `flux_rawfd` helper so the core stays unprivileged (FD-12) | FCS NIF + Rust helper |
 | 6PACK over serial | `circuits_uart` (`SixPack.Serial`) | 6PACK codec NIF |
 | (future) soundcard/DSP modem | dirty NIF or sidecar | Rust |
 | (future) hardware modems | sidecar | Rust |
@@ -166,8 +168,11 @@ crash-blast-radius*:
 
 - **NIF** — only for *pure, short, non-blocking, trusted* compute: CRC, callsign codec, framer. A
   future DSP modem (heavy but trusted compute) may use a **dirty NIF**.
-- **Sidecar** — for anything that *blocks, owns OS resources, or handles untrusted external input*:
-  the Windows compatibility shim (§7).
+- **Sidecar** — for anything that *blocks, owns OS resources, or needs privilege, or handles untrusted
+  external input*: the Windows compatibility shim (§7), and the **`flux_rawfd` helper** — the AXIP raw
+  socket needs `CAP_NET_RAW`/root, so a tiny privileged helper opens it and hands the **file descriptor**
+  to the unprivileged core over a Unix socket (`SCM_RIGHTS`), then exits; the core wraps the fd with
+  `:socket.open(Fd, …)` and all AXIP I/O runs unprivileged. The core is never elevated (FD-12).
 - **Neither** — ordinary network/serial channels are pure Elixir or a managed port.
 
 Spectrum, most-coupled → most-isolated: normal NIF → dirty NIF → managed port → sidecar process →
@@ -210,6 +215,9 @@ that same contract so **unmodified legacy clients run on the FluxNet core**.
 - Ship a **`mix release`** (bundles the runtime). Windows service via **`erlsrv`**; Linux **systemd**;
   macOS **launchd**; plus a `--foreground` console mode.
 - Rust NIFs shipped **precompiled** (`rustler_precompiled`) so end users need no Rust toolchain.
+- **AXIP only:** build the `flux_rawfd` helper (`mix flux.rawfd`, bundled into the release `priv/`) and
+  grant *it alone* the raw-socket privilege — `setcap cap_net_raw+ep flux_rawfd` (Linux) or setuid root
+  (macOS/BSD). The core service itself runs unprivileged (FD-12). Not needed for KISS / AXUDP / 6PACK.
 - **Nerves** is an option for a turnkey Raspberry-Pi packet-node appliance.
 
 ## 10. Roadmap

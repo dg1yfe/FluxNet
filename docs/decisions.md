@@ -103,6 +103,28 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   as they are added.
 - **Consequences:** state survives restarts; the persistence contract is fixed before routing needs it.
 
+## FD-12 — AXIP privilege separation via an fd-passing helper
+- **Status:** Accepted (2026-08-09).
+- **Context:** The **AXIP** channel needs a raw IP socket (`AF_INET`/`SOCK_RAW`, protocol 93), whose
+  creation the kernel gates on `CAP_NET_RAW` (Linux) or root (macOS/BSD). Opening it in-process would
+  force the **whole BEAM — the entire FluxNet core — to run privileged**, a poor security posture for
+  one optional channel.
+- **Decision:** Apply the FD-4 sidecar policy to AXIP. A tiny standalone helper, **`flux_rawfd`**
+  (Rust, `libc` only), is the **only** component that carries the privilege: it opens the raw socket
+  and passes the file descriptor to the unprivileged core over a Unix-domain socket via **`SCM_RIGHTS`**,
+  then exits. The core (`FluxChannel.RawFd`) receives the fd with `:socket.recvmsg/5` and wraps it with
+  `:socket.open(Fd, %{domain: :inet, type: :raw, protocol: 93})`; using an already-open raw socket needs
+  no privilege, so all AXIP I/O then runs unprivileged. `FluxChannel.AXIP` defaults to this
+  (`socket_source: :helper`); `:direct` keeps the old in-process open for when the VM is already
+  privileged. The privilege is granted to the helper binary at install (`setcap cap_net_raw+ep` on
+  Linux, setuid root on macOS/BSD); `mix flux.rawfd` builds it into `priv/` and a `mix release` bundles it.
+- **Verified (OTP 29):** `recvmsg` decodes the `SCM_RIGHTS` control message to an integer fd,
+  `:socket.open(Fd, …)` wraps the *same* live kernel socket, and `recvfrom` works from the receiver
+  process. Tested end-to-end against the real helper (`--udp` mode, unprivileged).
+- **Consequences:** the FluxNet core never needs elevation for AXIP; the privileged surface is ~150
+  lines of auditable, dependency-light Rust that runs briefly and exits. The same pattern generalises to
+  any future privileged resource (e.g. an IP-over-AX TUN device).
+
 ## FD-8 — MVP: KISS-first vertical slice
 - **Decision:** First deliverable is one real connected-mode QSO end-to-end over KISS (serial + TCP):
   primitives → KISS channel → minimal L2 `gen_statem` → CLI client, gated on the vectors. Then L3,

@@ -105,7 +105,7 @@ everything is healthy with the test suite:
 $ mix test
 ```
 
-(At the time of writing the suite reports **292 tests passing, 0 warnings**, and FluxNet is verified
+(At the time of writing the suite reports **304 tests passing, 0 warnings**, and FluxNet is verified
 interoperable with **Direwolf 1.8.1**.)
 
 ### 2.3 Build a release (for a permanent station)
@@ -395,8 +395,7 @@ peers = ["44.0.0.1:93", "gw.example.net:10093"]
 
 **AXIP — AX.25 over raw IP.** The older internet-link encapsulation: the same payload as AXUDP but
 carried directly in IP datagrams (**IP protocol 93**, no UDP header), so peers are plain IPs (no
-port). Opening the raw socket needs elevated privileges — `CAP_NET_RAW` on Linux, or root — so run
-the daemon accordingly; without them the channel reports `{:socket_open, :eperm}` and won't start.
+port).
 
 ```toml
 mycall = "N0CALL-1"
@@ -404,6 +403,20 @@ mycall = "N0CALL-1"
 type  = "axip"
 peers = ["44.0.0.1", "44.0.0.2"]     # source-IP authenticated; ports N/A
 ```
+
+The raw socket needs `CAP_NET_RAW`/root — but **FluxNet does not run the core as root for it**.
+Instead a tiny privileged helper, `flux_rawfd`, opens the socket and hands the file descriptor to the
+unprivileged core (over a Unix socket, via `SCM_RIGHTS`) and exits. You build it once and grant *only
+that binary* the privilege:
+
+```console
+$ mix flux.rawfd                                     # builds → apps/flux_channel/priv/flux_rawfd
+$ sudo setcap cap_net_raw+ep .../priv/flux_rawfd     # Linux
+# macOS/BSD: sudo chown root .../flux_rawfd && sudo chmod u+s .../flux_rawfd
+```
+
+Then run the station normally (unprivileged). If you happen to already run privileged, you can skip the
+helper by starting the channel with `socket_source: :direct` (opens the raw socket in-process).
 
 **6PACK — over serial to a 6PACK-compatible TNC.** The serial counterpart to KISS, for RMNC/
 TheNetNode-family TNCs. FluxNet packs each frame into a 6PACK channel-data packet (6-bit packing +
@@ -422,7 +435,8 @@ txd     = 0                 # TX-delay, 10 ms units
 
 > **Honest scope.** AXUDP is tested over real UDP sockets (two stations complete a QSO on localhost).
 > AXIP's packet pipeline (IP-header stripping, source-IP auth, FCS, routing) is tested with synthetic
-> datagrams, but the privileged raw socket itself isn't exercised in CI (it needs root); IPv4 only.
+> datagrams, and the `flux_rawfd` fd-passing handoff is tested end-to-end against the real helper in
+> its `--udp` mode; the privileged raw socket itself isn't exercised in CI (it needs root); IPv4 only.
 > The 6PACK codec is golden-vector tested and round-trips through its deframer, but has **not yet been
 > driven by physical 6PACK hardware**, and the fuller real-time handshake (priority counters, DCD,
 > ring auto-config) is not modelled.

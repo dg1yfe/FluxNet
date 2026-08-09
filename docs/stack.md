@@ -119,7 +119,8 @@ frame is also fanned out to monitor subscribers.
 | `FluxChannel.KISS.TCP` | KISS over `gen_tcp` (Direwolf/soundmodem/UZ7HO/another node); **opt-in auto-reconnect** for always-on service |
 | `FluxChannel.KISS.Serial` | KISS over a hardware TNC via `circuits_uart` |
 | `FluxChannel.AXUDP` | **AX.25 over UDP/IP** via `gen_udp` (port 93): appends/verifies the CRC-16/X-25 FCS, authenticates by source IP:port |
-| `FluxChannel.AXIP` | **AX.25 over raw IP** (proto 93) via OTP `:socket`: same FCS payload, strips the IP header on RX, authenticates by source IP; needs `CAP_NET_RAW`/root |
+| `FluxChannel.AXIP` | **AX.25 over raw IP** (proto 93) via OTP `:socket`: same FCS payload, strips the IP header on RX, authenticates by source IP. `socket_source: :helper` (default) gets the fd from `flux_rawfd` so the core stays unprivileged (FD-12); `:direct` opens in-process |
+| `FluxChannel.RawFd` | receives a raw-socket fd from the privileged `flux_rawfd` helper (Unix socket + `SCM_RIGHTS`) and wraps it with `:socket.open(Fd, …)`; `mode: :udp` for unprivileged testing |
 | `FluxChannel.SixPack` | **6PACK** framing/deframing codec (`frame/2` via `FluxNative.sixpack_encode`; a streaming `deframe/2` that collects 6-bit data between SOF-class bytes and skips control bytes) |
 | `FluxChannel.SixPack.Serial` | 6PACK over a serial TNC via `circuits_uart` (emits the PTT/priority byte, strips TXD on RX) |
 | `FluxChannel.DigipeaterNode` | a standalone **digipeater**: subscribes to a channel's monitor stream, repeats frames whose next hop is us |

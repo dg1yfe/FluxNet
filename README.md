@@ -24,8 +24,9 @@ networks and even the original client applications that are still on the air.
 >   over real connected L2 links on the inter-node PID; `L3.Relay` splices a routed CONNECT).
 > - **`flux_channel`**: four real transports behind one behaviour — **KISS-over-TCP** (`gen_tcp`;
 >   Direwolf, soundmodem, UZ7HO, or another node), **KISS-over-serial** (`circuits_uart`; hardware
->   TNCs), **AXUDP** (`gen_udp`) and **AXIP** (raw `:socket`, IP proto 93) for the internet-linked
->   path — both carrying AX.25 with the CRC-16/X-25 FCS + source-address auth — and
+>   TNCs), **AXUDP** (`gen_udp`) and **AXIP** (raw `:socket`, IP proto 93; the raw socket comes from
+>   the tiny privileged `flux_rawfd` helper via `SCM_RIGHTS`, so the core stays unprivileged) for the
+>   internet-linked path — both carrying AX.25 with the CRC-16/X-25 FCS + source-address auth — and
 >   **6PACK-over-serial** (a 6PACK-compatible TNC; 6-bit packing + additive checksum) — plus a
 >   `DigipeaterNode`, an in-memory loopback, and a shared-medium bus for tests.
 > - **`flux_client`**: an interactive terminal (`mix flux.client`) — connect, type, beacon, monitor.
@@ -39,7 +40,7 @@ networks and even the original client applications that are still on the air.
 > **through a digipeater**; the L3 router converges over real links and relays a routed CONNECT; the
 > node answers connects to its SSID range and relays. Two stations also complete a QSO over **real UDP
 > sockets** (AXUDP), and the 6PACK serial codec round-trips through its deframer. Covered by
-> unit/property/integration tests (`mix test`: **300 passing**, 0 warnings). Verified interoperable
+> unit/property/integration tests (`mix test`: **304 passing**, 0 warnings). Verified interoperable
 > with **Direwolf 1.8.1**.
 > *(Live/field testing of the node personality is deferred.)* New to it? Start with the
 > **[User Manual](docs/user-manual.md)**. For the design, see [`docs/architecture.md`](docs/architecture.md)
@@ -82,7 +83,7 @@ host = "127.0.0.1"
 port = 8001
 # serial:  serial = "/dev/ttyUSB0"   speed = 9600
 # axudp:   port = 93                  peers = ["44.0.0.1:93"]
-# axip:    peers = ["44.0.0.1"]       (raw socket; needs CAP_NET_RAW / root)
+# axip:    peers = ["44.0.0.1"]       (see the flux_rawfd helper note below)
 # 6pack:   serial = "/dev/ttyUSB0"    channel = 0   txd = 0
 
 [timing]
@@ -113,6 +114,20 @@ $ FLUXNET_CONFIG=station.toml _build/prod/rel/fluxnet/bin/fluxnet start
 
 Service unit files and per-OS install steps are in [`deploy/`](deploy/). Set `digipeat = true` in the
 config to run a digipeater on the channel.
+
+#### AXIP: the `flux_rawfd` helper
+
+AXIP needs a raw IP socket (proto 93), which requires `CAP_NET_RAW`/root. So the **core stays
+unprivileged**, a tiny helper opens the socket and passes the file descriptor to the core over a Unix
+socket (`SCM_RIGHTS`). Build it and grant *only the helper* the privilege:
+
+```console
+$ mix flux.rawfd                                   # builds → apps/flux_channel/priv/flux_rawfd
+$ sudo setcap cap_net_raw+ep .../priv/flux_rawfd   # Linux
+# macOS/BSD: sudo chown root .../flux_rawfd && sudo chmod u+s .../flux_rawfd
+```
+
+KISS, AXUDP, and 6PACK need none of this.
 
 ### Verified against Direwolf
 
