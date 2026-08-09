@@ -1,11 +1,11 @@
 defmodule FluxChannel.SixPack.Serial do
   @moduledoc """
-  6PACK-over-serial channel: drives a **6PACK-compatible TNC** (RMNC/TheNetNode
-  token-ring family) via `Circuits.UART`. Outbound AX.25 frames are wrapped in
-  6PACK channel-data packets (`FluxChannel.SixPack.frame/2`) and written to the
-  port; inbound bytes are deframed (`SixPack.deframe/2`, partial packets carried
-  across reads), checksum-verified, the TX-delay byte stripped, and the AX.25
-  frame routed to the matching link — the same contract as `KISS.Serial`.
+  6PACK-over-serial channel: talks the **6PACK** host↔TNC protocol (an alternative
+  to KISS) over `Circuits.UART` to a TNC running 6PACK firmware. Outbound AX.25
+  frames are wrapped in 6PACK channel-data packets (`FluxChannel.SixPack.frame/2`)
+  and written to the port; inbound bytes are deframed (`SixPack.deframe/2`, partial
+  packets carried across reads), checksum-verified, the TX-delay byte stripped, and
+  the AX.25 frame routed to the matching link — the same contract as `KISS.Serial`.
 
   Unlike KISS, 6PACK deliberately puts **no channel-access logic in the TNC**:
   DCD/PTT are conveyed in real time so the host's L2 does channel access. This
@@ -15,7 +15,7 @@ defmodule FluxChannel.SixPack.Serial do
   ## Options (`start_link/1`)
     * `:device` — port name, e.g. `"/dev/ttyUSB0"`, `"COM3"`, or a PTY (required)
     * `:speed` — baud (default 9600)
-    * `:channel` — TNC/ring address 0..7 (default 0)
+    * `:channel` — 6PACK channel / TNC address 0..7 (default 0)
     * `:txd` — TX-delay in 10 ms units sent with each packet (default 0)
     * `:name` — optional GenServer name
 

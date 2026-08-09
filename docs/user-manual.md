@@ -178,7 +178,7 @@ n2     = 4                 # max retransmission attempts before giving up
 | `serial` | `[transport]` | string | `nil` | Serial device path (e.g. `/dev/ttyUSB0`, `COM3`) — for `serial` and `6pack`. |
 | `speed` | `[transport]` | integer | `9600` | Serial baud rate. |
 | `peers` | `[transport]` | list of `"host:port"` | `[]` | `axudp`/`axip`: peers to transmit to and accept datagrams from (`axudp` authenticates source IP:port, `axip` source IP — its port is ignored). |
-| `channel` | `[transport]` | integer 0–7 | `0` | `6pack`: TNC/ring address. |
+| `channel` | `[transport]` | integer 0–7 | `0` | `6pack`: the 6PACK channel / TNC address. |
 | `txd` | `[transport]` | integer | `0` | `6pack`: TX-delay sent with each packet (10 ms units). |
 | `t1` | `[timing]` | integer (ms) | `3000` | Base retransmit/ack timer. |
 | `t3` | `[timing]` | integer (ms) | `180000` | Idle keepalive timer (3 minutes). |
@@ -418,10 +418,10 @@ $ sudo setcap cap_net_raw+ep .../priv/flux_rawfd     # Linux
 Then run the station normally (unprivileged). If you happen to already run privileged, you can skip the
 helper by starting the channel with `socket_source: :direct` (opens the raw socket in-process).
 
-**6PACK — over serial to a 6PACK-compatible TNC.** The serial counterpart to KISS, for RMNC/
-TheNetNode-family TNCs. FluxNet packs each frame into a 6PACK channel-data packet (6-bit packing +
-additive checksum) and emits the PTT/priority byte; on receive it verifies the checksum and routes
-the frame.
+**6PACK — over serial to a 6PACK TNC.** A serial host↔TNC protocol, an alternative to KISS, in which
+the host keeps real-time channel access (DCD/PTT are signalled continuously) and the TNC just does the
+HDLC/modem work. FluxNet packs each frame into a 6PACK channel-data packet (6-bit packing + additive
+checksum) and emits the PTT/priority byte; on receive it verifies the checksum and routes the frame.
 
 ```toml
 mycall = "N0CALL-1"
