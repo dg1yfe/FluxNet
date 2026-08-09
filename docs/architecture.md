@@ -4,6 +4,9 @@ FluxNet is a modern, cross-platform AX.25 packet-radio stack: a Layer-2 connecte
 Layer-3 router/digipeater, IP-over-AX.25, and pluggable radio channels — built in **Elixir/OTP** with
 **Rust** at the native edges.
 
+> This document is the **design & rationale**. For a module-by-module map of the whole stack (apps,
+> dependency graph, process trees, data flow, status matrix), see **[stack.md](stack.md)**.
+
 ## Clean-room note (read first)
 
 FluxNet is a **clean-room** implementation. This repository contains **only original work and

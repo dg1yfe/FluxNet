@@ -1,0 +1,274 @@
+# FluxNet stack reference
+
+A module-by-module map of the whole FluxNet stack: the apps, what each module does, how they depend
+on one another, the runtime process tree, and how a frame flows in and out. For *why* the stack is
+shaped this way (the Elixir/OTP + Rust rationale, the native-boundary policy, the clean-room note),
+see [architecture.md](architecture.md); for the decisions, [decisions.md](decisions.md).
+
+FluxNet is a `mix` **umbrella** of five apps. The engine is Elixir/OTP; a small Rust NIF crate holds
+the byte-exact hot paths. Nothing depends on an OS-provided AX.25 stack.
+
+## 1. Layers & apps
+
+```
+                       ┌───────────────────────────── clients ─────────────────────────────┐
+   user @ terminal ──▶ │ flux_client (mix flux.client)          flux_station (daemon/service)│
+                       │  Session + CLI + beacon/monitor         supervised channel + digi   │
+                       └───────────────────────────┬───────────────────────────────────────┘
+                                                   ▼
+   ┌──────────────────────────── flux_core (Elixir/OTP — the engine) ───────────────────────────┐
+   │  L2.Link (gen_statem, one per link)   AX25.Frame / AX25.Address (codec)   AX25.Digipeater    │
+   │  Config (TOML)      Store (atomic JSON)      Application (Registry + LinkSupervisor)          │
+   └───────────────────────────────────────────┬───────────────────────────────────────────────┘
+                                                ▼   (FluxChannel behaviour: send_frame/attach)
+   ┌────────────────────────────────── flux_channel (transports) ──────────────────────────────┐
+   │  KISS codec   KISS.TCP (gen_tcp, reconnect)   KISS.Serial (circuits_uart)                   │
+   │  DigipeaterNode   Loopback / SharedBus+BusChannel (dev/test)                                │
+   └───────────────────────────────────────────┬───────────────────────────────────────────────┘
+                                                ▼   (KISS framing via flux_native NIF)
+   ┌────────────────────────── flux_native (Rust NIFs via rustler) ────────────────────────────┐
+   │  crc16_x25 · fcs_append/fcs_check · build_call/strcall · kiss_crc · kiss_frame              │
+   └───────────────────────────────────────────────────────────────────────────────────────────┘
+                                                ▼
+                                         radio / network
+```
+
+**Dependency graph** (arrows = "depends on"):
+
+```mermaid
+graph TD
+  client[flux_client<br/>terminal]
+  station[flux_station<br/>daemon]
+  core[flux_core<br/>engine]
+  chan[flux_channel<br/>transports]
+  native[flux_native<br/>Rust NIFs]
+  toml([toml])
+  rustler([rustler])
+
+  client --> core
+  client --> chan
+  station --> core
+  station --> chan
+  chan --> core
+  chan --> native
+  core --> toml
+  native --> rustler
+```
+
+Note the deliberate seam: **`flux_core` does not depend on `flux_native`.** On-air AX.25 frames carry
+no FCS (the TNC/modem appends it), so the L2 frame codec is pure Elixir; the Rust primitives
+(CRC/KISS) are needed only at the KISS wire edge, which lives in `flux_channel`.
+
+## 2. `flux_native` — Rust NIFs (the byte-exact hot paths)
+
+Pure, short, non-blocking, trusted compute, exposed to the BEAM as NIFs (`rustler`). One Elixir facade
+`FluxNative` (`apps/flux_native/lib/flux_native.ex`) over `native/flux_native/src/lib.rs`. Every
+function is held bit-exact to the golden vectors in `test/vectors/` (the acceptance gate).
+
+| Function | Purpose |
+|----------|---------|
+| `crc16_x25/1` | AX.25 FCS (CRC-16/X-25: poly `0x8408` reflected, init/xorout `0xFFFF`, residual `0xF0B8`) |
+| `fcs_append/1`, `fcs_check/1` | append / verify the little-endian FCS (Elixir helpers over `crc16_x25`) |
+| `build_call/1`, `strcall/1` | text ⇄ 7-byte internal callsign (SSID, caret notation, space/comma rules) |
+| `kiss_crc/1` | FlexNet KISS/SMACK link checksum (non-standard CRC-16) |
+| `kiss_frame/3` | full KISS wire frame: FEND/FESC escaping + optional SMACK CRC |
+
+Ported bit-exact from the reversed oracle reference; distributable via `rustler_precompiled` so end
+users need no Rust toolchain.
+
+## 3. `flux_core` — the protocol engine (Elixir/OTP)
+
+The brain. No transport code, no native code — pure protocol + state + persistence.
+
+| Module | Responsibility |
+|--------|----------------|
+| `FluxCore.Application` | OTP app: starts a `Registry` (`FluxCore.Registry`) + a `DynamicSupervisor` (`FluxCore.LinkSupervisor`) — the modern, isolated replacement for the original's fixed QSO table |
+| `FluxCore.AX25.Address` | on-air callsign codec (`<<1` shift, SSID octet), command/H-bit helpers (`repeated?`, `mark_repeated`, `same?`), `parse`/`to_string` |
+| `FluxCore.AX25.Frame` | AX.25 v2.0 frame **encode/decode** — I/S/U control bytes, digipeater path (with H-bits), PID/info, command/response C-bit; constructors `sabm/ua/disc/dm/rr/rnr/rej/info/ui` |
+| `FluxCore.AX25.Digipeater` | pure repeat rule: repeat iff we are the next un-repeated hop, set its H-bit (natural loop prevention) |
+| `FluxCore.L2.Link` | **the connected-mode L2 engine** — a `gen_statem`, one process per link (§5) |
+| `FluxCore.Config` | user-editable **TOML** station config → `%Config{}`; `load/1`, `from_map/1`, `merge/2` (defaults < file < CLI) |
+| `FluxCore.Store` | **atomic JSON persistence** to a data dir (`$FLUXNET_DATA` else `~/.fluxnet`): write-temp + rename; the foundation the future route table reuses |
+
+## 4. `flux_channel` — transports & the channel contract
+
+Everything that moves bytes to/from a medium sits behind one behaviour, `FluxChannel`
+(`send_frame/2`, `attach/4`; transports also expose `monitor/2`). RX frames are KISS-deframed, AX.25-
+decoded, and routed to the `L2.Link` matching the frame's `{local, remote}` callsign pair; every heard
+frame is also fanned out to monitor subscribers.
+
+| Module | Role |
+|--------|------|
+| `FluxChannel` | the behaviour (transport contract) |
+| `FluxChannel.KISS` | KISS framing/deframing codec (`frame/3` via `FluxNative.kiss_frame`; `deframe/1` de-escaper with partial-frame remainder) |
+| `FluxChannel.KISS.TCP` | KISS over `gen_tcp` (Direwolf/soundmodem/UZ7HO/another node); **opt-in auto-reconnect** for always-on service |
+| `FluxChannel.KISS.Serial` | KISS over a hardware TNC via `circuits_uart` |
+| `FluxChannel.DigipeaterNode` | a standalone **digipeater**: subscribes to a channel's monitor stream, repeats frames whose next hop is us |
+| `FluxChannel.Loopback` | in-memory 2-endpoint channel (dev/test) — pipes A↔B through real KISS framing |
+| `FluxChannel.SharedBus` + `FluxChannel.BusChannel` | in-memory **shared medium with a reachability topology** + a `FluxChannel` over it — for multi-node/digipeater tests (e.g. A↔DIGI↔B) |
+
+Planned behind the same behaviour: **AXUDP/AXIP** (`gen_udp`), **6PACK**, and hardware modems.
+
+## 5. The L2 engine (`FluxCore.L2.Link`) in detail
+
+AX.25 connected-mode is a textbook protocol FSM, so each link is a `gen_statem` process whose data is
+that link's control block (own/peer address, digipeater `path`, `V(S)/V(R)/V(A)`, the I-frame send
+queue + unacked list, T1/T3, retry counter, `peer_busy`/`reject_sent`, and the adaptive-timing `srtt`).
+
+- **States:** `disconnected → awaiting_connection → connected ⇄ timer_recovery`, plus
+  `awaiting_release` for teardown.
+
+```mermaid
+stateDiagram-v2
+  [*] --> disconnected
+  disconnected --> awaiting_connection: connect / send SABM
+  disconnected --> connected: rx SABM / send UA
+  awaiting_connection --> connected: rx UA
+  awaiting_connection --> disconnected: rx DM / T1×N2
+  connected --> timer_recovery: T1 or T3 expiry / poll RR(P=1)
+  timer_recovery --> connected: valid N(R) / recovered
+  timer_recovery --> disconnected: T1×N2 / send DM
+  connected --> awaiting_release: disconnect / send DISC
+  connected --> disconnected: rx DISC / send UA
+  awaiting_release --> disconnected: rx UA or DM
+```
+- **Implemented (v2.x, modulo-8):** SABM/UA/DISC/DM; I-frames with a `k`-frame window + RR ack;
+  **REJ** recovery both ways; **timer-recovery** (T1 poll RR(P=1) up to N2); **RNR** flow control;
+  **T3** idle keepalive; N(R) window validation (out-of-window ⇒ DM + disconnect); P/F semantics;
+  **digipeating** (connect via a path; responder auto-reverses it); **UI** frames.
+- **Adaptive timing:** measured RTT → smoothed **SRTT** (α = 7/8, Karn's algorithm); `RTO = SRTT`
+  doubled per retry, bounded `[100 ms, t1_max]`.
+- **API:** `start_link/1` (`:local`,`:remote`,`:tx`,`:owner`,`:path`,`:t1`,`:t3`,`:t1_max`,`:n2`),
+  `connect/1`, `send_data/2`, `disconnect/1`, `deliver/2` (channel → link). Notifies the owner with
+  `{:l2, link, :connected | {:data, bin} | {:disconnected, reason}}`.
+- **Not yet:** SREJ, extended (modulo-128) sequencing, segmentation, DAMA.
+
+## 6. `flux_client` — the interactive terminal
+
+A modern *flextalk* / console TNC.
+
+| Module | Role |
+|--------|------|
+| `FluxClient.Session` | owns one `L2.Link`, relays L2 events to a subscriber as `{:flux, session, event}`; transport-agnostic (caller supplies `:tx` and an `:on_link` wiring hook) |
+| `FluxClient.CLI` | the interactive loop (line in / async printer out), a pure `interpret/1` command parser (`/connect /disconnect /beacon /monitor /help /quit`), config assembly, `beacon_frame/3`, monitor formatting |
+| `Mix.Tasks.Flux.Client` | `mix flux.client --config … --call … [--host/--port/--serial/--speed/--monitor]` |
+
+## 7. `flux_station` — the always-on daemon
+
+The headless station a release runs as a service.
+
+| Module | Role |
+|--------|------|
+| `FluxStation` | supervisor: brings up the channel (`KISS.TCP` auto-reconnect, or `KISS.Serial`) named `FluxStation.Channel` and, if `config.digipeat`, a `DigipeaterNode` named `FluxStation.Digipeater` |
+| `FluxStation.Application` | starts the station from `:flux_station, :station` app env (set by `config/runtime.exs` from `FLUXNET_CONFIG`); empty in dev/test so nothing opens a channel |
+| `Mix.Tasks.Flux.Station` | `mix flux.station --config …` — foreground runner for dev |
+
+Packaged as the `mix release` **`fluxnet`**; service units for systemd/launchd/Windows live in
+[`deploy/`](../deploy/) (config via `FLUXNET_CONFIG`, data via `FLUXNET_DATA`, graceful stop on SIGTERM).
+
+## 8. Runtime process trees
+
+**Interactive client** (`mix flux.client`):
+
+```mermaid
+graph TD
+  main[CLI.main]
+  main --> ch["KISS.TCP / Serial<br/>(channel)"]
+  main --> pr["printer process<br/>renders {:flux,…} + monitor"]
+  main --> sess[FluxClient.Session]
+  sess --> link["FluxCore.L2.Link<br/>(gen_statem — the QSO)"]
+```
+
+**Station daemon** (release / `mix flux.station`):
+
+```mermaid
+graph TD
+  app[FluxStation.Application] --> root[FluxStation.RootSupervisor]
+  root --> st["FluxStation<br/>(one_for_one)"]
+  st --> chan["FluxStation.Channel<br/>KISS.TCP{reconnect} / KISS.Serial"]
+  st --> digi["FluxStation.Digipeater<br/>DigipeaterNode (if digipeat)"]
+```
+
+Plus the always-present `flux_core` tree for dynamically supervised links:
+
+```mermaid
+graph TD
+  fapp[FluxCore.Application] --> fsup[FluxCore.Supervisor]
+  fsup --> reg[FluxCore.Registry]
+  fsup --> lsup["FluxCore.LinkSupervisor<br/>(DynamicSupervisor)"]
+  lsup -.-> l1[L2.Link]
+  lsup -.-> l2[L2.Link]
+  lsup -.-> ln[…]
+```
+
+## 9. Data flow
+
+**Transmit** (app → wire):
+```mermaid
+sequenceDiagram
+  participant App as Session/CLI
+  participant Link as L2.Link
+  participant Ch as Channel (KISS)
+  participant NIF as flux_native
+  participant TNC as TNC / Direwolf
+  App->>Link: send_data(bytes)
+  Note over Link: enqueue · window · build I-frame (Frame.encode, no FCS)
+  Link->>Ch: tx.(on-air bytes)
+  Ch->>NIF: kiss_frame (FEND/FESC [+SMACK])
+  NIF-->>Ch: KISS bytes
+  Ch->>TNC: gen_tcp / circuits_uart
+  Note over TNC: add FCS · key PTT → RF
+```
+
+**Receive** (wire → app):
+```mermaid
+sequenceDiagram
+  participant TNC as TNC / Direwolf
+  participant Ch as Channel (KISS)
+  participant Mon as monitor subs
+  participant Link as L2.Link
+  participant App as owner (Session/CLI)
+  TNC->>Ch: KISS bytes
+  Note over Ch: KISS.deframe (de-escape · carry partial) · Frame.decode
+  Ch->>Mon: {:ax25_monitor, frame}
+  Ch->>Link: deliver(bytes)  [routed by {dest,src}]
+  Note over Link: seq/ack · REJ/RNR · recovery
+  Link->>App: {:l2, link, {:data, …}}
+```
+
+A **digipeater** consumes the same monitor stream: `DigipeaterNode` sees each decoded frame, and if we
+are the next un-repeated hop, `Digipeater.repeat/2` marks the H-bit and re-sends via `send_frame`.
+
+## 10. Native-code boundary (summary)
+
+Rust is used only at the edges, chosen per component by *blocking + trust + crash-blast-radius*
+(see [architecture.md](architecture.md) §6). Today: **NIFs** for the pure primitives (`flux_native`);
+**pure Elixir / managed ports** for all channels (`gen_tcp`, `circuits_uart`); a **sidecar** is
+reserved for the future Windows legacy-client compat shim and any DSP modem.
+
+## 11. Status matrix
+
+| Area | Module(s) | Status |
+|------|-----------|--------|
+| CRC / callsign / KISS primitives | `flux_native` | ✅ golden-vectored |
+| AX.25 frame + address codec | `AX25.Frame`, `AX25.Address` | ✅ |
+| L2 connected mode (+REJ/RNR/recovery/T3/adaptive T1) | `L2.Link` | ✅ |
+| Digipeating (L2) + UI | `AX25.Digipeater`, `DigipeaterNode`, `Frame.ui` | ✅ |
+| KISS transports (TCP+reconnect, serial) | `KISS.TCP`, `KISS.Serial` | ✅ (serial datapath shares TCP's, hardware-untested) |
+| Config + persistence | `Config`, `Store` | ✅ |
+| Interactive client | `flux_client` | ✅ |
+| Always-on daemon + release + services | `flux_station`, `deploy/` | ✅ (Direwolf-verified) |
+| **L3 routing / node personality** | — | ⏳ deferred (FD-10) — reference recovered, design pending |
+| AXUDP/AXIP, 6PACK, IP-over-AX | — | ⏳ planned |
+| Windows legacy-client compat sidecar | `sidecar/win_compat` | ⏳ planned |
+| Hardware modems (soundcard/USB/parallel) | — | ⏳ planned |
+
+## 12. Where to look
+
+- Engine: `apps/flux_core/lib/flux_core/` (`l2/link.ex`, `ax25/{frame,address,digipeater}.ex`,
+  `config.ex`, `store.ex`).
+- Primitives: `apps/flux_native/{lib/flux_native.ex, native/flux_native/src/lib.rs}`.
+- Transports: `apps/flux_channel/lib/flux_channel/` (`kiss.ex`, `kiss/{tcp,serial}.ex`,
+  `digipeater_node.ex`, `loopback.ex`, `shared_bus.ex`, `bus_channel.ex`).
+- Clients: `apps/flux_client/lib/…`, `apps/flux_station/lib/…`.
+- Acceptance gate: `test/vectors/`. Live interop: `integration/direwolf/`. Service: `deploy/`.
