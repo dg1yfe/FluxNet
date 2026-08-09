@@ -19,6 +19,8 @@ networks and even the original client applications that are still on the air.
 >   recovery (both directions), **RNR** flow control, a **timer-recovery** state with polled RR(P=1)
 >   enquiry up to N2, the **T3** idle keepalive, N(R) validation, P/F handling, **digipeating** (via
 >   paths with auto-reversal), **UI** beacons, and **adaptive T1** (SRTT + backoff, Karn's algorithm).
+>   Plus an **L3 distance-vector router** (`L3.Router`/`RouteTable`/`Protocol`): split-horizon route
+>   exchange, accumulating metric, aging — engine complete (on-air binding next).
 > - **`flux_channel`**: KISS codec + real transports — **KISS-over-TCP** (`gen_tcp`; Direwolf,
 >   soundmodem, UZ7HO, or another node) and **KISS-over-serial** (`circuits_uart`; hardware TNCs) —
 >   plus a `DigipeaterNode`, an in-memory loopback, and a shared-medium bus for tests.

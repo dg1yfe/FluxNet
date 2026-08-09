@@ -88,7 +88,10 @@ The brain. No transport code, no native code — pure protocol + state + persist
 | `FluxCore.AX25.Digipeater` | pure repeat rule: repeat iff we are the next un-repeated hop, set its H-bit (natural loop prevention) |
 | `FluxCore.L2.Link` | **the connected-mode L2 engine** — a `gen_statem`, one process per link (§5) |
 | `FluxCore.Config` | user-editable **TOML** station config → `%Config{}`; `load/1`, `from_map/1`, `merge/2` (defaults < file < CLI) |
-| `FluxCore.Store` | **atomic JSON persistence** to a data dir (`$FLUXNET_DATA` else `~/.fluxnet`): write-temp + rename; the foundation the future route table reuses |
+| `FluxCore.Store` | **atomic JSON persistence** to a data dir (`$FLUXNET_DATA` else `~/.fluxnet`): write-temp + rename |
+| `FluxCore.L3.Route` / `FluxCore.L3.RouteTable` | the **distance-vector route table** (pure): `learn` (per-hop cost add), `best`, `advertise` (split-horizon), `expire` (aging) |
+| `FluxCore.L3.Router` | the **L3 router process**: neighbours + periodic advertise/age, `resolve/2`, `find/2`, `learn/3` |
+| `FluxCore.L3.Protocol` | inter-node exchange **wire codec** (advertise / find / found) for routing over a real link |
 
 ## 4. `flux_channel` — transports & the channel contract
 
@@ -142,6 +145,21 @@ stateDiagram-v2
   `connect/1`, `send_data/2`, `disconnect/1`, `deliver/2` (channel → link). Notifies the owner with
   `{:l2, link, :connected | {:data, bin} | {:disconnected, reason}}`.
 - **Not yet:** SREJ, extended (modulo-128) sequencing, segmentation, DAMA.
+
+### The L3 router (`FluxCore.L3.*`)
+
+A **distance-vector** router modelled on the reversed FlexNet auto-router (FD-10). `RouteTable` (pure)
+learns destinations from neighbours' advertisements, adding the per-hop link cost, keeps the lowest-cost
+next hop (refreshing from the current next hop even if its cost rose), applies **split-horizon** when
+advertising, ages out stale learned routes, and never overrides a locally-owned destination. `Router`
+(a GenServer) wraps it: registers neighbours (each with a base link cost and a `send` callback),
+periodically advertises (split-horizon) + ages, and answers `resolve/2`. `Protocol` serialises the
+exchange (`R`/`F`/`V` lines) for transport over a real connected link.
+
+The **engine** is complete and tested (convergence, correct accumulated cost, split-horizon stability,
+aging). **Pending (on-air binding):** wiring neighbour `send` to real connected L2 links (inter-node
+PID), the reactive `FIND` UI flood, the CONNECT→resolve→relay splice, and bit-exact legacy wire
+compatibility (a `Protocol` swap). The metric will derive from each link's SRTT (already measured, §5).
 
 ## 6. `flux_client` — the interactive terminal
 
@@ -258,7 +276,8 @@ reserved for the future Windows legacy-client compat shim and any DSP modem.
 | Config + persistence | `Config`, `Store` | ✅ |
 | Interactive client | `flux_client` | ✅ |
 | Always-on daemon + release + services | `flux_station`, `deploy/` | ✅ (Direwolf-verified) |
-| **L3 routing / node personality** | — | ⏳ unblocked (FD-10) — reference analysed, design sketched; implementation to schedule |
+| **L3 routing engine** (distance-vector) | `L3.RouteTable`, `L3.Router`, `L3.Protocol` | ✅ engine + wire codec (tested) |
+| L3 on-air binding + node/BBS personality | — | ⏳ next: neighbour L2 links, reactive FIND, CONNECT→relay, legacy wire-compat |
 | AXUDP/AXIP, 6PACK, IP-over-AX | — | ⏳ planned |
 | Windows legacy-client compat sidecar | `sidecar/win_compat` | ⏳ planned |
 | Hardware modems (soundcard/USB/parallel) | — | ⏳ planned |

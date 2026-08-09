@@ -1,0 +1,106 @@
+defmodule FluxCore.L3.RouteTable do
+  @moduledoc """
+  The distance-vector route table (pure). Keyed by destination callsign; each
+  value is a `FluxCore.L3.Route`.
+
+  Mirrors the FlexNet auto-router model (FD-10): learn destinations from
+  neighbours' advertisements, adding the per-hop link cost; keep the lowest-cost
+  next hop; refresh from the current next hop even if its cost rose; apply
+  **split-horizon** when advertising; and **age out** stale learned routes.
+  Locally-owned destinations have cost 0 and never expire or get overridden.
+
+  All operations are pure functions over a plain map, so they are trivially
+  unit- and property-testable; `FluxCore.L3.Router` wraps this in a process.
+  """
+  alias FluxCore.AX25.Address
+  alias FluxCore.L3.Route
+
+  @type t :: %{optional(String.t()) => Route.t()}
+
+  # A route at/above this cost is considered unreachable (bounds count-to-infinity).
+  @infinity 30_000
+
+  @doc "An empty table."
+  @spec new() :: t()
+  def new, do: %{}
+
+  @doc "The unreachable-cost threshold."
+  def infinity, do: @infinity
+
+  @doc "Insert/refresh a locally-owned destination (cost 0, never ages out)."
+  @spec put_local(t(), String.t(), integer()) :: t()
+  def put_local(table, dest, now) do
+    d = norm(dest)
+    Map.put(table, d, %Route{dest: d, next_hop: :local, cost: 0, updated_at: now})
+  end
+
+  @doc "Insert/refresh a direct route to a neighbour (`next_hop` = itself, `cost` = link cost)."
+  @spec put_neighbor(t(), String.t(), non_neg_integer(), integer()) :: t()
+  def put_neighbor(table, neighbor, link_cost, now) do
+    n = norm(neighbor)
+    accept(table, %Route{dest: n, next_hop: n, cost: link_cost, updated_at: now})
+  end
+
+  @doc """
+  Distance-vector update from `neighbor`'s advertisement.
+
+  `advertised` is a list of `{dest, adv_cost}`; `link_cost` is the base cost to
+  reach `neighbor`. Each route is considered at `link_cost + adv_cost`.
+  """
+  @spec learn(t(), String.t(), [{String.t(), non_neg_integer()}], non_neg_integer(), integer()) ::
+          t()
+  def learn(table, neighbor, advertised, link_cost, now) do
+    n = norm(neighbor)
+
+    Enum.reduce(advertised, table, fn {dest, adv_cost}, acc ->
+      cost = link_cost + adv_cost
+
+      if cost >= @infinity do
+        acc
+      else
+        accept(acc, %Route{dest: norm(dest), next_hop: n, cost: cost, updated_at: now})
+      end
+    end)
+  end
+
+  @doc "The best route to `dest`, or `nil`."
+  @spec best(t(), String.t()) :: Route.t() | nil
+  def best(table, dest), do: Map.get(table, norm(dest))
+
+  @doc """
+  The advertisement to send to neighbour `to`, as `{dest, cost}` — with
+  **split-horizon**: routes learned *via* `to` are omitted (we never tell a
+  neighbour about routes we learned from it).
+  """
+  @spec advertise(t(), String.t()) :: [{String.t(), non_neg_integer()}]
+  def advertise(table, to) do
+    t = norm(to)
+
+    for {_dest, %Route{} = r} <- table, r.next_hop != t, do: {r.dest, r.cost}
+  end
+
+  @doc "Drop learned routes older than `ttl` ms (locals never age out)."
+  @spec expire(t(), non_neg_integer(), integer()) :: t()
+  def expire(table, ttl, now) do
+    for {k, r} <- table, keep?(r, ttl, now), into: %{}, do: {k, r}
+  end
+
+  # ---- internals --------------------------------------------------------------
+  # Accept a candidate route under distance-vector rules.
+  defp accept(table, %Route{dest: dest} = cand) do
+    case Map.get(table, dest) do
+      # never override a locally-owned destination
+      %Route{next_hop: :local} -> table
+      # refresh from the current next hop (even if the cost rose), or take a cheaper path
+      %Route{next_hop: nh} when nh == cand.next_hop -> Map.put(table, dest, cand)
+      %Route{cost: cur} when cand.cost < cur -> Map.put(table, dest, cand)
+      %Route{} -> table
+      nil -> Map.put(table, dest, cand)
+    end
+  end
+
+  defp keep?(%Route{next_hop: :local}, _ttl, _now), do: true
+  defp keep?(%Route{updated_at: u}, ttl, now), do: now - u <= ttl
+
+  defp norm(call), do: call |> Address.parse() |> Address.to_string()
+end
