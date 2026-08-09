@@ -14,7 +14,7 @@ defmodule FluxCore.Config do
       path   = ["DB0REL-1"]
 
       [transport]
-      type = "tcp"        # or "serial"
+      type = "tcp"        # "tcp" | "serial" | "axudp" | "6pack"
       host = "127.0.0.1"
       port = 8001
 
@@ -22,6 +22,13 @@ defmodule FluxCore.Config do
       t1 = 3000
       t3 = 180000
       n2 = 4
+
+  Other transports:
+      [transport]                      [transport]
+      type  = "axudp"                  type    = "6pack"
+      port  = 93        # local bind   serial  = "/dev/ttyUSB0"
+      peers = ["44.0.0.1:93"]          channel = 0     # ring address 0..7
+                                       txd     = 0     # TX delay, 10 ms units
   """
 
   defstruct mycall: "N0CALL",
@@ -30,6 +37,9 @@ defmodule FluxCore.Config do
             port: 8001,
             serial: nil,
             speed: 9600,
+            peers: [],
+            sixpack_channel: 0,
+            txd: 0,
             t1: 3_000,
             t3: 180_000,
             t1_max: 30_000,
@@ -72,6 +82,9 @@ defmodule FluxCore.Config do
       port: get(transport, "port", d.port),
       serial: serial,
       speed: get(transport, "speed", d.speed),
+      peers: parse_peers(get(transport, "peers", d.peers)),
+      sixpack_channel: get(transport, "channel", d.sixpack_channel),
+      txd: get(transport, "txd", d.txd),
       t1: get(timing, "t1", d.t1),
       t3: get(timing, "t3", d.t3),
       t1_max: get(timing, "t1_max", d.t1_max),
@@ -106,7 +119,27 @@ defmodule FluxCore.Config do
 
   defp transport_type("serial", _serial), do: :serial
   defp transport_type("tcp", _serial), do: :tcp
+  defp transport_type("axudp", _serial), do: :axudp
+  defp transport_type("6pack", _serial), do: :sixpack
+  defp transport_type("sixpack", _serial), do: :sixpack
   # No explicit type: infer serial if a device was given, else TCP.
   defp transport_type(_other, serial) when is_binary(serial), do: :serial
   defp transport_type(_other, _serial), do: :tcp
+
+  # Parse AXUDP peers: a list of "host:port" strings → [{host_charlist, port}].
+  defp parse_peers(peers) when is_list(peers), do: Enum.map(peers, &parse_peer/1)
+  defp parse_peers(_), do: []
+
+  defp parse_peer(peer) when is_binary(peer) do
+    case String.split(peer, ":", parts: 2) do
+      [host, port] -> {String.to_charlist(host), String.to_integer(port)}
+      [host] -> {String.to_charlist(host), 93}
+    end
+  end
+
+  defp parse_peer({host, port}) when is_integer(port),
+    do: {to_charlist_host(host), port}
+
+  defp to_charlist_host(h) when is_binary(h), do: String.to_charlist(h)
+  defp to_charlist_host(h), do: h
 end

@@ -35,6 +35,40 @@ defmodule FluxCore.ConfigTest do
       assert c.serial == "/dev/ttyUSB0"
       assert c.speed == 19_200
     end
+
+    test "parses an AXUDP transport with peers" do
+      c =
+        Config.from_map(%{
+          "transport" => %{
+            "type" => "axudp",
+            "port" => 93,
+            "peers" => ["44.0.0.1:93", "gw.example:10093"]
+          }
+        })
+
+      assert c.transport == :axudp
+      assert c.port == 93
+      assert c.peers == [{~c"44.0.0.1", 93}, {~c"gw.example", 10_093}]
+    end
+
+    test "parses a 6PACK transport (both type spellings)" do
+      for type <- ["6pack", "sixpack"] do
+        c =
+          Config.from_map(%{
+            "transport" => %{
+              "type" => type,
+              "serial" => "/dev/ttyUSB0",
+              "channel" => 3,
+              "txd" => 8
+            }
+          })
+
+        assert c.transport == :sixpack
+        assert c.serial == "/dev/ttyUSB0"
+        assert c.sixpack_channel == 3
+        assert c.txd == 8
+      end
+    end
   end
 
   describe "load/1" do

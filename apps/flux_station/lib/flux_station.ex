@@ -1,12 +1,12 @@
 defmodule FluxStation do
   @moduledoc """
-  The station supervision tree: brings up the KISS channel and, if enabled, a
-  digipeater, from a `FluxCore.Config`. This is the always-on core that a
+  The station supervision tree: brings up the configured channel and, if enabled,
+  a digipeater, from a `FluxCore.Config`. This is the always-on core that a
   `mix release` runs as a service.
 
   Children (all `:one_for_one`, started in order):
-    * the channel (`KISS.TCP` with reconnect, or `KISS.Serial`), named
-      `FluxStation.Channel`
+    * the channel, chosen by `config.transport`, named `FluxStation.Channel`:
+      `KISS.TCP` (reconnecting), `KISS.Serial`, `AXUDP`, or `SixPack.Serial`
     * (if `config.digipeat` and a callsign is set) `FluxChannel.DigipeaterNode`,
       named `FluxStation.Digipeater`
 
@@ -15,7 +15,7 @@ defmodule FluxStation do
   `FLUXNET_CONFIG`).
   """
   use Supervisor
-  alias FluxChannel.{DigipeaterNode, KISS}
+  alias FluxChannel.{AXUDP, DigipeaterNode, KISS, SixPack}
   alias FluxCore.Config
 
   @channel FluxStation.Channel
@@ -36,6 +36,14 @@ defmodule FluxStation do
   defp channel_spec(%Config{transport: :serial} = c),
     do: {KISS.Serial, [device: c.serial, speed: c.speed, name: @channel]}
 
+  defp channel_spec(%Config{transport: :axudp} = c),
+    do: {AXUDP, [port: c.port, peers: c.peers, name: @channel]}
+
+  defp channel_spec(%Config{transport: :sixpack} = c),
+    do:
+      {SixPack.Serial,
+       [device: c.serial, speed: c.speed, channel: c.sixpack_channel, txd: c.txd, name: @channel]}
+
   defp channel_spec(%Config{} = c),
     do: {KISS.TCP, [host: c.host, port: c.port, reconnect: true, name: @channel]}
 
@@ -49,5 +57,7 @@ defmodule FluxStation do
   defp digipeater_spec(_config), do: []
 
   defp transport_mod(:serial), do: KISS.Serial
+  defp transport_mod(:axudp), do: AXUDP
+  defp transport_mod(:sixpack), do: SixPack.Serial
   defp transport_mod(_), do: KISS.TCP
 end

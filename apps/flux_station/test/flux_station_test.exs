@@ -42,6 +42,24 @@ defmodule FluxStationTest do
     assert Process.whereis(FluxStation.Digipeater) == nil
   end
 
+  test "starts an AXUDP channel + digipeater for an axudp transport" do
+    # port 0 → ephemeral bind (93 is privileged)
+    config = %Config{
+      mycall: "DIGI-1",
+      transport: :axudp,
+      port: 0,
+      peers: [{~c"127.0.0.1", 10_093}],
+      digipeat: true
+    }
+
+    start_supervised!({FluxStation, config})
+    channel = Process.whereis(FluxStation.Channel)
+    assert channel != nil
+    assert Process.whereis(FluxStation.Digipeater) != nil
+    # it really is an AXUDP channel bound to a real socket
+    assert is_integer(FluxChannel.AXUDP.port(channel))
+  end
+
   defp accept_loop(listen) do
     case :gen_tcp.accept(listen) do
       {:ok, _sock} -> accept_loop(listen)
