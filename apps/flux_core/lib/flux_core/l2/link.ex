@@ -56,6 +56,7 @@ defmodule FluxCore.L2.Link do
             t1_max: @default_t1_max,
             n2: @default_n2,
             path: [],
+            pid: 0xF0,
             srtt: @default_t1,
             sent_at: nil,
             vs: 0,
@@ -92,6 +93,7 @@ defmodule FluxCore.L2.Link do
       t1_max: Keyword.get(opts, :t1_max, @default_t1_max),
       n2: Keyword.get(opts, :n2, @default_n2),
       path: parse_path(Keyword.get(opts, :path, [])),
+      pid: Keyword.get(opts, :pid, 0xF0),
       # SRTT starts at the configured T1 and adapts to the measured round trip.
       srtt: Keyword.get(opts, :t1, @default_t1)
     }
@@ -430,7 +432,7 @@ defmodule FluxCore.L2.Link do
     if outstanding(data) < @window and not :queue.is_empty(data.sendq) do
       {{:value, payload}, q} = :queue.out(data.sendq)
       ns = data.vs
-      tx(data, Frame.info(ns, data.vr, payload, false))
+      tx(data, Frame.info(ns, data.vr, payload, false, data.pid))
 
       %{data | sendq: q, vs: rem(data.vs + 1, 8), unacked: data.unacked ++ [{ns, payload}]}
       |> mark_sent()
@@ -445,7 +447,10 @@ defmodule FluxCore.L2.Link do
   defp mark_sent(data), do: data
 
   defp retransmit(data) do
-    Enum.each(data.unacked, fn {ns, info} -> tx(data, Frame.info(ns, data.vr, info, false)) end)
+    Enum.each(data.unacked, fn {ns, info} ->
+      tx(data, Frame.info(ns, data.vr, info, false, data.pid))
+    end)
+
     # Karn's algorithm: a retransmitted frame's ack is ambiguous — don't measure it.
     %{data | sent_at: nil}
   end

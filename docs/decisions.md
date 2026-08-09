@@ -54,12 +54,13 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   suits a named project. Copyright holder currently "The FluxNet Authors" (substitutable).
 
 ## FD-10 — L3 routing: engine implemented
-- **Status:** **Engine implemented (2026-08-09)** — the distance-vector routing engine is built and
-  tested (`FluxCore.L3.RouteTable`/`Route`/`Router`/`Protocol`; convergence, accumulated cost,
-  split-horizon, aging, wire codec). Remaining: the **on-air binding** (neighbour L2 links on the
-  inter-node PID, the reactive `FIND` UI flood, the CONNECT→resolve→relay splice) and optional
-  bit-exact legacy wire-compat (a `Protocol` swap). Was deferred pending the node module; reference now
-  in hand.
+- **Status:** **Engine + on-air binding implemented (2026-08-09)** — the distance-vector routing
+  engine (`FluxCore.L3.RouteTable`/`Route`/`Router`/`Protocol`) plus its on-air binding:
+  `L3.Neighbor` runs the DV exchange over *real* connected L2 links (inter-node PID `0xCE`) — two nodes
+  converge over the air — and `L3.Relay` splices a routed CONNECT (both verified over the loopback
+  channel). Remaining: the reactive `FIND` UI flood and a **node/BBS personality** (an incoming-connect
+  session that parses `C <dest>` → resolve → relay), plus optional bit-exact legacy wire-compat (a
+  `Protocol` swap). Was deferred pending the node module; reference now in hand.
 - **Context:** The L3 router / node layer corresponds to the original's node module. That reference has
   now been recovered and fully analysed **in the separate private analysis project** (not in this
   repo). The FlexNet routing model is now understood well enough to design a faithful, interoperable

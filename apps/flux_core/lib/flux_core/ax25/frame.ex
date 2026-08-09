@@ -98,14 +98,14 @@ defmodule FluxCore.AX25.Frame do
   def rnr(nr, command, pf), do: %__MODULE__{type: :rnr, command: command, pf: pf, nr: nr}
   def rej(nr, command, pf), do: %__MODULE__{type: :rej, command: command, pf: pf, nr: nr}
 
-  def info(ns, nr, payload, pf \\ false),
+  def info(ns, nr, payload, pf \\ false, pid \\ @pid_no_l3),
     do: %__MODULE__{
       type: :i,
       command: true,
       pf: pf,
       ns: ns,
       nr: nr,
-      pid: @pid_no_l3,
+      pid: pid,
       info: payload
     }
 

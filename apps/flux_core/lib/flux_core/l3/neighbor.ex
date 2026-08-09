@@ -1,0 +1,87 @@
+defmodule FluxCore.L3.Neighbor do
+  @moduledoc """
+  On-air binding between a `FluxCore.L3.Router` and one neighbour: it owns a
+  **permanent connected L2 link** to that neighbour (on the inter-node PID `0xCE`)
+  and bridges the distance-vector exchange over it.
+
+    * Registers itself with the router (`add_neighbor` with a `send` that pushes an
+      encoded advertisement over the link).
+    * On the link's data, decodes the advertisement and feeds it to the router
+      (`Router.learn`).
+    * On connect, triggers an immediate advertisement round (fast convergence);
+      on disconnect, retries the link.
+
+  The caller supplies the link's `:tx` (channel send) and an `:on_link` hook to
+  wire the channel's RX routing to the link (e.g. `KISS.TCP.attach/4`).
+
+  ## Options
+    * `:router`, `:local`, `:neighbor` (callsigns), `:tx` (fun/1) — required
+    * `:cost` — base link cost fed to the router's metric (default 1)
+    * `:on_link` — `fun(link_pid)` run after the link starts (wire channel routing)
+    * `:link_opts` — extra opts for the L2 link (`:t1`, `:n2`, …)
+    * `:name`
+  """
+  use GenServer
+  alias FluxCore.L2.Link
+  alias FluxCore.L3.{Protocol, Router}
+
+  @inter_node_pid 0xCE
+  @reconnect_ms 2_000
+
+  def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
+
+  @doc "The underlying L2 link pid."
+  def link(neighbor), do: GenServer.call(neighbor, :link)
+
+  @impl true
+  def init(opts) do
+    router = Keyword.fetch!(opts, :router)
+    local = Keyword.fetch!(opts, :local)
+    neighbor = Keyword.fetch!(opts, :neighbor)
+    tx = Keyword.fetch!(opts, :tx)
+    cost = Keyword.get(opts, :cost, 1)
+
+    {:ok, link} =
+      Link.start_link(
+        [local: local, remote: neighbor, owner: self(), tx: tx, pid: @inter_node_pid] ++
+          Keyword.get(opts, :link_opts, [])
+      )
+
+    if cb = Keyword.get(opts, :on_link), do: cb.(link)
+
+    :ok = Router.add_neighbor(router, neighbor, cost: cost, send: fn adv -> push(link, adv) end)
+    Link.connect(link)
+
+    {:ok, %{router: router, neighbor: neighbor, link: link}}
+  end
+
+  @impl true
+  def handle_call(:link, _from, s), do: {:reply, s.link, s}
+
+  @impl true
+  def handle_info({:l2, link, :connected}, %{link: link} = s) do
+    # push our table to the neighbour right away
+    Router.advertise_now(s.router)
+    {:noreply, s}
+  end
+
+  def handle_info({:l2, link, {:data, bytes}}, %{link: link} = s) do
+    Router.learn(s.router, s.neighbor, Protocol.decode_advert(bytes))
+    {:noreply, s}
+  end
+
+  def handle_info({:l2, link, {:disconnected, _reason}}, %{link: link} = s) do
+    Process.send_after(self(), :reconnect, @reconnect_ms)
+    {:noreply, s}
+  end
+
+  def handle_info(:reconnect, s) do
+    Link.connect(s.link)
+    {:noreply, s}
+  end
+
+  def handle_info(_msg, s), do: {:noreply, s}
+
+  defp push(_link, []), do: :ok
+  defp push(link, adv), do: Link.send_data(link, Protocol.encode_advert(adv))
+end
