@@ -1,49 +1,64 @@
 defmodule FluxCore.L2.Link do
   @moduledoc """
-  An AX.25 connected-mode Layer-2 link as an OTP `gen_statem` — one process per
-  link (the isolated, supervised replacement for the original's fixed QSO/LCB
-  table). This is the modern expression of the reversed `l2_event` FSM.
-
-  Minimal but faithful (AX.25 v2.0, modulo-8): SABM/UA/DISC/DM handshake,
-  I-frames with V(S)/V(R)/V(A) sequencing, RR acknowledgement, a `k`-frame send
-  window, and T1 retransmission up to N2 attempts. Deliberately out of scope for
-  this MVP: REJ/RNR/SREJ recovery, the T3 keepalive, digipeater paths, and
-  extended (modulo-128) sequencing.
+  An AX.25 (v2.x, modulo-8) connected-mode Layer-2 link as an OTP `gen_statem` —
+  one process per link (the isolated, supervised replacement for the original's
+  fixed QSO/LCB table). This is the modern expression of the reversed `l2_event`
+  FSM.
 
   ## States
-  `:disconnected` → `:awaiting_connection` → `:connected` → `:awaiting_release`.
+  `:disconnected` → `:awaiting_connection` → `:connected` ⇄ `:timer_recovery`,
+  and `:connected`/`:timer_recovery` → `:awaiting_release` → `:disconnected`.
+
+  ## Protocol coverage
+    * Link setup/teardown: SABM/UA/DISC/DM.
+    * Information transfer: I-frames with modulo-8 V(S)/V(R)/V(A), a `k`-frame
+      send window, and RR acknowledgement.
+    * **Error recovery: REJ** (both directions) and the **timer-recovery** state
+      driven by T1 with polled RR(P=1) enquiry, up to N2 attempts.
+    * **Flow control: RNR** (honours a busy peer; resumes on RR/REJ).
+    * **T3 idle keepalive** poll when the link is up but idle.
+    * N(R) validity checking (out-of-window ⇒ DM + disconnect).
+    * P/F: a received command with P=1 is answered by a response with F=1.
+
+  Out of scope (documented, not yet built): SREJ, extended (modulo-128)
+  sequencing, digipeater paths, segmentation, and connected-mode DAMA.
 
   ## Owner notifications
-  The owner process receives `{:l2, link_pid, event}` where event is
-  `:connected`, `{:data, binary}`, or `{:disconnected, reason}`.
+  `{:l2, link_pid, event}` where event is `:connected`, `{:data, binary}`, or
+  `{:disconnected, reason}`.
 
   ## Config (`start_link/1` opts)
-    * `:local` / `:remote` — callsign strings `"CALL[-SSID]"` (required)
+    * `:local` / `:remote` — `"CALL[-SSID]"` (required)
     * `:tx` — 1-arity fun sending on-air bytes to the channel (required)
     * `:owner` — pid for notifications (default: caller)
-    * `:t1` — retransmit timeout ms (default 3000); `:n2` — max tries (default 4)
+    * `:t1` ms (default 3000), `:t3` ms idle keepalive (default 180000),
+      `:n2` max tries (default 4)
   """
   @behaviour :gen_statem
   alias FluxCore.AX25.{Address, Frame}
 
   @default_t1 3_000
+  @default_t3 180_000
   @default_n2 4
   @window 4
 
-  # Non-nil defaults give the compiler's type checker real field types (init/1
-  # always overwrites local/remote/tx/owner/t1/n2 with the caller's values).
+  # Non-nil defaults give the type checker real field types (init/1 overwrites
+  # local/remote/tx/owner/t1/t3/n2 with the caller's values).
   defstruct local: %Address{},
             remote: %Address{},
             tx: &Function.identity/1,
             owner: nil,
             t1: @default_t1,
+            t3: @default_t3,
             n2: @default_n2,
             vs: 0,
             vr: 0,
             va: 0,
             retries: 0,
             unacked: [],
-            sendq: :queue.new()
+            sendq: :queue.new(),
+            peer_busy: false,
+            reject_sent: false
 
   # ---- public API --------------------------------------------------------------
   def start_link(opts), do: :gen_statem.start_link(__MODULE__, opts, [])
@@ -66,6 +81,7 @@ defmodule FluxCore.L2.Link do
       tx: Keyword.fetch!(opts, :tx),
       owner: Keyword.get(opts, :owner, self()),
       t1: Keyword.get(opts, :t1, @default_t1),
+      t3: Keyword.get(opts, :t3, @default_t3),
       n2: Keyword.get(opts, :n2, @default_n2)
     }
 
@@ -74,9 +90,9 @@ defmodule FluxCore.L2.Link do
 
   # =============================== disconnected =================================
   def disconnected(:cast, :connect, data) do
-    data = %{reset(data) | retries: 0}
-    tx(data, Frame.sabm())
-    {:next_state, :awaiting_connection, data, [arm_t1(data)]}
+    d = reset(data)
+    tx(d, Frame.sabm(true))
+    {:next_state, :awaiting_connection, d, [t1_start(d), t3_stop()]}
   end
 
   def disconnected(:cast, {:rx, bytes}, data) do
@@ -85,7 +101,7 @@ defmodule FluxCore.L2.Link do
         d = reset(data)
         tx(d, Frame.ua(f.pf))
         notify(d, :connected)
-        {:next_state, :connected, d}
+        {:next_state, :connected, d, [t3_start(d)]}
 
       {:ok, %Frame{type: :disc} = f} ->
         tx(data, Frame.dm(f.pf))
@@ -105,39 +121,38 @@ defmodule FluxCore.L2.Link do
   def awaiting_connection(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
       {:ok, %Frame{type: :ua}} ->
-        # entering :connected auto-cancels the awaiting_connection state_timeout
         notify(data, :connected)
-        {:next_state, :connected, data}
+        {:next_state, :connected, data, [t1_stop(), t3_start(data)]}
 
       {:ok, %Frame{type: :dm}} ->
         notify(data, {:disconnected, :refused})
-        {:next_state, :disconnected, data}
+        {:next_state, :disconnected, data, [t1_stop(), t3_stop()]}
 
       {:ok, %Frame{type: :sabm} = f} ->
-        # SABM collision: accept and connect.
+        # SABM collision → accept.
         d = reset(data)
         tx(d, Frame.ua(f.pf))
         notify(d, :connected)
-        {:next_state, :connected, d}
+        {:next_state, :connected, d, [t1_stop(), t3_start(d)]}
 
       _ ->
         {:keep_state, data}
     end
   end
 
-  def awaiting_connection(:state_timeout, :t1, data) do
+  def awaiting_connection({:timeout, :t1}, :t1, data) do
     if data.retries + 1 >= data.n2 do
       notify(data, {:disconnected, :timeout})
-      {:next_state, :disconnected, data}
+      {:next_state, :disconnected, data, [t1_stop(), t3_stop()]}
     else
       d = %{data | retries: data.retries + 1}
-      tx(d, Frame.sabm())
-      {:keep_state, d, [arm_t1(d)]}
+      tx(d, Frame.sabm(true))
+      {:keep_state, d, [t1_start(d)]}
     end
   end
 
   def awaiting_connection(:cast, :disconnect, data),
-    do: {:next_state, :disconnected, data}
+    do: {:next_state, :disconnected, data, [t1_stop(), t3_stop()]}
 
   def awaiting_connection({:call, from}, :state, data),
     do: {:keep_state, data, [{:reply, from, :awaiting_connection}]}
@@ -146,8 +161,8 @@ defmodule FluxCore.L2.Link do
 
   # ================================ connected ==================================
   def connected(:cast, {:send, payload}, data) do
-    data = %{data | sendq: :queue.in(payload, data.sendq)} |> flush_sendq()
-    {:keep_state, data, t1_action(data)}
+    d = %{data | sendq: :queue.in(payload, data.sendq)} |> flush_sendq()
+    {:keep_state, d, connected_timers(d)}
   end
 
   def connected(:cast, {:rx, bytes}, data) do
@@ -158,55 +173,78 @@ defmodule FluxCore.L2.Link do
   end
 
   def connected(:cast, :disconnect, data) do
-    tx(data, Frame.disc())
-    {:next_state, :awaiting_release, %{data | retries: 0}, [arm_t1(data)]}
+    tx(data, Frame.disc(true))
+    {:next_state, :awaiting_release, %{data | retries: 0}, [t1_start(data), t3_stop()]}
   end
 
-  def connected(:state_timeout, :t1, data) do
-    if data.retries + 1 >= data.n2 do
-      notify(data, {:disconnected, :timeout})
-      {:next_state, :disconnected, reset(data)}
-    else
-      d = %{data | retries: data.retries + 1}
-      # retransmit all outstanding I-frames
-      Enum.each(d.unacked, fn {ns, info} ->
-        tx(d, Frame.info(ns, d.vr, info))
-      end)
-
-      {:keep_state, d, [arm_t1(d)]}
-    end
-  end
+  # T1 expiry: begin timer-recovery with a polled enquiry.
+  def connected({:timeout, :t1}, :t1, data), do: enter_recovery(data, 1)
+  # T3 idle keepalive: poll to confirm the link is alive.
+  def connected({:timeout, :t3}, :t3, data), do: enter_recovery(data, 0)
 
   def connected({:call, from}, :state, data),
     do: {:keep_state, data, [{:reply, from, :connected}]}
 
   def connected(_type, _event, data), do: {:keep_state, data}
 
+  # ============================== timer_recovery ===============================
+  def timer_recovery(:cast, {:send, payload}, data),
+    do: {:keep_state, %{data | sendq: :queue.in(payload, data.sendq)}}
+
+  def timer_recovery(:cast, {:rx, bytes}, data) do
+    case Frame.decode(bytes) do
+      {:ok, frame} -> rx_recovery(frame, data)
+      {:error, _} -> {:keep_state, data}
+    end
+  end
+
+  def timer_recovery(:cast, :disconnect, data) do
+    tx(data, Frame.disc(true))
+    {:next_state, :awaiting_release, %{data | retries: 0}, [t1_start(data), t3_stop()]}
+  end
+
+  def timer_recovery({:timeout, :t1}, :t1, data) do
+    if data.retries + 1 >= data.n2 do
+      tx(data, Frame.dm(true))
+      notify(data, {:disconnected, :timeout})
+      {:next_state, :disconnected, reset(data), [t1_stop(), t3_stop()]}
+    else
+      d = %{data | retries: data.retries + 1}
+      tx(d, Frame.rr(d.vr, true, true))
+      {:keep_state, d, [t1_start(d)]}
+    end
+  end
+
+  def timer_recovery({:call, from}, :state, data),
+    do: {:keep_state, data, [{:reply, from, :timer_recovery}]}
+
+  def timer_recovery(_type, _event, data), do: {:keep_state, data}
+
   # ============================= awaiting_release ==============================
   def awaiting_release(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
       {:ok, %Frame{type: type}} when type in [:ua, :dm] ->
         notify(data, {:disconnected, :local})
-        {:next_state, :disconnected, data}
+        {:next_state, :disconnected, data, [t1_stop(), t3_stop()]}
 
       {:ok, %Frame{type: :disc} = f} ->
         tx(data, Frame.ua(f.pf))
         notify(data, {:disconnected, :local})
-        {:next_state, :disconnected, data}
+        {:next_state, :disconnected, data, [t1_stop(), t3_stop()]}
 
       _ ->
         {:keep_state, data}
     end
   end
 
-  def awaiting_release(:state_timeout, :t1, data) do
+  def awaiting_release({:timeout, :t1}, :t1, data) do
     if data.retries + 1 >= data.n2 do
       notify(data, {:disconnected, :timeout})
-      {:next_state, :disconnected, data}
+      {:next_state, :disconnected, data, [t1_stop(), t3_stop()]}
     else
       d = %{data | retries: data.retries + 1}
-      tx(d, Frame.disc())
-      {:keep_state, d, [arm_t1(d)]}
+      tx(d, Frame.disc(true))
+      {:keep_state, d, [t1_start(d)]}
     end
   end
 
@@ -216,55 +254,162 @@ defmodule FluxCore.L2.Link do
   def awaiting_release(_type, _event, data), do: {:keep_state, data}
 
   # ---- connected-state receive handling ---------------------------------------
-  defp rx_connected(%Frame{type: :i, ns: ns, nr: nr, info: info, pf: pf}, data) do
-    data = ack(data, nr)
-
-    data =
-      if ns == data.vr do
-        notify(data, {:data, info})
-        %{data | vr: rem(data.vr + 1, 8)}
-      else
-        # out-of-sequence: re-acknowledge our current V(R) (MVP: no REJ)
-        data
-      end
-
-    tx(data, Frame.rr(data.vr, false, pf))
-    data = flush_sendq(data)
-    {:keep_state, data, t1_action(data)}
-  end
-
-  defp rx_connected(%Frame{type: type, nr: nr}, data) when type in [:rr, :rnr] do
-    data = ack(data, nr) |> flush_sendq()
-    {:keep_state, data, t1_action(data)}
+  defp rx_connected(%Frame{type: :sabm, pf: pf}, data) do
+    d = reset(data)
+    tx(d, Frame.ua(pf))
+    {:keep_state, d, connected_timers(d)}
   end
 
   defp rx_connected(%Frame{type: :disc, pf: pf}, data) do
     tx(data, Frame.ua(pf))
     notify(data, {:disconnected, :remote})
-    {:next_state, :disconnected, reset(data)}
-  end
-
-  defp rx_connected(%Frame{type: :sabm, pf: pf}, data) do
-    # remote re-established: reset sequence state and ack
-    d = reset(data)
-    tx(d, Frame.ua(pf))
-    {:keep_state, d}
+    {:next_state, :disconnected, reset(data), [t1_stop(), t3_stop()]}
   end
 
   defp rx_connected(%Frame{type: :dm}, data) do
     notify(data, {:disconnected, :remote})
-    {:next_state, :disconnected, reset(data)}
+    {:next_state, :disconnected, reset(data), [t1_stop(), t3_stop()]}
+  end
+
+  defp rx_connected(%Frame{type: :i} = f, data) do
+    case check_nr(data, f) do
+      :error ->
+        nr_error(data)
+
+      {:ok, data} ->
+        data = data |> accept_or_reject(f) |> flush_sendq()
+        {:keep_state, data, connected_timers(data)}
+    end
+  end
+
+  defp rx_connected(%Frame{type: type} = f, data) when type in [:rr, :rnr, :rej] do
+    case check_nr(data, f) do
+      :error ->
+        nr_error(data)
+
+      {:ok, data} ->
+        data = data |> apply_super(f) |> respond_if_polled(f) |> flush_sendq()
+        {:keep_state, data, connected_timers(data)}
+    end
   end
 
   defp rx_connected(_frame, data), do: {:keep_state, data}
 
-  # ---- helpers ----------------------------------------------------------------
-  # Send as many queued I-frames as the window allows.
+  # ---- timer-recovery receive handling ----------------------------------------
+  defp rx_recovery(%Frame{type: :disc, pf: pf}, data) do
+    tx(data, Frame.ua(pf))
+    notify(data, {:disconnected, :remote})
+    {:next_state, :disconnected, reset(data), [t1_stop(), t3_stop()]}
+  end
+
+  defp rx_recovery(%Frame{type: :dm}, data) do
+    notify(data, {:disconnected, :remote})
+    {:next_state, :disconnected, reset(data), [t1_stop(), t3_stop()]}
+  end
+
+  defp rx_recovery(%Frame{type: :sabm, pf: pf}, data) do
+    d = reset(data)
+    tx(d, Frame.ua(pf))
+    {:next_state, :connected, d, connected_timers(d)}
+  end
+
+  defp rx_recovery(%Frame{type: :i} = f, data),
+    do: recover_common(f, data, &accept_or_reject(&1, f))
+
+  defp rx_recovery(%Frame{type: type} = f, data) when type in [:rr, :rnr, :rej],
+    do: recover_common(f, data, &apply_super(&1, f))
+
+  defp rx_recovery(_frame, data), do: {:keep_state, data}
+
+  defp recover_common(f, data, fun) do
+    case check_nr(data, f) do
+      :error ->
+        nr_error(data)
+
+      {:ok, data} ->
+        data = data |> fun.() |> respond_if_polled(f)
+
+        cond do
+          # everything acknowledged → recovered
+          data.unacked == [] ->
+            data = flush_sendq(data)
+            {:next_state, :connected, %{data | retries: 0}, connected_timers(data)}
+
+          # final response to our poll → resync and recover
+          f.command == false and f.pf ->
+            data = retransmit(data)
+            {:next_state, :connected, %{data | retries: 0}, connected_timers(data)}
+
+          true ->
+            {:keep_state, data}
+        end
+    end
+  end
+
+  # ---- frame-processing helpers -----------------------------------------------
+  # Validate an incoming N(R) and acknowledge up to it.
+  defp check_nr(data, %Frame{nr: nr}) do
+    if nr_valid?(data, nr), do: {:ok, ack(data, nr)}, else: :error
+  end
+
+  defp nr_valid?(%{vs: vs, va: va}, nr), do: rem(nr - va + 8, 8) <= rem(vs - va + 8, 8)
+
+  # An I-frame: deliver if in sequence, else send REJ once.
+  defp accept_or_reject(data, %Frame{ns: ns, info: info, command: cmd, pf: pf}) do
+    final = cmd and pf
+
+    if ns == data.vr do
+      notify(data, {:data, info})
+      d = %{data | vr: rem(data.vr + 1, 8), reject_sent: false}
+      tx(d, Frame.rr(d.vr, false, final))
+      d
+    else
+      if data.reject_sent do
+        data
+      else
+        tx(data, Frame.rej(data.vr, false, final))
+        %{data | reject_sent: true}
+      end
+    end
+  end
+
+  # A supervisory frame: peer-busy tracking; REJ triggers retransmission.
+  defp apply_super(data, %Frame{type: :rr}), do: %{data | peer_busy: false}
+  defp apply_super(data, %Frame{type: :rnr}), do: %{data | peer_busy: true}
+
+  defp apply_super(data, %Frame{type: :rej}) do
+    data = %{data | peer_busy: false}
+    retransmit(data)
+  end
+
+  # Answer a command poll (P=1) with a response final (F=1).
+  defp respond_if_polled(data, %Frame{command: true, pf: true}) do
+    tx(data, Frame.rr(data.vr, false, true))
+    data
+  end
+
+  defp respond_if_polled(data, _frame), do: data
+
+  defp enter_recovery(data, retries) do
+    d = %{data | retries: retries}
+    tx(d, Frame.rr(d.vr, true, true))
+    {:next_state, :timer_recovery, d, [t1_start(d), t3_stop()]}
+  end
+
+  defp nr_error(data) do
+    tx(data, Frame.dm(true))
+    notify(data, {:disconnected, :error})
+    {:next_state, :disconnected, reset(data), [t1_stop(), t3_stop()]}
+  end
+
+  # Send queued I-frames while the window allows and the peer is not busy.
+  defp flush_sendq(%{peer_busy: true} = data), do: data
+
   defp flush_sendq(data) do
     if outstanding(data) < @window and not :queue.is_empty(data.sendq) do
       {{:value, payload}, q} = :queue.out(data.sendq)
       ns = data.vs
-      tx(data, Frame.info(ns, data.vr, payload))
+      tx(data, Frame.info(ns, data.vr, payload, false))
 
       %{data | sendq: q, vs: rem(data.vs + 1, 8), unacked: data.unacked ++ [{ns, payload}]}
       |> flush_sendq()
@@ -273,7 +418,12 @@ defmodule FluxCore.L2.Link do
     end
   end
 
-  # Process an incoming N(R): drop acknowledged frames, advance V(A).
+  defp retransmit(data) do
+    Enum.each(data.unacked, fn {ns, info} -> tx(data, Frame.info(ns, data.vr, info, false)) end)
+    data
+  end
+
+  # Drop acknowledged frames and advance V(A).
   defp ack(data, nr) do
     n = rem(nr - data.va + 8, 8)
     {_dropped, rest} = Enum.split(data.unacked, n)
@@ -282,14 +432,29 @@ defmodule FluxCore.L2.Link do
 
   defp outstanding(%{vs: vs, va: va}), do: rem(vs - va + 8, 8)
 
-  defp reset(data),
-    do: %{data | vs: 0, vr: 0, va: 0, retries: 0, unacked: [], sendq: :queue.new()}
+  defp reset(data) do
+    %{
+      data
+      | vs: 0,
+        vr: 0,
+        va: 0,
+        retries: 0,
+        unacked: [],
+        sendq: :queue.new(),
+        peer_busy: false,
+        reject_sent: false
+    }
+  end
 
-  defp arm_t1(data), do: {:state_timeout, data.t1, :t1}
+  # ---- timers (named generic timeouts; not auto-cancelled on state change) -----
+  defp t1_start(d), do: {{:timeout, :t1}, d.t1, :t1}
+  defp t1_stop, do: {{:timeout, :t1}, :cancel}
+  defp t3_start(d), do: {{:timeout, :t3}, d.t3, :t3}
+  defp t3_stop, do: {{:timeout, :t3}, :cancel}
 
-  # No outstanding frames → cancel T1; otherwise (re)arm it.
-  defp t1_action(data) do
-    if data.unacked == [], do: [{:state_timeout, :infinity, :t1}], else: [arm_t1(data)]
+  # In connected/recovery: run T1 while frames are outstanding, else idle T3.
+  defp connected_timers(data) do
+    if data.unacked == [], do: [t1_stop(), t3_start(data)], else: [t1_start(data), t3_stop()]
   end
 
   defp tx(%__MODULE__{tx: send_fun} = data, %Frame{} = f) when is_function(send_fun, 1) do

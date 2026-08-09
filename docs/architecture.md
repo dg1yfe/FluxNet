@@ -97,12 +97,19 @@ as an isolated sidecar. Everything else is idiomatic Elixir.
 
 AX.25 connected-mode is a textbook protocol FSM, so each link is a **`gen_statem`** process holding
 that link's control block as its data (peer/own callsigns, V(S)/V(R)/V(A) sequence vars, the
-I-frame send queue, T1/T3 timers, retry counter, smoothed round-trip time). States follow the AX.25
-standard (disconnected → awaiting-connect → connected → awaiting-release, plus timer-recovery).
-Incoming events are decoded frames and timer expiries; outgoing actions enqueue frames to the channel.
-A `DynamicSupervisor` + `Registry` owns the set of live links (the modern equivalent of a fixed QSO
-table, but dynamic and isolated). This is standards-driven; FluxNet's FSM is written against the
-public AX.25 specification.
+I-frame send queue, T1/T3 timers, retry counter). States follow the AX.25 standard:
+`disconnected → awaiting_connection → connected ⇄ timer_recovery`, with `awaiting_release` for
+teardown. Incoming events are decoded frames and timer expiries; outgoing actions enqueue frames to
+the channel. A `DynamicSupervisor` + `Registry` owns the set of live links (the modern equivalent of
+a fixed QSO table, but dynamic and isolated). This is standards-driven; FluxNet's FSM is written
+against the public AX.25 specification.
+
+**Implemented (v2.x, modulo-8):** SABM/UA/DISC/DM link setup/teardown; I-frames with a `k`-frame send
+window and RR acknowledgement; **REJ** error recovery in both directions; the **timer-recovery** state
+driven by T1 with a polled RR(P=1) enquiry up to N2 attempts; **RNR** flow control (honour/resume a
+busy peer); the **T3** idle keepalive; N(R) window validation (out-of-window ⇒ DM + disconnect); and
+P/F semantics (a command with P=1 is answered by a response with F=1). **Not yet built:** SREJ,
+extended (modulo-128) sequencing, digipeater paths, connected-mode segmentation, and DAMA.
 
 ## 5. Channel-driver contract
 

@@ -14,13 +14,16 @@ networks and even the original client applications that are still on the air.
 > runs the full spine:
 > - **`flux_native`** (Rust NIFs): CRC-16/X-25, callsign codec, KISS framing + SMACK checksum —
 >   golden-vector gated.
-> - **`flux_core`**: AX.25 address/frame codec + the **L2 link as a `gen_statem`** (SABM/UA/DISC/DM,
->   I-frames with V(S)/V(R)/V(A), RR acks, T1 retransmit, k-window).
+> - **`flux_core`**: AX.25 address/frame codec + the **L2 link as a `gen_statem`** — a fairly complete
+>   AX.25 v2.x connected mode: SABM/UA/DISC/DM, I-frames with V(S)/V(R)/V(A) and a k-window, **REJ**
+>   recovery (both directions), **RNR** flow control, a **timer-recovery** state with polled RR(P=1)
+>   enquiry up to N2, the **T3** idle keepalive, N(R) validation, and P/F handling.
 > - **`flux_channel`**: KISS codec + a loopback channel.
 >
 > Two link state machines complete a real connected-mode QSO — connect, bidirectional data, disconnect
-> — through the KISS codec (`mix test`: **174 passing**, 0 warnings). Next: a real KISS transport
-> (serial + TCP), then L3 routing. See [`docs/architecture.md`](docs/architecture.md).
+> — through the KISS codec; the recovery paths are covered by direct FSM tests plus property tests
+> (`mix test`: **189 passing**, 0 warnings). Next: a real KISS transport (serial + TCP), then L3
+> routing. See [`docs/architecture.md`](docs/architecture.md).
 >
 > **Build:** requires Elixir/OTP and a Rust toolchain. `mix deps.get && mix test`.
 
