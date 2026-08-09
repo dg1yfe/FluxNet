@@ -80,7 +80,7 @@ as an isolated sidecar. Everything else is idiomatic Elixir.
                     └───────────────────────┬───────────────────────┘
                                             ▼   (channel behaviour)
                     ┌───────────────────────────────────────────────┐
-                    │ flux_channel: KISS(serial/TCP), AXUDP, 6PACK  │
+                    │ flux_channel: KISS, AXUDP/AXIP, 6PACK         │
                     └───────────────────────┬───────────────────────┘
                                             ▼
                                      radio / network
@@ -91,8 +91,8 @@ as an isolated sidecar. Everything else is idiomatic Elixir.
 - **`flux_native`** (Rust NIF via `rustler`, shipped with `rustler_precompiled`) — pure, hot,
   non-blocking primitives: **CRC-16/X-25**, **callsign codec**, **AX.25/KISS framer**, **6PACK codec**.
 - **`flux_channel`** — the channel-driver behaviour (§5) plus built-in drivers: **KISS over serial**
-  (`circuits_uart`), **KISS over TCP** (`gen_tcp`), **AXUDP** (`gen_udp`), **6PACK over serial**
-  (`circuits_uart`).
+  (`circuits_uart`), **KISS over TCP** (`gen_tcp`), **AXUDP** (`gen_udp`), **AXIP** (raw `:socket`),
+  **6PACK over serial** (`circuits_uart`).
 - **`flux_client`** — a reference terminal + CLI over the core API (a modern `flextalk`).
 - **`sidecar/win_compat`** (Rust, Windows only) — the legacy-client compatibility surface (§7),
   isolated in its own process.
@@ -143,17 +143,19 @@ implementation choice:
 | KISS over TCP | `gen_tcp` (`KISS.TCP`, reconnecting) | none |
 | KISS over serial | `circuits_uart` (`KISS.Serial`) | none |
 | AXUDP | `gen_udp` (`AXUDP`; UDP port 93, FCS + source-peer auth) | FCS NIF |
+| AXIP | raw `:socket` (`AXIP`; IP proto 93, FCS + source-IP auth; needs `CAP_NET_RAW`/root) | FCS NIF |
 | 6PACK over serial | `circuits_uart` (`SixPack.Serial`) | 6PACK codec NIF |
-| AXIP (raw IP proto 93) | raw socket — *not yet implemented* | — |
 | (future) soundcard/DSP modem | dirty NIF or sidecar | Rust |
 | (future) hardware modems | sidecar | Rust |
 
 KISS framing/escaping and the AX.25 frame CRC are shared primitives from `flux_native`; **AXUDP**
 appends/verifies the CRC-16/X-25 FCS (reusing `fcs_append/fcs_check`) and authenticates datagrams by
-source IP:port; **6PACK** uses the `sixpack_encode/decode` NIFs (6-bit packing + additive checksum)
-behind a pure `FluxChannel.SixPack` framer/deframer. Because everything hides behind the behaviour, a
-channel can change its transport (pure Elixir → port → NIF → sidecar) without touching the core. All
-four working channels are selectable from `station.toml` (`[transport] type = "tcp"|"serial"|"axudp"|"6pack"`).
+source IP:port; **AXIP** carries the identical payload over a raw `:socket` (IP protocol 93, no UDP
+header — it strips the IP header on receive and authenticates by source IP); **6PACK** uses the
+`sixpack_encode/decode` NIFs (6-bit packing + additive checksum) behind a pure `FluxChannel.SixPack`
+framer/deframer. Because everything hides behind the behaviour, a channel can change its transport
+(pure Elixir → port → NIF → sidecar) without touching the core. All working channels are selectable
+from `station.toml` (`[transport] type = "tcp"|"serial"|"axudp"|"axip"|"6pack"`).
 
 ## 6. Native-code boundary policy (NIF vs. sidecar)
 
@@ -220,10 +222,9 @@ that same contract so **unmodified legacy clients run on the FluxNet core**.
 4. ✅ **Optional node/BBS personality** (`flux_node`) — SSID-range demux, command shell, MHeard.
    *(Live/field testing of the node, auto-start from station config, and the reactive `FIND` UI flood
    are deferred.)*
-5. ✅ **More channels: AXUDP** (`gen_udp`, port 93, FCS + source-peer auth) and **6PACK** over serial
-   (`SixPack.Serial` + `sixpack_encode/decode` NIFs) — both selectable from `station.toml`.
-   *(AXIP over raw IP shares the framing; deferred pending raw sockets. 6PACK not yet driven by physical
-   TNC hardware.)*
+5. ✅ **More channels: AXUDP** (`gen_udp`, port 93), **AXIP** (raw `:socket`, IP proto 93), and **6PACK**
+   over serial (`SixPack.Serial` + `sixpack_encode/decode` NIFs) — all selectable from `station.toml`.
+   *(AXIP needs `CAP_NET_RAW`/root for the raw socket; 6PACK not yet driven by physical TNC hardware.)*
 6. ⏳ IP-over-AX.25 (TUN interface).
 7. ⏳ Windows legacy-client compatibility sidecar.
 8. ⏳ Hardware modems (soundcard/DSP, then USB/parallel) behind the channel contract.

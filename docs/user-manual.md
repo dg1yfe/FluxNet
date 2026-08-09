@@ -41,7 +41,7 @@ depend on any operating-system AX.25 stack. Today it can:
 | **UI beacons** | Send connectionless "unproto" frames (beacons, APRS-style traffic), optionally through a digipeater path. |
 | **An L3 router** | A distance-vector router (split-horizon route exchange, accumulating metric, aging) that can exchange routes with a neighbour over a real connected link and splice ("relay") a routed CONNECT. |
 | **An optional node** | A connectable command node/BBS personality (`flux_node`) that answers connects to its callsign, offers a command shell (INFO/NODES/USERS/MHEARD/CONNECT/BYE) and relays routed connects. It is optional — leave it out and you have a plain station. |
-| **Real radios or none** | Talk to any KISS TNC or soundmodem (Direwolf, UZ7HO, hardware TNCs) over **TCP** or **serial**, reach internet-linked stations over **AXUDP** (AX.25 over UDP), or drive a **6PACK** serial TNC — or try the whole thing with **no radio at all** using the Direwolf + BlackHole audio loopback. |
+| **Real radios or none** | Talk to any KISS TNC or soundmodem (Direwolf, UZ7HO, hardware TNCs) over **TCP** or **serial**, reach internet-linked stations over **AXUDP / AXIP** (AX.25 over UDP or raw IP), or drive a **6PACK** serial TNC — or try the whole thing with **no radio at all** using the Direwolf + BlackHole audio loopback. |
 
 **What you need**
 
@@ -67,8 +67,9 @@ owns PTT, TXDELAY and CSMA; the radio owns the RF.
 
 > **Status in a sentence.** Connected-mode QSO, digipeating, UI beacons, config/persistence, the
 > interactive terminal and the always-on daemon are implemented and verified end-to-end against
-> Direwolf 1.8.1. Four transports work — **KISS over TCP and serial**, **AXUDP** (AX.25 over UDP),
-> and **6PACK** over serial — all selectable from the config. The L3 router engine and its on-air
+> Direwolf 1.8.1. Five transports work — **KISS over TCP and serial**, **AXUDP** and **AXIP** (AX.25
+> over UDP / raw IP), and **6PACK** over serial — all selectable from the config. The L3 router engine
+> and its on-air
 > neighbour exchange, plus the optional node, are implemented and covered by tests. A few pieces are
 > not yet wired — they are called out honestly in [§5.4](#54-axudp-and-6pack) and
 > [§7](#7-running-a-node-the-optional-flux_node-app).
@@ -171,12 +172,12 @@ n2     = 4                 # max retransmission attempts before giving up
 | `monitor` | *(top level)* | boolean | `false` | Print all heard frames (the terminal's monitor). |
 | `digipeat` | *(top level)* | boolean | `false` | Daemon: run a standalone digipeater on the channel (requires `mycall`). |
 | `data_dir` | *(top level)* | string | `nil` | Reserved. See the note below — the data directory is currently set by `FLUXNET_DATA`, not by this key. |
-| `type` | `[transport]` | `"tcp"` / `"serial"` / `"axudp"` / `"6pack"` | `"tcp"` | Which transport. If omitted, FluxNet infers `serial` when a `serial` device is given, else `tcp`. |
+| `type` | `[transport]` | `"tcp"` / `"serial"` / `"axudp"` / `"axip"` / `"6pack"` | `"tcp"` | Which transport. If omitted, FluxNet infers `serial` when a `serial` device is given, else `tcp`. |
 | `host` | `[transport]` | string | `"127.0.0.1"` | KISS-over-TCP host. |
 | `port` | `[transport]` | integer | `8001` | KISS-over-TCP port; for `axudp`, the **local UDP bind** port (93 is the AXUDP port but privileged). |
 | `serial` | `[transport]` | string | `nil` | Serial device path (e.g. `/dev/ttyUSB0`, `COM3`) — for `serial` and `6pack`. |
 | `speed` | `[transport]` | integer | `9600` | Serial baud rate. |
-| `peers` | `[transport]` | list of `"host:port"` | `[]` | `axudp`: peers to transmit to and accept datagrams from (source-IP:port authenticated). |
+| `peers` | `[transport]` | list of `"host:port"` | `[]` | `axudp`/`axip`: peers to transmit to and accept datagrams from (`axudp` authenticates source IP:port, `axip` source IP — its port is ignored). |
 | `channel` | `[transport]` | integer 0–7 | `0` | `6pack`: TNC/ring address. |
 | `txd` | `[transport]` | integer | `0` | `6pack`: TX-delay sent with each packet (10 ms units). |
 | `t1` | `[timing]` | integer (ms) | `3000` | Base retransmit/ack timer. |
@@ -392,6 +393,18 @@ port  = 10093               # local UDP bind (93 is the AXUDP port, but privileg
 peers = ["44.0.0.1:93", "gw.example.net:10093"]
 ```
 
+**AXIP — AX.25 over raw IP.** The older internet-link encapsulation: the same payload as AXUDP but
+carried directly in IP datagrams (**IP protocol 93**, no UDP header), so peers are plain IPs (no
+port). Opening the raw socket needs elevated privileges — `CAP_NET_RAW` on Linux, or root — so run
+the daemon accordingly; without them the channel reports `{:socket_open, :eperm}` and won't start.
+
+```toml
+mycall = "N0CALL-1"
+[transport]
+type  = "axip"
+peers = ["44.0.0.1", "44.0.0.2"]     # source-IP authenticated; ports N/A
+```
+
 **6PACK — over serial to a 6PACK-compatible TNC.** The serial counterpart to KISS, for RMNC/
 TheNetNode-family TNCs. FluxNet packs each frame into a 6PACK channel-data packet (6-bit packing +
 additive checksum) and emits the PTT/priority byte; on receive it verifies the checksum and routes
@@ -408,10 +421,11 @@ txd     = 0                 # TX-delay, 10 ms units
 ```
 
 > **Honest scope.** AXUDP is tested over real UDP sockets (two stations complete a QSO on localhost).
+> AXIP's packet pipeline (IP-header stripping, source-IP auth, FCS, routing) is tested with synthetic
+> datagrams, but the privileged raw socket itself isn't exercised in CI (it needs root); IPv4 only.
 > The 6PACK codec is golden-vector tested and round-trips through its deframer, but has **not yet been
 > driven by physical 6PACK hardware**, and the fuller real-time handshake (priority counters, DCD,
-> ring auto-config) is not modelled. **AXIP** (AX.25 over raw IP, protocol 93) shares AXUDP's framing
-> but needs a raw socket and is not yet implemented.
+> ring auto-config) is not modelled.
 
 ---
 

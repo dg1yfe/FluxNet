@@ -23,7 +23,7 @@ the byte-exact hot paths. Nothing depends on an OS-provided AX.25 stack.
                                                 ▼   (FluxChannel behaviour: send_frame/attach)
    ┌────────────────────────────────── flux_channel (transports) ──────────────────────────────┐
    │  KISS codec   KISS.TCP (gen_tcp, reconnect)   KISS.Serial (circuits_uart)                   │
-   │  AXUDP (gen_udp)   SixPack.Serial (circuits_uart)                                           │
+   │  AXUDP (gen_udp)   AXIP (raw :socket)   SixPack.Serial (circuits_uart)                      │
    │  DigipeaterNode   Loopback / SharedBus+BusChannel (dev/test)                                │
    └───────────────────────────────────────────┬───────────────────────────────────────────────┘
                                                 ▼   (KISS framing via flux_native NIF)
@@ -119,13 +119,14 @@ frame is also fanned out to monitor subscribers.
 | `FluxChannel.KISS.TCP` | KISS over `gen_tcp` (Direwolf/soundmodem/UZ7HO/another node); **opt-in auto-reconnect** for always-on service |
 | `FluxChannel.KISS.Serial` | KISS over a hardware TNC via `circuits_uart` |
 | `FluxChannel.AXUDP` | **AX.25 over UDP/IP** via `gen_udp` (port 93): appends/verifies the CRC-16/X-25 FCS, authenticates by source IP:port |
+| `FluxChannel.AXIP` | **AX.25 over raw IP** (proto 93) via OTP `:socket`: same FCS payload, strips the IP header on RX, authenticates by source IP; needs `CAP_NET_RAW`/root |
 | `FluxChannel.SixPack` | **6PACK** framing/deframing codec (`frame/2` via `FluxNative.sixpack_encode`; a streaming `deframe/2` that collects 6-bit data between SOF-class bytes and skips control bytes) |
 | `FluxChannel.SixPack.Serial` | 6PACK over a serial TNC via `circuits_uart` (emits the PTT/priority byte, strips TXD on RX) |
 | `FluxChannel.DigipeaterNode` | a standalone **digipeater**: subscribes to a channel's monitor stream, repeats frames whose next hop is us |
 | `FluxChannel.Loopback` | in-memory 2-endpoint channel (dev/test) — pipes A↔B through real KISS framing |
 | `FluxChannel.SharedBus` + `FluxChannel.BusChannel` | in-memory **shared medium with a reachability topology** + a `FluxChannel` over it — for multi-node/digipeater tests (e.g. A↔DIGI↔B) |
 
-Planned behind the same behaviour: **AXIP** (raw IP proto 93) and hardware modems.
+Planned behind the same behaviour: hardware modems (soundcard/DSP, then USB/parallel).
 
 ## 5. The L2 engine (`FluxCore.L2.Link`) in detail
 
