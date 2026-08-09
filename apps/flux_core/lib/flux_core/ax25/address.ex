@@ -28,6 +28,23 @@ defmodule FluxCore.AX25.Address do
   def to_string(%__MODULE__{call: call, ssid: 0}), do: call
   def to_string(%__MODULE__{call: call, ssid: ssid}), do: "#{call}-#{ssid}"
 
+  @doc """
+  For a **digipeater** address, bit 7 is the has-been-repeated (H) flag (the same
+  physical bit that carries the command/response C-bit on the dest/src). We store
+  it in `:command`; these helpers name it for the digipeater context.
+  """
+  @spec repeated?(t()) :: boolean()
+  def repeated?(%__MODULE__{command: c}), do: c
+
+  @doc "Mark a digipeater address as has-been-repeated (set the H bit)."
+  @spec mark_repeated(t()) :: t()
+  def mark_repeated(%__MODULE__{} = a), do: %{a | command: true}
+
+  @doc "Same station? (callsign + SSID; ignores flags)"
+  @spec same?(t(), t()) :: boolean()
+  def same?(%__MODULE__{call: c, ssid: s}, %__MODULE__{call: c2, ssid: s2}),
+    do: c == c2 and s == s2
+
   @doc "Encode to the 7-byte on-air form."
   @spec encode(t()) :: binary()
   def encode(%__MODULE__{call: call, ssid: ssid, command: cmd, last: last}) do

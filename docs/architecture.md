@@ -109,7 +109,14 @@ window and RR acknowledgement; **REJ** error recovery in both directions; the **
 driven by T1 with a polled RR(P=1) enquiry up to N2 attempts; **RNR** flow control (honour/resume a
 busy peer); the **T3** idle keepalive; N(R) window validation (out-of-window ⇒ DM + disconnect); and
 P/F semantics (a command with P=1 is answered by a response with F=1). **Not yet built:** SREJ,
-extended (modulo-128) sequencing, digipeater paths, connected-mode segmentation, and DAMA.
+extended (modulo-128) sequencing, connected-mode segmentation, and DAMA.
+
+**Digipeating & UI.** Frames carry a digipeater path (up to 8 hops, each with a has-been-repeated H
+bit). A link may connect *via* a path (`:path` option); the responder auto-reverses the path for its
+replies. `FluxCore.AX25.Digipeater` implements the repeat rule (repeat when we are the next
+un-repeated hop; set the H bit — natural loop prevention), and `FluxChannel.DigipeaterNode` is a
+standalone digipeater over any channel's monitor stream. **UI** (unnumbered information) frames provide
+connectionless traffic (beacons/APRS-style), also over a digipeater path.
 
 ## 5. Channel-driver contract
 

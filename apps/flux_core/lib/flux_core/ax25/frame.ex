@@ -34,8 +34,11 @@ defmodule FluxCore.AX25.Frame do
   @doc "Encode a frame to on-air bytes (no FCS). Requires `dest`/`src` addresses."
   @spec encode(t()) :: binary()
   def encode(%__MODULE__{dest: %Address{} = d, src: %Address{} = s} = f) do
+    digis = f.digis || []
     dest = Address.encode(%Address{d | command: f.command, last: false})
-    src = Address.encode(%Address{s | command: not f.command, last: true})
+    # src is the last address only when there are no digipeaters.
+    src = Address.encode(%Address{s | command: not f.command, last: digis == []})
+    digi_bin = encode_digis(digis)
     ctrl = control_encode(f)
 
     tail =
@@ -44,7 +47,20 @@ defmodule FluxCore.AX25.Frame do
         _ -> <<>>
       end
 
-    dest <> src <> <<ctrl>> <> tail
+    dest <> src <> digi_bin <> <<ctrl>> <> tail
+  end
+
+  # Digipeaters follow src; the final address carries the last-address bit.
+  defp encode_digis([]), do: <<>>
+
+  defp encode_digis(digis) do
+    last = length(digis)
+
+    digis
+    |> Enum.with_index(1)
+    |> Enum.reduce(<<>>, fn {%Address{} = digi, i}, acc ->
+      acc <> Address.encode(%Address{digi | last: i == last})
+    end)
   end
 
   @doc "Decode on-air bytes into a frame struct."
@@ -92,6 +108,10 @@ defmodule FluxCore.AX25.Frame do
       pid: @pid_no_l3,
       info: payload
     }
+
+  @doc "A UI (unnumbered information) frame — connectionless, e.g. a beacon."
+  def ui(payload, pid \\ @pid_no_l3),
+    do: %__MODULE__{type: :ui, command: true, pf: false, pid: pid, info: payload}
 
   # ---- control-byte encode -----------------------------------------------------
   defp control_encode(%{type: :i, ns: ns, nr: nr, pf: pf}),

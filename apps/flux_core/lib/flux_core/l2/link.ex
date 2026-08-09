@@ -51,6 +51,7 @@ defmodule FluxCore.L2.Link do
             t1: @default_t1,
             t3: @default_t3,
             n2: @default_n2,
+            path: [],
             vs: 0,
             vr: 0,
             va: 0,
@@ -82,10 +83,21 @@ defmodule FluxCore.L2.Link do
       owner: Keyword.get(opts, :owner, self()),
       t1: Keyword.get(opts, :t1, @default_t1),
       t3: Keyword.get(opts, :t3, @default_t3),
-      n2: Keyword.get(opts, :n2, @default_n2)
+      n2: Keyword.get(opts, :n2, @default_n2),
+      path: parse_path(Keyword.get(opts, :path, []))
     }
 
     {:ok, :disconnected, data}
+  end
+
+  # Configured outbound digipeater path: callsign strings → un-repeated addresses.
+  defp parse_path(calls), do: Enum.map(calls, fn c -> %{Address.parse(c) | command: false} end)
+
+  # Reverse a received path for our replies (digis in reverse order, H bits clear).
+  defp reverse_path(digis) do
+    digis
+    |> Enum.reverse()
+    |> Enum.map(fn %Address{} = d -> %{d | command: false, last: false} end)
   end
 
   # =============================== disconnected =================================
@@ -98,7 +110,7 @@ defmodule FluxCore.L2.Link do
   def disconnected(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
       {:ok, %Frame{type: :sabm} = f} ->
-        d = reset(data)
+        d = %{reset(data) | path: reverse_path(f.digis)}
         tx(d, Frame.ua(f.pf))
         notify(d, :connected)
         {:next_state, :connected, d, [t3_start(d)]}
@@ -130,7 +142,7 @@ defmodule FluxCore.L2.Link do
 
       {:ok, %Frame{type: :sabm} = f} ->
         # SABM collision → accept.
-        d = reset(data)
+        d = %{reset(data) | path: reverse_path(f.digis)}
         tx(d, Frame.ua(f.pf))
         notify(d, :connected)
         {:next_state, :connected, d, [t1_stop(), t3_start(d)]}
@@ -254,8 +266,8 @@ defmodule FluxCore.L2.Link do
   def awaiting_release(_type, _event, data), do: {:keep_state, data}
 
   # ---- connected-state receive handling ---------------------------------------
-  defp rx_connected(%Frame{type: :sabm, pf: pf}, data) do
-    d = reset(data)
+  defp rx_connected(%Frame{type: :sabm, pf: pf} = f, data) do
+    d = %{reset(data) | path: reverse_path(f.digis)}
     tx(d, Frame.ua(pf))
     {:keep_state, d, connected_timers(d)}
   end
@@ -458,7 +470,7 @@ defmodule FluxCore.L2.Link do
   end
 
   defp tx(%__MODULE__{tx: send_fun} = data, %Frame{} = f) when is_function(send_fun, 1) do
-    bytes = Frame.encode(%{f | dest: data.remote, src: data.local})
+    bytes = Frame.encode(%{f | dest: data.remote, src: data.local, digis: data.path})
     send_fun.(bytes)
     :ok
   end
