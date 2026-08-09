@@ -47,6 +47,13 @@ Or point it at a hardware TNC on a serial port:
 ```console
 $ mix flux.client --mycall N0CALL-1 --call DB0ABC --serial /dev/ttyUSB0 --speed 9600
 ```
+
+### Verified against Direwolf
+
+FluxNet has been tested end-to-end against **Direwolf 1.8.1** — its KISS + AX.25 wire format is
+modulated to real 1200-baud AFSK, demodulated, and round-tripped correctly. Two FluxNet stations
+complete a full connected-mode QSO (SABM/UA · I/RR · DISC/UA) through Direwolf over a virtual audio
+loopback, no radio required. Reproduce it with [`integration/direwolf/`](integration/direwolf/).
 >
 > **Build:** requires Elixir/OTP and a Rust toolchain. `mix deps.get && mix test`.
 
