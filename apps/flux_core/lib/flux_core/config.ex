@@ -17,6 +17,7 @@ defmodule FluxCore.Config do
       type = "tcp"        # "tcp" | "serial" | "axudp" | "axip" | "6pack"
       host = "127.0.0.1"
       port = 8001
+      # crc = "rmnc"      # KISS link CRC (tcp/serial): "none" (default) | "rmnc" | "smack"
 
       [timing]
       t1 = 3000
@@ -37,6 +38,7 @@ defmodule FluxCore.Config do
             port: 8001,
             serial: nil,
             speed: 9600,
+            kiss_crc: :none,
             peers: [],
             sixpack_channel: 0,
             txd: 0,
@@ -82,6 +84,7 @@ defmodule FluxCore.Config do
       port: get(transport, "port", d.port),
       serial: serial,
       speed: get(transport, "speed", d.speed),
+      kiss_crc: parse_crc(get(transport, "crc", nil), d.kiss_crc),
       peers: parse_peers(get(transport, "peers", d.peers)),
       sixpack_channel: get(transport, "channel", d.sixpack_channel),
       txd: get(transport, "txd", d.txd),
@@ -126,6 +129,12 @@ defmodule FluxCore.Config do
   # No explicit type: infer serial if a device was given, else TCP.
   defp transport_type(_other, serial) when is_binary(serial), do: :serial
   defp transport_type(_other, _serial), do: :tcp
+
+  # KISS link CRC: "none" | "rmnc" | "smack" → atom (default when absent/unknown).
+  defp parse_crc("rmnc", _d), do: :rmnc
+  defp parse_crc("smack", _d), do: :smack
+  defp parse_crc("none", _d), do: :none
+  defp parse_crc(_other, d), do: d
 
   # Parse AXUDP peers: a list of "host:port" strings → [{host_charlist, port}].
   defp parse_peers(peers) when is_list(peers), do: Enum.map(peers, &parse_peer/1)

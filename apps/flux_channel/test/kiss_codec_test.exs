@@ -20,9 +20,23 @@ defmodule FluxChannel.KissCodecTest do
     assert byte_size(remainder) > 0
   end
 
-  test "checksummed frame (cmd 0x20) carries the SMACK CRC" do
-    plain = KISS.frame("hi", 0x00, false)
-    checksummed = KISS.frame("hi", 0x20, true)
-    assert byte_size(checksummed) > byte_size(plain)
+  test "RMNC and SMACK frames carry a CRC and round-trip through deframe" do
+    plain = KISS.frame("hi")
+    rmnc = KISS.frame("hi", :rmnc)
+    smack = KISS.frame("hi", :smack)
+
+    assert byte_size(rmnc) > byte_size(plain)
+    assert byte_size(smack) > byte_size(plain)
+    # command byte reflects the variant (0x20 RMNC, 0x80 SMACK)
+    assert <<0xC0, 0x20, _::binary>> = rmnc
+    assert <<0xC0, 0x80, _::binary>> = smack
+
+    # RX in the matching mode verifies + strips the CRC back to the payload
+    assert {[{0x20, "hi"}], <<>>} = KISS.deframe(rmnc, :rmnc)
+    assert {[{0x80, "hi"}], <<>>} = KISS.deframe(smack, :smack)
+
+    # a corrupted frame fails the CRC check and is dropped
+    corrupt = binary_part(rmnc, 0, 2) <> "x" <> binary_part(rmnc, 3, byte_size(rmnc) - 3)
+    assert {[], <<>>} = KISS.deframe(corrupt, :rmnc)
   end
 end

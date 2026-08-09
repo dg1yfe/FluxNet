@@ -51,6 +51,15 @@ defmodule FluxCore.ConfigTest do
       assert c.peers == [{~c"44.0.0.1", 93}, {~c"gw.example", 10_093}]
     end
 
+    test "parses the KISS link CRC option (default none)" do
+      assert Config.from_map(%{}).kiss_crc == :none
+
+      for {s, a} <- [{"none", :none}, {"rmnc", :rmnc}, {"smack", :smack}] do
+        c = Config.from_map(%{"transport" => %{"type" => "tcp", "crc" => s}})
+        assert c.kiss_crc == a
+      end
+    end
+
     test "parses an AXIP transport (peers reused; ports ignored by the driver)" do
       c = Config.from_map(%{"transport" => %{"type" => "axip", "peers" => ["44.0.0.1"]}})
       assert c.transport == :axip

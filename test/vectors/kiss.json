@@ -1,26 +1,30 @@
 {
   "primitive": "kiss",
-  "title": "KISS framing + FlexNet checksummed (SMACK-like) CRC",
-  "source": "emulated:KISS.DLL:crc_table_build@0x100011C9,kiss_emit_byte@0x100018F0",
+  "title": "KISS framing + optional link CRC: RMNC and SMACK variants",
+  "source": "RMNC: reverse-engineered KISS.DLL (== TheNetNode rmnc_crc, DK7WJ); SMACK: CRC-16/ARC, doc/external/KISS_SMACK.html + tnn-kiss-driver/kiss.c",
   "authoritative": true,
   "params": {
-    "crc_table_poly": "0x8408",
-    "crc_table_init_per_entry": "0xFFFF",
-    "crc_update": "crc = table[(crc>>8) ^ b] ^ (crc<<8), init 0xFFFF",
-    "standard_match": "none (neither CRC-16/X-25 nor textbook CRC-16/CCITT)",
-    "crc_covers": "cmd + payload",
-    "crc_emit_order": "high byte then low byte",
-    "accept_residual": "0x7070",
+    "rmnc": {
+      "cmd": "0x20",
+      "poly": "0x8408 non-reflected update",
+      "init": "0xFFFF",
+      "byte_order": "hi-then-lo",
+      "rx_residual": "0x7070"
+    },
+    "smack": {
+      "cmd": "0x80 (MSB flag)",
+      "crc": "CRC-16/ARC (reflected 0xA001)",
+      "init": "0x0000",
+      "byte_order": "lo-then-hi",
+      "rx_residual": "0x0000"
+    },
     "escape": {
       "0xC0": "0xDB 0xDC",
       "0xDB": "0xDB 0xDD"
     },
-    "cmd": {
-      "0x00": "plain KISS data",
-      "0x20": "FlexNet checksummed"
-    }
+    "crc_covers": "cmd + payload"
   },
-  "notes": "func=kiss_crc: FlexNet KISS CRC over the given bytes (data_hex = cmd+payload). func=kiss_frame: full wire frame incl. leading/trailing FEND, FEND/FESC escaping, and (checksum=true) the CRC hi,lo. The runtime CRC table was built by emulating the binary and matches the reference.",
+  "notes": "func=kiss_crc: RMNC KISS CRC over data_hex (cmd+payload). func=smack_crc: SMACK CRC-16/ARC over data_hex. func=kiss_frame: full wire frame; in.crc = none|rmnc|smack (crc_mode 0/1/2), CRC appended per variant byte order after FEND/FESC escaping.",
   "vectors": [
     {
       "name": "empty",
@@ -38,7 +42,7 @@
       "in": {
         "cmd": 32,
         "payload_hex": "",
-        "checksum": true
+        "crc": "rmnc"
       },
       "out": {
         "frame_hex": "c020defdc0"
@@ -50,7 +54,7 @@
       "in": {
         "cmd": 0,
         "payload_hex": "",
-        "checksum": false
+        "crc": "none"
       },
       "out": {
         "frame_hex": "c000c0"
@@ -72,7 +76,7 @@
       "in": {
         "cmd": 32,
         "payload_hex": "41",
-        "checksum": true
+        "crc": "rmnc"
       },
       "out": {
         "frame_hex": "c020419ef9c0"
@@ -84,7 +88,7 @@
       "in": {
         "cmd": 0,
         "payload_hex": "41",
-        "checksum": false
+        "crc": "none"
       },
       "out": {
         "frame_hex": "c00041c0"
@@ -106,7 +110,7 @@
       "in": {
         "cmd": 32,
         "payload_hex": "82a0b4846260e0888a404040406103f04869",
-        "checksum": true
+        "crc": "rmnc"
       },
       "out": {
         "frame_hex": "c02082a0b4846260e0888a404040406103f04869b1d5c0"
@@ -118,7 +122,7 @@
       "in": {
         "cmd": 0,
         "payload_hex": "82a0b4846260e0888a404040406103f04869",
-        "checksum": false
+        "crc": "none"
       },
       "out": {
         "frame_hex": "c00082a0b4846260e0888a404040406103f04869c0"
@@ -140,7 +144,7 @@
       "in": {
         "cmd": 32,
         "payload_hex": "01c002",
-        "checksum": true
+        "crc": "rmnc"
       },
       "out": {
         "frame_hex": "c02001dbdc02ebdfc0"
@@ -152,7 +156,7 @@
       "in": {
         "cmd": 0,
         "payload_hex": "01c002",
-        "checksum": false
+        "crc": "none"
       },
       "out": {
         "frame_hex": "c00001dbdc02c0"
@@ -174,7 +178,7 @@
       "in": {
         "cmd": 32,
         "payload_hex": "01db02",
-        "checksum": true
+        "crc": "rmnc"
       },
       "out": {
         "frame_hex": "c02001dbdd02f5abc0"
@@ -186,7 +190,7 @@
       "in": {
         "cmd": 0,
         "payload_hex": "01db02",
-        "checksum": false
+        "crc": "none"
       },
       "out": {
         "frame_hex": "c00001dbdd02c0"
@@ -208,7 +212,7 @@
       "in": {
         "cmd": 32,
         "payload_hex": "c0dbc0db",
-        "checksum": true
+        "crc": "rmnc"
       },
       "out": {
         "frame_hex": "c020dbdcdbdddbdcdbdd68e1c0"
@@ -220,7 +224,7 @@
       "in": {
         "cmd": 0,
         "payload_hex": "c0dbc0db",
-        "checksum": false
+        "crc": "none"
       },
       "out": {
         "frame_hex": "c000dbdcdbdddbdcdbddc0"
@@ -242,7 +246,7 @@
       "in": {
         "cmd": 32,
         "payload_hex": "c0dbdcdd",
-        "checksum": true
+        "crc": "rmnc"
       },
       "out": {
         "frame_hex": "c020dbdcdbdddcdd9900c0"
@@ -254,7 +258,7 @@
       "in": {
         "cmd": 0,
         "payload_hex": "c0dbdcdd",
-        "checksum": false
+        "crc": "none"
       },
       "out": {
         "frame_hex": "c000dbdcdbdddcddc0"
@@ -276,7 +280,7 @@
       "in": {
         "cmd": 32,
         "payload_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
-        "checksum": true
+        "crc": "rmnc"
       },
       "out": {
         "frame_hex": "c020000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3fb808c0"
@@ -288,7 +292,7 @@
       "in": {
         "cmd": 0,
         "payload_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f",
-        "checksum": false
+        "crc": "none"
       },
       "out": {
         "frame_hex": "c000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3fc0"
@@ -310,7 +314,7 @@
       "in": {
         "cmd": 32,
         "payload_hex": "fffec0db007f",
-        "checksum": true
+        "crc": "rmnc"
       },
       "out": {
         "frame_hex": "c020fffedbdcdbdd007fe770c0"
@@ -322,10 +326,108 @@
       "in": {
         "cmd": 0,
         "payload_hex": "fffec0db007f",
-        "checksum": false
+        "crc": "none"
       },
       "out": {
         "frame_hex": "c000fffedbdcdbdd007fc0"
+      }
+    },
+    {
+      "func": "smack_crc",
+      "name": "empty",
+      "in": {
+        "data_hex": "80"
+      },
+      "out": {
+        "crc": "0xa001"
+      }
+    },
+    {
+      "func": "kiss_frame",
+      "name": "empty_smack",
+      "in": {
+        "cmd": 128,
+        "payload_hex": "",
+        "crc": "smack"
+      },
+      "out": {
+        "frame_hex": "c08001a0c0"
+      }
+    },
+    {
+      "func": "smack_crc",
+      "name": "A",
+      "in": {
+        "data_hex": "8041"
+      },
+      "out": {
+        "crc": "0xf0a1"
+      }
+    },
+    {
+      "func": "kiss_frame",
+      "name": "A_smack",
+      "in": {
+        "cmd": 128,
+        "payload_hex": "41",
+        "crc": "smack"
+      },
+      "out": {
+        "frame_hex": "c08041a1f0c0"
+      }
+    },
+    {
+      "func": "smack_crc",
+      "name": "ax25_ui",
+      "in": {
+        "data_hex": "8082a0b4846260e0888a404040406103f04869"
+      },
+      "out": {
+        "crc": "0x48df"
+      }
+    },
+    {
+      "func": "kiss_frame",
+      "name": "ax25_ui_smack",
+      "in": {
+        "cmd": 128,
+        "payload_hex": "82a0b4846260e0888a404040406103f04869",
+        "crc": "smack"
+      },
+      "out": {
+        "frame_hex": "c08082a0b4846260e0888a404040406103f04869df48c0"
+      }
+    },
+    {
+      "func": "smack_crc",
+      "name": "all_specials",
+      "in": {
+        "data_hex": "80c0dbdcdd"
+      },
+      "out": {
+        "crc": "0x7cd5"
+      }
+    },
+    {
+      "func": "kiss_frame",
+      "name": "all_specials_smack",
+      "in": {
+        "cmd": 128,
+        "payload_hex": "c0dbdcdd",
+        "crc": "smack"
+      },
+      "out": {
+        "frame_hex": "c080dbdcdbdddcddd57cc0"
+      }
+    },
+    {
+      "func": "smack_crc",
+      "name": "check123456789",
+      "in": {
+        "data_hex": "313233343536373839"
+      },
+      "out": {
+        "crc": "0xbb3d"
       }
     }
   ]

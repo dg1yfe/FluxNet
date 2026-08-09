@@ -7,7 +7,7 @@ defmodule FluxChannel.KISS.TCP do
 
   ## Options (`start_link/1`)
     * `:host` — hostname/IP (string or charlist), `:port` — TCP port (required)
-    * `:checksum` — use the FlexNet SMACK checksum (`cmd 0x20`); default `false`
+    * `:crc` — link CRC: `:none` (default), `:rmnc`, or `:smack`
       (plain KISS `cmd 0x00`, as a standard TNC expects)
     * `:reconnect` — keep the channel alive and retry when the endpoint is down
       (for always-on service use); default `false` (connect once, stop on close)
@@ -46,7 +46,7 @@ defmodule FluxChannel.KISS.TCP do
     state = %{
       host: opts |> Keyword.fetch!(:host) |> host_charlist(),
       port: Keyword.fetch!(opts, :port),
-      checksum: Keyword.get(opts, :checksum, false),
+      crc: Keyword.get(opts, :crc, :none),
       reconnect: Keyword.get(opts, :reconnect, false),
       reconnect_ms: Keyword.get(opts, :reconnect_ms, 5_000),
       sock: nil,
@@ -83,13 +83,13 @@ defmodule FluxChannel.KISS.TCP do
 
   def handle_cast({:tx, ax25}, s) do
     # Ignore send errors; a broken socket will surface as tcp_closed/tcp_error.
-    _ = :gen_tcp.send(s.sock, KISS.frame(ax25, 0x00, s.checksum))
+    _ = :gen_tcp.send(s.sock, KISS.frame(ax25, s.crc))
     {:noreply, s}
   end
 
   @impl GenServer
   def handle_info({:tcp, sock, data}, %{sock: sock} = s) do
-    {frames, rest} = KISS.deframe(s.buf <> data)
+    {frames, rest} = KISS.deframe(s.buf <> data, s.crc)
     Enum.each(frames, fn {_cmd, payload} -> dispatch(payload, s) end)
     {:noreply, %{s | buf: rest}}
   end

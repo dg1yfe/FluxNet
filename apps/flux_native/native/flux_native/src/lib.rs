@@ -101,9 +101,18 @@ fn strcall(c7: Binary) -> String {
 }
 
 // =============================================================================
-// 3. KISS framing + FlexNet (SMACK) checksum
-//    Non-standard CRC: 256-entry table (poly 0x8408, per-entry init 0xFFFF);
-//    update crc = table[(crc>>8) ^ b] ^ (crc<<8), init 0xFFFF. Covers cmd+payload.
+// 3. KISS framing + optional link CRC (two interoperable variants)
+//    Both are host<->TNC link-integrity CRCs over cmd+payload; neither is the
+//    AX.25 on-air FCS. Selected per frame by the command byte on RX.
+//
+//    RMNC (Jost DK7WJ; same lineage as FlexNet): non-reflected 256-entry table
+//      (poly 0x8408, per-entry init 0xFFFF); update crc = table[(crc>>8)^b] ^
+//      (crc<<8), init 0xFFFF; appended hi-then-lo; command byte 0x20; RX accept
+//      residual 0x7070. Bit-identical to TheNetNode's rmnc_crc.
+//
+//    SMACK (Schiefer DL5UE / Deyke DK5SG, 1991): CRC-16/ARC (reflected poly
+//      0xA001, init 0x0000); appended lo-then-hi; command byte MSB 0x80; RX
+//      residual 0x0000.
 // =============================================================================
 fn kiss_build_table() -> [u16; 256] {
     let mut t = [0u16; 256];
@@ -128,12 +137,29 @@ fn kiss_table() -> &'static [u16; 256] {
     TABLE.get_or_init(kiss_build_table)
 }
 
+// RMNC KISS CRC (see the table note above).
 fn kiss_crc_calc(data: &[u8]) -> u16 {
     let t = kiss_table();
     let mut crc: u16 = 0xFFFF;
     for &b in data {
         let idx = (((crc >> 8) ^ (b as u16)) & 0xFF) as usize;
         crc = t[idx] ^ (crc << 8);
+    }
+    crc
+}
+
+// SMACK KISS CRC = CRC-16/ARC (reflected poly 0xA001, init 0x0000, residual 0).
+fn smack_crc_calc(data: &[u8]) -> u16 {
+    let mut crc: u16 = 0x0000;
+    for &b in data {
+        crc ^= b as u16;
+        for _ in 0..8 {
+            if crc & 1 != 0 {
+                crc = (crc >> 1) ^ 0xA001;
+            } else {
+                crc >>= 1;
+            }
+        }
     }
     crc
 }
@@ -157,7 +183,8 @@ fn kiss_escape(out: &mut Vec<u8>, b: u8) {
     }
 }
 
-fn kiss_frame_calc(cmd: u8, payload: &[u8], checksum: bool) -> Vec<u8> {
+// crc_mode: 0 = none, 1 = RMNC (hi-then-lo), 2 = SMACK (lo-then-hi).
+fn kiss_frame_calc(cmd: u8, payload: &[u8], crc_mode: u8) -> Vec<u8> {
     let mut body = Vec::with_capacity(1 + payload.len());
     body.push(cmd);
     body.extend_from_slice(payload);
@@ -166,10 +193,18 @@ fn kiss_frame_calc(cmd: u8, payload: &[u8], checksum: bool) -> Vec<u8> {
     for &b in &body {
         kiss_escape(&mut out, b);
     }
-    if checksum {
-        let crc = kiss_crc_calc(&body);
-        kiss_escape(&mut out, (crc >> 8) as u8); // high byte first
-        kiss_escape(&mut out, (crc & 0xFF) as u8);
+    match crc_mode {
+        1 => {
+            let crc = kiss_crc_calc(&body);
+            kiss_escape(&mut out, (crc >> 8) as u8); // RMNC: high byte first
+            kiss_escape(&mut out, (crc & 0xFF) as u8);
+        }
+        2 => {
+            let crc = smack_crc_calc(&body);
+            kiss_escape(&mut out, (crc & 0xFF) as u8); // SMACK: low byte first
+            kiss_escape(&mut out, (crc >> 8) as u8);
+        }
+        _ => {}
     }
     out.push(FEND);
     out
@@ -181,8 +216,13 @@ fn kiss_crc(data: Binary) -> u16 {
 }
 
 #[rustler::nif]
-fn kiss_frame<'a>(env: Env<'a>, cmd: u8, payload: Binary, checksum: bool) -> Binary<'a> {
-    to_binary(env, &kiss_frame_calc(cmd, payload.as_slice(), checksum))
+fn smack_crc(data: Binary) -> u16 {
+    smack_crc_calc(data.as_slice())
+}
+
+#[rustler::nif]
+fn kiss_frame<'a>(env: Env<'a>, cmd: u8, payload: Binary, crc_mode: u8) -> Binary<'a> {
+    to_binary(env, &kiss_frame_calc(cmd, payload.as_slice(), crc_mode))
 }
 
 // =============================================================================

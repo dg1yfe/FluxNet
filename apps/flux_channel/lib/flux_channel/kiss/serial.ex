@@ -8,7 +8,7 @@ defmodule FluxChannel.KISS.Serial do
   ## Options (`start_link/1`)
     * `:device` — port name, e.g. `"/dev/ttyUSB0"`, `"COM3"`, or a PTY (required)
     * `:speed` — baud (default 9600)
-    * `:checksum` — FlexNet SMACK checksum (`cmd 0x20`); default `false`
+    * `:crc` — link CRC: `:none` (default), `:rmnc`, or `:smack`
     * `:name` — optional GenServer name
 
   Available serial ports can be listed with `Circuits.UART.enumerate/0`.
@@ -42,14 +42,14 @@ defmodule FluxChannel.KISS.Serial do
   def init(opts) do
     device = Keyword.fetch!(opts, :device)
     speed = Keyword.get(opts, :speed, 9600)
-    checksum = Keyword.get(opts, :checksum, false)
+    crc = Keyword.get(opts, :crc, :none)
 
     {:ok, uart} = UART.start_link()
 
     # framing None: KISS framing is done here, not by the UART layer.
     case UART.open(uart, device, speed: speed, active: true, framing: UART.Framing.None) do
       :ok ->
-        {:ok, %{uart: uart, buf: <<>>, routes: %{}, monitors: [], checksum: checksum}}
+        {:ok, %{uart: uart, buf: <<>>, routes: %{}, monitors: [], crc: crc}}
 
       {:error, reason} ->
         {:stop, {:uart_open, reason}}
@@ -65,13 +65,13 @@ defmodule FluxChannel.KISS.Serial do
 
   @impl GenServer
   def handle_cast({:tx, ax25}, s) do
-    :ok = UART.write(s.uart, KISS.frame(ax25, 0x00, s.checksum))
+    :ok = UART.write(s.uart, KISS.frame(ax25, s.crc))
     {:noreply, s}
   end
 
   @impl GenServer
   def handle_info({:circuits_uart, _device, data}, s) when is_binary(data) do
-    {frames, rest} = KISS.deframe(s.buf <> data)
+    {frames, rest} = KISS.deframe(s.buf <> data, s.crc)
     Enum.each(frames, fn {_cmd, payload} -> dispatch(payload, s) end)
     {:noreply, %{s | buf: rest}}
   end

@@ -11,7 +11,7 @@ defmodule FluxNative do
       (reflected), init `0xFFFF`, xorout `0xFFFF`, residual `0xF0B8`.
     * `fcs_append/1` / `fcs_check/1` — append / verify the little-endian FCS.
     * `build_call/1` / `strcall/1` — text ⇄ FlexNet internal 7-byte callsign.
-    * `kiss_crc/1` — FlexNet KISS/SMACK link checksum.
+    * `kiss_crc/1` — RMNC KISS link checksum; `smack_crc/1` — SMACK (CRC-16/ARC).
     * `kiss_frame/3` — full KISS wire frame (FEND/FESC framing + optional CRC).
     * `sixpack_encode/2` / `sixpack_decode/1` — 6PACK serial-TNC packet codec
       (6-bit packing + additive checksum, per the public 6PACK spec by DG2FEF).
@@ -64,18 +64,31 @@ defmodule FluxNative do
   def strcall(_internal), do: :erlang.nif_error(:nif_not_loaded)
 
   @doc """
-  FlexNet KISS/SMACK link checksum over `data`. Non-standard CRC-16 (not the
-  AX.25 FCS) — host↔TNC link integrity only.
+  **RMNC** KISS link checksum over `data` (cmd+payload). Non-standard CRC-16
+  (poly `0x8408`, non-reflected update, init `0xFFFF`; RX residual `0x7070`) — a
+  host↔TNC link-integrity CRC, not the AX.25 FCS. Bit-identical to TheNetNode's
+  `rmnc_crc` (Jost DK7WJ, same lineage as FlexNet).
   """
   @spec kiss_crc(binary()) :: non_neg_integer()
   def kiss_crc(_data), do: :erlang.nif_error(:nif_not_loaded)
 
   @doc """
-  Build a full KISS wire frame: leading `FEND`, `cmd` + `payload` with FEND/FESC
-  escaping, an optional SMACK CRC (checksummed mode, `cmd 0x20`), trailing `FEND`.
+  **SMACK** KISS link checksum over `data` (cmd+payload) — **CRC-16/ARC**
+  (reflected poly `0xA001`, init `0x0000`; RX residual `0x0000`). The other
+  common KISS link CRC (Schiefer DL5UE / Deyke DK5SG, 1991).
   """
-  @spec kiss_frame(byte(), binary(), boolean()) :: binary()
-  def kiss_frame(_cmd, _payload, _checksum), do: :erlang.nif_error(:nif_not_loaded)
+  @spec smack_crc(binary()) :: non_neg_integer()
+  def smack_crc(_data), do: :erlang.nif_error(:nif_not_loaded)
+
+  @doc """
+  Build a full KISS wire frame: leading `FEND`, `cmd` + `payload` with FEND/FESC
+  escaping, an optional link CRC, trailing `FEND`. `crc_mode`: `0` = none, `1` =
+  RMNC (CRC appended hi-then-lo), `2` = SMACK (lo-then-hi). The caller sets the
+  CRC flag in `cmd` itself (`0x20` for RMNC, `0x80` for SMACK); the CRC covers
+  `cmd`+`payload`.
+  """
+  @spec kiss_frame(byte(), binary(), 0..2) :: binary()
+  def kiss_frame(_cmd, _payload, _crc_mode), do: :erlang.nif_error(:nif_not_loaded)
 
   @doc """
   Encode a 6PACK channel-data packet for a serial TNC. `payload` is the packet

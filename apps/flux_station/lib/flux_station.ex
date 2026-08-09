@@ -34,7 +34,7 @@ defmodule FluxStation do
   end
 
   defp channel_spec(%Config{transport: :serial} = c),
-    do: {KISS.Serial, [device: c.serial, speed: c.speed, name: @channel]}
+    do: {KISS.Serial, [device: c.serial, speed: c.speed, crc: c.kiss_crc, name: @channel]}
 
   defp channel_spec(%Config{transport: :axudp} = c),
     do: {AXUDP, [port: c.port, peers: c.peers, name: @channel]}
@@ -48,7 +48,7 @@ defmodule FluxStation do
        [device: c.serial, speed: c.speed, channel: c.sixpack_channel, txd: c.txd, name: @channel]}
 
   defp channel_spec(%Config{} = c),
-    do: {KISS.TCP, [host: c.host, port: c.port, reconnect: true, name: @channel]}
+    do: {KISS.TCP, [host: c.host, port: c.port, crc: c.kiss_crc, reconnect: true, name: @channel]}
 
   defp digipeater_spec(%Config{digipeat: true, mycall: mycall} = c) when is_binary(mycall) do
     [
