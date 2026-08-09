@@ -150,6 +150,9 @@ implementation choice:
 | (future) soundcard/DSP modem | dirty NIF or sidecar | Rust |
 | (future) hardware modems | sidecar | Rust |
 
+Both KISS transports take an optional **host↔TNC link CRC** (`crc: :none | :rmnc | :smack`, also in
+`station.toml`): **RMNC** — the FlexNet-lineage CRC (cmd `0x20`, residual `0x7070`; DK7WJ) — or
+**SMACK** (CRC-16/ARC, cmd MSB `0x80`; DL5UE/DK5SG). RX verifies and strips it, dropping failures.
 KISS framing/escaping and the AX.25 frame CRC are shared primitives from `flux_native`; **AXUDP**
 appends/verifies the CRC-16/X-25 FCS (reusing `fcs_append/fcs_check`) and authenticates datagrams by
 source IP:port; **AXIP** carries the identical payload over a raw `:socket` (IP protocol 93, no UDP
@@ -195,7 +198,8 @@ that same contract so **unmodified legacy clients run on the FluxNet core**.
 ## 8. Testing & acceptance
 
 - **Golden vectors** (`test/vectors/`) — authoritative input→output pairs for the pure primitives
-  (CRC-16/X-25, callsign codec, KISS/AX.25 framing, **6PACK codec**) and protocol behaviours. They are
+  (CRC-16/X-25, callsign codec, KISS/AX.25 framing, **RMNC/SMACK link CRCs**, **6PACK codec**) and
+  protocol behaviours. They are
   **protocol facts** and are the **acceptance gate**: the Rust NIFs and Elixir modules must reproduce
   them bit-exactly. (Elixir: ExUnit; Rust: `cargo test`.)
 - **Property-based tests** (StreamData) for encode/decode round-trips and FSM invariants.

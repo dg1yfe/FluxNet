@@ -22,7 +22,7 @@ networks and even the original client applications that are still on the air.
 >   Plus an **L3 distance-vector router** (`L3.Router`/`RouteTable`/`Protocol`): split-horizon route
 >   exchange, accumulating metric, aging — with **on-air binding** (`L3.Neighbor` runs the exchange
 >   over real connected L2 links on the inter-node PID; `L3.Relay` splices a routed CONNECT).
-> - **`flux_channel`**: four real transports behind one behaviour — **KISS-over-TCP** (`gen_tcp`;
+> - **`flux_channel`**: five real transports behind one behaviour — **KISS-over-TCP** (`gen_tcp`;
 >   Direwolf, soundmodem, UZ7HO, or another node), **KISS-over-serial** (`circuits_uart`; hardware
 >   TNCs), **AXUDP** (`gen_udp`) and **AXIP** (raw `:socket`, IP proto 93; the raw socket comes from
 >   the tiny privileged `flux_rawfd` helper via `SCM_RIGHTS`, so the core stays unprivileged) for the
@@ -40,7 +40,7 @@ networks and even the original client applications that are still on the air.
 > **through a digipeater**; the L3 router converges over real links and relays a routed CONNECT; the
 > node answers connects to its SSID range and relays. Two stations also complete a QSO over **real UDP
 > sockets** (AXUDP), and the 6PACK serial codec round-trips through its deframer. Covered by
-> unit/property/integration tests (`mix test`: **304 passing**, 0 warnings). Verified interoperable
+> unit/property/integration tests (`mix test`: **316 passing**, 0 warnings). Verified interoperable
 > with **Direwolf 1.8.1**.
 > *(Live/field testing of the node personality is deferred.)* New to it? Start with the
 > **[User Manual](docs/user-manual.md)**. For the design, see [`docs/architecture.md`](docs/architecture.md)

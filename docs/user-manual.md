@@ -105,7 +105,7 @@ everything is healthy with the test suite:
 $ mix test
 ```
 
-(At the time of writing the suite reports **304 tests passing, 0 warnings**, and FluxNet is verified
+(At the time of writing the suite reports **316 tests passing, 0 warnings**, and FluxNet is verified
 interoperable with **Direwolf 1.8.1**.)
 
 ### 2.3 Build a release (for a permanent station)
