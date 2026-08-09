@@ -13,7 +13,7 @@ erl_crash.dump
 # Rust
 target/
 **/*.rs.bk
-Cargo.lock  # (keep for the top-level app/sidecar once decided; ignore in library crates)
+# Cargo.lock IS tracked for NIF/app crates (reproducible builds).
 
 # NIF build artifacts
 priv/native/

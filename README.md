@@ -10,9 +10,13 @@ The name is a nod to the **flux capacitor**: it's what makes packet radio time-t
 carrying a 1990s protocol into the present without losing interoperability with the stations,
 networks and even the original client applications that are still on the air.
 
-> **Status: design phase.** This repository currently holds the architecture, decisions and test
-> plan. Code scaffolding follows once the toolchain is confirmed. See
-> [`docs/architecture.md`](docs/architecture.md) and [`docs/decisions.md`](docs/decisions.md).
+> **Status: KISS-first vertical slice in progress.** The `mix` umbrella is up and the first native
+> primitive is live: **CRC-16/X-25** (the AX.25 FCS) as a Rust NIF, green against the golden vectors
+> (`mix test`, 53 cases via the Elixir⇄Rust boundary). Next: callsign codec + KISS framer, then a
+> minimal L2 `gen_statem`. See [`docs/architecture.md`](docs/architecture.md) and
+> [`docs/decisions.md`](docs/decisions.md).
+>
+> **Build:** requires Elixir/OTP and a Rust toolchain. `mix deps.get && mix test`.
 
 ## What it is
 
