@@ -10,8 +10,8 @@ The name is a nod to the **flux capacitor**: it's what makes packet radio time-t
 carrying a 1990s protocol into the present without losing interoperability with the stations,
 networks and even the original client applications that are still on the air.
 
-> **Status: KISS-first vertical slice — connected-mode QSO working end-to-end.** The `mix` umbrella
-> runs the full spine:
+> **Status: a working AX.25 station** — connected mode, digipeating, an L3 router, and an optional
+> node personality. The `mix` umbrella runs the full spine:
 > - **`flux_native`** (Rust NIFs): CRC-16/X-25, callsign codec, KISS framing + SMACK checksum —
 >   golden-vector gated.
 > - **`flux_core`**: AX.25 address/frame codec + the **L2 link as a `gen_statem`** — a fairly complete
@@ -33,9 +33,11 @@ networks and even the original client applications that are still on the air.
 >   FlexNet install without `flxnod32.dll`).
 >
 > Two nodes complete a real connected-mode QSO over **actual TCP sockets** and (in a 3-station test)
-> **through a digipeater**; recovery/timing paths are covered by direct FSM tests plus property tests
-> (`mix test`: **219 passing**, 0 warnings). Verified interoperable with **Direwolf 1.8.1**.
-> See [`docs/architecture.md`](docs/architecture.md).
+> **through a digipeater**; the L3 router converges over real links and relays a routed CONNECT; the
+> node answers connects to its SSID range and relays. Covered by unit/property/integration tests
+> (`mix test`: **264 passing**, 0 warnings). Verified interoperable with **Direwolf 1.8.1**.
+> *(Live/field testing of the node personality is deferred.)* See [`docs/architecture.md`](docs/architecture.md)
+> and the module map in [`docs/stack.md`](docs/stack.md).
 
 ## Try it
 

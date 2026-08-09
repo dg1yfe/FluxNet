@@ -208,9 +208,14 @@ that same contract so **unmodified legacy clients run on the FluxNet core**.
 
 1. **KISS-first vertical slice** (MVP): primitives (CRC/callsign/framer) as Rust NIFs → KISS channel
    (serial + TCP) → minimal connected-mode L2 `gen_statem` (SABM/UA/I/RR + T1) → tiny CLI client;
-   one real QSO end-to-end, gated on the golden vectors.
-2. L3 router / digipeater; route-table import/export.
-3. More channels: AXUDP/AXIP, 6PACK.
-4. IP-over-AX.25 (TUN interface).
-5. Windows legacy-client compatibility sidecar.
-6. Hardware modems (soundcard/DSP, then USB/parallel) behind the channel contract.
+   one real QSO end-to-end, gated on the golden vectors. — **done** (verified against Direwolf 1.8.1).
+2. ✅ **Full connected mode** (REJ/RNR/timer-recovery/T3/adaptive-T1), **digipeating**, **UI** beacons.
+3. ✅ **L3 distance-vector router** + on-air neighbour binding + routed-CONNECT relay.
+4. ✅ **Optional node/BBS personality** (`flux_node`) — SSID-range demux, command shell, MHeard.
+   *(Live/field testing of the node, auto-start from station config, and the reactive `FIND` UI flood
+   are deferred.)*
+5. ⏳ More channels: AXUDP/AXIP, 6PACK.
+6. ⏳ IP-over-AX.25 (TUN interface).
+7. ⏳ Windows legacy-client compatibility sidecar.
+8. ⏳ Hardware modems (soundcard/DSP, then USB/parallel) behind the channel contract.
+9. ⏳ Optional bit-exact legacy on-air wire-compat (inter-node routing / node protocol).
