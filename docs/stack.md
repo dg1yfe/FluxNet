@@ -79,8 +79,9 @@ function is held bit-exact to the golden vectors in `test/vectors/` (the accepta
 | `crc16_x25/1` | AX.25 FCS (CRC-16/X-25: poly `0x8408` reflected, init/xorout `0xFFFF`, residual `0xF0B8`) |
 | `fcs_append/1`, `fcs_check/1` | append / verify the little-endian FCS (Elixir helpers over `crc16_x25`) |
 | `build_call/1`, `strcall/1` | text ⇄ 7-byte internal callsign (SSID, caret notation, space/comma rules) |
-| `kiss_crc/1` | FlexNet KISS/SMACK link checksum (non-standard CRC-16) |
-| `kiss_frame/3` | full KISS wire frame: FEND/FESC escaping + optional SMACK CRC |
+| `kiss_crc/1` | **RMNC** KISS link CRC (non-standard CRC-16; == TheNetNode `rmnc_crc`, DK7WJ) |
+| `smack_crc/1` | **SMACK** KISS link CRC (CRC-16/ARC; DL5UE/DK5SG) |
+| `kiss_frame/3` | full KISS wire frame: FEND/FESC escaping + optional link CRC (`crc_mode` none/rmnc/smack) |
 | `sixpack_encode/2`, `sixpack_decode/1` | 6PACK serial-TNC packet codec (6-bit packing + additive checksum; SOF/EOF framing) |
 
 Held bit-exact to the golden vectors (facts about the open protocols); distributable via
@@ -115,9 +116,9 @@ frame is also fanned out to monitor subscribers.
 | Module | Role |
 |--------|------|
 | `FluxChannel` | the behaviour (transport contract) |
-| `FluxChannel.KISS` | KISS framing/deframing codec (`frame/3` via `FluxNative.kiss_frame`; `deframe/1` de-escaper with partial-frame remainder) |
-| `FluxChannel.KISS.TCP` | KISS over `gen_tcp` (Direwolf/soundmodem/UZ7HO/another node); **opt-in auto-reconnect** for always-on service |
-| `FluxChannel.KISS.Serial` | KISS over a hardware TNC via `circuits_uart` |
+| `FluxChannel.KISS` | KISS framing/deframing codec (`frame/2` via `FluxNative.kiss_frame`; `deframe/2` de-escaper with partial-frame remainder). Optional link CRC `crc: :none \| :rmnc \| :smack` — RX verifies + strips it and drops CRC-failures |
+| `FluxChannel.KISS.TCP` | KISS over `gen_tcp` (Direwolf/soundmodem/UZ7HO/another node); **opt-in auto-reconnect**; `:crc` option |
+| `FluxChannel.KISS.Serial` | KISS over a hardware TNC via `circuits_uart`; `:crc` option |
 | `FluxChannel.AXUDP` | **AX.25 over UDP/IP** via `gen_udp` (port 93): appends/verifies the CRC-16/X-25 FCS, authenticates by source IP:port |
 | `FluxChannel.AXIP` | **AX.25 over raw IP** (proto 93) via OTP `:socket`: same FCS payload, strips the IP header on RX, authenticates by source IP. `socket_source: :helper` (default) gets the fd from `flux_rawfd` so the core stays unprivileged (FD-12); `:direct` opens in-process |
 | `FluxChannel.RawFd` | receives a raw-socket fd from the privileged `flux_rawfd` helper (Unix socket + `SCM_RIGHTS`) and wraps it with `:socket.open(Fd, …)`; `mode: :udp` for unprivileged testing |
@@ -264,7 +265,7 @@ sequenceDiagram
   App->>Link: send_data(bytes)
   Note over Link: enqueue · window · build I-frame (Frame.encode, no FCS)
   Link->>Ch: tx.(on-air bytes)
-  Ch->>NIF: kiss_frame (FEND/FESC [+SMACK])
+  Ch->>NIF: kiss_frame (FEND/FESC [+RMNC/SMACK CRC])
   NIF-->>Ch: KISS bytes
   Ch->>TNC: gen_tcp / circuits_uart
   Note over TNC: add FCS · key PTT → RF

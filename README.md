@@ -12,8 +12,8 @@ networks and even the original client applications that are still on the air.
 
 > **Status: a working AX.25 station** — connected mode, digipeating, an L3 router, and an optional
 > node personality. The `mix` umbrella runs the full spine:
-> - **`flux_native`** (Rust NIFs): CRC-16/X-25, callsign codec, KISS framing + SMACK checksum —
->   golden-vector gated.
+> - **`flux_native`** (Rust NIFs): CRC-16/X-25, callsign codec, KISS framing + optional RMNC/SMACK
+>   link CRC, 6PACK codec — golden-vector gated.
 > - **`flux_core`**: AX.25 address/frame codec + the **L2 link as a `gen_statem`** — a fairly complete
 >   AX.25 v2.x connected mode: SABM/UA/DISC/DM, I-frames with V(S)/V(R)/V(A) and a k-window, **REJ**
 >   recovery (both directions), **RNR** flow control, a **timer-recovery** state with polled RR(P=1)
@@ -82,6 +82,7 @@ type = "tcp"               # "tcp" | "serial" | "axudp" | "axip" | "6pack"
 host = "127.0.0.1"
 port = 8001
 # serial:  serial = "/dev/ttyUSB0"   speed = 9600
+# crc = "rmnc"               # KISS link CRC (tcp/serial): "none" | "rmnc" | "smack"
 # axudp:   port = 93                  peers = ["44.0.0.1:93"]
 # axip:    peers = ["44.0.0.1"]       (see the flux_rawfd helper note below)
 # 6pack:   serial = "/dev/ttyUSB0"    channel = 0   txd = 0

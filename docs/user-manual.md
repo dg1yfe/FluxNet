@@ -177,6 +177,7 @@ n2     = 4                 # max retransmission attempts before giving up
 | `port` | `[transport]` | integer | `8001` | KISS-over-TCP port; for `axudp`, the **local UDP bind** port (93 is the AXUDP port but privileged). |
 | `serial` | `[transport]` | string | `nil` | Serial device path (e.g. `/dev/ttyUSB0`, `COM3`) — for `serial` and `6pack`. |
 | `speed` | `[transport]` | integer | `9600` | Serial baud rate. |
+| `crc` | `[transport]` | `"none"`/`"rmnc"`/`"smack"` | `"none"` | KISS link CRC (`tcp`/`serial`): host↔TNC integrity check. `rmnc` = RMNC/FlexNet CRC, `smack` = SMACK (CRC-16/ARC). Leave `none` for a plain KISS TNC/soundmodem. |
 | `peers` | `[transport]` | list of `"host:port"` | `[]` | `axudp`/`axip`: peers to transmit to and accept datagrams from (`axudp` authenticates source IP:port, `axip` source IP — its port is ignored). |
 | `channel` | `[transport]` | integer 0–7 | `0` | `6pack`: the 6PACK channel / TNC address. |
 | `txd` | `[transport]` | integer | `0` | `6pack`: TX-delay sent with each packet (10 ms units). |
