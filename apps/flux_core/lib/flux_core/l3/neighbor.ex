@@ -21,7 +21,10 @@ defmodule FluxCore.L3.Neighbor do
 
   ## Options
     * `:router`, `:local`, `:neighbor` (callsigns), `:tx` (fun/1) — required
-    * `:cost` — base link cost fed to the router's metric (default 1)
+    * `:cost` — base link cost fed to the router's metric: a fixed integer
+      (default 1), or `:rtt` to track the **measured link SRTT in 100 ms units**
+      (as FlexNet does) — sampled every `:rtt_sample_ms` and pushed to the router
+    * `:rtt_sample_ms` — sampling interval for `cost: :rtt` (default 30 000)
     * `:protocol` — advertisement codec module (default `FluxCore.L3.Protocol`)
     * `:on_link` — `fun(link_pid)` run after the link starts (wire channel routing)
     * `:link_opts` — extra opts for the L2 link (`:t1`, `:n2`, …)
@@ -33,6 +36,7 @@ defmodule FluxCore.L3.Neighbor do
 
   @inter_node_pid 0xCE
   @reconnect_ms 2_000
+  @default_rtt_sample_ms 30_000
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
 
@@ -45,8 +49,10 @@ defmodule FluxCore.L3.Neighbor do
     local = Keyword.fetch!(opts, :local)
     neighbor = Keyword.fetch!(opts, :neighbor)
     tx = Keyword.fetch!(opts, :tx)
-    cost = Keyword.get(opts, :cost, 1)
     protocol = Keyword.get(opts, :protocol, Protocol)
+    rtt? = Keyword.get(opts, :cost, 1) == :rtt
+    base_cost = if rtt?, do: 1, else: Keyword.get(opts, :cost, 1)
+    sample_ms = Keyword.get(opts, :rtt_sample_ms, @default_rtt_sample_ms)
 
     {:ok, link} =
       Link.start_link(
@@ -58,13 +64,22 @@ defmodule FluxCore.L3.Neighbor do
 
     :ok =
       Router.add_neighbor(router, neighbor,
-        cost: cost,
+        cost: base_cost,
         send: fn adv -> push(link, protocol, adv) end
       )
 
     Link.connect(link)
+    if rtt?, do: Process.send_after(self(), :sample_rtt, sample_ms)
 
-    {:ok, %{router: router, neighbor: neighbor, link: link, protocol: protocol}}
+    {:ok,
+     %{
+       router: router,
+       neighbor: neighbor,
+       link: link,
+       protocol: protocol,
+       rtt?: rtt?,
+       rtt_sample_ms: sample_ms
+     }}
   end
 
   @impl true
@@ -89,6 +104,14 @@ defmodule FluxCore.L3.Neighbor do
 
   def handle_info(:reconnect, s) do
     Link.connect(s.link)
+    {:noreply, s}
+  end
+
+  # cost: :rtt — re-cost the neighbour from the link's smoothed SRTT (100 ms units).
+  def handle_info(:sample_rtt, %{rtt?: true} = s) do
+    ticks = max(1, div(Link.srtt(s.link) + 50, 100))
+    Router.set_neighbor_cost(s.router, s.neighbor, ticks)
+    Process.send_after(self(), :sample_rtt, s.rtt_sample_ms)
     {:noreply, s}
   end
 

@@ -60,4 +60,15 @@ defmodule FluxCore.L3.RouterTest do
     Router.learn(a, "NOPE", [{"CCC", 0}])
     assert :no_route = Router.resolve(a, "CCC")
   end
+
+  test "set_neighbor_cost re-costs the direct route; unknown neighbour reported" do
+    {:ok, a} = Router.start_link(locals: ["AAA"], advertise_ms: 60_000)
+    Router.add_neighbor(a, "BBB", cost: 1, send: fn _ -> :ok end)
+    assert {:ok, %{cost: 1}} = Router.resolve(a, "BBB")
+
+    assert :ok = Router.set_neighbor_cost(a, "BBB", 7)
+    assert {:ok, %{next_hop: "BBB", cost: 7}} = Router.resolve(a, "BBB")
+
+    assert :no_neighbor = Router.set_neighbor_cost(a, "ZZZ", 3)
+  end
 end

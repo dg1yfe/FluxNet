@@ -77,6 +77,9 @@ defmodule FluxCore.L2.Link do
   def deliver(link, bytes) when is_binary(bytes), do: :gen_statem.cast(link, {:rx, bytes})
   def state(link), do: :gen_statem.call(link, :state)
 
+  @doc "The link's current smoothed round-trip time (SRTT) in milliseconds."
+  def srtt(link), do: :gen_statem.call(link, :srtt)
+
   # ---- gen_statem --------------------------------------------------------------
   @impl true
   def callback_mode, do: :state_functions
@@ -138,6 +141,9 @@ defmodule FluxCore.L2.Link do
   def disconnected({:call, from}, :state, data),
     do: {:keep_state, data, [{:reply, from, :disconnected}]}
 
+  def disconnected({:call, from}, :srtt, data),
+    do: {:keep_state, data, [{:reply, from, data.srtt}]}
+
   def disconnected(_type, _event, data), do: {:keep_state, data}
 
   # ============================ awaiting_connection ============================
@@ -180,6 +186,9 @@ defmodule FluxCore.L2.Link do
   def awaiting_connection({:call, from}, :state, data),
     do: {:keep_state, data, [{:reply, from, :awaiting_connection}]}
 
+  def awaiting_connection({:call, from}, :srtt, data),
+    do: {:keep_state, data, [{:reply, from, data.srtt}]}
+
   def awaiting_connection(_type, _event, data), do: {:keep_state, data}
 
   # ================================ connected ==================================
@@ -207,6 +216,9 @@ defmodule FluxCore.L2.Link do
 
   def connected({:call, from}, :state, data),
     do: {:keep_state, data, [{:reply, from, :connected}]}
+
+  def connected({:call, from}, :srtt, data),
+    do: {:keep_state, data, [{:reply, from, data.srtt}]}
 
   def connected(_type, _event, data), do: {:keep_state, data}
 
@@ -241,6 +253,9 @@ defmodule FluxCore.L2.Link do
   def timer_recovery({:call, from}, :state, data),
     do: {:keep_state, data, [{:reply, from, :timer_recovery}]}
 
+  def timer_recovery({:call, from}, :srtt, data),
+    do: {:keep_state, data, [{:reply, from, data.srtt}]}
+
   def timer_recovery(_type, _event, data), do: {:keep_state, data}
 
   # ============================= awaiting_release ==============================
@@ -273,6 +288,9 @@ defmodule FluxCore.L2.Link do
 
   def awaiting_release({:call, from}, :state, data),
     do: {:keep_state, data, [{:reply, from, :awaiting_release}]}
+
+  def awaiting_release({:call, from}, :srtt, data),
+    do: {:keep_state, data, [{:reply, from, data.srtt}]}
 
   def awaiting_release(_type, _event, data), do: {:keep_state, data}
 

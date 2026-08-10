@@ -243,5 +243,6 @@ that same contract so **unmodified legacy clients run on the FluxNet core**.
 9. ✅ **Bit-exact legacy inter-node wire-compat** — `L3.Protocol.FlexNet` speaks the FlexNet PID-`0xCE`
    ASCII routing grammar (selectable per neighbour, two nodes converge over a real link) **and the
    `FIND`/`FlexNet-Search` frame** (searched call in the UI/PID-`0xF0` DEST address; `find_frame/3` +
-   `find_target/1`). *(Emitting/relaying `FIND` from the node command layer, and node-command
-   wire-compat, remain.)*
+   `find_target/1`) **and cost-compatibility** (`Neighbor` `cost: :rtt` seeds the per-hop base cost from
+   the measured L2 SRTT in 100 ms units, as FlexNet does). *(Emitting/relaying `FIND` from the node
+   command layer, and node-command wire-compat, remain.)*

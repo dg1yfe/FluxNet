@@ -69,8 +69,11 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   **`FIND`/`FlexNet-Search` frame is complete**: the searched callsign rides in the AX.25 **DEST**
   address of a UI/PID-`0xF0` frame whose info is the bare 14-byte marker (verified from `flxnod32.dll`);
   `L3.Protocol.FlexNet.find_frame/3` builds it and `find_target/1` recovers the call. A search hit is
-  answered as connected-mode text (no on-air reply frame). Remaining: emitting/handling `FIND` from the
-  node command layer (reactive flood + relay), and auto-starting `flux_node` from the station's config.
+  answered as connected-mode text (no on-air reply frame). **Cost-compatibility** is also done: with
+  `L3.Neighbor` `cost: :rtt`, each neighbour's per-hop base cost is seeded from the measured **L2 SRTT
+  in 100 ms units** (as FlexNet computes it — verified in the node module), via `Link.srtt/1` +
+  `Router.set_neighbor_cost/3`. Remaining: emitting/handling `FIND` from the node command layer
+  (reactive flood + relay), and auto-starting `flux_node` from the station's config.
 - **Context:** The L3 router / node layer corresponds to the original's node module. That reference has
   now been recovered and fully analysed **in the separate private analysis project** (not in this
   repo). The FlexNet routing model is now understood well enough to design a faithful, interoperable

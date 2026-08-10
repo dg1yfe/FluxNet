@@ -95,6 +95,26 @@ defmodule FluxChannel.L3OnAirTest do
     assert {:ok, _} = Router.resolve(rb, "AAA-1")
   end
 
+  test "cost: :rtt derives the neighbour cost from the link SRTT (100 ms units)" do
+    {:ok, ch} = Loopback.start_link()
+    {:ok, ra} = Router.start_link(locals: ["AAA-1"], advertise_ms: 60_000)
+
+    {:ok, _na} =
+      Neighbor.start_link(
+        router: ra,
+        local: "AAA-1",
+        neighbor: "BBB-2",
+        cost: :rtt,
+        rtt_sample_ms: 20,
+        tx: fn b -> Loopback.tx(ch, :a, b) end,
+        on_link: fn link -> Loopback.attach(ch, :a, link) end,
+        # no peer answers → SRTT stays at T1 (800 ms) → round(800/100) = 8, not the default 1
+        link_opts: [t1: 800, n2: 20]
+      )
+
+    assert eventually(fn -> match?({:ok, %{cost: 8}}, Router.resolve(ra, "BBB-2")) end, 2_000)
+  end
+
   test "relay splices two connected links (routed CONNECT)" do
     {:ok, cha} = Loopback.start_link()
     {:ok, chb} = Loopback.start_link()

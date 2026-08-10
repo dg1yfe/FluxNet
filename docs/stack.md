@@ -104,7 +104,7 @@ The brain. No transport code, no native code — pure protocol + state + persist
 | `FluxCore.L3.Router` | the **L3 router process**: neighbours + periodic advertise/age, `resolve/2`, `find/2`, `learn/3` |
 | `FluxCore.L3.Protocol` | inter-node exchange **wire codec** — FluxNet's native format (advertise / find / found) |
 | `FluxCore.L3.Protocol.FlexNet` | **bit-exact legacy** FlexNet inter-node codec (PID `0xCE` ASCII messages `0/1/2/3/4` + route entries) + the `FIND`/`FlexNet-Search` frame (searched call in the UI/PID-`0xF0` DEST; `find_frame`/`find_target`) — on-air interop with real FlexNet nodes |
-| `FluxCore.L3.Neighbor` | binds a router neighbour to a **real connected L2 link** (inter-node PID `0xCE`): pushes/receives advertisements, reconnects; **`:protocol`-pluggable** (native or FlexNet) |
+| `FluxCore.L3.Neighbor` | binds a router neighbour to a **real connected L2 link** (inter-node PID `0xCE`): pushes/receives advertisements, reconnects; **`:protocol`-pluggable** (native or FlexNet); `cost: :rtt` re-costs from the measured L2 SRTT in 100 ms units (`Link.srtt/1` + `Router.set_neighbor_cost/3`), matching FlexNet's RTT metric |
 | `FluxCore.L3.Relay` | **splices two connected links** into a relayed path (a routed CONNECT) |
 
 ## 4. `flux_channel` — transports & the channel contract

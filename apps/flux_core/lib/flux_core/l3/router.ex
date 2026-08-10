@@ -39,6 +39,14 @@ defmodule FluxCore.L3.Router do
   @doc "Register a neighbour: `:cost` (base link cost, default 1) and `:send` (fun/1)."
   def add_neighbor(router, id, opts \\ []), do: GenServer.call(router, {:add_neighbor, id, opts})
 
+  @doc """
+  Update a neighbour's base link cost (e.g. re-seeded from a measured link SRTT)
+  and re-cost its direct route. Learned routes via it pick up the new cost on the
+  next advertisement, as distance-vector requires. `:no_neighbor` if unknown.
+  """
+  def set_neighbor_cost(router, id, cost) when is_integer(cost) and cost >= 0,
+    do: GenServer.call(router, {:set_neighbor_cost, id, cost})
+
   @doc "Declare a locally-owned/reachable destination (cost 0)."
   def add_local(router, dest), do: GenServer.call(router, {:add_local, dest})
 
@@ -92,6 +100,20 @@ defmodule FluxCore.L3.Router do
     neighbors = Map.put(s.neighbors, n, %{cost: cost, send: send_fun})
     table = RouteTable.put_neighbor(s.table, n, cost, now_ms())
     {:reply, :ok, %{s | neighbors: neighbors, table: table}}
+  end
+
+  def handle_call({:set_neighbor_cost, id, cost}, _from, s) do
+    n = norm(id)
+
+    case Map.get(s.neighbors, n) do
+      nil ->
+        {:reply, :no_neighbor, s}
+
+      nb ->
+        neighbors = Map.put(s.neighbors, n, %{nb | cost: cost})
+        table = RouteTable.put_neighbor(s.table, n, cost, now_ms())
+        {:reply, :ok, %{s | neighbors: neighbors, table: table}}
+    end
   end
 
   def handle_call({:add_local, dest}, _from, s),

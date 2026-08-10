@@ -14,6 +14,11 @@ defmodule FluxCore.L2.LinkTest do
       assert Link.state(a) == :connected
     end
 
+    test "srtt/1 reads the smoothed RTT, starting at the configured T1" do
+      {:ok, a} = start(t1: 700, n2: 5)
+      assert Link.srtt(a) == 700
+    end
+
     test "incoming connect: SABM → UA, notify connected" do
       {:ok, a} = start(t1: 200, n2: 5)
       from_peer(a, Frame.sabm(true))
