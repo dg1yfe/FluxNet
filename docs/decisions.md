@@ -62,9 +62,13 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   `flux_node`** (Listener/Session/Commands/MHeard): it answers connects to the node's SSID range with a
   command shell and relays routed `CONNECT`s — and, being its own app that nothing depends on, it can be
   omitted from a release to leave a plain station (the FluxNet analogue of installing FlexNet with or
-  without `flxnod32.dll`). Remaining: the reactive `FIND` UI flood, auto-starting `flux_node` from the
-  station's config, and optional bit-exact legacy wire-compat (a `Protocol` swap). Was deferred pending
-  the node module; reference now in hand.
+  without `flxnod32.dll`). **Bit-exact legacy wire-compat is implemented** as the planned `Protocol`
+  swap: `L3.Protocol.FlexNet` re-expresses the on-air PID-`0xCE` inter-node grammar (messages
+  `0/1/2/3/4` + route entries `<call><ssid><maxssid><cost>`) as an interoperability contract, and
+  `L3.Neighbor` selects it via `:protocol` — two nodes converge over a real link using it (tested).
+  Remaining: the reactive `FIND` UI flood (the `FlexNet-Search` marker + PID are done; the searched-call
+  placement in the frame isn't pinned from the public record yet) and auto-starting `flux_node` from the
+  station's config. Was deferred pending the node module; reference now in hand.
 - **Context:** The L3 router / node layer corresponds to the original's node module. That reference has
   now been recovered and fully analysed **in the separate private analysis project** (not in this
   repo). The FlexNet routing model is now understood well enough to design a faithful, interoperable

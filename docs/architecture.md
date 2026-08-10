@@ -240,4 +240,6 @@ that same contract so **unmodified legacy clients run on the FluxNet core**.
 6. ⏳ IP-over-AX.25 (TUN interface).
 7. ⏳ Windows legacy-client compatibility sidecar.
 8. ⏳ Hardware modems (soundcard/DSP, then USB/parallel) behind the channel contract.
-9. ⏳ Optional bit-exact legacy on-air wire-compat (inter-node routing / node protocol).
+9. ✅ **Bit-exact legacy inter-node wire-compat** — `L3.Protocol.FlexNet` speaks the FlexNet PID-`0xCE`
+   ASCII routing grammar; selectable per neighbour (`L3.Neighbor` `:protocol`), two nodes converge over
+   a real link. *(Node-command wire-compat and the `FIND` searched-call framing remain.)*

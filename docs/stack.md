@@ -102,8 +102,9 @@ The brain. No transport code, no native code — pure protocol + state + persist
 | `FluxCore.Store` | **atomic JSON persistence** to a data dir (`$FLUXNET_DATA` else `~/.fluxnet`): write-temp + rename |
 | `FluxCore.L3.Route` / `FluxCore.L3.RouteTable` | the **distance-vector route table** (pure): `learn` (per-hop cost add), `best`, `advertise` (split-horizon), `expire` (aging) |
 | `FluxCore.L3.Router` | the **L3 router process**: neighbours + periodic advertise/age, `resolve/2`, `find/2`, `learn/3` |
-| `FluxCore.L3.Protocol` | inter-node exchange **wire codec** (advertise / find / found) for routing over a real link |
-| `FluxCore.L3.Neighbor` | binds a router neighbour to a **real connected L2 link** (inter-node PID `0xCE`): pushes/receives advertisements, reconnects |
+| `FluxCore.L3.Protocol` | inter-node exchange **wire codec** — FluxNet's native format (advertise / find / found) |
+| `FluxCore.L3.Protocol.FlexNet` | **bit-exact legacy** FlexNet inter-node codec (PID `0xCE` ASCII messages `0/1/2/3/4` + route entries) for on-air interop with real FlexNet nodes |
+| `FluxCore.L3.Neighbor` | binds a router neighbour to a **real connected L2 link** (inter-node PID `0xCE`): pushes/receives advertisements, reconnects; **`:protocol`-pluggable** (native or FlexNet) |
 | `FluxCore.L3.Relay` | **splices two connected links** into a relayed path (a routed CONNECT) |
 
 ## 4. `flux_channel` — transports & the channel contract
@@ -176,7 +177,9 @@ exchange (`R`/`F`/`V` lines) for transport over a real connected link.
 
 The **engine and its on-air binding are tested**: `RouteTable`/`Router` converge with correct
 accumulated cost, split-horizon stability and aging; **`Neighbor`** runs the DV exchange over *real*
-connected L2 links (inter-node PID `0xCE`) — two nodes converge over the air; **`Relay`** splices two
+connected L2 links (inter-node PID `0xCE`) — two nodes converge over the air, and with the
+**bit-exact FlexNet wire codec** (`Protocol.FlexNet`, selectable per neighbour) they converge using the
+legacy on-air grammar; **`Relay`** splices two
 links for a routed CONNECT. **Pending:** the reactive `FIND` UI flood and a node/BBS personality
 (accept incoming connects, parse `C <dest>`, resolve → relay), plus optional bit-exact legacy
 wire-compat (a `Protocol` swap). The metric will derive from each link's SRTT (already measured, §5).
@@ -311,7 +314,8 @@ reserved for the future Windows legacy-client compat shim and any DSP modem.
 | Always-on daemon + release + services | `flux_station`, `deploy/` | ✅ (Direwolf-verified) |
 | **L3 routing** (distance-vector) | `L3.RouteTable/Router/Protocol/Neighbor/Relay` | ✅ engine + on-air neighbour exchange + relay (tested) |
 | **Node/BBS personality** (optional app) | `flux_node` (`Listener/Session/Commands/MHeard`) | ✅ SSID-range demux, command shell, CONNECT→relay, MHeard (tested) |
-| L3 reactive search + station wiring | — | ⏳ next: `FIND` UI flood; auto-start `flux_node` from station config; legacy wire-compat |
+| L3 legacy wire-compat | `L3.Protocol.FlexNet` | ✅ bit-exact PID-`0xCE` inter-node grammar; two nodes converge over a real link (tested) |
+| L3 reactive search + station wiring | — | ⏳ next: `FIND` searched-call framing; auto-start `flux_node` from station config |
 | AXUDP/AXIP, 6PACK, IP-over-AX | — | ⏳ planned |
 | Windows legacy-client compat sidecar | `sidecar/win_compat` | ⏳ planned |
 | Hardware modems (soundcard/USB/parallel) | — | ⏳ planned |
