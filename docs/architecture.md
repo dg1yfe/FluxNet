@@ -241,5 +241,7 @@ that same contract so **unmodified legacy clients run on the FluxNet core**.
 7. ⏳ Windows legacy-client compatibility sidecar.
 8. ⏳ Hardware modems (soundcard/DSP, then USB/parallel) behind the channel contract.
 9. ✅ **Bit-exact legacy inter-node wire-compat** — `L3.Protocol.FlexNet` speaks the FlexNet PID-`0xCE`
-   ASCII routing grammar; selectable per neighbour (`L3.Neighbor` `:protocol`), two nodes converge over
-   a real link. *(Node-command wire-compat and the `FIND` searched-call framing remain.)*
+   ASCII routing grammar (selectable per neighbour, two nodes converge over a real link) **and the
+   `FIND`/`FlexNet-Search` frame** (searched call in the UI/PID-`0xF0` DEST address; `find_frame/3` +
+   `find_target/1`). *(Emitting/relaying `FIND` from the node command layer, and node-command
+   wire-compat, remain.)*

@@ -34,14 +34,18 @@ defmodule FluxCore.L3.Protocol.FlexNet do
   entries for its own callsign) — done by the caller, not this pure codec.
 
   ## On-demand search (`FIND`)
-  A `UI` frame (PID **`0xF0`**, `find_pid/0`) whose info begins with the marker
-  **`"FlexNet-Search"`** (`find_marker/0`; receivers gate on the first 10 bytes,
-  `find?/1`). *Open interop point:* where the searched callsign sits in the frame
-  is not yet pinned from the public record — see `doc/node-router.md §4`. Only the
-  marker + PID are encoded here; the full FIND frame is deferred to avoid guessing.
+  A `UI` frame (control `0x03`, PID **`0xF0`**, `find_pid/0`) whose **info is the
+  bare 14-byte marker `"FlexNet-Search"`** (`find_marker/0`) — nothing appended.
+  **The searched callsign rides in the AX.25 DEST address**; SRC is the searching
+  node, and the digipeater path is the flood neighbour(s). Build one with
+  `find_frame/3`; recover the searched call from a received frame with
+  `find_target/1` (receivers gate on the first 10 marker bytes, `find?/1`). A hit
+  is answered as connected-mode *text* (`*** <dest> found via <via>`) on the
+  matched session — there is **no on-air reply frame**, so nothing to encode here.
+  (Verified from `flxnod32.dll`; see `doc/node-router.md §4`.)
   """
   import Bitwise
-  alias FluxCore.AX25.Address
+  alias FluxCore.AX25.{Address, Frame}
 
   @pid 0xCE
   @find_pid 0xF0
@@ -134,6 +138,32 @@ defmodule FluxCore.L3.Protocol.FlexNet do
   end
 
   def find?(_), do: false
+
+  @doc """
+  Build a `FIND` UI frame searching for `searched` (`"CALL-SSID"`), from `own`,
+  flooded via `path` (digipeater callsigns). The searched call is the frame's
+  **destination**; the info is the bare `FlexNet-Search` marker.
+  """
+  @spec find_frame(String.t(), String.t(), [String.t()]) :: Frame.t()
+  def find_frame(searched, own, path \\ []) do
+    %{
+      Frame.ui(@find_marker, @find_pid)
+      | dest: Address.parse(searched),
+        src: Address.parse(own),
+        digis: Enum.map(path, &Address.parse/1)
+    }
+  end
+
+  @doc """
+  If `frame` is a `FlexNet-Search` UI frame (PID `0xF0`, marker info), return
+  `{:ok, searched_call}` (its destination); otherwise `:error`.
+  """
+  @spec find_target(Frame.t()) :: {:ok, String.t()} | :error
+  def find_target(%Frame{type: :ui, pid: @find_pid, info: info, dest: %Address{} = dest}) do
+    if find?(info), do: {:ok, Address.to_string(dest)}, else: :error
+  end
+
+  def find_target(_), do: :error
 
   # ---- internals ---------------------------------------------------------------
   defp entry_from_route({dest, cost}) do

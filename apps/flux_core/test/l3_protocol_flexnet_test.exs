@@ -6,6 +6,7 @@ defmodule FluxCore.L3.Protocol.FlexNetTest do
   `doc/node-router.md` in the analysis project) — protocol facts, not internals.
   """
   use ExUnit.Case, async: true
+  alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.L3.Protocol.FlexNet, as: P
 
   describe "route entry — exact bytes (6-call | 0x30|ssid | 0x30|maxssid | decimal cost | space)" do
@@ -102,5 +103,29 @@ defmodule FluxCore.L3.Protocol.FlexNetTest do
   defp random_call do
     len = Enum.random(3..6)
     for(_ <- 1..len, into: "", do: <<Enum.random(?A..?Z)>>)
+  end
+
+  describe "FIND search frame (searched call = DEST address, bare marker info)" do
+    test "find_frame: searched call in DEST, marker in info, UI/PID 0xF0" do
+      f = P.find_frame("DB0XYZ-3", "AAA-1", ["DB0REL-1"])
+      assert f.type == :ui
+      assert f.pid == 0xF0
+      assert f.info == "FlexNet-Search"
+      assert Address.to_string(f.dest) == "DB0XYZ-3"
+      assert Address.to_string(f.src) == "AAA-1"
+      assert Enum.map(f.digis, &Address.to_string/1) == ["DB0REL-1"]
+    end
+
+    test "round-trips through a real AX.25 UI frame; find_target recovers the call" do
+      {:ok, decoded} = "DB0XYZ-3" |> P.find_frame("AAA-1") |> Frame.encode() |> Frame.decode()
+      assert P.find?(decoded.info)
+      assert P.find_target(decoded) == {:ok, "DB0XYZ-3"}
+    end
+
+    test "find_target rejects non-FIND frames" do
+      d = %Address{call: "X", ssid: 0}
+      assert P.find_target(%Frame{type: :ui, pid: 0xF0, info: "hello", dest: d}) == :error
+      assert P.find_target(%Frame{type: :i, pid: 0xF0, info: "FlexNet-Search", dest: d}) == :error
+    end
   end
 end

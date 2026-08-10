@@ -65,10 +65,12 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   without `flxnod32.dll`). **Bit-exact legacy wire-compat is implemented** as the planned `Protocol`
   swap: `L3.Protocol.FlexNet` re-expresses the on-air PID-`0xCE` inter-node grammar (messages
   `0/1/2/3/4` + route entries `<call><ssid><maxssid><cost>`) as an interoperability contract, and
-  `L3.Neighbor` selects it via `:protocol` — two nodes converge over a real link using it (tested).
-  Remaining: the reactive `FIND` UI flood (the `FlexNet-Search` marker + PID are done; the searched-call
-  placement in the frame isn't pinned from the public record yet) and auto-starting `flux_node` from the
-  station's config. Was deferred pending the node module; reference now in hand.
+  `L3.Neighbor` selects it via `:protocol` — two nodes converge over a real link using it (tested). The
+  **`FIND`/`FlexNet-Search` frame is complete**: the searched callsign rides in the AX.25 **DEST**
+  address of a UI/PID-`0xF0` frame whose info is the bare 14-byte marker (verified from `flxnod32.dll`);
+  `L3.Protocol.FlexNet.find_frame/3` builds it and `find_target/1` recovers the call. A search hit is
+  answered as connected-mode text (no on-air reply frame). Remaining: emitting/handling `FIND` from the
+  node command layer (reactive flood + relay), and auto-starting `flux_node` from the station's config.
 - **Context:** The L3 router / node layer corresponds to the original's node module. That reference has
   now been recovered and fully analysed **in the separate private analysis project** (not in this
   repo). The FlexNet routing model is now understood well enough to design a faithful, interoperable
