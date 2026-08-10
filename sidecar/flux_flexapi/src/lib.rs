@@ -19,6 +19,7 @@ pub mod bridge;
 pub mod callsign;
 pub mod core;
 pub mod dispatch;
+pub mod ip_routes;
 pub mod mailbox;
 pub mod protocol;
 pub mod routes;

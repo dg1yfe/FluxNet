@@ -143,10 +143,17 @@ internal 7-byte callsigns) under the mutex and signals Route Change, so `axr_*` 
 axroute see a live table. The core side taps the **L3 router** (`LinkBackend` +
 `Gateway`: a 5 s `:refresh_routes` tick maps `Router.routes/1` → a `ROUTES` push).
 
-Pending: on-Windows validation (does a real FLEXCTL go client-mode; do flxtrace /
-axroute light up); **iprmgr** (IP routes); and the **NT built-in parameter window**
-(`Global\FlexNet Parmwindow` + the channel-param commands — note flxparms itself is
-pre-NT/dropped, not an NT plugin).
+**iprmgr (IP routes) — region served (empty).** The server creates the
+`Global\FlexNet IP Routes` mapping + its `Update Mutex` and writes the header with
+the **version token `[5] = 8`** — iprmgr's `ipr(1)` probe *unloads* the plugin if
+the region is absent or the version isn't 8, so a bare mapping won't do. FluxNet
+has no IP-over-AX.25 routes yet, so the table is empty (`count 0`); the 98-byte
+record layout (`ip_routes.rs`) is ready for when that feature lands.
+
+Pending: on-Windows validation (does a real FLEXCTL go client-mode; do the plugins
+light up); and the **NT built-in parameter window** (`Global\FlexNet Parmwindow` +
+the channel-param commands — note flxparms itself is pre-NT/dropped, not an NT
+plugin).
 
 ## Clean-room
 

@@ -184,6 +184,9 @@ mod windows_server {
         let name_routes = mk("flexnet_routes");
         let name_route_mutex = mk("FlexNet AX.25 Routes");
         let name_route_change = mk("FlexNet Route Change");
+        // iprmgr IP-route region + its update mutex.
+        let name_ip_routes = mk("FlexNet IP Routes");
+        let name_ip_mutex = mk("FlexNet IP Routes Update Mutex");
 
         unsafe {
             let mut sd: SECURITY_DESCRIPTOR = std::mem::zeroed();
@@ -251,6 +254,32 @@ mod windows_server {
                 return Err(Error::last_os_error());
             }
 
+            // iprmgr IP-route region — empty (FluxNet has no IP-over-AX routes yet),
+            // but its header MUST carry version 8 or iprmgr's ipr(1) unloads it.
+            let ip_size = flux_flexapi::ip_routes::region_size(0);
+            let ip_map = CreateFileMappingA(
+                INVALID_HANDLE_VALUE,
+                psa,
+                PAGE_READWRITE,
+                0,
+                ip_size as u32,
+                name_ip_routes.as_ptr() as PCSTR,
+            );
+            let ip_mutex = CreateMutexA(psa, 0, name_ip_mutex.as_ptr() as PCSTR);
+            if ip_map.is_null() || ip_mutex.is_null() {
+                return Err(Error::last_os_error());
+            }
+            let ip_view = MapViewOfFile(ip_map, FILE_MAP_ALL_ACCESS, 0, 0, ip_size);
+            if ip_view.Value.is_null() {
+                return Err(Error::last_os_error());
+            }
+            flux_flexapi::ip_routes::write_header(
+                std::slice::from_raw_parts_mut(ip_view.Value as *mut u8, ip_size),
+                flux_flexapi::ip_routes::BASE_CAPACITY as u32,
+                0,
+                0,
+            );
+
             // Publish readiness (mailbox dword[0] = 2).
             MailboxView::new(std::slice::from_raw_parts_mut(mailbox, MAILBOX_SIZE)).set_ready();
             eprintln!(
@@ -258,9 +287,9 @@ mod windows_server {
                 if legacy { "legacy" } else { "NT" }
             );
 
-            // presence + mapping handles are held for the process lifetime;
+            // presence + mapping/region handles are held for the process lifetime;
             // route_mutex/route_change move into the RouteRegion.
-            let _ = (presence, mapping, routes_map);
+            let _ = (presence, mapping, routes_map, ip_map, ip_mutex);
             Ok((
                 Server {
                     mailbox,
