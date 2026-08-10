@@ -94,12 +94,19 @@ the record layouts — `l2_get_i` = `{u16 len; u16 flags; info}` (now built),
 when data is queued (now served). The liveness mutex name was corrected to
 `FlexNet-Controller`.
 
+The **96-byte FRAME descriptor** now uses the **real FlexNet layout**: callsigns
+in the internal 7-byte form (6 ASCII, space-padded, `+ 0x30|ssid` — per
+`data-formats.md`, verified from `build_call`/`strcall`), the target at `+0x00`,
+digis at `+0x28` (stride 7), count at `+0x0e`; `l2_tx_frame` honours the payload
+length at `+0x1e`. So apps that read the peer callsign (e.g. flextalk's
+`strcall(l2_get_f(qso))`) see the right bytes.
+
 Not yet:
-- **The 96-byte FRAME descriptor** layout is mapped but the shim still uses its own
-  opaque form; adopting the real layout (so apps that read/write descriptor fields,
-  and the `l2_tx_frame` payload-length at `+0x1e`, work) is the next step. The exact
-  connecting/connected `QSO[6]` state codes, the monitor trace-frame header, and the
-  `l2_get_i` `flags` word remain residual RE gaps.
+- **The exact src/dst field split** (`+0x00` vs `+0x07`) and the `+0x11`–`+0x27`
+  mode/flag bytes — deferred to a focused `flextalk` RE pass; the shim currently
+  puts the target at the flextalk-verified `+0x00` and leaves the rest zero.
+- The connecting/connected `QSO[6]` **state codes**, the monitor trace-frame header,
+  and the `l2_get_i` `flags` word remain residual RE gaps.
 - **Live validation** on real Windows against an unmodified FlexNet client, and a
   Windows-CI job that builds this crate.
 

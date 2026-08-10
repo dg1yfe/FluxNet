@@ -16,6 +16,7 @@
 //! (`main.rs`, behind `cfg(windows)`).
 
 pub mod bridge;
+pub mod callsign;
 pub mod core;
 pub mod dispatch;
 pub mod mailbox;

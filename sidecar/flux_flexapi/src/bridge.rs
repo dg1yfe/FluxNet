@@ -22,6 +22,7 @@ use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 
+use crate::callsign;
 use crate::core::CoreClient;
 use crate::protocol::FRAME_DESC_LEN;
 
@@ -44,6 +45,18 @@ pub mod push {
 }
 
 const DEFAULT_PID: u8 = 0xF0;
+
+/// Field offsets in the 96-byte FRAME descriptor (verified in `data-formats.md` /
+/// the FLEXCTL RE). `PEER` holds the target/remote callsign (flextalk-verified as
+/// the field it reads with `strcall(l2_get_f(qso))`); digis are `DIGIS + i*7`.
+pub(crate) mod desc {
+    pub const PEER: usize = 0x00; // target/remote callsign (7-byte internal form)
+    pub const DIGI_COUNT: usize = 0x0E;
+    pub const PAYLOAD_LEN: usize = 0x1E; // u16, set by the app for l2_tx_frame
+    pub const DIGIS: usize = 0x28; // up to 8, stride 7
+    pub const MAX_DIGIS: usize = 8;
+    // (+0x10 port/mode = 0x10 when a node is present; left 0 for a plain station.)
+}
 
 /// The sidecar's local mirror of core state. Reads are served from here.
 #[derive(Default)]
@@ -186,11 +199,11 @@ impl CoreClient for BridgedCore {
     fn ax_exit(&mut self) {}
 
     fn build_frame(&mut self, path: &str) -> [u8; FRAME_DESC_LEN] {
-        pack_frame(DEFAULT_PID, path)
+        build_descriptor(path)
     }
 
     fn init_qso(&mut self, desc: &[u8], _mode: u8) -> u16 {
-        let (_pid, path) = unpack_frame(desc);
+        let path = decode_path(desc);
         let qso = self.lock().alloc_qso();
         let mut rest = qso.to_le_bytes().to_vec();
         rest.extend_from_slice(path.as_bytes());
@@ -211,10 +224,13 @@ impl CoreClient for BridgedCore {
     }
 
     fn tx_frame(&mut self, desc: &[u8], payload: &[u8]) -> bool {
-        let (pid, path) = unpack_frame(desc);
+        // The payload length lives at desc[+0x1e] and is applied dispatcher-side;
+        // here we address the frame from the descriptor's path. UI PID extraction
+        // from the descriptor is a small residual (defaults to no-L3).
+        let path = decode_path(desc);
         let mut r = path.as_bytes().to_vec();
         r.push(0);
-        r.push(pid);
+        r.push(DEFAULT_PID);
         r.extend_from_slice(payload);
         self.emit(action::SEND_UI, &r);
         true
@@ -284,21 +300,44 @@ fn u16_le(v: &[u8]) -> u16 {
     u16::from_le_bytes([v[0], v[1]])
 }
 
-/// The shim's own opaque FRAME descriptor: `[pid][NUL-terminated path]`.
-fn pack_frame(pid: u8, path: &str) -> [u8; FRAME_DESC_LEN] {
+/// Build a real FlexNet FRAME descriptor from a `"TARGET DIGI1 DIGI2"` path:
+/// the target callsign (internal 7-byte form) at `PEER`, up to 8 digis at
+/// `DIGIS` (stride 7), the digi count at `DIGI_COUNT`. Port/mode left 0 (plain
+/// station). The remaining fields are set by the app / kernel as needed.
+fn build_descriptor(path: &str) -> [u8; FRAME_DESC_LEN] {
     let mut d = [0u8; FRAME_DESC_LEN];
-    d[0] = pid;
-    let p = path.as_bytes();
-    let n = p.len().min(FRAME_DESC_LEN - 2);
-    d[1..1 + n].copy_from_slice(&p[..n]);
+    let mut parts = path.split_whitespace();
+
+    if let Some(target) = parts.next() {
+        d[desc::PEER..desc::PEER + callsign::CALL_LEN].copy_from_slice(&callsign::encode(target));
+    }
+
+    let mut count = 0u8;
+    for digi in parts.take(desc::MAX_DIGIS) {
+        let off = desc::DIGIS + count as usize * callsign::CALL_LEN;
+        d[off..off + callsign::CALL_LEN].copy_from_slice(&callsign::encode(digi));
+        count += 1;
+    }
+    d[desc::DIGI_COUNT] = count;
     d
 }
 
-fn unpack_frame(desc: &[u8]) -> (u8, String) {
-    let pid = desc.first().copied().unwrap_or(DEFAULT_PID);
-    let tail = desc.get(1..).unwrap_or(&[]);
-    let end = tail.iter().position(|&b| b == 0).unwrap_or(tail.len());
-    (pid, String::from_utf8_lossy(&tail[..end]).into_owned())
+/// Recover the `"TARGET DIGI1 …"` path string from a FRAME descriptor.
+fn decode_path(d: &[u8]) -> String {
+    let mut parts = Vec::new();
+    if d.len() >= desc::PEER + callsign::CALL_LEN {
+        parts.push(callsign::decode(
+            &d[desc::PEER..desc::PEER + callsign::CALL_LEN],
+        ));
+    }
+    let count = (d.get(desc::DIGI_COUNT).copied().unwrap_or(0) as usize).min(desc::MAX_DIGIS);
+    for i in 0..count {
+        let off = desc::DIGIS + i * callsign::CALL_LEN;
+        if d.len() >= off + callsign::CALL_LEN {
+            parts.push(callsign::decode(&d[off..off + callsign::CALL_LEN]));
+        }
+    }
+    parts.join(" ")
 }
 
 /// Frame a push `[u32 len BE][body]` — used to build test streams and by the
@@ -333,7 +372,7 @@ mod tests {
     #[test]
     fn init_qso_assigns_qso_locally_and_emits_connect() {
         let (mut core, actions, _) = setup();
-        let desc = pack_frame(0xF0, "DB0ABC");
+        let desc = build_descriptor("DB0ABC");
         assert_eq!(core.init_qso(&desc, 1), 1);
         assert_eq!(core.init_qso(&desc, 1), 2, "sidecar assigns QSO numbers");
         let sent = actions.0.lock().unwrap();
@@ -341,6 +380,23 @@ mod tests {
             sent[0],
             [&[action::CONNECT, 1, 0], b"DB0ABC".as_ref()].concat()
         );
+    }
+
+    #[test]
+    fn descriptor_round_trips_target_ssid_and_digis() {
+        let d = build_descriptor("DB0PR-5 DIGI1 DIGI2");
+        assert_eq!(
+            &d[0x00..0x07],
+            &callsign::encode("DB0PR-5"),
+            "target at +0x00"
+        );
+        assert_eq!(d[0x0e], 2, "digi count at +0x0e");
+        assert_eq!(
+            &d[0x28..0x2f],
+            &callsign::encode("DIGI1"),
+            "first digi at +0x28"
+        );
+        assert_eq!(decode_path(&d), "DB0PR-5 DIGI1 DIGI2");
     }
 
     #[test]

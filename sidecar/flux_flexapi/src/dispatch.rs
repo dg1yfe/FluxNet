@@ -87,11 +87,14 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         }
 
         // l2_tx_frame: {FRAME desc[96]; u8 payload[]} -> u8 ok
+        // The payload length is carried in the descriptor at +0x1e (verified).
         cmd::L2_TX_FRAME => {
             if req.len() < FRAME_DESC_LEN {
                 return Reply::fail();
             }
-            let ok = core.tx_frame(&req[..FRAME_DESC_LEN], &req[FRAME_DESC_LEN..]);
+            let len = u16_at(req, crate::bridge::desc::PAYLOAD_LEN).unwrap_or(0) as usize;
+            let end = (FRAME_DESC_LEN + len).min(req.len());
+            let ok = core.tx_frame(&req[..FRAME_DESC_LEN], &req[FRAME_DESC_LEN..end]);
             Reply::ok(vec![ok as u8])
         }
 
