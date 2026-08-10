@@ -578,20 +578,30 @@ uptime: 0d 3h 12m
 
 ### 7.3 Current limitations / not yet wired
 
-Please read this before relying on the node:
+The node **auto-starts from the station config**: add a `[node]` section and the daemon brings up an
+L3 router, one inter-node routing link per `neighbors` entry, and the node personality — all on the
+station channel:
 
-- **No auto-start from the station config yet.** The station daemon (`flux_station`) starts only the
-  channel and the optional digipeater. There is currently **no config key or CLI flag** to turn the
-  node on; it must be started programmatically via `FluxNode.start_link/1` (supplying the channel,
-  router, node callsign and SSID range). Wiring the node into the station config is a planned next step.
-- **Field testing is deferred.** The node is covered by unit and loopback tests, but has **not been
-  field-tested on real RF**.
-- **`FIND` search is implemented** (`FIND <call>`): it answers from the route table, else floods a
-  `FlexNet-Search` UI frame toward the node's configured `:search_neighbors`, relaying inbound searches
-  it can't satisfy (loop-prevented). As in FlexNet there is no on-air reply frame — a match is surfaced
-  as session text, so a flooded search across nodes has the same limited answer-return as the original.
-- **Legacy wire-compatibility is optional and future.** Bit-exact compatibility with the original
-  inter-node exchange format is a possible later addition.
+```toml
+[node]
+call     = "DB0XYZ"           # base callsign (default: mycall's call part)
+ssid_lo  = 0
+ssid_hi  = 15
+neighbors        = ["DB0REL-1"]   # inter-node routing links (bit-exact FlexNet PID-0xCE, RTT cost)
+search_neighbors = ["DB0REL-1"]   # FlexNet-Search flood list (default: = neighbors)
+```
+
+Omit `[node]` for a plain station. `FIND <call>` answers from the route table, else floods a
+`FlexNet-Search` toward `search_neighbors` (relaying inbound ones it can't satisfy, loop-prevented). A
+few honest caveats remain:
+
+- **No live RF field-test.** The node is covered by unit and loopback/shared-bus tests, but has **not
+  been exercised on real RF**.
+- **FIND answer-return is limited by design.** As in FlexNet there is no on-air reply frame — a match
+  is surfaced as session text, so a flooded search across nodes has the same limited answer-return as
+  the original.
+- **Node *command* wire-compatibility is future.** The inter-node *routing* is bit-exact FlexNet; the
+  user-facing command grammar is FluxNet's own (not byte-identical to the original node's prompts).
 
 ---
 

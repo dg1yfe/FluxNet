@@ -316,7 +316,7 @@ reserved for the future Windows legacy-client compat shim and any DSP modem.
 | **L3 routing** (distance-vector) | `L3.RouteTable/Router/Protocol/Neighbor/Relay` | ✅ engine + on-air neighbour exchange + relay (tested) |
 | **Node/BBS personality** (optional app) | `flux_node` (`Listener/Session/Commands/MHeard`) | ✅ SSID-range demux, command shell, CONNECT→relay, FIND flood/relay, MHeard (tested) |
 | L3 legacy wire-compat | `L3.Protocol.FlexNet` | ✅ bit-exact PID-`0xCE` inter-node grammar + `FIND`/`FlexNet-Search` frame; two nodes converge over a real link (tested) |
-| L3 reactive search + station wiring | — | ⏳ next: emit/relay `FIND` from the node command layer; auto-start `flux_node` from station config |
+| FIND flood + node auto-start | `FluxNode.Listener`, `FluxStation` `[node]` | ✅ `FIND`/`FlexNet-Search` flood/answer/relay; node auto-starts (router + FlexNet neighbours + `FluxNode`) from a `[node]` config section (tested) |
 | AXUDP/AXIP, 6PACK, IP-over-AX | — | ⏳ planned |
 | Windows legacy-client compat sidecar | `sidecar/win_compat` | ⏳ planned |
 | Hardware modems (soundcard/USB/parallel) | — | ⏳ planned |

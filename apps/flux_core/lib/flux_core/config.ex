@@ -24,6 +24,15 @@ defmodule FluxCore.Config do
       t3 = 180000
       n2 = 4
 
+  A `[node]` section turns on the node personality (the station auto-starts a
+  router + `flux_node`); omit it for a plain station:
+      [node]
+      call     = "N0CALL"           # base callsign (default: mycall's call part)
+      ssid_lo  = 0
+      ssid_hi  = 15
+      neighbors        = ["DB0REL-1"]   # inter-node routing links (PID 0xCE, FlexNet, RTT cost)
+      search_neighbors = ["DB0REL-1"]   # FlexNet-Search list (default: = neighbors)
+
   Other transports:
       [transport]                      [transport]
       type  = "axudp"                  type    = "6pack"
@@ -49,6 +58,12 @@ defmodule FluxCore.Config do
             path: [],
             monitor: false,
             digipeat: false,
+            node: false,
+            node_call: nil,
+            node_ssid_lo: 0,
+            node_ssid_hi: 15,
+            node_neighbors: [],
+            node_search_neighbors: nil,
             data_dir: nil
 
   @type t :: %__MODULE__{}
@@ -75,6 +90,7 @@ defmodule FluxCore.Config do
     d = defaults()
     transport = section(map, "transport")
     timing = section(map, "timing")
+    node = section(map, "node")
     serial = get(transport, "serial", d.serial)
 
     %__MODULE__{
@@ -95,6 +111,12 @@ defmodule FluxCore.Config do
       path: get(map, "path", d.path),
       monitor: get(map, "monitor", d.monitor),
       digipeat: get(map, "digipeat", d.digipeat),
+      node: Map.has_key?(map, "node"),
+      node_call: get(node, "call", d.node_call),
+      node_ssid_lo: get(node, "ssid_lo", d.node_ssid_lo),
+      node_ssid_hi: get(node, "ssid_hi", d.node_ssid_hi),
+      node_neighbors: get(node, "neighbors", d.node_neighbors),
+      node_search_neighbors: get(node, "search_neighbors", d.node_search_neighbors),
       data_dir: get(map, "data_dir", d.data_dir)
     }
   end

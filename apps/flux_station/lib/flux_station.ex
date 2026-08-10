@@ -9,17 +9,26 @@ defmodule FluxStation do
       `KISS.TCP` (reconnecting), `KISS.Serial`, `AXUDP`, `AXIP`, or `SixPack.Serial`
     * (if `config.digipeat` and a callsign is set) `FluxChannel.DigipeaterNode`,
       named `FluxStation.Digipeater`
+    * (if `config.node`) an `FluxCore.L3.Router` (`FluxStation.Router`), one
+      `FluxCore.L3.Neighbor` per `config.node_neighbors` (FlexNet inter-node
+      protocol, RTT cost), and the `FluxNode` personality — auto-starting the node
+      from config. `flux_node` is referenced only at runtime, so a release that
+      omits that app just skips the node (with a warning) and stays a plain station.
 
   Start it directly with `start_link/1`, or let `FluxStation.Application` start it
   from `:flux_station, :station` app env (set by `config/runtime.exs` from
   `FLUXNET_CONFIG`).
   """
   use Supervisor
+  require Logger
   alias FluxChannel.{AXIP, AXUDP, DigipeaterNode, KISS, SixPack}
+  alias FluxCore.AX25.Address
   alias FluxCore.Config
+  alias FluxCore.L3.{Neighbor, Protocol, Router}
 
   @channel FluxStation.Channel
   @digipeater FluxStation.Digipeater
+  @router FluxStation.Router
 
   def start_link(%Config{} = config),
     do: Supervisor.start_link(__MODULE__, config, name: __MODULE__)
@@ -27,9 +36,12 @@ defmodule FluxStation do
   @doc "Registered name of the station's channel process."
   def channel, do: @channel
 
+  @doc "Registered name of the node's L3 router (when the node is enabled)."
+  def router, do: @router
+
   @impl true
   def init(%Config{} = config) do
-    children = [channel_spec(config) | digipeater_spec(config)]
+    children = [channel_spec(config) | digipeater_spec(config)] ++ node_specs(config)
     Supervisor.init(children, strategy: :one_for_one)
   end
 
@@ -58,6 +70,59 @@ defmodule FluxStation do
   end
 
   defp digipeater_spec(_config), do: []
+
+  # ---- node personality (auto-start from config) ------------------------------
+  defp node_specs(%Config{node: false}), do: []
+
+  defp node_specs(%Config{node: true} = c) do
+    if Code.ensure_loaded?(FluxNode) do
+      node_call = c.node_call || base_call(c.mycall)
+      ch_mod = transport_mod(c.transport)
+
+      [{Router, locals: [node_call], name: @router}] ++
+        neighbor_specs(c, node_call, ch_mod) ++
+        [
+          {FluxNode,
+           mod: ch_mod,
+           channel: @channel,
+           router: @router,
+           node_call: node_call,
+           ssid_lo: c.node_ssid_lo,
+           ssid_hi: c.node_ssid_hi,
+           search_neighbors: search_list(c)}
+        ]
+    else
+      Logger.warning(
+        "[node] configured but the flux_node app is unavailable; running plain station"
+      )
+
+      []
+    end
+  end
+
+  # One permanent inter-node routing link per neighbour (FlexNet wire format,
+  # RTT-derived cost), over the station channel.
+  defp neighbor_specs(c, node_call, ch_mod) do
+    for nb <- c.node_neighbors do
+      Supervisor.child_spec(
+        {Neighbor,
+         router: @router,
+         local: node_call,
+         neighbor: nb,
+         protocol: Protocol.FlexNet,
+         cost: :rtt,
+         tx: fn b -> ch_mod.send_frame(@channel, b) end,
+         on_link: fn link -> ch_mod.attach(@channel, node_call, nb, link) end},
+        id: {:node_neighbor, nb}
+      )
+    end
+  end
+
+  defp search_list(%Config{node_search_neighbors: nil} = c), do: c.node_neighbors
+  defp search_list(%Config{node_search_neighbors: list}), do: list
+
+  defp base_call(call) when is_binary(call), do: call |> Address.parse() |> Map.fetch!(:call)
+  defp base_call(_), do: "N0CALL"
 
   defp transport_mod(:serial), do: KISS.Serial
   defp transport_mod(:axudp), do: AXUDP

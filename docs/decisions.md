@@ -75,8 +75,11 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   `Router.set_neighbor_cost/3`. **The `FIND` flood is wired into the node personality**: the `FIND <call>`
   command answers from the route table, else floods a `FlexNet-Search` toward the configured
   `:search_neighbors`; inbound searches the node can't reach are **relayed** onward, loop-prevented by a
-  TTL seen-set (matching FlexNet: no on-air reply frame). Remaining: auto-starting `flux_node` from the
-  station's config.
+  TTL seen-set (matching FlexNet: no on-air reply frame). **The node auto-starts from station config**:
+  a `[node]` section makes `FluxStation` bring up an `L3.Router`, one `L3.Neighbor` per `neighbors`
+  entry (FlexNet protocol + RTT cost), and `FluxNode` — all wired to the station channel. `flux_node` is
+  referenced only at runtime, so a release that omits it stays a plain station (a warning if `[node]` is
+  nonetheless set). **The node layer is now complete** end-to-end from config.
 - **Context:** The L3 router / node layer corresponds to the original's node module. That reference has
   now been recovered and fully analysed **in the separate private analysis project** (not in this
   repo). The FlexNet routing model is now understood well enough to design a faithful, interoperable

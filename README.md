@@ -114,7 +114,14 @@ $ FLUXNET_CONFIG=station.toml _build/prod/rel/fluxnet/bin/fluxnet start
 ```
 
 Service unit files and per-OS install steps are in [`deploy/`](deploy/). Set `digipeat = true` in the
-config to run a digipeater on the channel.
+config to run a digipeater on the channel, or add a `[node]` section to auto-start the node
+personality (router + FlexNet inter-node links + command shell):
+
+```toml
+[node]
+call      = "DB0XYZ"
+neighbors = ["DB0REL-1"]   # bit-exact FlexNet inter-node routing links (PID 0xCE, RTT cost)
+```
 
 #### AXIP: the `flux_rawfd` helper
 

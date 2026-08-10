@@ -60,6 +60,27 @@ defmodule FluxStationTest do
     assert is_integer(FluxChannel.AXUDP.port(channel))
   end
 
+  test "auto-starts the node personality (router + FluxNode) from a [node] config", %{port: port} do
+    config = %Config{
+      mycall: "DB0XYZ-0",
+      transport: :tcp,
+      host: "127.0.0.1",
+      port: port,
+      node: true,
+      node_call: "DB0XYZ",
+      node_ssid_lo: 0,
+      node_ssid_hi: 15
+    }
+
+    start_supervised!({FluxStation, config})
+
+    assert Process.whereis(FluxStation.Channel) != nil
+    # the L3 router and the node personality came up alongside the channel
+    assert Process.whereis(FluxStation.Router) != nil
+    assert FluxStation.router() == FluxStation.Router
+    assert Process.whereis(FluxNode.Listener) != nil
+  end
+
   defp accept_loop(listen) do
     case :gen_tcp.accept(listen) do
       {:ok, _sock} -> accept_loop(listen)

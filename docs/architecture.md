@@ -246,4 +246,6 @@ that same contract so **unmodified legacy clients run on the FluxNet core**.
    `find_target/1`) **and cost-compatibility** (`Neighbor` `cost: :rtt` seeds the per-hop base cost from
    the measured L2 SRTT in 100 ms units, as FlexNet does). The node personality now **emits, answers and
    relays `FIND`/`FlexNet-Search` floods** (`FIND <call>` command; TTL seen-set for loop prevention).
-   *(Node auto-start from station config, and node-command wire-compat, remain.)*
+   The node **auto-starts from a `[node]` config section** (router + FlexNet neighbours + `FluxNode`,
+   all wired to the station channel; `flux_node` stays release-omittable). *(Node-command wire-compat and
+   live RF field-testing remain.)*

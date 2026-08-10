@@ -84,6 +84,29 @@ defmodule FluxCore.ConfigTest do
         assert c.txd == 8
       end
     end
+
+    test "a [node] section enables the node personality; without it stays plain" do
+      refute Config.from_map(%{"mycall" => "N0CALL"}).node
+
+      c =
+        Config.from_map(%{
+          "mycall" => "DB0XYZ-0",
+          "node" => %{
+            "call" => "DB0XYZ",
+            "ssid_lo" => 1,
+            "ssid_hi" => 7,
+            "neighbors" => ["DB0REL-1"],
+            "search_neighbors" => ["DB0REL-1", "DB0FOO-2"]
+          }
+        })
+
+      assert c.node
+      assert c.node_call == "DB0XYZ"
+      assert c.node_ssid_lo == 1
+      assert c.node_ssid_hi == 7
+      assert c.node_neighbors == ["DB0REL-1"]
+      assert c.node_search_neighbors == ["DB0REL-1", "DB0FOO-2"]
+    end
   end
 
   describe "load/1" do
