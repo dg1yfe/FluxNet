@@ -187,6 +187,8 @@ mod windows_server {
         // iprmgr IP-route region + its update mutex.
         let name_ip_routes = mk("FlexNet IP Routes");
         let name_ip_mutex = mk("FlexNet IP Routes Update Mutex");
+        // The NT built-in parameter window opens this event (flxparms is pre-NT).
+        let name_parmwindow = mk("FlexNet Parmwindow");
 
         unsafe {
             let mut sd: SECURITY_DESCRIPTOR = std::mem::zeroed();
@@ -280,6 +282,13 @@ mod windows_server {
                 0,
             );
 
+            // The NT parameter window's thread OpenEventA's this — create it so the
+            // window comes up (its channel params are served over the mailbox).
+            let parm_evt = CreateEventA(psa, 0, 0, name_parmwindow.as_ptr() as PCSTR);
+            if parm_evt.is_null() {
+                return Err(Error::last_os_error());
+            }
+
             // Publish readiness (mailbox dword[0] = 2).
             MailboxView::new(std::slice::from_raw_parts_mut(mailbox, MAILBOX_SIZE)).set_ready();
             eprintln!(
@@ -289,7 +298,7 @@ mod windows_server {
 
             // presence + mapping/region handles are held for the process lifetime;
             // route_mutex/route_change move into the RouteRegion.
-            let _ = (presence, mapping, routes_map, ip_map, ip_mutex);
+            let _ = (presence, mapping, routes_map, ip_map, ip_mutex, parm_evt);
             Ok((
                 Server {
                     mailbox,

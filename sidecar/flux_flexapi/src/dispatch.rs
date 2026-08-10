@@ -9,7 +9,7 @@
 //! is tracked as the next step (needs the record-layout RE).
 
 use crate::core::CoreClient;
-use crate::protocol::{cmd, u16_at, FRAME_DESC_LEN, STATUS_FAIL, STATUS_OK};
+use crate::protocol::{cmd, param, u16_at, FRAME_DESC_LEN, STATUS_FAIL, STATUS_OK};
 
 /// Fixed sizes of the pointer-return records (outer size verified; inner layout
 /// is a documented gap).
@@ -144,6 +144,37 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
 
         // get_ident: {u8 chan} -> 20-byte record
         cmd::GET_IDENT => Reply::ok(core.get_ident(req.first().copied().unwrap_or(0)).to_vec()),
+
+        // Channel parameters for the NT parameter window (get: {chan}; set:
+        // {chan, value}). Reply widths are a documented RE gap (chmode/txdelay as
+        // u8, chbaud as u16) — to confirm on Windows.
+        cmd::GET_CHMODE => {
+            let chan = req.first().copied().unwrap_or(0);
+            Reply::ok(vec![core.param_get(chan, param::CHMODE) as u8])
+        }
+        cmd::GET_TXDELAY => {
+            let chan = req.first().copied().unwrap_or(0);
+            Reply::ok(vec![core.param_get(chan, param::TXDELAY) as u8])
+        }
+        cmd::GET_CHBAUD => {
+            let chan = req.first().copied().unwrap_or(0);
+            Reply::ok(core.param_get(chan, param::CHBAUD).to_le_bytes().to_vec())
+        }
+        cmd::SET_CHMODE => {
+            let chan = req.first().copied().unwrap_or(0);
+            core.param_set(chan, param::CHMODE, req.get(1).copied().unwrap_or(0) as u16);
+            Reply::ok_empty()
+        }
+        cmd::SET_TXDELAY => {
+            let chan = req.first().copied().unwrap_or(0);
+            core.param_set(
+                chan,
+                param::TXDELAY,
+                req.get(1).copied().unwrap_or(0) as u16,
+            );
+            Reply::ok_empty()
+        }
+        cmd::CALIBRATE => Reply::ok_empty(),
 
         // l2_set_monitor: u8 cfg[13] -> u8 ok
         cmd::L2_SET_MONITOR => Reply::ok(vec![core.set_monitor(req) as u8]),

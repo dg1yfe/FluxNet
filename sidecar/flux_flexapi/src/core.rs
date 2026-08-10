@@ -38,6 +38,10 @@ pub trait CoreClient {
     fn ch_state(&mut self, chan: u8) -> u8;
     fn ch_active(&mut self, chan: u8) -> u8;
     fn get_ident(&mut self, chan: u8) -> [u8; 20];
+    /// Read a per-channel parameter (`param::CHMODE`/`TXDELAY`/`CHBAUD`).
+    fn param_get(&mut self, chan: u8, kind: u8) -> u16;
+    /// Set a per-channel parameter.
+    fn param_set(&mut self, chan: u8, kind: u8, value: u16);
     fn set_monitor(&mut self, cfg: &[u8]) -> bool;
     /// Is a monitored (trace) frame queued for reading? (`l2_chk_monitor`)
     fn chk_monitor(&mut self) -> bool;
@@ -112,6 +116,10 @@ impl CoreClient for MockCore {
     fn get_ident(&mut self, _chan: u8) -> [u8; 20] {
         [0u8; 20]
     }
+    fn param_get(&mut self, _chan: u8, _kind: u8) -> u16 {
+        0
+    }
+    fn param_set(&mut self, _chan: u8, _kind: u8, _value: u16) {}
     fn set_monitor(&mut self, _cfg: &[u8]) -> bool {
         self.monitor_on = true;
         true

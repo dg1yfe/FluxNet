@@ -150,10 +150,17 @@ the region is absent or the version isn't 8, so a bare mapping won't do. FluxNet
 has no IP-over-AX.25 routes yet, so the table is empty (`count 0`); the 98-byte
 record layout (`ip_routes.rs`) is ready for when that feature lands.
 
-Pending: on-Windows validation (does a real FLEXCTL go client-mode; do the plugins
-light up); and the **NT built-in parameter window** (`Global\FlexNet Parmwindow` +
-the channel-param commands — note flxparms itself is pre-NT/dropped, not an NT
-plugin).
+**NT parameter window — surface served.** The server creates the
+`Global\FlexNet Parmwindow` event the built-in window's thread `OpenEventA`s, and
+the mailbox serves the channel-param commands (`get/set_chmode`, `get/set_txdelay`,
+`get_chbaud`, `calibrate`) from a per-channel param mirror. (The param window is
+NT-native — flxparms itself is pre-NT/dropped.) The exact reply *widths* for those
+commands aren't in the RE'd struct doc, so they're best-effort (chmode/txdelay u8,
+chbaud u16) — a documented gap to confirm on Windows.
+
+Pending: **on-Windows validation** — does a real FLEXCTL come up as a client with
+flxtrace / axroute / iprmgr / the param window all live — plus confirming the
+param command widths and the pointer-return record internals against a real client.
 
 ## Clean-room
 

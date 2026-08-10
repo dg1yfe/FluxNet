@@ -27,10 +27,25 @@ pub mod cmd {
     pub const L2_GET_QNUM: u8 = 0x18;
     pub const L2_BEF: u8 = 0x19;
     pub const L2_STAT: u8 = 0x1A;
+    pub const SET_CHMODE: u8 = 0x1F;
+    pub const SET_TXDELAY: u8 = 0x20;
+    pub const CALIBRATE: u8 = 0x21;
+    pub const GET_CHBAUD: u8 = 0x22;
+    pub const GET_CHMODE: u8 = 0x23;
+    pub const GET_TXDELAY: u8 = 0x24;
     pub const CH_STATE: u8 = 0x1D;
     pub const CH_ACTIVE: u8 = 0x1E;
     pub const GET_IDENT: u8 = 0x25;
     pub const AX_INIT: u8 = 0x36;
+}
+
+/// Per-channel parameter kinds (index into the sidecar's param mirror). The
+/// exact FlexNet reply widths for these commands are a documented RE gap; the
+/// dispatcher serves best-effort widths, to confirm on Windows.
+pub mod param {
+    pub const CHMODE: u8 = 0;
+    pub const TXDELAY: u8 = 1;
+    pub const CHBAUD: u8 = 2;
 }
 
 /// Reply status codes written to the mailbox `status` dword. **Nonzero = success**

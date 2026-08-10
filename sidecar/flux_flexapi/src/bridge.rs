@@ -70,6 +70,7 @@ pub struct State {
     monitor: VecDeque<Vec<u8>>,
     routes: Vec<Route>,
     route_change: u32,
+    params: HashMap<u8, [u16; 3]>, // chan → [chmode, txdelay, chbaud]
 }
 
 impl State {
@@ -131,6 +132,19 @@ impl State {
     /// The region generation counter (axr_chk polls it).
     pub fn route_change(&self) -> u32 {
         self.route_change
+    }
+    fn param_get(&self, chan: u8, kind: u8) -> u16 {
+        self.params
+            .get(&chan)
+            .and_then(|p| p.get(kind as usize))
+            .copied()
+            .unwrap_or(0)
+    }
+    fn param_set(&mut self, chan: u8, kind: u8, value: u16) {
+        let entry = self.params.entry(chan).or_insert([0; 3]);
+        if let Some(slot) = entry.get_mut(kind as usize) {
+            *slot = value;
+        }
     }
 }
 
@@ -378,6 +392,14 @@ impl CoreClient for BridgedCore {
         [0u8; 20]
     }
 
+    fn param_get(&mut self, chan: u8, kind: u8) -> u16 {
+        self.lock().param_get(chan, kind)
+    }
+
+    fn param_set(&mut self, chan: u8, kind: u8, value: u16) {
+        self.lock().param_set(chan, kind, value);
+    }
+
     fn set_monitor(&mut self, _cfg: &[u8]) -> bool {
         self.emit(action::MONITOR_SET, &[1]);
         true
@@ -569,6 +591,18 @@ mod tests {
         let st = state.lock().unwrap();
         assert_eq!(st.routes().len(), 2);
         assert_eq!(st.route_change(), 1);
+    }
+
+    #[test]
+    fn param_commands_round_trip_via_dispatch() {
+        use crate::dispatch::dispatch;
+        use crate::protocol::cmd;
+        let (mut core, _actions, _state) = setup();
+
+        assert_eq!(dispatch(cmd::SET_TXDELAY, &[0, 30], &mut core).status, 1);
+        assert_eq!(dispatch(cmd::GET_TXDELAY, &[0], &mut core).data, vec![30]);
+        // an untouched channel/param reads 0
+        assert_eq!(dispatch(cmd::GET_CHMODE, &[0], &mut core).data, vec![0]);
     }
 
     #[test]
