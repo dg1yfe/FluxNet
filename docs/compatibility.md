@@ -1,0 +1,76 @@
+# FluxNet ⇄ FlexNet compatibility
+
+FluxNet is an independent, **clean-room reimplementation of FlexNet** — the classic packet-radio
+stack, router and node software (PC/FlexNet on DOS, FlexNet/32 on Windows) by Gunter Jost (DK7WJ) and
+the FlexNet team. Its design goal is to be a **compatible replacement**: to drop into the same
+networks and talk to FlexNet nodes, FlexNet-compatible TNCs and internet-linked FlexNet stations,
+using the same on-air / on-wire contracts.
+
+This document tracks, honestly, **what is compatible today and at what level**. It is the companion to
+the [clean-room note](architecture.md) and decision [FD-6](decisions.md).
+
+## What "compatible" means here (and what it does not)
+
+Compatibility is achieved by **independently implementing the same public protocol contracts** — the
+open [AX.25 specification], the published [KISS] protocol and its RMNC/SMACK CRC extensions, the
+public [6PACK specification], and the well-known AXUDP/AXIP encapsulation conventions — and proving
+them with **golden test vectors** (input→output facts; see [FD-7](decisions.md)).
+
+It is **not** achieved by translating, linking, or deriving from FlexNet's code. FluxNet shares no
+source with FlexNet and contains no proprietary binaries or disassembly. Per [FD-6](decisions.md),
+interop details are re-expressed from the **public interoperability contract** — the bytes two
+programs must exchange to talk — never lifted from a prior implementation. Historic reverse-engineering
+of FlexNet lives in a **separate, private analysis project** and is deliberately excluded from this
+repository; it is not a reference cited here.
+
+## Compatibility levels
+
+| | Level | Meaning |
+|---|---|---|
+| ✅ | **Wire-compatible — verified** | Implemented to the same on-wire contract **and** cross-checked against a live counterpart (e.g. Direwolf/soundmodem) or exhaustive golden vectors. |
+| ◑ | **Wire-compatible — by contract** | Implemented to the same on-wire contract and vector-tested, but **not yet cross-tested against a live FlexNet counterpart** on the air. |
+| ◐ | **Functional** | Same capability and interoperates at the AX.25 layer, but FluxNet uses **its own format/grammar** at a higher layer (not byte-identical). |
+| ⏳ | **Planned** | On the roadmap; not implemented yet. |
+| ✕ | **Out of scope** | Intentionally not reimplemented. |
+
+## Matrix
+
+| FlexNet component / feature | FluxNet equivalent | Level | Notes |
+|---|---|---|---|
+| **AX.25 v2.x L2** — connected mode, digipeating | `flux_core` L2 link (`gen_statem`) + `DigipeaterNode` | ✅ | Implemented from the public [AX.25 specification]; exercised on-air against **Direwolf**. |
+| **KISS** host↔TNC framing | `KISS.TCP` / `KISS.Serial` | ✅ | Public [KISS] protocol; interoperates with Direwolf, soundmodem, UZ7HO and hardware TNCs. |
+| KISS **RMNC** link-CRC (`kiss.dll` RMNC mode) | `crc: :rmnc` | ◑ | Published RMNC KISS-CRC (DK7WJ lineage, shared with TheNetNode "RKISS"); golden-vector gated. |
+| KISS **SMACK** link-CRC | `crc: :smack` | ◑ | Published SMACK extension (CRC-16/ARC, cmd-MSB flag; DL5UE/DK5SG); golden-vector gated. |
+| **6PACK** host↔TNC (`6pack.dll`/`6pack.exe` + TNC2 EPROM firmware) | `SixPack` codec + `SixPack.Serial` | ◑ | Public [6PACK specification] (DG2FEF); FluxNet implements the **PC/host** side; codec vector-tested. |
+| **AXUDP** — FlexNet's `axip.dll` (AX.25 + CRC-16/X.25 FCS over **UDP/93**, peer auth by source IP:port) | `AXUDP` (`gen_udp`) | ◑ | Matches the documented `axip.dll` contract byte-for-byte (UDP payload = AX.25 + X.25 FCS; default port 93; source-IP+port auth). Not yet cross-tested against a live `axip.dll` peer. |
+| **AXIP** — raw IP **proto 93** (the DOS `ippd` lineage) | `AXIP` (raw `:socket` via the `flux_rawfd` helper) | ◐ | Implements the proto-93 encapsulation contract. **Note:** FlexNet/32 on **Windows** carries AX.25 over **UDP** (`axip.dll`), not raw proto-93 — use **AXUDP** to reach FlexNet/32 stations; raw AXIP is for proto-93 peers (Unix/DOS-style). |
+| **Inter-node routing** — the FlexNet neighbour exchange (PID `0xCE` route-table advertisements) + FlexNet-Search (`FIND`) | `L3.Protocol.FlexNet` + the node `FIND` flood | ◑ | Bit-exact PID-`0xCE` table exchange (split-horizon, accumulating cost) and `FlexNet-Search` flood/answer/relay, implemented + vector-tested. Not yet live-tested against a FlexNet node. |
+| **Node user command shell** / prompts | `flux_node` command layer | ◐ | Interoperates at the AX.25 + routing layer, but the **user-facing command grammar is FluxNet's own** — not byte-identical to FlexNet's node prompts. Optional command wire-compat is planned. |
+| **IP-over-AX.25** — `ipax.dll` + `IPAX.VXD` / `ipover.sys` (TCP/IP carried over radio) | — | ⏳ | Planned as a TUN / virtual-interface path. Distinct from AXUDP/AXIP (opposite direction). |
+| **Legacy 32-bit Windows client API** (shared-memory RPC used by FlexNet client apps) | `win_compat` sidecar | ⏳ | [FD-5](decisions.md): an isolated Windows sidecar to run **unmodified** legacy clients against the FluxNet core. |
+| **Config / route persistence** — FlexNet `.FPR` tables, registry channel config | TOML config + JSON store | ⏳ | FluxNet uses its own formats natively; **import/export** of FlexNet route/IP tables for migration is a stated goal ([FD-3](decisions.md)). |
+| **IPX transport** — `ipx.dll` | — | ✕ | Obsolete Novell IPX link; out of scope. |
+
+## Deliberate differences (non-goals)
+
+FluxNet reimplements FlexNet's **externally observable behaviour**, not its internals. It does **not**
+reproduce FlexNet's Windows VxD/NDIS drivers, its Win9x/DOS specifics, its process/module layout, or
+its internal APIs. The engine is a modern Erlang/OTP + Rust design (see [architecture.md](architecture.md)),
+and where a modern idiom serves users better than a 1990s constraint, FluxNet takes it — as long as
+the **on-air / on-wire contract** is preserved.
+
+## Verification status — read this before trusting a ✅/◑
+
+The levels above are deliberately conservative. A **◑ ("by contract")** means FluxNet implements the
+same bytes and passes its own vectors, but the pairing has **not yet been run against a live FlexNet
+instance**. Promoting a row from ◑ to ✅ requires an actual on-air / on-wire interop test against
+FlexNet (or a FlexNet-compatible counterpart). Those tests are tracked as roadmap items; this table
+will be updated with the evidence when they pass — not before.
+
+---
+
+*References are to **public** specifications and conventions only:*
+
+[AX.25 specification]: https://www.tapr.org/pub_ax25.html "AX.25 Link Access Protocol v2.2"
+[KISS]: http://www.ka9q.net/papers/kiss.html "The KISS TNC protocol (Chepponis/Karn)"
+[6PACK specification]: https://www.linux-ax25.org/wiki/6pack "6PACK — DG2FEF (transl. HB9JNX)"

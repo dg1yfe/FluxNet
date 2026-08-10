@@ -10,6 +10,14 @@ The name is a nod to the **flux capacitor**: it's what makes packet radio time-t
 carrying a 1990s protocol into the present without losing interoperability with the stations,
 networks and even the original client applications that are still on the air.
 
+Concretely, FluxNet is an independent, **clean-room reimplementation of FlexNet** — the classic
+packet-radio stack, router and node software (PC/FlexNet on DOS, FlexNet/32 on Windows) by Gunter Jost
+(DK7WJ) and the FlexNet team. The goal is to be a **wire-compatible replacement**: to talk to FlexNet
+nodes, FlexNet-compatible TNCs and internet-linked FlexNet stations on the same networks, using the
+same on-air and on-wire contracts — while sharing **none** of FlexNet's code. What FluxNet is
+compatible with today, and at what level, is tracked honestly in
+[`docs/compatibility.md`](docs/compatibility.md).
+
 > **Status: a working AX.25 station** — connected mode, digipeating, an L3 router, and an optional
 > node personality. The `mix` umbrella runs the full spine:
 > - **`flux_native`** (Rust NIFs): CRC-16/X-25, callsign codec, KISS framing + optional RMNC/SMACK
@@ -192,7 +200,13 @@ substitute your name/callsign before publishing if you prefer a personal attribu
 
 ## Interoperability & provenance
 
-FluxNet is a **clean-room** implementation. It interoperates with existing AX.25 networks by
-implementing the **public AX.25 protocol** (an open specification). It contains only original work
-and public-protocol facts; it carries no proprietary source, binaries, or disassembly of any prior
-implementation. See the clean-room note in [`docs/architecture.md`](docs/architecture.md).
+FluxNet is an independent, **clean-room reimplementation of FlexNet** (PC/FlexNet / FlexNet/32, by
+Gunter Jost DK7WJ and the FlexNet team). Its aim is to be a **compatible replacement** — to
+interoperate with FlexNet nodes, stations and TNCs on the same networks — achieved by independently
+implementing the same **public protocol contracts** (the open AX.25 specification; the published KISS,
+6PACK and AXUDP/AXIP conventions), verified by golden test vectors. It shares **no code** with FlexNet
+and carries no proprietary source, binaries, or disassembly.
+
+- **What is compatible today, and at what level** → [`docs/compatibility.md`](docs/compatibility.md).
+- **The clean-room boundary** → the clean-room note in [`docs/architecture.md`](docs/architecture.md)
+  and decision **FD-6** in [`docs/decisions.md`](docs/decisions.md).

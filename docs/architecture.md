@@ -23,6 +23,11 @@ compatibility sidecar, §7), it re-expresses only the **public interoperability 
 two programs to talk — never lifted from disassembly. Historic reverse-engineering artifacts live in a
 **separate private analysis project** and are deliberately excluded.
 
+FluxNet reimplements **FlexNet** (PC/FlexNet / FlexNet/32) and aims to be a compatible replacement for
+it; exactly what is compatible, and at what level, is tracked in
+[`compatibility.md`](compatibility.md) — always via public protocol contracts, consistent with the
+boundary above.
+
 ## 1. Goals / non-goals
 
 **Goals**

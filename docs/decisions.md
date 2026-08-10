@@ -28,6 +28,8 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
 - **Decision:** FluxNet implements **AX.25 L2 + L3 itself**, against the **public AX.25 spec**, with no
   dependency on any OS AX.25 stack. Success = **on-air/on-wire interoperability** with existing AX.25
   stations and networks, plus route/IP-table import/export for migration.
+- **Scope tracking:** the concrete FlexNet-compatibility surface (what interoperates, at what level) is
+  maintained in [`compatibility.md`](compatibility.md).
 
 ## FD-4 — Native-code boundary: NIF vs. sidecar, decided per component
 - **Decision:** Isolate by *blocking + trust + crash-blast-radius*. **NIF** (`rustler`,
