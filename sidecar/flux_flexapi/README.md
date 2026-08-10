@@ -113,23 +113,24 @@ Not yet:
 ## Drop-in on Windows: running the real FLEXCTL
 
 The Windows goal is **drop-in** — the operator keeps FlexNet's own control panel
-(`FLEXCTL.EXE` + its plugins), which run as **clients** against this shim as the
-server, so the user changes nothing. FLEXCTL, on startup, calls `flexnet.dll`'s
-`krnl(0xC9)` and either **self-hosts** a kernel (return `0` → `krnl(0xCA)`) or runs
-as a **client** if one is already present (return `1` — the `Global\FlexNet Kernel`
-singleton).
+(`FLEXCTL.EXE` + its plugins), which run as **clients** against this shim, so the
+user changes nothing. FLEXCTL's `flexnet.dll krnl()` self-hosts a kernel unless one
+is already present; the presence test is a **single object** — a mutex
+**`Global\FlexNet Kernel`** (verified: `kernel_init` `CreateMutexA` +
+`ERROR_ALREADY_EXISTS`; no version handshake).
 
-- **Primary strategy:** the sidecar owns the `Global\`-prefixed object surface,
-  **including the `Global\FlexNet Kernel` singleton**, so `krnl(0xC9)` reports
-  "already running" and FLEXCTL attaches as a client instead of starting a kernel.
-- **Fallback (held in reserve):** if FLEXCTL still tries to self-host, a **minimal
-  stub `flexnet.dll`** whose `krnl()` forces "already running" and forwards the
-  rest — scoped to that one job, **not** a full DLL replacement.
+**Implemented:** on the **NT profile** (default) the server owns
+`Global\FlexNet Kernel` with a **null DACL** (so a SYSTEM service and the user's GUI
+both see it) and serves the `Global\`-prefixed mailbox — so `krnl()` returns
+"already running" and FLEXCTL runs as a client. `FLUX_FLEXAPI_PROFILE=legacy`
+selects the bare 2000-build names + `FlexNet-Controller` instead. **No stub
+`flexnet.dll` is needed** — owning the mutex suffices (a stub would also have to
+beat FLEXCTL's `chkf` CRC self-check on the DLL).
 
-Pending Windows verification (RE in progress): the exact singleton predicate
-`krnl(0xC9)` tests (i.e. precisely which object the sidecar must own), the naming
-convention (`Global\` vs bare) for the target userland, any version handshake, and
-the object surface FLEXCTL's plugins open in client mode.
+Pending: on-Windows validation that this flips a real FLEXCTL into client mode, and
+serving the fuller **plugin object surface** (`Global\FlexNet Trace Data` for
+flxtrace, the route regions for axroute/iprmgr, the parameter surface for flxparms)
+so the whole control panel lights up.
 
 ## Clean-room
 

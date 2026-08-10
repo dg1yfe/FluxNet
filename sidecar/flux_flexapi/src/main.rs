@@ -51,9 +51,14 @@ fn main() {
 #[cfg(windows)]
 mod windows_server {
     use flux_flexapi::{dispatch, CoreClient, MailboxView, MAILBOX_SIZE};
+    use std::ffi::c_void;
     use std::io::{Error, Result};
     use windows_sys::core::PCSTR;
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Security::{
+        InitializeSecurityDescriptor, SetSecurityDescriptorDacl, SECURITY_ATTRIBUTES,
+        SECURITY_DESCRIPTOR,
+    };
     use windows_sys::Win32::System::Memory::{
         CreateFileMappingA, MapViewOfFile, FILE_MAP_ALL_ACCESS, PAGE_READWRITE,
     };
@@ -61,32 +66,70 @@ mod windows_server {
         CreateEventA, CreateMutexA, SetEvent, WaitForSingleObject, INFINITE,
     };
 
-    // Object names the unmodified client opens — bare, no `Global\` prefix
-    // (verified in Flxapi32.dll `api_gateway_init` @0x10002340).
-    const NAME_RAM: PCSTR = c"FlexNet API RAM".as_ptr() as PCSTR;
-    const NAME_REQUEST: PCSTR = c"FlexNet API Request".as_ptr() as PCSTR;
-    const NAME_REPLY: PCSTR = c"FlexNet API Reply".as_ptr() as PCSTR;
-    const NAME_MUTEX: PCSTR = c"FlexNet API Mutex".as_ptr() as PCSTR;
-    // NOTE: hyphen — verified from FLEXCTL.EXE/Flxapi32.dll raw bytes. The client
-    // OpenMutexA's this exact name for server liveness; a space breaks the handshake.
-    const NAME_CONTROLLER: PCSTR = c"FlexNet-Controller".as_ptr() as PCSTR;
+    const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
+
+    /// Build a `SECURITY_ATTRIBUTES` with a **null DACL** — the objects become
+    /// reachable across sessions and integrity levels (a SYSTEM service and the
+    /// user's GUI both see them), matching how the FlexNet kernel creates them.
+    /// `sd` must outlive every use of the returned attributes.
+    unsafe fn null_dacl_sa(sd: &mut SECURITY_DESCRIPTOR) -> SECURITY_ATTRIBUTES {
+        InitializeSecurityDescriptor(sd as *mut _ as *mut c_void, SECURITY_DESCRIPTOR_REVISION);
+        SetSecurityDescriptorDacl(sd as *mut _ as *mut c_void, 1, std::ptr::null(), 0);
+        SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: sd as *mut _ as *mut c_void,
+            bInheritHandle: 0,
+        }
+    }
 
     /// Bring up the named objects and serve the command RPC, driving `core`.
+    ///
+    /// The name profile selects which FlexNet userland to present. **NT** (default)
+    /// uses `Global\`-prefixed names and owns the `Global\FlexNet Kernel` singleton
+    /// so an unmodified FLEXCTL's `krnl()` sees "kernel already running" and runs as
+    /// a client instead of self-hosting one (verified: `flexnet.dll` kernel_init
+    /// `CreateMutexA` + `ERROR_ALREADY_EXISTS`). **legacy**
+    /// (`FLUX_FLEXAPI_PROFILE=legacy`) uses the bare 2000-build names and owns
+    /// `FlexNet-Controller`.
     pub fn run(core: &mut dyn CoreClient) -> Result<()> {
+        let legacy = std::env::var("FLUX_FLEXAPI_PROFILE").as_deref() == Ok("legacy");
+
+        // (presence/singleton, API RAM, Request, Reply)
+        let (name_presence, name_ram, name_request, name_reply) = if legacy {
+            (
+                c"FlexNet-Controller".as_ptr() as PCSTR,
+                c"FlexNet API RAM".as_ptr() as PCSTR,
+                c"FlexNet API Request".as_ptr() as PCSTR,
+                c"FlexNet API Reply".as_ptr() as PCSTR,
+            )
+        } else {
+            (
+                c"Global\\FlexNet Kernel".as_ptr() as PCSTR,
+                c"Global\\FlexNet API RAM".as_ptr() as PCSTR,
+                c"Global\\FlexNet API Request".as_ptr() as PCSTR,
+                c"Global\\FlexNet API Reply".as_ptr() as PCSTR,
+            )
+        };
+
         unsafe {
-            // Own `FlexNet Controller` for our whole lifetime = server-present.
-            let controller = CreateMutexA(std::ptr::null(), 1 /* own */, NAME_CONTROLLER);
-            if controller.is_null() {
+            let mut sd: SECURITY_DESCRIPTOR = std::mem::zeroed();
+            let sa = null_dacl_sa(&mut sd);
+            let psa: *const SECURITY_ATTRIBUTES = &sa;
+
+            // Own the presence/singleton FIRST — this is what makes a real FLEXCTL
+            // defer to us instead of self-hosting a kernel. Owned for our lifetime.
+            let presence = CreateMutexA(psa, 1 /* own */, name_presence);
+            if presence.is_null() {
                 return Err(Error::last_os_error());
             }
 
             let mapping = CreateFileMappingA(
                 INVALID_HANDLE_VALUE,
-                std::ptr::null(),
+                psa,
                 PAGE_READWRITE,
                 0,
                 MAILBOX_SIZE as u32,
-                NAME_RAM,
+                name_ram,
             );
             if mapping.is_null() {
                 return Err(Error::last_os_error());
@@ -97,17 +140,20 @@ mod windows_server {
             }
             let mailbox = std::slice::from_raw_parts_mut(view.Value as *mut u8, MAILBOX_SIZE);
 
-            // Auto-reset events, initially non-signaled.
-            let req_evt = CreateEventA(std::ptr::null(), 0, 0, NAME_REQUEST);
-            let reply_evt = CreateEventA(std::ptr::null(), 0, 0, NAME_REPLY);
-            let _api_mutex = CreateMutexA(std::ptr::null(), 0, NAME_MUTEX);
+            // Auto-reset events, initially non-signaled. (The mailbox lock is
+            // client-owned; the server serialises via the request/reply events.)
+            let req_evt = CreateEventA(psa, 0, 0, name_request);
+            let reply_evt = CreateEventA(psa, 0, 0, name_reply);
             if req_evt.is_null() || reply_evt.is_null() {
                 return Err(Error::last_os_error());
             }
 
             // Publish readiness (mailbox dword[0] = 2), then serve.
             MailboxView::new(mailbox).set_ready();
-            eprintln!("flux_flexapi: serving FlexNet API RAM; waiting for clients…");
+            eprintln!(
+                "flux_flexapi: serving ({} profile); waiting for clients…",
+                if legacy { "legacy" } else { "NT" }
+            );
 
             loop {
                 WaitForSingleObject(req_evt, INFINITE);
