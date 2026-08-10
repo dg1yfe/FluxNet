@@ -6,7 +6,9 @@ defmodule FluxNode.IntegrationTest do
   """
   use ExUnit.Case, async: false
   alias FluxChannel.{BusChannel, SharedBus}
+  alias FluxCore.AX25.Frame
   alias FluxCore.L2.Link
+  alias FluxCore.L3.Protocol.FlexNet
   alias FluxCore.L3.Router
 
   setup do
@@ -22,6 +24,39 @@ defmodule FluxNode.IntegrationTest do
         if d =~ substr, do: :ok, else: await_data(link, substr, timeout)
     after
       timeout -> flunk("no data on #{inspect(link)} matching #{inspect(substr)}")
+    end
+  end
+
+  # Drain monitored frames until a FlexNet-Search for `searched` appears.
+  defp await_search(searched, timeout \\ 2_000) do
+    receive do
+      {:ax25_monitor, %Frame{} = f} ->
+        if FlexNet.find_target(f) == {:ok, searched},
+          do: :ok,
+          else: await_search(searched, timeout)
+    after
+      timeout -> flunk("no FlexNet-Search for #{searched}")
+    end
+  end
+
+  # Assert NO FlexNet-Search for `searched` arrives within `timeout` (deadline-bounded).
+  defp refute_search(searched, timeout) do
+    deadline = System.monotonic_time(:millisecond) + timeout
+    refute_loop(searched, deadline)
+  end
+
+  defp refute_loop(searched, deadline) do
+    remaining = deadline - System.monotonic_time(:millisecond)
+
+    if remaining > 0 do
+      receive do
+        {:ax25_monitor, %Frame{} = f} ->
+          if FlexNet.find_target(f) == {:ok, searched},
+            do: flunk("unexpected re-flood of #{searched}"),
+            else: refute_loop(searched, deadline)
+      after
+        remaining -> :ok
+      end
     end
   end
 
@@ -100,6 +135,103 @@ defmodule FluxNode.IntegrationTest do
     await_data(dest, "hello dest")
     Link.send_data(dest, "72 de DEST\r")
     await_data(user, "72 de DEST")
+  end
+
+  test "FIND: known route answers 'found via'; an unknown dest floods a FlexNet-Search", %{
+    dir: dir
+  } do
+    {:ok, bus} = SharedBus.start_link()
+    {:ok, node_ch} = BusChannel.start_link(bus: bus)
+    {:ok, user_ch} = BusChannel.start_link(bus: bus)
+    {:ok, rel_ch} = BusChannel.start_link(bus: bus)
+    :ok = SharedBus.link(bus, BusChannel.ref(user_ch), BusChannel.ref(node_ch))
+    :ok = SharedBus.link(bus, BusChannel.ref(node_ch), BusChannel.ref(rel_ch))
+
+    {:ok, router} = Router.start_link(advertise_ms: 60_000)
+    :ok = Router.add_neighbor(router, "DEST-1", cost: 1)
+
+    start_supervised!(
+      {FluxNode,
+       mod: BusChannel,
+       channel: node_ch,
+       router: router,
+       node_call: "NODE",
+       ssid_lo: 1,
+       ssid_hi: 1,
+       mheard_opts: [dir: dir],
+       search_neighbors: ["REL-1"],
+       link_opts: [t1: 500, n2: 8]}
+    )
+
+    # watch the neighbour channel for the flood
+    :ok = BusChannel.monitor(rel_ch, self())
+
+    me = self()
+
+    {:ok, user} =
+      Link.start_link(
+        local: "USR-1",
+        remote: "NODE-1",
+        owner: me,
+        tx: fn b -> BusChannel.send_frame(user_ch, b) end,
+        t1: 500,
+        n2: 8
+      )
+
+    :ok = BusChannel.attach(user_ch, "USR-1", "NODE-1", user)
+
+    Link.connect(user)
+    assert_receive {:l2, ^user, :connected}, 2_000
+    await_data(user, "FluxNet node NODE-1")
+
+    # a destination in the route table resolves locally
+    Link.send_data(user, "FIND DEST-1\r")
+    await_data(user, "found via DEST-1")
+
+    # an unknown destination floods a FlexNet-Search toward the neighbour
+    Link.send_data(user, "FIND ZZ9ZZZ\r")
+    await_data(user, "searching for ZZ9ZZZ")
+    await_search("ZZ9ZZZ")
+  end
+
+  test "inbound FlexNet-Search is relayed once toward neighbours, then loop-prevented", %{
+    dir: dir
+  } do
+    {:ok, bus} = SharedBus.start_link()
+    {:ok, node_ch} = BusChannel.start_link(bus: bus)
+    {:ok, in_ch} = BusChannel.start_link(bus: bus)
+    {:ok, out_ch} = BusChannel.start_link(bus: bus)
+    :ok = SharedBus.link(bus, BusChannel.ref(in_ch), BusChannel.ref(node_ch))
+    :ok = SharedBus.link(bus, BusChannel.ref(node_ch), BusChannel.ref(out_ch))
+
+    # router has no route to FAR9 → the node must relay, not answer
+    {:ok, router} = Router.start_link(advertise_ms: 60_000)
+
+    start_supervised!(
+      {FluxNode,
+       mod: BusChannel,
+       channel: node_ch,
+       router: router,
+       node_call: "NODE",
+       ssid_lo: 1,
+       ssid_hi: 1,
+       mheard_opts: [dir: dir],
+       search_neighbors: ["OUT-1"],
+       seen_ttl_ms: 5_000}
+    )
+
+    :ok = BusChannel.monitor(out_ch, self())
+
+    # a neighbour floods a search for FAR9 toward us
+    frame = "FAR9-0" |> FlexNet.find_frame("IN-1", ["NODE-1"]) |> Frame.encode()
+    :ok = BusChannel.send_frame(in_ch, frame)
+
+    # unreachable here → relayed onward toward OUT-1
+    await_search("FAR9", 2_000)
+
+    # a second identical search is dropped by the seen set (no re-flood)
+    :ok = BusChannel.send_frame(in_ch, frame)
+    refute_search("FAR9", 800)
   end
 
   test "a connect to an SSID outside the node's range is ignored", %{dir: dir} do

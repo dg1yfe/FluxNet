@@ -49,6 +49,7 @@ defmodule FluxNode.Session do
        router: Keyword.fetch!(opts, :router),
        mheard: Keyword.get(opts, :mheard),
        users_fun: Keyword.get(opts, :users_fun, fn -> [] end),
+       search_fun: Keyword.get(opts, :search_fun, fn d -> {:no_route, d} end),
        info: Keyword.get(opts, :node_info, %{})
      }}
   end
@@ -117,6 +118,11 @@ defmodule FluxNode.Session do
     send_line(s, "73!\r")
     Link.disconnect(s.user)
     s
+  end
+
+  defp dispatch({:find, target}, s) do
+    call = target |> String.split(~r/\s+/) |> hd()
+    reply(s, Commands.find_result(s.search_fun.(call)))
   end
 
   defp dispatch({:connect, target}, s) do

@@ -244,5 +244,6 @@ that same contract so **unmodified legacy clients run on the FluxNet core**.
    ASCII routing grammar (selectable per neighbour, two nodes converge over a real link) **and the
    `FIND`/`FlexNet-Search` frame** (searched call in the UI/PID-`0xF0` DEST address; `find_frame/3` +
    `find_target/1`) **and cost-compatibility** (`Neighbor` `cost: :rtt` seeds the per-hop base cost from
-   the measured L2 SRTT in 100 ms units, as FlexNet does). *(Emitting/relaying `FIND` from the node
-   command layer, and node-command wire-compat, remain.)*
+   the measured L2 SRTT in 100 ms units, as FlexNet does). The node personality now **emits, answers and
+   relays `FIND`/`FlexNet-Search` floods** (`FIND <call>` command; TTL seen-set for loop prevention).
+   *(Node auto-start from station config, and node-command wire-compat, remain.)*

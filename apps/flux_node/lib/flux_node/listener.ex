@@ -19,13 +19,23 @@ defmodule FluxNode.Listener do
       for sessions; `:link_opts`; `:name`
   """
   use GenServer
+  require Logger
   alias FluxCore.AX25.{Address, Frame}
+  alias FluxCore.L3.Protocol.FlexNet
+  alias FluxCore.L3.Router
   alias FluxNode.{MHeard, Session}
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
 
   @doc "Connected users: `[{remote_call, since_unix}]`."
   def users(listener), do: GenServer.call(listener, :users)
+
+  @doc """
+  Locate `dest`: `{:found, dest, next_hop}` from the route table, else flood a
+  `FlexNet-Search` toward the search neighbours and return `{:searching, dest, n}`
+  — or `{:no_route, dest}` when there is nothing to flood to.
+  """
+  def search(listener, dest), do: GenServer.call(listener, {:search, dest})
 
   @impl true
   def init(opts) do
@@ -45,6 +55,9 @@ defmodule FluxNode.Listener do
        session_sup: Keyword.get(opts, :session_sup),
        started_at: System.monotonic_time(:second),
        link_opts: Keyword.get(opts, :link_opts, []),
+       search_neighbors: Keyword.get(opts, :search_neighbors, []),
+       seen_ttl_ms: Keyword.get(opts, :seen_ttl_ms, 30_000),
+       seen: %{},
        sessions: %{}
      }}
   end
@@ -54,10 +67,31 @@ defmodule FluxNode.Listener do
     {:reply, Enum.map(s.sessions, fn {call, %{since: since}} -> {call, since} end), s}
   end
 
+  def handle_call({:search, dest}, _from, s) do
+    case Router.resolve(s.router, dest) do
+      {:ok, route} ->
+        {:reply, {:found, dest, route.next_hop}, s}
+
+      :no_route ->
+        if s.search_neighbors == [] do
+          {:reply, {:no_route, dest}, s}
+        else
+          {:reply, {:searching, dest, length(s.search_neighbors)}, flood(dest, s, nil)}
+        end
+    end
+  end
+
   @impl true
   def handle_info({:ax25_monitor, %Frame{} = f}, s) do
     if s.mheard, do: MHeard.record(s.mheard, Address.to_string(f.src))
-    {:noreply, maybe_accept(f, s)}
+
+    s =
+      case FlexNet.find_target(f) do
+        {:ok, searched} -> inbound_find(searched, f, s)
+        :error -> maybe_accept(f, s)
+      end
+
+    {:noreply, s}
   end
 
   def handle_info({:DOWN, _ref, :process, pid, _reason}, s) do
@@ -83,6 +117,7 @@ defmodule FluxNode.Listener do
          router: s.router,
          mheard: s.mheard,
          users_fun: fn -> users(me) end,
+         search_fun: fn dest -> search(me, dest) end,
          node_info: %{call: s.node_call, ssid_lo: s.lo, ssid_hi: s.hi, started_at: s.started_at},
          link_opts: s.link_opts}
 
@@ -104,6 +139,65 @@ defmodule FluxNode.Listener do
   defp start_session(sup, spec), do: DynamicSupervisor.start_child(sup, spec)
 
   defp start_unsupervised(%{start: {mod, fun, args}}), do: apply(mod, fun, args)
+
+  # ---- FlexNet-Search: flood / relay / answer ---------------------------------
+  # Emit a FlexNet-Search UI frame (searching for `dest`) toward each search
+  # neighbour except `exclude`; mark the search seen for loop prevention.
+  defp flood(dest, s, exclude) do
+    ex = if exclude, do: up(exclude), else: nil
+
+    s.search_neighbors
+    |> Enum.reject(&(up(&1) == ex))
+    |> Enum.each(fn nb ->
+      frame = dest |> FlexNet.find_frame(s.node_call, [nb]) |> Frame.encode()
+      s.mod.send_frame(s.channel, frame)
+    end)
+
+    mark_seen(dest, s)
+  end
+
+  # An inbound FlexNet-Search: if we can reach it we are a flood endpoint (no
+  # on-air reply, as in FlexNet — the answer is session text upstream); otherwise
+  # relay it onward, loop-prevented by the seen set.
+  defp inbound_find(searched, f, s) do
+    cond do
+      seen?(searched, s) -> s
+      reachable?(searched, s) -> found_here(searched, s)
+      s.search_neighbors == [] -> mark_seen(searched, s)
+      true -> flood(searched, s, Address.to_string(f.src))
+    end
+  end
+
+  defp found_here(searched, s) do
+    Logger.debug("FlexNet-Search: #{searched} reachable from #{s.node_call}")
+    mark_seen(searched, s)
+  end
+
+  defp reachable?(searched, s) do
+    match?({:ok, _}, Router.resolve(s.router, searched)) or
+      up(searched) == s.node_call or
+      Map.has_key?(s.sessions, key(searched))
+  end
+
+  defp seen?(dest, s) do
+    case Map.get(s.seen, key(dest)) do
+      nil -> false
+      expiry -> expiry > now_ms()
+    end
+  end
+
+  defp mark_seen(dest, s) do
+    s = prune_seen(s)
+    %{s | seen: Map.put(s.seen, key(dest), now_ms() + s.seen_ttl_ms)}
+  end
+
+  defp prune_seen(s) do
+    now = now_ms()
+    %{s | seen: Map.filter(s.seen, fn {_k, exp} -> exp > now end)}
+  end
+
+  defp key(call), do: call |> Address.parse() |> Address.to_string()
+  defp now_ms, do: System.monotonic_time(:millisecond)
 
   defp for_us?(%Address{call: call, ssid: ssid}, s),
     do: up(call) == s.node_call and ssid >= s.lo and ssid <= s.hi

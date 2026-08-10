@@ -33,7 +33,7 @@ networks and even the original client applications that are still on the air.
 > - **`flux_station`**: the headless always-on **daemon** — a supervised channel (auto-reconnecting)
 >   + optional digipeater, packaged as a `mix release` and installable as a service.
 > - **`flux_node`** *(optional app)*: the node/BBS personality — answers connects to its SSID range
->   with a command shell (INFO/NODES/USERS/MHEARD/CONNECT→relay). Omit it → a plain station (like a
+>   with a command shell (INFO/NODES/USERS/MHEARD/CONNECT→relay/FIND). Omit it → a plain station (like a
 >   FlexNet install without `flxnod32.dll`).
 >
 > Two nodes complete a real connected-mode QSO over **actual TCP sockets** and (in a 3-station test)

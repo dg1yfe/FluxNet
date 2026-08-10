@@ -12,6 +12,7 @@ defmodule FluxNode.Commands do
 
   @commands [
     {"CONNECT", :connect},
+    {"FIND", :find},
     {"NODES", :nodes},
     {"DESTINATIONS", :nodes},
     {"USERS", :users},
@@ -31,6 +32,7 @@ defmodule FluxNode.Commands do
           | :help
           | :bye
           | {:connect, String.t()}
+          | {:find, String.t()}
           | {:error, String.t()}
 
   @doc "Parse one input line into an action."
@@ -47,6 +49,7 @@ defmodule FluxNode.Commands do
   defp build(word, rest) do
     case match(String.upcase(word)) do
       :connect -> if rest == "", do: {:error, "connect to?"}, else: {:connect, rest}
+      :find -> if rest == "", do: {:error, "find what?"}, else: {:find, rest}
       nil -> {:error, "invalid command (try HELP)"}
       action -> action
     end
@@ -66,6 +69,7 @@ defmodule FluxNode.Commands do
     """
     Commands (abbreviations ok):
       C(onnect) <call>   connect to a station (routed)
+      F(ind) <call>      locate a station (route, else flood a search)
       N(odes)            known destinations
       U(sers)            connected users
       MH(eard)           stations heard
@@ -74,6 +78,15 @@ defmodule FluxNode.Commands do
       B(ye)              disconnect
     """
   end
+
+  @doc "Render a `FIND` result from the listener's search."
+  def find_result({:found, dest, :local}), do: "*** #{dest} found here\r"
+  def find_result({:found, dest, next_hop}), do: "*** #{dest} found via #{next_hop}\r"
+
+  def find_result({:searching, dest, n}),
+    do: "*** searching for #{dest} (#{n} neighbour#{if n == 1, do: "", else: "s"})\r"
+
+  def find_result({:no_route, dest}), do: "*** no route to #{dest}\r"
 
   @doc "Node info block."
   def info(node_call, ssid_lo, ssid_hi, uptime_s) do

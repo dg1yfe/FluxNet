@@ -216,7 +216,8 @@ router and the station becomes a connectable command node; omit it and the stati
 |--------|------|
 | `FluxNode` | supervisor: starts MHeard + a session `DynamicSupervisor` + the Listener |
 | `FluxNode.Listener` | **SSID-range demux**: watches the channel monitor; a SABM to our call within `[ssid_lo, ssid_hi]` spawns a session (connects to other SSIDs are left for other clients — how a node and a terminal coexist) |
-| `FluxNode.Session` | per-user **command shell**: banner + `=>` prompt; `CONNECT` → `Router.resolve` → outbound link + **relay**; INFO/NODES/USERS/MHEARD/HELP/BYE |
+| `FluxNode.Session` | per-user **command shell**: banner + `=>` prompt; `CONNECT` → `Router.resolve` → outbound link + **relay**; `FIND` → resolve else flood; INFO/NODES/USERS/MHEARD/HELP/BYE |
+| `FluxNode.Listener` (FIND) | emits/answers/relays `FlexNet-Search` floods (`search/2`, `:search_neighbors`, TTL seen-set for loop prevention) |
 | `FluxNode.Commands` | pure command parser + reply renderers (prefix-matched, as FlexNet) |
 | `FluxNode.MHeard` | heard-stations list, persisted via `FluxCore.Store` (the `MH.FPR` analogue) |
 
@@ -313,7 +314,7 @@ reserved for the future Windows legacy-client compat shim and any DSP modem.
 | Interactive client | `flux_client` | ✅ |
 | Always-on daemon + release + services | `flux_station`, `deploy/` | ✅ (Direwolf-verified) |
 | **L3 routing** (distance-vector) | `L3.RouteTable/Router/Protocol/Neighbor/Relay` | ✅ engine + on-air neighbour exchange + relay (tested) |
-| **Node/BBS personality** (optional app) | `flux_node` (`Listener/Session/Commands/MHeard`) | ✅ SSID-range demux, command shell, CONNECT→relay, MHeard (tested) |
+| **Node/BBS personality** (optional app) | `flux_node` (`Listener/Session/Commands/MHeard`) | ✅ SSID-range demux, command shell, CONNECT→relay, FIND flood/relay, MHeard (tested) |
 | L3 legacy wire-compat | `L3.Protocol.FlexNet` | ✅ bit-exact PID-`0xCE` inter-node grammar + `FIND`/`FlexNet-Search` frame; two nodes converge over a real link (tested) |
 | L3 reactive search + station wiring | — | ⏳ next: emit/relay `FIND` from the node command layer; auto-start `flux_node` from station config |
 | AXUDP/AXIP, 6PACK, IP-over-AX | — | ⏳ planned |

@@ -15,6 +15,9 @@ defmodule FluxNode do
       `attach/4`, `send_frame/2`)
     * `:router` — the L3 router (resolve CONNECT targets)
     * `:node_call` — base callsign; `:ssid_lo`/`:ssid_hi` — served SSID range
+    * `:search_neighbors` — neighbour callsigns to flood a `FIND`/`FlexNet-Search`
+      toward when a destination isn't in the route table (the FlexNet "S" list;
+      default `[]` = local-lookup only)
     * `:mheard_opts` — opts for `FluxNode.MHeard` (e.g. `[dir: …]`)
     * `:link_opts` — L2 link opts for sessions; `:name`
   """
@@ -45,6 +48,7 @@ defmodule FluxNode do
        mheard: @mheard,
        session_sup: @session_sup,
        link_opts: Keyword.get(opts, :link_opts, []),
+       search_neighbors: Keyword.get(opts, :search_neighbors, []),
        name: @listener}
     ]
 

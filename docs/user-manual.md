@@ -40,7 +40,7 @@ depend on any operating-system AX.25 stack. Today it can:
 | **Digipeating** | Repeat frames on behalf of other stations — either *via a path* on your own links, or as a standalone digipeater running unattended. |
 | **UI beacons** | Send connectionless "unproto" frames (beacons, APRS-style traffic), optionally through a digipeater path. |
 | **An L3 router** | A distance-vector router (split-horizon route exchange, accumulating metric, aging) that can exchange routes with a neighbour over a real connected link and splice ("relay") a routed CONNECT. |
-| **An optional node** | A connectable command node/BBS personality (`flux_node`) that answers connects to its callsign, offers a command shell (INFO/NODES/USERS/MHEARD/CONNECT/BYE) and relays routed connects. It is optional — leave it out and you have a plain station. |
+| **An optional node** | A connectable command node/BBS personality (`flux_node`) that answers connects to its callsign, offers a command shell (INFO/NODES/USERS/MHEARD/CONNECT/FIND/BYE), routes/relays connects, and floods/relays `FlexNet-Search` (`FIND`) queries. It is optional — leave it out and you have a plain station. |
 | **Real radios or none** | Talk to any KISS TNC or soundmodem (Direwolf, UZ7HO, hardware TNCs) over **TCP** or **serial**, reach internet-linked stations over **AXUDP / AXIP** (AX.25 over UDP or raw IP), or drive a **6PACK** serial TNC — or try the whole thing with **no radio at all** using the Direwolf + BlackHole audio loopback. |
 
 **What you need**
@@ -553,6 +553,7 @@ Commands are **prefix-matched** and case-insensitive, exactly as on FlexNet — 
 | Command | Abbreviation | What it does |
 |---------|--------------|--------------|
 | `CONNECT <call>` | `C <call>` | Connect (routed) to another station via the node. |
+| `FIND <call>` | `F <call>` | Locate a station: answer from the route table, else flood a `FlexNet-Search` toward the node's search neighbours. |
 | `NODES` (or `DESTINATIONS`) | `N` | List known destinations from the route table. |
 | `USERS` | `U` | List users currently connected to the node. |
 | `MHEARD` | `MH` | List stations the node has heard. |
@@ -585,9 +586,10 @@ Please read this before relying on the node:
   router, node callsign and SSID range). Wiring the node into the station config is a planned next step.
 - **Field testing is deferred.** The node is covered by unit and loopback tests, but has **not been
   field-tested on real RF**.
-- **Reactive `FIND` search is pending.** The proactive distance-vector exchange and route relaying are
-  implemented; the on-demand `FIND` UI flood (for searching out a destination not yet in the table) is
-  not yet built.
+- **`FIND` search is implemented** (`FIND <call>`): it answers from the route table, else floods a
+  `FlexNet-Search` UI frame toward the node's configured `:search_neighbors`, relaying inbound searches
+  it can't satisfy (loop-prevented). As in FlexNet there is no on-air reply frame — a match is surfaced
+  as session text, so a flooded search across nodes has the same limited answer-return as the original.
 - **Legacy wire-compatibility is optional and future.** Bit-exact compatibility with the original
   inter-node exchange format is a possible later addition.
 

@@ -24,6 +24,12 @@ defmodule FluxNode.CommandsTest do
       assert Commands.parse("Q") == :bye
     end
 
+    test "find needs a target; abbreviations and case are handled" do
+      assert Commands.parse("FIND DB0XYZ") == {:find, "DB0XYZ"}
+      assert Commands.parse("f db0xyz-3") == {:find, "db0xyz-3"}
+      assert Commands.parse("F") == {:error, "find what?"}
+    end
+
     test "blank is ignored; unknown is an error" do
       assert Commands.parse("") == :ignore
       assert Commands.parse("   ") == :ignore
@@ -32,6 +38,21 @@ defmodule FluxNode.CommandsTest do
   end
 
   describe "renderers" do
+    test "find_result phrasing for each outcome" do
+      assert Commands.find_result({:found, "DB0ABC-2", "DB0REL-1"}) ==
+               "*** DB0ABC-2 found via DB0REL-1\r"
+
+      assert Commands.find_result({:found, "DB0ABC-2", :local}) == "*** DB0ABC-2 found here\r"
+
+      assert Commands.find_result({:searching, "DB0ABC", 1}) ==
+               "*** searching for DB0ABC (1 neighbour)\r"
+
+      assert Commands.find_result({:searching, "DB0ABC", 3}) ==
+               "*** searching for DB0ABC (3 neighbours)\r"
+
+      assert Commands.find_result({:no_route, "DB0ABC"}) == "*** no route to DB0ABC\r"
+    end
+
     test "info shows call, SSID range and uptime" do
       out = Commands.info("DB0XYZ", 1, 15, 90_061)
       assert out =~ "DB0XYZ"
