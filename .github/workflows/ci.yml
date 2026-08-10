@@ -43,15 +43,17 @@ jobs:
       - name: Install Rust (for the flux_native NIF)
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache deps and build
+      - name: Cache Hex dependencies
         uses: actions/cache@v4
         with:
-          path: |
-            deps
-            _build
-          # _build holds the OS/arch-specific compiled NIF, so key by runner OS.
-          key: ${{ runner.os }}-mix-${{ hashFiles('**/mix.lock') }}
-          restore-keys: ${{ runner.os }}-mix-
+          # ONLY the fetched deps — never _build. _build references the Rust NIF
+          # via priv/native (which rustler builds into the app tree, gitignored
+          # and outside the cache); a restored _build makes `mix compile` skip the
+          # cargo rebuild, leaving a dangling NIF that fails to load. The NIF must
+          # be built from source every run.
+          path: deps
+          key: ${{ runner.os }}-deps-${{ hashFiles('**/mix.lock') }}
+          restore-keys: ${{ runner.os }}-deps-
 
       - name: Fetch dependencies
         run: mix deps.get
