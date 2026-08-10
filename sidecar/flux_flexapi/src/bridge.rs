@@ -113,6 +113,9 @@ impl State {
     fn drain_monitor(&mut self) -> Vec<u8> {
         self.monitor.pop_front().unwrap_or_default()
     }
+    fn has_monitor(&self) -> bool {
+        !self.monitor.is_empty()
+    }
 }
 
 pub type SharedState = Arc<Mutex<State>>;
@@ -142,30 +145,39 @@ impl<W: Write + Send> ActionOut for WriterActions<W> {
 }
 
 /// Read core→sidecar pushes from `r` (production: the Port stdin) and fold each
-/// into the mirror. Runs on its own thread; returns when the stream closes.
-pub fn run_reader<R: Read>(mut r: R, state: SharedState) {
+/// into the mirror. `on_monitor` is called after each `MONITOR` push is folded in
+/// (on Windows it signals `Global\FlexNet Trace Data` so flxtrace wakes); pass a
+/// no-op elsewhere. Runs on its own thread; returns when the stream closes.
+pub fn run_reader<R: Read>(mut r: R, state: SharedState, on_monitor: impl Fn()) {
     let mut len = [0u8; 4];
     while r.read_exact(&mut len).is_ok() {
         let mut body = vec![0u8; u32::from_be_bytes(len) as usize];
         if r.read_exact(&mut body).is_err() {
             break;
         }
-        apply_push(&body, &state);
+        if apply_push(&body, &state) {
+            on_monitor();
+        }
     }
 }
 
-fn apply_push(body: &[u8], state: &SharedState) {
+/// Fold one push into the mirror; returns `true` if it was a `MONITOR` push.
+fn apply_push(body: &[u8], state: &SharedState) -> bool {
     let Some((&tag, rest)) = body.split_first() else {
-        return;
+        return false;
     };
     let mut st = state.lock().unwrap();
     match tag {
         push::RX if rest.len() >= 2 => st.push_rx(u16_le(rest), &rest[2..]),
         push::LINK_STATE if rest.len() >= 3 => st.set_link_state(u16_le(rest), rest[2]),
         push::CH_STATE if rest.len() >= 2 => st.set_ch_state(rest[0], rest[1]),
-        push::MONITOR => st.push_monitor(rest),
+        push::MONITOR => {
+            st.push_monitor(rest);
+            return true;
+        }
         _ => {}
     }
+    false
 }
 
 /// A [`CoreClient`] that reads from the mirror and emits actions to the core.
@@ -284,6 +296,10 @@ impl CoreClient for BridgedCore {
     fn set_monitor(&mut self, _cfg: &[u8]) -> bool {
         self.emit(action::MONITOR_SET, &[1]);
         true
+    }
+
+    fn chk_monitor(&mut self) -> bool {
+        self.lock().has_monitor()
     }
 
     fn get_monitor(&mut self) -> Vec<u8> {
@@ -419,8 +435,31 @@ mod tests {
         let mut stream = frame(&[push::RX, 7, 0, b'a']);
         stream.extend(frame(&[push::RX, 7, 0, b'b']));
         stream.extend(frame(&[push::LINK_STATE, 7, 0, 1]));
-        run_reader(Cursor::new(stream), state);
+        run_reader(Cursor::new(stream), state, || {});
         assert_eq!(core.get_i(7), Some(b"ab".to_vec()));
+    }
+
+    #[test]
+    fn monitor_push_notifies_and_buffers() {
+        use std::cell::Cell;
+        use std::rc::Rc;
+        let (mut core, _actions, state) = setup();
+        let count = Rc::new(Cell::new(0));
+        let stream = frame(&[push::MONITOR, b'f', b'r']);
+
+        let c = count.clone();
+        run_reader(Cursor::new(stream), state.clone(), move || {
+            c.set(c.get() + 1)
+        });
+
+        assert_eq!(
+            count.get(),
+            1,
+            "the notifier fired once for the monitor frame"
+        );
+        assert!(core.chk_monitor());
+        assert_eq!(core.get_monitor(), b"fr".to_vec());
+        assert!(!core.chk_monitor(), "drained");
     }
 
     #[test]

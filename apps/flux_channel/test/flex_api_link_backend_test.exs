@@ -10,6 +10,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
   alias FluxChannel.BusChannel
   alias FluxChannel.FlexApi.LinkBackend
   alias FluxChannel.SharedBus
+  alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.L2.Link
 
   setup do
@@ -24,7 +25,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     :ok = BusChannel.attach(chb, "DB0PR", "DB0ME", peer)
 
     {:ok, bstate} = LinkBackend.init(channel: {BusChannel, cha}, local: "DB0ME")
-    %{bstate: bstate, peer: peer}
+    %{bstate: bstate, peer: peer, chb: chb}
   end
 
   test "ax_init reports the port up (ch_state 0 = 1)", %{bstate: bstate} do
@@ -56,6 +57,20 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     {[], bstate} = LinkBackend.handle_action({:disconnect, 1}, bstate)
     {pushes, _bstate} = feed_backend(bstate, peer)
     assert pushes == [{:link_state, 1, 0}]
+  end
+
+  test "monitoring turns received frames into trace pushes", %{bstate: bstate, chb: chb} do
+    # enable monitoring — subscribes cha's frame tap to this test process
+    {[], bstate} = LinkBackend.handle_action({:monitor_set, true}, bstate)
+
+    # a UI frame crosses the bus; cha receives and taps it
+    ui = %{Frame.ui("beacon") | dest: Address.parse("CQ"), src: Address.parse("DB0PR")}
+    BusChannel.send_frame(chb, Frame.encode(ui))
+
+    assert_receive {:ax25_monitor, %Frame{} = frame}, 2000
+    {pushes, _bstate} = LinkBackend.handle_info({:ax25_monitor, frame}, bstate)
+    assert [{:monitor, bytes}] = pushes
+    assert {:ok, %Frame{info: "beacon"}} = Frame.decode(bytes)
   end
 
   # Receive the next owner-event from the shim's own link (not the peer), fold it

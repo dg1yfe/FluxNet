@@ -17,18 +17,24 @@ fn main() {
     use flux_flexapi::{run_reader, BridgedCore, SharedState, WriterActions};
     use std::sync::{Arc, Mutex};
 
+    // Create the named objects up front so the reader thread can hold the Trace
+    // Data signaler (it wakes flxtrace on each monitored frame).
+    let (server, trace) = match windows_server::setup() {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("flux_flexapi: fatal: {e}");
+            std::process::exit(1);
+        }
+    };
+
     // Shared mirror: the reader thread folds core pushes in; the server reads out.
     let state: SharedState = Arc::new(Mutex::new(Default::default()));
     let reader_state = state.clone();
-    std::thread::spawn(move || run_reader(std::io::stdin(), reader_state));
+    std::thread::spawn(move || run_reader(std::io::stdin(), reader_state, move || trace.signal()));
 
     let actions = Arc::new(WriterActions::new(std::io::stdout()));
     let mut core = BridgedCore::new(actions, state);
-
-    if let Err(e) = windows_server::run(&mut core) {
-        eprintln!("flux_flexapi: fatal: {e}");
-        std::process::exit(1);
-    }
+    windows_server::serve(server, &mut core);
 }
 
 #[cfg(not(windows))]
@@ -54,7 +60,7 @@ mod windows_server {
     use std::ffi::c_void;
     use std::io::{Error, Result};
     use windows_sys::core::PCSTR;
-    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Security::{
         InitializeSecurityDescriptor, SetSecurityDescriptorDacl, SECURITY_ATTRIBUTES,
         SECURITY_DESCRIPTOR,
@@ -82,25 +88,43 @@ mod windows_server {
         }
     }
 
-    /// Bring up the named objects and serve the command RPC, driving `core`.
+    /// Serve-loop handles (main thread only; not `Send`).
+    pub struct Server {
+        mailbox: *mut u8,
+        req_evt: HANDLE,
+        reply_evt: HANDLE,
+    }
+
+    /// A cross-thread signaler for the `…Trace Data` event, so the reader thread
+    /// can wake flxtrace when a monitored frame arrives. `SetEvent` is thread-safe.
+    pub struct TraceNotify(HANDLE);
+    unsafe impl Send for TraceNotify {}
+    impl TraceNotify {
+        pub fn signal(&self) {
+            unsafe { SetEvent(self.0) };
+        }
+    }
+
+    /// Create all named objects (owning the presence singleton) and return the
+    /// serve handles + a Trace-Data signaler.
     ///
     /// The name profile selects which FlexNet userland to present. **NT** (default)
     /// uses `Global\`-prefixed names and owns the `Global\FlexNet Kernel` singleton
     /// so an unmodified FLEXCTL's `krnl()` sees "kernel already running" and runs as
     /// a client instead of self-hosting one (verified: `flexnet.dll` kernel_init
     /// `CreateMutexA` + `ERROR_ALREADY_EXISTS`). **legacy**
-    /// (`FLUX_FLEXAPI_PROFILE=legacy`) uses the bare 2000-build names and owns
-    /// `FlexNet-Controller`.
-    pub fn run(core: &mut dyn CoreClient) -> Result<()> {
+    /// (`FLUX_FLEXAPI_PROFILE=legacy`) uses the bare 2000-build names.
+    pub fn setup() -> Result<(Server, TraceNotify)> {
         let legacy = std::env::var("FLUX_FLEXAPI_PROFILE").as_deref() == Ok("legacy");
 
-        // (presence/singleton, API RAM, Request, Reply)
-        let (name_presence, name_ram, name_request, name_reply) = if legacy {
+        // (presence, API RAM, Request, Reply, Trace Data)
+        let (name_presence, name_ram, name_request, name_reply, name_trace) = if legacy {
             (
                 c"FlexNet-Controller".as_ptr() as PCSTR,
                 c"FlexNet API RAM".as_ptr() as PCSTR,
                 c"FlexNet API Request".as_ptr() as PCSTR,
                 c"FlexNet API Reply".as_ptr() as PCSTR,
+                c"FlexNet Trace Data".as_ptr() as PCSTR,
             )
         } else {
             (
@@ -108,6 +132,7 @@ mod windows_server {
                 c"Global\\FlexNet API RAM".as_ptr() as PCSTR,
                 c"Global\\FlexNet API Request".as_ptr() as PCSTR,
                 c"Global\\FlexNet API Reply".as_ptr() as PCSTR,
+                c"Global\\FlexNet Trace Data".as_ptr() as PCSTR,
             )
         };
 
@@ -117,7 +142,7 @@ mod windows_server {
             let psa: *const SECURITY_ATTRIBUTES = &sa;
 
             // Own the presence/singleton FIRST — this is what makes a real FLEXCTL
-            // defer to us instead of self-hosting a kernel. Owned for our lifetime.
+            // defer to us instead of self-hosting a kernel. Held for our lifetime.
             let presence = CreateMutexA(psa, 1 /* own */, name_presence);
             if presence.is_null() {
                 return Err(Error::last_os_error());
@@ -138,36 +163,52 @@ mod windows_server {
             if view.Value.is_null() {
                 return Err(Error::last_os_error());
             }
-            let mailbox = std::slice::from_raw_parts_mut(view.Value as *mut u8, MAILBOX_SIZE);
+            let mailbox = view.Value as *mut u8;
 
             // Auto-reset events, initially non-signaled. (The mailbox lock is
             // client-owned; the server serialises via the request/reply events.)
             let req_evt = CreateEventA(psa, 0, 0, name_request);
             let reply_evt = CreateEventA(psa, 0, 0, name_reply);
-            if req_evt.is_null() || reply_evt.is_null() {
+            // Trace Data: flxtrace opens + waits on it; the reader signals per frame.
+            let trace_evt = CreateEventA(psa, 0, 0, name_trace);
+            if req_evt.is_null() || reply_evt.is_null() || trace_evt.is_null() {
                 return Err(Error::last_os_error());
             }
 
-            // Publish readiness (mailbox dword[0] = 2), then serve.
-            MailboxView::new(mailbox).set_ready();
+            // Publish readiness (mailbox dword[0] = 2).
+            MailboxView::new(std::slice::from_raw_parts_mut(mailbox, MAILBOX_SIZE)).set_ready();
             eprintln!(
                 "flux_flexapi: serving ({} profile); waiting for clients…",
                 if legacy { "legacy" } else { "NT" }
             );
 
-            loop {
-                WaitForSingleObject(req_evt, INFINITE);
-                let (cmd, request) = {
-                    let mb = MailboxView::new(mailbox);
-                    ((mb.cmd() & 0xFF) as u8, mb.request_data().to_vec())
-                };
-                let reply = dispatch(cmd, &request, core);
-                let mut mb = MailboxView::new(mailbox);
-                mb.write_reply(&reply.data);
-                mb.complete(reply.status);
-                SetEvent(reply_evt);
-            }
-            // The serve loop never returns; all handles close on process exit.
+            // presence + mapping handles are held for the process lifetime.
+            let _ = (presence, mapping);
+            Ok((
+                Server {
+                    mailbox,
+                    req_evt,
+                    reply_evt,
+                },
+                TraceNotify(trace_evt),
+            ))
+        }
+    }
+
+    /// Serve the command RPC forever, driving `core`.
+    pub fn serve(server: Server, core: &mut dyn CoreClient) -> ! {
+        let mailbox = unsafe { std::slice::from_raw_parts_mut(server.mailbox, MAILBOX_SIZE) };
+        loop {
+            unsafe { WaitForSingleObject(server.req_evt, INFINITE) };
+            let (cmd, request) = {
+                let mb = MailboxView::new(mailbox);
+                ((mb.cmd() & 0xFF) as u8, mb.request_data().to_vec())
+            };
+            let reply = dispatch(cmd, &request, core);
+            let mut mb = MailboxView::new(mailbox);
+            mb.write_reply(&reply.data);
+            mb.complete(reply.status);
+            unsafe { SetEvent(server.reply_evt) };
         }
     }
 }

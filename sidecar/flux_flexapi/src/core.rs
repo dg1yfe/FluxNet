@@ -39,6 +39,8 @@ pub trait CoreClient {
     fn ch_active(&mut self, chan: u8) -> u8;
     fn get_ident(&mut self, chan: u8) -> [u8; 20];
     fn set_monitor(&mut self, cfg: &[u8]) -> bool;
+    /// Is a monitored (trace) frame queued for reading? (`l2_chk_monitor`)
+    fn chk_monitor(&mut self) -> bool;
     fn get_monitor(&mut self) -> Vec<u8>;
     fn clr_monitor(&mut self);
 }
@@ -113,6 +115,9 @@ impl CoreClient for MockCore {
     fn set_monitor(&mut self, _cfg: &[u8]) -> bool {
         self.monitor_on = true;
         true
+    }
+    fn chk_monitor(&mut self) -> bool {
+        false
     }
     fn get_monitor(&mut self) -> Vec<u8> {
         Vec::new()

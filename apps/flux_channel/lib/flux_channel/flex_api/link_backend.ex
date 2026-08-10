@@ -35,7 +35,9 @@ defmodule FluxChannel.FlexApi.LinkBackend do
        local: Keyword.fetch!(opts, :local),
        link_opts: Keyword.get(opts, :link_opts, []),
        qsos: %{},
-       links: %{}
+       links: %{},
+       monitoring: false,
+       monitor_subscribed: false
      }}
   end
 
@@ -88,8 +90,26 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     {[], state}
   end
 
-  def handle_action({:monitor_set, _on?}, state), do: {[], state}
+  def handle_action({:monitor_set, on?}, state) do
+    # Tap the channel's frame monitor once (if it supports one); the flag gates
+    # whether taps become trace pushes, so flxtrace's set/clr map straight onto it.
+    state = subscribe_monitor(state, on?)
+    {[], %{state | monitoring: on?}}
+  end
+
   def handle_action({:unknown, _tag, _body}, state), do: {[], state}
+
+  defp subscribe_monitor(%{monitor_subscribed: true} = state, _on?), do: state
+  defp subscribe_monitor(state, false), do: state
+
+  defp subscribe_monitor(%{mod: mod, ch: ch} = state, true) do
+    if function_exported?(mod, :monitor, 2) do
+      mod.monitor(ch, self())
+      %{state | monitor_subscribed: true}
+    else
+      state
+    end
+  end
 
   @impl true
   def handle_info({:l2, link, :connected}, state) do
@@ -115,6 +135,13 @@ defmodule FluxChannel.FlexApi.LinkBackend do
         {[{:link_state, qso, @disconnected}], state}
     end
   end
+
+  # A monitored frame from the channel tap → a trace push (only while monitoring).
+  def handle_info({:ax25_monitor, %Frame{} = frame}, %{monitoring: true} = state) do
+    {[{:monitor, Frame.encode(frame)}], state}
+  end
+
+  def handle_info({:ax25_monitor, _frame}, state), do: {[], state}
 
   def handle_info(_msg, state), do: {[], state}
 

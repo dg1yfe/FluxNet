@@ -127,10 +127,17 @@ selects the bare 2000-build names + `FlexNet-Controller` instead. **No stub
 `flexnet.dll` is needed** — owning the mutex suffices (a stub would also have to
 beat FLEXCTL's `chkf` CRC self-check on the DLL).
 
-Pending: on-Windows validation that this flips a real FLEXCTL into client mode, and
-serving the fuller **plugin object surface** (`Global\FlexNet Trace Data` for
-flxtrace, the route regions for axroute/iprmgr, the parameter surface for flxparms)
-so the whole control panel lights up.
+**Trace stream (flxtrace) — served.** The server creates `Global\FlexNet Trace
+Data` (auto-reset event) and serves `l2_set_monitor`/`l2_chk_monitor`/
+`l2_get_monitor`; when a monitored frame arrives from the core, the reader thread
+**signals the Trace Data event** so flxtrace wakes and drains via `l2_get_monitor`
+(the 406-byte `[4 hdr][u32 len][frame]` record). The core side taps the station
+channel (`LinkBackend`: `monitor_set` → subscribe → each frame becomes a `MONITOR`
+push).
+
+Pending: on-Windows validation that this flips a real FLEXCTL into client mode and
+that flxtrace lights up; and the remaining plugin surfaces — the route regions for
+axroute/iprmgr and the parameter surface for flxparms.
 
 ## Clean-room
 

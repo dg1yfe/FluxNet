@@ -18,6 +18,7 @@ pub mod cmd {
     pub const L2_GET_F: u8 = 0x0C;
     pub const L2_SET_MONITOR: u8 = 0x0F;
     pub const L2_CLR_MONITOR: u8 = 0x10;
+    pub const L2_CHK_MONITOR: u8 = 0x11;
     pub const L2_GET_MONITOR: u8 = 0x12;
     pub const BUILD_FRAME: u8 = 0x14;
     pub const L2_TX_FRAME: u8 = 0x15;
