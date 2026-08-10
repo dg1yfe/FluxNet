@@ -20,7 +20,8 @@ The FlexNet API gateway (NT-family transport):
   cmd_echo==cmd && status!=0`).
 - **`FlexNet API Request`** / **`FlexNet API Reply`** — auto-reset signalling events.
 - **`FlexNet API Mutex`** — serialises the single mailbox across client processes.
-- **`FlexNet Controller`** — the liveness mutex; the shim **owns** it while running.
+- **`FlexNet-Controller`** — the liveness mutex (hyphen — verified from the
+  binaries); the shim **owns** it while running.
 
 Object names are **bare** (no `Global\` prefix) to match the client. `cmd`
 doubles as the request opcode over a 47-entry command table; the connected-mode
@@ -86,11 +87,19 @@ channel (connect → `L2.Link`; link events → `rx`/`link_state` pushes), teste
 the shared bus, and **auto-started + supervised at the station** from a `[flexapi]`
 config section (`executable = "<path to flux_flexapi>"`).
 
+Resolved by the `FLEXCTL.EXE` RE (`doc/api-flxapi32-structs.md`): the reply
+contract, that request sizing is **per-command-implicit (no length field)**, and
+the record layouts — `l2_get_i` = `{u16 len; u16 flags; info}` (now built),
+`get_ident` = a NUL-terminated ident string, `l2_stat(0)` = link status `| 0x40`
+when data is queued (now served). The liveness mutex name was corrected to
+`FlexNet-Controller`.
+
 Not yet:
-- **Server-side request sizing (`inlen`)** and the **pointer-return record
-  internals** (`l2_get_i` 320 B, `get_ident` 20 B, monitor 406 B, the 96-B FRAME
-  descriptor) — a documented reverse-engineering gap; cross-checking
-  `FLEXCTL.EXE`'s reply construction is the next RE step.
+- **The 96-byte FRAME descriptor** layout is mapped but the shim still uses its own
+  opaque form; adopting the real layout (so apps that read/write descriptor fields,
+  and the `l2_tx_frame` payload-length at `+0x1e`, work) is the next step. The exact
+  connecting/connected `QSO[6]` state codes, the monitor trace-frame header, and the
+  `l2_get_i` `flags` word remain residual RE gaps.
 - **Live validation** on real Windows against an unmodified FlexNet client, and a
   Windows-CI job that builds this crate.
 

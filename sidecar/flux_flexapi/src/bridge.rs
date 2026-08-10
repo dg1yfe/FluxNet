@@ -81,6 +81,19 @@ impl State {
     fn ch_state(&self, chan: u8) -> u8 {
         self.ch_state.get(&chan).copied().unwrap_or(0)
     }
+    /// FlexNet `l2_stat(func=0)` link status: the link-state byte OR'd with `0x40`
+    /// when an I-frame is queued for reading (verified from FLEXCTL.EXE). `0` =
+    /// disconnected; the exact connecting/connected codes are a documented gap
+    /// (the core pushes `1` for connected for now).
+    fn link_stat(&self, qso: u16) -> u16 {
+        let base = *self.link_state.get(&qso).unwrap_or(&0) as u16;
+        let has_rx = self.rx.get(&qso).is_some_and(|q| !q.is_empty());
+        if has_rx {
+            base | 0x40
+        } else {
+            base
+        }
+    }
     fn push_monitor(&mut self, data: &[u8]) {
         self.monitor.push_back(data.to_vec());
     }
@@ -231,8 +244,13 @@ impl CoreClient for BridgedCore {
         0
     }
 
-    fn stat(&mut self, _func: u8, _val: u16) -> u16 {
-        0
+    fn stat(&mut self, func: u8, val: u16) -> u16 {
+        // func 0 = link status for QSO `val` (verified: QSO[6] | 0x40-if-data).
+        if func == 0 {
+            self.lock().link_stat(val)
+        } else {
+            0
+        }
     }
 
     fn ch_state(&mut self, chan: u8) -> u8 {

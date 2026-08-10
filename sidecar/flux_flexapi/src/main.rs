@@ -67,7 +67,9 @@ mod windows_server {
     const NAME_REQUEST: PCSTR = c"FlexNet API Request".as_ptr() as PCSTR;
     const NAME_REPLY: PCSTR = c"FlexNet API Reply".as_ptr() as PCSTR;
     const NAME_MUTEX: PCSTR = c"FlexNet API Mutex".as_ptr() as PCSTR;
-    const NAME_CONTROLLER: PCSTR = c"FlexNet Controller".as_ptr() as PCSTR;
+    // NOTE: hyphen — verified from FLEXCTL.EXE/Flxapi32.dll raw bytes. The client
+    // OpenMutexA's this exact name for server liveness; a space breaks the handshake.
+    const NAME_CONTROLLER: PCSTR = c"FlexNet-Controller".as_ptr() as PCSTR;
 
     /// Bring up the named objects and serve the command RPC, driving `core`.
     pub fn run(core: &mut dyn CoreClient) -> Result<()> {

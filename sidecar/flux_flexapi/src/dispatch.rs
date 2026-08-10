@@ -102,10 +102,10 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             Reply::ok_empty()
         }
 
-        // l2_get_i: {u16 qso} -> 320-byte record
+        // l2_get_i: {u16 qso} -> 320-byte record {u16 info_len; u16 flags; u8 info[]}
         cmd::L2_GET_I => {
             let qso = u16_at(req, 0).unwrap_or(0);
-            Reply::ok(sized_record(core.get_i(qso), REC_GET_I_LEN))
+            Reply::ok(i_record(core.get_i(qso)))
         }
 
         // l2_get_f: {u16 qso} -> 96-byte FRAME descriptor
@@ -161,11 +161,17 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
     }
 }
 
-/// Pad/truncate an optional record to its fixed on-wire size (None → zeroed).
-fn sized_record(rec: Option<Vec<u8>>, len: usize) -> Vec<u8> {
-    let mut v = rec.unwrap_or_default();
-    v.resize(len, 0);
-    v
+/// Build the `l2_get_i` 320-byte record from the info bytes:
+/// `{u16 info_len; u16 flags; u8 info[]}`, zero-padded (None → all-zero = no frame).
+/// Layout verified from FLEXCTL.EXE's fill site; the `flags` word (PID?) is a gap.
+pub(crate) fn i_record(info: Option<Vec<u8>>) -> Vec<u8> {
+    let mut rec = vec![0u8; REC_GET_I_LEN];
+    if let Some(info) = info {
+        let n = info.len().min(REC_GET_I_LEN - 4);
+        rec[0..2].copy_from_slice(&(n as u16).to_le_bytes());
+        rec[4..4 + n].copy_from_slice(&info[..n]);
+    }
+    rec
 }
 
 /// Extract a C string (up to the first NUL, else the whole slice) as UTF-8-lossy.
@@ -227,6 +233,15 @@ mod tests {
             dispatch(cmd::L2_GET_MONITOR, &[], &mut core).data.len(),
             REC_MONITOR_LEN
         );
+    }
+
+    #[test]
+    fn i_record_encodes_len_and_info() {
+        let rec = i_record(Some(b"hi".to_vec()));
+        assert_eq!(rec.len(), REC_GET_I_LEN);
+        assert_eq!(&rec[0..2], &2u16.to_le_bytes(), "info_len at +0");
+        assert_eq!(&rec[4..6], b"hi", "info at +4");
+        assert_eq!(&i_record(None)[0..2], &[0, 0], "no frame → len 0");
     }
 
     #[test]
