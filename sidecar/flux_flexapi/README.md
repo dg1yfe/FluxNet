@@ -79,14 +79,14 @@ defined in `bridge.rs` and mirrored in the gateway's `Protocol`.
 ## Status & roadmap
 
 Done: the mailbox codec, the terminal-subset dispatcher, the Windows named-object
-server (cross-checked for Windows), **and the real cache-and-push core bridge** —
-`BridgedCore` (Port/stdio) ⇄ `FlexApi.Gateway`, unit-tested on both sides.
+server (cross-checked for Windows), the cache-and-push core bridge
+(`BridgedCore` over Port/stdio ⇄ `FlexApi.Gateway`), **and the live `L2.Link`
+backend** — `FlexApi.LinkBackend` drives real connected-mode AX.25 over a station
+channel (connect → `L2.Link`; link events → `rx`/`link_state` pushes), tested on
+the shared bus, and **auto-started + supervised at the station** from a `[flexapi]`
+config section (`executable = "<path to flux_flexapi>"`).
 
 Not yet:
-- **Live `L2.Link` backend.** The gateway's `LoopbackBackend` simulates a peer; the
-  next backend drives real connected-mode `L2.Link`s over a station channel
-  (connect/send/receive/monitor via the push families), wired + supervised at the
-  station and tested on the shared bus.
 - **Server-side request sizing (`inlen`)** and the **pointer-return record
   internals** (`l2_get_i` 320 B, `get_ident` 20 B, monitor 406 B, the 96-B FRAME
   descriptor) — a documented reverse-engineering gap; cross-checking

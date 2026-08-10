@@ -64,6 +64,8 @@ defmodule FluxCore.Config do
             node_ssid_hi: 15,
             node_neighbors: [],
             node_search_neighbors: nil,
+            flexapi: false,
+            flexapi_executable: nil,
             data_dir: nil
 
   @type t :: %__MODULE__{}
@@ -91,6 +93,7 @@ defmodule FluxCore.Config do
     transport = section(map, "transport")
     timing = section(map, "timing")
     node = section(map, "node")
+    flexapi = section(map, "flexapi")
     serial = get(transport, "serial", d.serial)
 
     %__MODULE__{
@@ -117,6 +120,8 @@ defmodule FluxCore.Config do
       node_ssid_hi: get(node, "ssid_hi", d.node_ssid_hi),
       node_neighbors: get(node, "neighbors", d.node_neighbors),
       node_search_neighbors: get(node, "search_neighbors", d.node_search_neighbors),
+      flexapi: Map.has_key?(map, "flexapi"),
+      flexapi_executable: get(flexapi, "executable", d.flexapi_executable),
       data_dir: get(map, "data_dir", d.data_dir)
     }
   end

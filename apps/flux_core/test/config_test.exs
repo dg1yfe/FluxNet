@@ -107,6 +107,14 @@ defmodule FluxCore.ConfigTest do
       assert c.node_neighbors == ["DB0REL-1"]
       assert c.node_search_neighbors == ["DB0REL-1", "DB0FOO-2"]
     end
+
+    test "a [flexapi] section enables the Windows compat shim with an executable" do
+      refute Config.from_map(%{"mycall" => "N0CALL"}).flexapi
+
+      c = Config.from_map(%{"flexapi" => %{"executable" => "/opt/fluxnet/flux_flexapi"}})
+      assert c.flexapi
+      assert c.flexapi_executable == "/opt/fluxnet/flux_flexapi"
+    end
   end
 
   describe "load/1" do

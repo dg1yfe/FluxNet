@@ -14,6 +14,10 @@ defmodule FluxStation do
       protocol, RTT cost), and the `FluxNode` personality — auto-starting the node
       from config. `flux_node` is referenced only at runtime, so a release that
       omits that app just skips the node (with a warning) and stays a plain station.
+    * (if `config.flexapi` names an existing executable) the `FlexApi.Gateway`
+      (`FluxStation.FlexApi`) — spawns the `flux_flexapi` sidecar as a supervised
+      Port and drives real connected-mode AX.25 for unmodified FlexNet apps over the
+      station channel. Skipped (with a warning) if the sidecar isn't present.
 
   Start it directly with `start_link/1`, or let `FluxStation.Application` start it
   from `:flux_station, :station` app env (set by `config/runtime.exs` from
@@ -21,7 +25,7 @@ defmodule FluxStation do
   """
   use Supervisor
   require Logger
-  alias FluxChannel.{AXIP, AXUDP, DigipeaterNode, KISS, SixPack}
+  alias FluxChannel.{AXIP, AXUDP, DigipeaterNode, FlexApi, KISS, SixPack}
   alias FluxCore.AX25.Address
   alias FluxCore.Config
   alias FluxCore.L3.{Neighbor, Protocol, Router}
@@ -29,6 +33,7 @@ defmodule FluxStation do
   @channel FluxStation.Channel
   @digipeater FluxStation.Digipeater
   @router FluxStation.Router
+  @flexapi FluxStation.FlexApi
 
   def start_link(%Config{} = config),
     do: Supervisor.start_link(__MODULE__, config, name: __MODULE__)
@@ -41,7 +46,10 @@ defmodule FluxStation do
 
   @impl true
   def init(%Config{} = config) do
-    children = [channel_spec(config) | digipeater_spec(config)] ++ node_specs(config)
+    children =
+      [channel_spec(config) | digipeater_spec(config)] ++
+        node_specs(config) ++ flexapi_specs(config)
+
     Supervisor.init(children, strategy: :one_for_one)
   end
 
@@ -123,6 +131,39 @@ defmodule FluxStation do
 
   defp base_call(call) when is_binary(call), do: call |> Address.parse() |> Map.fetch!(:call)
   defp base_call(_), do: "N0CALL"
+
+  # ---- FlexNet-API compatibility shim (Windows; run unmodified FlexNet apps) ---
+  # Spawns the flux_flexapi sidecar as a supervised Port and drives real
+  # connected-mode AX.25 for it over the station channel (LinkBackend). Skipped
+  # unless a `[flexapi]` section names an executable that exists (so a non-Windows
+  # host, or one without the sidecar built, just runs a plain station).
+  defp flexapi_specs(%Config{flexapi: false}), do: []
+
+  defp flexapi_specs(%Config{flexapi_executable: exe} = c) when is_binary(exe) do
+    if File.exists?(exe) do
+      [
+        {FlexApi.Gateway,
+         executable: exe,
+         backend: FlexApi.LinkBackend,
+         backend_opts: [channel: {transport_mod(c.transport), @channel}, local: c.mycall],
+         name: @flexapi}
+      ]
+    else
+      Logger.warning(
+        "[flexapi] executable #{inspect(exe)} not found; skipping the FlexNet-API shim"
+      )
+
+      []
+    end
+  end
+
+  defp flexapi_specs(_c) do
+    Logger.warning(
+      "[flexapi] enabled but no executable configured; skipping the FlexNet-API shim"
+    )
+
+    []
+  end
 
   defp transport_mod(:serial), do: KISS.Serial
   defp transport_mod(:axudp), do: AXUDP
