@@ -16,9 +16,9 @@ defmodule FluxWeb.Source.Station do
     %{
       station: %{up: channel != nil, name: "FluxNet station"},
       channels: channel_rows(channel),
-      # TODO: expose live L2.Links + a monitor tap from the station.
+      # TODO: expose live L2.Links from the station.
       links: [],
-      monitor: [],
+      monitor: monitor_rows(),
       node: %{enabled: node != nil, call: "—", neighbors: 0, routes: 0}
     }
   end
@@ -27,4 +27,13 @@ defmodule FluxWeb.Source.Station do
 
   defp channel_rows(_pid),
     do: [%{name: "Channel", transport: "—", status: :up, peer: "—"}]
+
+  # The last few heard frames, from the same tap that feeds the full trace view.
+  defp monitor_rows do
+    FluxWeb.Trace.recent(12)
+    |> Enum.map(fn e ->
+      text = if e.info == "", do: e.type, else: "#{e.type}  #{e.info}"
+      %{ts: e.at, from: e.from, to: e.to, text: text}
+    end)
+  end
 end

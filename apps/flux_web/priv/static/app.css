@@ -24,3 +24,23 @@ td { padding: 0.3rem 0.6rem; border-bottom: 1px solid #1a1e26; }
 .ts { color: #6b7280; margin-right: 0.5rem; }
 .call { color: #7aa2f7; }
 .empty { color: #6b7280; font-style: italic; }
+
+/* nav + trace view */
+.nav { display: flex; gap: 1rem; }
+.nav a { color: #8a93a2; text-decoration: none; padding-bottom: 2px; border-bottom: 2px solid transparent; }
+.nav a:hover { color: #d7dae0; }
+.nav a.active { color: #d7dae0; border-bottom-color: #7aa2f7; }
+.status-line { margin: 0.6rem 0 0; }
+h2 .more { float: right; font-size: 0.75rem; text-transform: none; letter-spacing: 0; color: #7aa2f7; text-decoration: none; }
+.trace-bar { display: flex; align-items: baseline; justify-content: space-between; gap: 1rem; }
+.controls { display: flex; align-items: center; gap: 0.6rem; }
+.muted { color: #6b7280; }
+.controls button {
+  font: inherit; color: #d7dae0; background: #1a1e26;
+  border: 1px solid #232833; border-radius: 4px; padding: 0.15rem 0.6rem; cursor: pointer;
+}
+.controls button:hover { border-color: #7aa2f7; }
+table.trace td, table.trace th { padding: 0.15rem 0.6rem; white-space: nowrap; }
+table.trace td.type { color: #e0b341; }
+table.trace td.via { color: #6b7280; }
+table.trace td.info { color: #b7c0cc; white-space: pre; max-width: 46ch; overflow: hidden; text-overflow: ellipsis; }

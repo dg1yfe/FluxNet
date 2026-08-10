@@ -23,11 +23,16 @@ defmodule FluxWeb.DashboardLive do
     <main class="console">
       <header>
         <h1>FluxNet Console</h1>
-        <div class="status">
-          <span class={["dot", @snapshot.station.up && "up"]}></span>
-          <strong><%= @snapshot.station.name %></strong>
-        </div>
+        <nav class="nav">
+          <a href="/" class="active">Dashboard</a>
+          <a href="/trace">Trace</a>
+        </nav>
       </header>
+
+      <div class="status status-line">
+        <span class={["dot", @snapshot.station.up && "up"]}></span>
+        <strong><%= @snapshot.station.name %></strong>
+      </div>
 
       <h2>Channels</h2>
       <table>
@@ -63,7 +68,7 @@ defmodule FluxWeb.DashboardLive do
         </tbody>
       </table>
 
-      <h2>Monitor</h2>
+      <h2>Monitor <a class="more" href="/trace">full trace &rarr;</a></h2>
       <ul class="monitor">
         <li :for={m <- @snapshot.monitor}>
           <span class="ts"><%= m.ts %></span>

@@ -16,5 +16,6 @@ defmodule FluxWeb.Router do
     pipe_through :browser
 
     live "/", DashboardLive, :index
+    live "/trace", TraceLive, :index
   end
 end

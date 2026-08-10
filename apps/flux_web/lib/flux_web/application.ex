@@ -6,6 +6,8 @@ defmodule FluxWeb.Application do
   def start(_type, _args) do
     children = [
       {Phoenix.PubSub, name: FluxWeb.PubSub},
+      # Taps the station channel and fans heard frames out on PubSub for TraceLive.
+      FluxWeb.Trace,
       FluxWeb.Endpoint
     ]
 
