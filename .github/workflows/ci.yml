@@ -4,9 +4,13 @@ name: ci
 # first-class target (the original ran on Windows), so the suite must stay green
 # there too. macOS is intentionally omitted: we develop on it locally, and its
 # GitHub-hosted runners bill at 10x — Linux (1x) + Windows (2x) cover portability.
+# Docs-only commits skip CI (no code to build) — this repo commits docs often,
+# and a skipped run still costs nothing. A commit touching any non-doc file runs.
 on:
   push:
+    paths-ignore: ["**.md", "docs/**"]
   pull_request:
+    paths-ignore: ["**.md", "docs/**"]
   workflow_dispatch:
 
 # One in-flight run per ref; a new push cancels the previous one.

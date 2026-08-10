@@ -16,6 +16,12 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   engine must still be portable.
 - **Decision:** **Windows is the prime target**, Linux and macOS first-class — all via the BEAM, user
   space only, no kernel driver. Service host: `erlsrv` (Windows) / systemd (Linux) / launchd (macOS).
+- **Status (2026-08-10):** **GitHub Actions CI builds and runs the full test suite on `windows-latest`
+  and `ubuntu-latest`** on every push (`.github/workflows/ci.yml`). The Windows leg is green — the Rust
+  NIF compiles with **MSVC**, `circuits_uart` builds, and **335 of 340 tests pass** (the 5 excluded are
+  the genuinely Unix-only AXIP raw-socket / `SCM_RIGHTS` fd-passing tests; AXIP is unavailable on
+  Windows, the four other transports are not). Remaining Windows verification is on-metal and manual:
+  a real serial-TNC session, and the `erlsrv` service install/start/stop.
 
 ## FD-3 — Own the AX.25 stack; interoperate on-air
 - **Context:** OS-provided AX.25 (e.g. Linux `net/ax25`) is unmaintained and Linux-only.
