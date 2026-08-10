@@ -6,9 +6,11 @@
 //! It is the FluxNet analog of double-clicking FLEXCTL — no service, no console
 //! window, no admin rights.
 //!
-//! The station is the release staged next to this exe at `fluxnet\bin\fluxnet.bat`
-//! (see `dist/README.md`). "Quit Launcher" only removes the tray icon; the
-//! station keeps running (service-like). "Stop Station" actually stops it.
+//! In a distribution bundle this exe sits beside `start.bat`/`stop.bat` and the
+//! `fluxnet\` release (see `dist/README.md`); it drives the station through those
+//! wrappers so the co-located `station.toml` is picked up. "Quit Launcher" only
+//! removes the tray icon; the station keeps running (service-like). "Stop
+//! Station" actually stops it.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -221,22 +223,27 @@ mod win {
         );
     }
 
-    /// Run `fluxnet.bat <cmd>` from the release staged next to this exe, hidden.
+    /// Drive the station, hidden. Prefers the bundle's own `start.bat`/`stop.bat`
+    /// (they point FLUXNET_CONFIG at the co-located station.toml), so a plain
+    /// double-click actually loads config. Falls back to the release's
+    /// `fluxnet\bin\fluxnet.bat <cmd>` when those wrappers aren't present.
     fn run_release(cmd: &str) {
         use std::os::windows::process::CommandExt;
-        if let Some(bat) = release_bat() {
-            let _ = Command::new("cmd")
-                .arg("/C")
-                .arg(&bat)
-                .arg(cmd)
-                .creation_flags(CREATE_NO_WINDOW)
-                .spawn();
+        let Some(dir) = exe_dir() else { return };
+        let sibling = dir.join(format!("{cmd}.bat"));
+        let mut c = Command::new("cmd");
+        c.arg("/C");
+        if sibling.exists() {
+            c.arg(&sibling);
+        } else {
+            c.arg(dir.join("fluxnet").join("bin").join("fluxnet.bat"))
+                .arg(cmd);
         }
+        c.creation_flags(CREATE_NO_WINDOW);
+        let _ = c.spawn();
     }
 
-    fn release_bat() -> Option<PathBuf> {
-        let exe = std::env::current_exe().ok()?;
-        let dir = exe.parent()?;
-        Some(dir.join("fluxnet").join("bin").join("fluxnet.bat"))
+    fn exe_dir() -> Option<PathBuf> {
+        Some(std::env::current_exe().ok()?.parent()?.to_path_buf())
     }
 }

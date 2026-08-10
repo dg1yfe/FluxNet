@@ -1,0 +1,38 @@
+FluxNet - packet-radio station (self-contained bundle)
+======================================================
+
+Everything needed to run FluxNet is in THIS folder. Copy it to the target PC
+(anywhere you like), edit station.toml, and run it. No Elixir, Erlang or Rust
+install is required - the Erlang runtime and the native code are bundled inside
+fluxnet\.
+
+EASIEST - double-click
+    flux_launcher.exe    Starts the station hidden and puts a flux-capacitor
+                         icon in the system tray. Right-click the icon for a
+                         menu (Open Console / Start / Stop / Quit); double-click
+                         it to open the web console.
+
+Command line
+    start.bat            start the station (opens a console window)
+    stop.bat             stop it
+    console.bat          remote shell into the running node
+    Web console          http://localhost:8080   (if the console app is bundled)
+
+Always-on?
+    Install as a Windows service (erlsrv) - see service\README.md.
+
+Run unmodified FlexNet apps (FLEXCTL, ...)?
+    The FlexNet-API shim flux_flexapi.exe is included. Set, in station.toml:
+        [flexapi]
+        executable = "<full path to this folder>\flux_flexapi.exe"
+    Then launch your existing FLEXCTL; it finds the shim as the kernel. The
+    original flexkrnl.exe service must be stopped and disabled.
+
+Contents
+  fluxnet\            the station daemon: bundled Erlang runtime + the native NIF
+  flux_launcher.exe   double-click launcher (tray app)
+  flux_flexapi.exe    FlexNet-API compatibility shim (spawned by the station)
+  station.toml        your config (edit this)
+  start.bat stop.bat console.bat   run scripts
+  service\            Windows service (erlsrv) install template
+  VERSION             build stamp (version / os / arch / date)

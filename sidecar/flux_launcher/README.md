@@ -23,8 +23,8 @@ From the tray icon:
 |---|---|
 | **double-click** | open the web console (`http://localhost:8080`) |
 | **Open Console…** | same |
-| **Start Station** | `fluxnet.bat start` (idempotent — safe if already running) |
-| **Stop Station** | `fluxnet.bat stop` |
+| **Start Station** | run `start.bat` (idempotent — safe if already running) |
+| **Stop Station** | run `stop.bat` |
 | **Quit Launcher** | remove the tray icon **only** — the station keeps running |
 
 > **Quit ≠ Stop.** Quitting the launcher leaves the station up (service-like), so
@@ -33,18 +33,22 @@ From the tray icon:
 
 ## Where it lives
 
-Next to the release tree it launches (see [`dist/README.md`](../../dist/README.md)):
+Inside a distribution bundle (built by `dist/build.ps1`; see
+[`dist/README.md`](../../dist/README.md)):
 
 ```
-C:\Program Files\FluxNet\
+fluxnet-<ver>-windows-x64\
   flux_launcher.exe     ← this program (double-click target)
+  start.bat  stop.bat   run wrappers (set FLUXNET_CONFIG → the co-located toml)
   fluxnet\              the BEAM release  (bin\fluxnet.bat, erts-*\, lib\, …)
   flux_flexapi.exe      the FlexNet-API shim  (spawned by the station)
   station.toml          config
 ```
 
-It finds the release by looking for `fluxnet\bin\fluxnet.bat` **relative to its own
-exe**, so the folder can live anywhere.
+Everything is resolved **relative to its own exe**, so the folder can live
+anywhere. Start/Stop prefer the sibling `start.bat`/`stop.bat` (which point at the
+co-located `station.toml`); if those aren't present it falls back to running
+`fluxnet\bin\fluxnet.bat` directly.
 
 ## The icon
 

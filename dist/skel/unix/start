@@ -1,0 +1,14 @@
+#!/usr/bin/env sh
+# Start FluxNet (foreground; Ctrl-C to stop).
+#
+# This directory is self-contained and relocatable: copy it anywhere and run
+# ./start. Config is the co-located station.toml and state goes in ./data —
+# override either with the usual FLUXNET_CONFIG / FLUXNET_DATA environment vars.
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+: "${FLUXNET_CONFIG:=$here/station.toml}"
+: "${FLUXNET_DATA:=$here/data}"
+export FLUXNET_CONFIG FLUXNET_DATA
+mkdir -p "$FLUXNET_DATA"
+echo "FluxNet: config=$FLUXNET_CONFIG  data=$FLUXNET_DATA"
+exec "$here/fluxnet/bin/fluxnet" start "$@"

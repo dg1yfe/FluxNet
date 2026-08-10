@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+# Stop a running FluxNet station (started via ./start, the service, or a daemon).
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+exec "$here/fluxnet/bin/fluxnet" stop

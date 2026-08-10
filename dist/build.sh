@@ -1,29 +1,53 @@
 #!/usr/bin/env bash
-# Stage the current-OS FluxNet artifacts into dist/out/<os>/ (Linux/macOS).
-# On Windows, run the equivalent steps in dist/README.md (a build.ps1 companion).
+# Stage a self-contained FluxNet bundle for the current OS into
+#     dist/out/fluxnet-<version>-<os>-<arch>/   (+ a matching .tar.gz)
+#
+# The bundle is copy-and-run: it carries the BEAM release (with a bundled Erlang
+# runtime + the native NIF), the config, relocatable run scripts, the AXIP helper
+# and a service template. Copy the directory (or the tarball) to the target host,
+# edit station.toml, and run ./start. Nothing else needs installing there.
+#
+# Per-OS: a release + the sidecars are native, so build on the target OS/arch
+# (Linux on Linux, macOS on macOS; Windows uses dist/build.ps1).
 set -euo pipefail
-cd "$(dirname "$0")/.."   # umbrella root
+cd "$(dirname "$0")/.."          # umbrella root
+skel="dist/skel/unix"
 
 case "$(uname -s)" in
-  Linux)  OS=linux  ;;
-  Darwin) OS=macos  ;;
-  *) echo "build.sh stages the Unix build; on Windows follow dist/README.md" >&2; exit 1 ;;
+  Linux)  OS=linux;  SVC=deploy/systemd/fluxnet.service ;;
+  Darwin) OS=macos;  SVC=deploy/launchd/de.eligs.fluxnet.plist ;;
+  *) echo "build.sh stages the Unix bundle; on Windows run dist\\build.ps1" >&2; exit 1 ;;
 esac
-OUT="dist/out/$OS"
-rm -rf "$OUT"; mkdir -p "$OUT"
+ARCH=$(uname -m)
 
 echo "==> BEAM release (bundles ERTS + the NIF)"
-MIX_ENV=prod mix release --overwrite
+MIX_ENV=prod mix release --overwrite >/dev/null
+
+VSN=$(ls _build/prod/rel/fluxnet/releases | grep -E '^[0-9]' | head -1)
+BUNDLE="fluxnet-${VSN}-${OS}-${ARCH}"
+OUT="dist/out/$BUNDLE"
+rm -rf "$OUT"; mkdir -p "$OUT/service"
+
 cp -R _build/prod/rel/fluxnet "$OUT/fluxnet"
 
 echo "==> flux_rawfd (AXIP helper)"
-cargo build --release --manifest-path sidecar/flux_rawfd/Cargo.toml
+cargo build --release --manifest-path sidecar/flux_rawfd/Cargo.toml >/dev/null
 cp sidecar/flux_rawfd/target/release/flux_rawfd "$OUT/flux_rawfd"
 
-echo "==> config + service unit"
+echo "==> config, run scripts, service template, docs"
 cp dist/station.toml.example "$OUT/station.toml"
-[ "$OS" = linux ] && cp deploy/systemd/fluxnet.service "$OUT/"
-[ "$OS" = macos ] && cp deploy/launchd/de.eligs.fluxnet.plist "$OUT/"
+cp "$skel/start" "$skel/stop" "$skel/console" "$OUT/"
+chmod +x "$OUT/start" "$OUT/stop" "$OUT/console"
+cp "$skel/README.txt" "$OUT/README.txt"
+cp "$skel/service-README.txt" "$OUT/service/README.txt"
+cp "$SVC" "$OUT/service/"
 
-echo "==> staged into $OUT"
+printf 'fluxnet %s (%s-%s)  built %s\n' \
+  "$VSN" "$OS" "$ARCH" "$(date -u +%Y-%m-%dT%H:%MZ)" > "$OUT/VERSION"
+
+echo "==> tarball"
+( cd dist/out && tar czf "$BUNDLE.tar.gz" "$BUNDLE" )
+
+echo "==> staged: $OUT"
+echo "         + dist/out/$BUNDLE.tar.gz"
 ls -la "$OUT"

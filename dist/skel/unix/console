@@ -1,0 +1,6 @@
+#!/usr/bin/env sh
+# Attach a remote IEx shell to the running station (Ctrl-C twice to detach —
+# this does NOT stop the station).
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+exec "$here/fluxnet/bin/fluxnet" remote

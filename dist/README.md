@@ -1,92 +1,115 @@
 # FluxNet distribution (`dist/`)
 
-The authoritative answer to **"which file goes where."** This directory documents
-the deployed layout and stages the built artifacts into `dist/out/<os>/` (which is
-git-ignored — you build it, then zip/install it).
+The authoritative answer to **"which file goes where."** One command stages a
+**self-contained bundle** — a single directory that carries everything FluxNet
+needs — into `dist/out/`. Copy that directory (or its tarball/zip) to the target
+machine, edit `station.toml`, and run it. Nothing else installs there: the Erlang
+runtime and all native code are inside the bundle.
 
-## The artifacts (what gets built)
+- **Linux / macOS:** `dist/build.sh`
+- **Windows:** `dist/build.ps1`
 
-| Artifact | Built by | Platform(s) | What it is |
-|---|---|---|---|
-| **`fluxnet/`** (a release tree) | `MIX_ENV=prod mix release` | **per-OS** (build on the target) | the BEAM daemon: `flux_station` + `flux_core` + `flux_channel` + the `flux_native` NIF, **with a bundled Erlang runtime** (no Erlang install needed) |
-| **`flux_flexapi.exe`** | `cargo build --release` in `sidecar/flux_flexapi` | **Windows** | the FlexNet-API drop-in shim (the station spawns it as a Port) |
-| **`flux_launcher.exe`** | `cargo build --release` in `sidecar/flux_launcher` | **Windows** | double-clickable tray launcher (optional; Tier 2 — instead of the service) |
-| **`flux_rawfd`** | `cargo build --release` in `sidecar/flux_rawfd` | **Linux/macOS** | the AXIP raw-socket helper (only if you use AXIP) |
-| **`station.toml`** | you write it | all | the station config (callsign, transport, `[node]`, `[flexapi]`, …) |
-| service unit | `deploy/` | per-OS | `systemd` / `launchd` / Windows `erlsrv` |
+Output goes to `dist/out/fluxnet-<version>-<os>-<arch>/` (plus a matching
+`.tar.gz` / `.zip`). `dist/out/` is git-ignored — you build it, then ship it.
 
-> **Per-OS builds are not optional.** A BEAM release bundles the Erlang runtime and
-> the compiled NIF, and the shim is native code — so the **Windows** artifacts must
-> be built **on Windows**, Linux on Linux, macOS on macOS. You cannot cross-build them.
+## The bundle (what a build produces)
 
-## Deployed layout — Windows (drop-in)
+Everything is **relative to the bundle directory**, so it runs wherever you copy
+it. The run scripts resolve their own location and default `FLUXNET_CONFIG` to the
+co-located `station.toml` and `FLUXNET_DATA` to `./data`.
 
-```
-C:\Program Files\FluxNet\
-  fluxnet\              the BEAM release  (bin\fluxnet.bat, erts-*\, lib\, releases\)
-  flux_flexapi.exe      the FlexNet-API shim  (spawned by the station; not launched by hand)
-  flux_launcher.exe     optional double-click launcher (Tier 2 — see below)
-  station.toml          config — must set  [flexapi] executable = "...\flux_flexapi.exe"
-```
-
-**Left completely unchanged** (the operator's *existing* FlexNet install — FluxNet
-ships none of it, by clean-room design):
+### Linux / macOS — `fluxnet-<ver>-<os>-<arch>/`
 
 ```
-C:\FlexNet\ (wherever it is)   FLEXCTL.exe · Flxapi32.dll · flexnet.dll ·
-                               flxtrace.dll · axroute.dll · iprmgr.dll · …
+fluxnet/            the BEAM daemon: bundled Erlang runtime + the flux_native NIF
+station.toml        your config (edit this)
+start  stop  console   relocatable run scripts  (./start runs it, foreground)
+flux_rawfd          AXIP raw-socket helper (only if AXIP is used; needs privileges)
+service/            systemd unit / launchd plist + install notes (always-on)
+README.txt          quickstart for the target machine
+VERSION             build stamp (version / os / arch / date)
 ```
 
-FluxNet owns `Global\FlexNet Kernel`; the operator launches their own **FLEXCTL**,
-which finds the shim as the kernel and runs as a client with its plugins live.
-**The original `flexkrnl.exe` service must be stopped and disabled** — two kernels
-would fight over the same objects.
+Run it: `./start` (foreground, Ctrl-C to stop) · `./stop` · `./console` (remote
+shell). For always-on, install the unit in `service/`.
 
-### Two ways to run it on Windows
-
-- **Tier 1 — service** (default for a permanent node): FluxNet starts at boot and
-  runs headless via `erlsrv`. Set up once; always on.
-- **Tier 2 — `flux_launcher.exe`** (for "run it while I'm at the desk"): a normal
-  user program — **double-click to start the station hidden**, with a flux-capacitor
-  tray icon to open the console or stop it. No service, no admin rights. The FluxNet
-  analog of double-clicking `FLEXCTL`. See
-  [`sidecar/flux_launcher/README.md`](../sidecar/flux_launcher/README.md).
-
-  Pick one — don't run both against the same station.
-
-## Deployed layout — Linux / macOS
+### Windows — `fluxnet-<ver>-windows-x64/`
 
 ```
-/opt/fluxnet/
-  fluxnet/              the BEAM release
-  station.toml          config
-  flux_rawfd            AXIP helper (only if AXIP is used; needs cap_net_raw / setuid-root)
+fluxnet\            the BEAM daemon: bundled Erlang runtime + the flux_native NIF
+flux_launcher.exe   double-click launcher — starts the station hidden + tray icon
+flux_flexapi.exe    FlexNet-API compatibility shim (spawned by the station)
+station.toml        your config (edit this)
+start.bat  stop.bat  console.bat   run scripts
+service\            Windows-service (erlsrv) install notes (always-on)
+README.txt          quickstart for the target machine
+VERSION             build stamp
 ```
 
-Plus the service unit from `deploy/` (systemd / launchd). No shim (Windows-only) and
-no FlexNet userland — the UI here is the **web console** (below), in a browser.
+Run it: **double-click `flux_launcher.exe`** (starts hidden, tray icon), or
+`start.bat` / `stop.bat` from a prompt. For always-on, install the service (see
+`service\README.md`).
+
+> **Per-OS builds are not optional.** A release bundles the native Erlang runtime
+> and the compiled NIF, and the sidecars are native code — so build **on** the
+> target OS/arch: Linux on Linux, macOS on macOS, Windows on Windows. There is no
+> cross-build.
+
+## Two ways to run it on Windows
+
+Both live in the same bundle; pick one — don't run both against the same station.
+
+- **Launcher (default for a desktop):** double-click `flux_launcher.exe`. A normal
+  user program — starts the station hidden, parks a flux-capacitor icon in the
+  tray (open the console, start/stop). No service, no admin rights. The FluxNet
+  analog of double-clicking `FLEXCTL`.
+  See [`sidecar/flux_launcher/README.md`](../sidecar/flux_launcher/README.md).
+- **Service (for a permanent node):** `service\README.md` registers `fluxnet` via
+  `erlsrv` so it starts at boot and runs headless.
+
+### Running unmodified FlexNet apps (FLEXCTL, …)
+
+The bundle ships `flux_flexapi.exe`. Point `station.toml` at it and launch your
+**existing** FLEXCTL — it finds the shim as the kernel and runs as a client with
+its plugins live:
+
+```toml
+[flexapi]
+executable = "C:\\...\\fluxnet-<ver>-windows-x64\\flux_flexapi.exe"
+```
+
+FluxNet ships **none** of the FlexNet userland (`FLEXCTL.exe`, `Flxapi32.dll`,
+`flexnet.dll`, `axroute.dll`, `iprmgr.dll`, …) — that stays your existing install,
+untouched, by clean-room design. FluxNet owns `Global\FlexNet Kernel`, so **the
+original `flexkrnl.exe` service must be stopped and disabled** — two kernels would
+fight over the same objects.
 
 ## The web console (`flux_web`)
 
-Not yet in the `fluxnet` release (it's a separate umbrella app). Two choices when we
-want it in the install:
+The `Open Console` action and `http://localhost:8080` assume the web console is in
+the release. It is a separate umbrella app and **not yet folded into `fluxnet`**;
+until it is, that URL won't answer. Two ways to include it later:
 - add `flux_web` to the release `applications` in the root `mix.exs` (one release,
   daemon + console together), or
 - ship a second release for it.
 
-## Staging into `dist/out/`
+## Building a bundle
 
-`dist/build.sh` (Linux/macOS) assembles the current-OS tree into `dist/out/<os>/`:
-builds the release + `flux_rawfd`, drops in `station.toml.example` and the service
-unit. On **Windows**, the equivalent steps (a `build.ps1` is the natural companion):
+From the umbrella root, on the target OS:
 
-```powershell
-$env:MIX_ENV="prod"; mix release
-cargo build --release --manifest-path sidecar\flux_flexapi\Cargo.toml
-cargo build --release --manifest-path sidecar\flux_launcher\Cargo.toml   # optional (Tier 2)
-# copy _build\prod\rel\fluxnet, target\release\flux_flexapi.exe,
-#      target\release\flux_launcher.exe, station.toml into dist\out\windows\
+```console
+# Linux / macOS
+$ dist/build.sh
+# → dist/out/fluxnet-0.1.0-linux-x86_64/  (+ .tar.gz)
 ```
 
-`dist/out/` is git-ignored; zip it (or feed it to an installer — see the parent
-brief) for distribution.
+```powershell
+# Windows (a shell where mix + cargo work)
+PS> dist\build.ps1
+# → dist\out\fluxnet-0.1.0-windows-x64\  (+ .zip)
+```
+
+Each script: builds `MIX_ENV=prod mix release`, builds that OS's sidecars, copies
+in `station.toml.example` → `station.toml`, the run scripts and the service
+template, writes `VERSION`, and packs an archive. Then copy the directory (or the
+archive) to the target and follow its `README.txt`.
