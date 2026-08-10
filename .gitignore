@@ -32,3 +32,6 @@ priv/native/
 ._*
 *.swp
 *~
+
+# Staged distribution artifacts (dist/build.sh output)
+/dist/out/

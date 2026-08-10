@@ -1,0 +1,23 @@
+# FluxNet station config. Point FLUXNET_CONFIG at this file (the service units do).
+mycall = "N0CALL-1"
+# path = ["DB0REL-1"]           # optional outbound digipeater path
+
+[transport]
+type = "tcp"                     # tcp | serial | axudp | axip | sixpack
+host = "127.0.0.1"
+port = 8001
+# serial = "COM3"               # for type = serial (device path; COM3 on Windows)
+# speed  = 9600
+# crc    = "none"               # none | rmnc | smack  (KISS link CRC)
+
+[timing]
+t1 = 3000
+t3 = 180000
+n2 = 4
+
+# [node]                         # uncomment to run the node/router personality
+# call = "DB0XYZ"
+# neighbors = ["DB0REL-1"]
+
+# [flexapi]                      # Windows only: run unmodified FlexNet apps (FLEXCTL, …)
+# executable = "C:\\Program Files\\FluxNet\\flux_flexapi.exe"
