@@ -18,8 +18,8 @@ fn main() {
     use std::sync::{Arc, Mutex};
 
     // Create the named objects up front so the reader thread can hold the Trace
-    // Data signaler (it wakes flxtrace on each monitored frame).
-    let (server, trace) = match windows_server::setup() {
+    // Data signaler + the axroute region writer.
+    let (server, trace, routes) = match windows_server::setup() {
         Ok(v) => v,
         Err(e) => {
             eprintln!("flux_flexapi: fatal: {e}");
@@ -30,7 +30,10 @@ fn main() {
     // Shared mirror: the reader thread folds core pushes in; the server reads out.
     let state: SharedState = Arc::new(Mutex::new(Default::default()));
     let reader_state = state.clone();
-    std::thread::spawn(move || run_reader(std::io::stdin(), reader_state, move || trace.signal()));
+    std::thread::spawn(move || {
+        let notify = windows_server::WinNotify { trace, routes };
+        run_reader(std::io::stdin(), reader_state, &notify);
+    });
 
     let actions = Arc::new(WriterActions::new(std::io::stdout()));
     let mut core = BridgedCore::new(actions, state);
@@ -69,7 +72,7 @@ mod windows_server {
         CreateFileMappingA, MapViewOfFile, FILE_MAP_ALL_ACCESS, PAGE_READWRITE,
     };
     use windows_sys::Win32::System::Threading::{
-        CreateEventA, CreateMutexA, SetEvent, WaitForSingleObject, INFINITE,
+        CreateEventA, CreateMutexA, ReleaseMutex, SetEvent, WaitForSingleObject, INFINITE,
     };
 
     const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
@@ -105,6 +108,51 @@ mod windows_server {
         }
     }
 
+    /// The mapped axroute region + its lock/change event, so the reader thread can
+    /// rewrite it from the mirror's routes when a `ROUTES` push arrives.
+    pub struct RouteRegion {
+        region: *mut u8,
+        mutex: HANDLE,
+        change_evt: HANDLE,
+    }
+    unsafe impl Send for RouteRegion {}
+    impl RouteRegion {
+        fn write(&self, state: &flux_flexapi::State) {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs() as u32)
+                .unwrap_or(0);
+            unsafe {
+                WaitForSingleObject(self.mutex, INFINITE);
+                let region =
+                    std::slice::from_raw_parts_mut(self.region, flux_flexapi::routes::REGION_SIZE);
+                flux_flexapi::routes::write_region(
+                    region,
+                    state.routes(),
+                    state.route_change(),
+                    now,
+                );
+                SetEvent(self.change_evt);
+                ReleaseMutex(self.mutex);
+            }
+        }
+    }
+
+    /// The reader's platform hooks: signal Trace Data on monitor frames, rewrite
+    /// the axroute region on route changes.
+    pub struct WinNotify {
+        pub trace: TraceNotify,
+        pub routes: RouteRegion,
+    }
+    impl flux_flexapi::Notify for WinNotify {
+        fn on_monitor(&self) {
+            self.trace.signal();
+        }
+        fn on_routes(&self, state: &flux_flexapi::State) {
+            self.routes.write(state);
+        }
+    }
+
     /// Create all named objects (owning the presence singleton) and return the
     /// serve handles + a Trace-Data signaler.
     ///
@@ -114,7 +162,7 @@ mod windows_server {
     /// a client instead of self-hosting one (verified: `flexnet.dll` kernel_init
     /// `CreateMutexA` + `ERROR_ALREADY_EXISTS`). **legacy**
     /// (`FLUX_FLEXAPI_PROFILE=legacy`) uses the bare 2000-build names.
-    pub fn setup() -> Result<(Server, TraceNotify)> {
+    pub fn setup() -> Result<(Server, TraceNotify, RouteRegion)> {
         let legacy = std::env::var("FLUX_FLEXAPI_PROFILE").as_deref() == Ok("legacy");
         let prefix = if legacy { "" } else { "Global\\" };
         let mk = |name: &str| CString::new(format!("{prefix}{name}")).unwrap();
@@ -191,6 +239,17 @@ mod windows_server {
             if routes_map.is_null() || route_mutex.is_null() || route_change.is_null() {
                 return Err(Error::last_os_error());
             }
+            // Map the region so the reader can write routes into it.
+            let routes_view = MapViewOfFile(
+                routes_map,
+                FILE_MAP_ALL_ACCESS,
+                0,
+                0,
+                flux_flexapi::routes::REGION_SIZE,
+            );
+            if routes_view.Value.is_null() {
+                return Err(Error::last_os_error());
+            }
 
             // Publish readiness (mailbox dword[0] = 2).
             MailboxView::new(std::slice::from_raw_parts_mut(mailbox, MAILBOX_SIZE)).set_ready();
@@ -199,8 +258,9 @@ mod windows_server {
                 if legacy { "legacy" } else { "NT" }
             );
 
-            // presence + region handles are held for the process lifetime.
-            let _ = (presence, mapping, routes_map, route_mutex, route_change);
+            // presence + mapping handles are held for the process lifetime;
+            // route_mutex/route_change move into the RouteRegion.
+            let _ = (presence, mapping, routes_map);
             Ok((
                 Server {
                     mailbox,
@@ -208,6 +268,11 @@ mod windows_server {
                     reply_evt,
                 },
                 TraceNotify(trace_evt),
+                RouteRegion {
+                    region: routes_view.Value as *mut u8,
+                    mutex: route_mutex,
+                    change_evt: route_change,
+                },
             ))
         }
     }

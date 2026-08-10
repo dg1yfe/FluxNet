@@ -25,6 +25,7 @@ use std::sync::{Arc, Mutex};
 use crate::callsign;
 use crate::core::CoreClient;
 use crate::protocol::FRAME_DESC_LEN;
+use crate::routes::{Neighbour, Route};
 
 /// Action tags (sidecar → core).
 pub mod action {
@@ -42,6 +43,7 @@ pub mod push {
     pub const LINK_STATE: u8 = 0x81;
     pub const CH_STATE: u8 = 0x82;
     pub const MONITOR: u8 = 0x83;
+    pub const ROUTES: u8 = 0x84;
 }
 
 const DEFAULT_PID: u8 = 0xF0;
@@ -66,6 +68,8 @@ pub struct State {
     link_state: HashMap<u16, u8>,
     ch_state: HashMap<u8, u8>,
     monitor: VecDeque<Vec<u8>>,
+    routes: Vec<Route>,
+    route_change: u32,
 }
 
 impl State {
@@ -116,6 +120,18 @@ impl State {
     fn has_monitor(&self) -> bool {
         !self.monitor.is_empty()
     }
+    fn set_routes(&mut self, routes: Vec<Route>) {
+        self.routes = routes;
+        self.route_change = self.route_change.wrapping_add(1);
+    }
+    /// The current AX.25 routes (for the axroute region writer).
+    pub fn routes(&self) -> &[Route] {
+        &self.routes
+    }
+    /// The region generation counter (axr_chk polls it).
+    pub fn route_change(&self) -> u32 {
+        self.route_change
+    }
 }
 
 pub type SharedState = Arc<Mutex<State>>;
@@ -144,40 +160,109 @@ impl<W: Write + Send> ActionOut for WriterActions<W> {
     }
 }
 
-/// Read core→sidecar pushes from `r` (production: the Port stdin) and fold each
-/// into the mirror. `on_monitor` is called after each `MONITOR` push is folded in
-/// (on Windows it signals `Global\FlexNet Trace Data` so flxtrace wakes); pass a
-/// no-op elsewhere. Runs on its own thread; returns when the stream closes.
-pub fn run_reader<R: Read>(mut r: R, state: SharedState, on_monitor: impl Fn()) {
+/// What kind of push was folded in (drives the platform notifier).
+pub enum PushKind {
+    Other,
+    Monitor,
+    Routes,
+}
+
+/// Platform hooks the reader fires after folding a push into the mirror: on
+/// Windows, signal `Global\FlexNet Trace Data` (so flxtrace wakes) and rewrite the
+/// axroute region + signal `Route Change`. A no-op elsewhere and in tests.
+pub trait Notify {
+    fn on_monitor(&self) {}
+    fn on_routes(&self, _state: &State) {}
+}
+
+/// A do-nothing notifier (tests / non-Windows dry runs).
+pub struct NoNotify;
+impl Notify for NoNotify {}
+
+/// Read core→sidecar pushes from `r` (production: the Port stdin), fold each into
+/// the mirror, and fire the matching [`Notify`] hook. Runs on its own thread;
+/// returns when the stream closes.
+pub fn run_reader<R: Read>(mut r: R, state: SharedState, notify: &dyn Notify) {
     let mut len = [0u8; 4];
     while r.read_exact(&mut len).is_ok() {
         let mut body = vec![0u8; u32::from_be_bytes(len) as usize];
         if r.read_exact(&mut body).is_err() {
             break;
         }
-        if apply_push(&body, &state) {
-            on_monitor();
+        match apply_push(&body, &state) {
+            PushKind::Monitor => notify.on_monitor(),
+            PushKind::Routes => notify.on_routes(&state.lock().unwrap()),
+            PushKind::Other => {}
         }
     }
 }
 
-/// Fold one push into the mirror; returns `true` if it was a `MONITOR` push.
-fn apply_push(body: &[u8], state: &SharedState) -> bool {
+/// Fold one push into the mirror; returns its [`PushKind`].
+fn apply_push(body: &[u8], state: &SharedState) -> PushKind {
     let Some((&tag, rest)) = body.split_first() else {
-        return false;
+        return PushKind::Other;
     };
     let mut st = state.lock().unwrap();
     match tag {
-        push::RX if rest.len() >= 2 => st.push_rx(u16_le(rest), &rest[2..]),
-        push::LINK_STATE if rest.len() >= 3 => st.set_link_state(u16_le(rest), rest[2]),
-        push::CH_STATE if rest.len() >= 2 => st.set_ch_state(rest[0], rest[1]),
+        push::RX if rest.len() >= 2 => {
+            st.push_rx(u16_le(rest), &rest[2..]);
+            PushKind::Other
+        }
+        push::LINK_STATE if rest.len() >= 3 => {
+            st.set_link_state(u16_le(rest), rest[2]);
+            PushKind::Other
+        }
+        push::CH_STATE if rest.len() >= 2 => {
+            st.set_ch_state(rest[0], rest[1]);
+            PushKind::Other
+        }
         push::MONITOR => {
             st.push_monitor(rest);
-            return true;
+            PushKind::Monitor
         }
-        _ => {}
+        push::ROUTES => {
+            st.set_routes(decode_routes(rest));
+            PushKind::Routes
+        }
+        _ => PushKind::Other,
     }
-    false
+}
+
+/// Decode a `ROUTES` push body: repeated `[dest\0][neighbour\0][metric][type]`,
+/// where a neighbour of `#N` is local port N (else a callsign).
+fn decode_routes(body: &[u8]) -> Vec<Route> {
+    let mut routes = Vec::new();
+    let mut rest = body;
+    while !rest.is_empty() {
+        let (dest, r1) = split_cstr(rest);
+        if dest.is_empty() {
+            break;
+        }
+        let (nb, r2) = split_cstr(r1);
+        if r2.len() < 2 {
+            break;
+        }
+        let (metric, route_type) = (r2[0], r2[1]);
+        rest = &r2[2..];
+        let neighbour = match nb.strip_prefix('#') {
+            Some(p) => Neighbour::Port(p.parse().unwrap_or(0)),
+            None => Neighbour::Call(nb),
+        };
+        routes.push(Route {
+            dest,
+            neighbour,
+            metric,
+            route_type,
+        });
+    }
+    routes
+}
+
+fn split_cstr(b: &[u8]) -> (String, &[u8]) {
+    match b.iter().position(|&c| c == 0) {
+        Some(i) => (String::from_utf8_lossy(&b[..i]).into_owned(), &b[i + 1..]),
+        None => (String::from_utf8_lossy(b).into_owned(), &b[b.len()..]),
+    }
 }
 
 /// A [`CoreClient`] that reads from the mirror and emits actions to the core.
@@ -429,37 +514,61 @@ mod tests {
         assert!(actions.0.lock().unwrap().is_empty());
     }
 
+    #[derive(Default)]
+    struct CountNotify {
+        monitor: std::cell::Cell<u32>,
+        routes: std::cell::Cell<u32>,
+    }
+    impl Notify for CountNotify {
+        fn on_monitor(&self) {
+            self.monitor.set(self.monitor.get() + 1);
+        }
+        fn on_routes(&self, _state: &State) {
+            self.routes.set(self.routes.get() + 1);
+        }
+    }
+
     #[test]
     fn reader_folds_framed_pushes_into_state() {
         let (mut core, _actions, state) = setup();
         let mut stream = frame(&[push::RX, 7, 0, b'a']);
         stream.extend(frame(&[push::RX, 7, 0, b'b']));
         stream.extend(frame(&[push::LINK_STATE, 7, 0, 1]));
-        run_reader(Cursor::new(stream), state, || {});
+        run_reader(Cursor::new(stream), state, &NoNotify);
         assert_eq!(core.get_i(7), Some(b"ab".to_vec()));
     }
 
     #[test]
     fn monitor_push_notifies_and_buffers() {
-        use std::cell::Cell;
-        use std::rc::Rc;
         let (mut core, _actions, state) = setup();
-        let count = Rc::new(Cell::new(0));
+        let notify = CountNotify::default();
         let stream = frame(&[push::MONITOR, b'f', b'r']);
 
-        let c = count.clone();
-        run_reader(Cursor::new(stream), state.clone(), move || {
-            c.set(c.get() + 1)
-        });
+        run_reader(Cursor::new(stream), state.clone(), &notify);
 
-        assert_eq!(
-            count.get(),
-            1,
-            "the notifier fired once for the monitor frame"
-        );
+        assert_eq!(notify.monitor.get(), 1, "notifier fired once for the frame");
         assert!(core.chk_monitor());
         assert_eq!(core.get_monitor(), b"fr".to_vec());
         assert!(!core.chk_monitor(), "drained");
+    }
+
+    #[test]
+    fn routes_push_populates_state_and_notifies() {
+        let (_core, _actions, state) = setup();
+        let notify = CountNotify::default();
+        // DB0FBB via DB0PR (metric 2, type 3); DB0ABC via port 1 (metric 1, type 4)
+        let mut body = vec![push::ROUTES];
+        body.extend_from_slice(b"DB0FBB\0DB0PR\0");
+        body.extend_from_slice(&[2, 3]);
+        body.extend_from_slice(b"DB0ABC\0#1\0");
+        body.extend_from_slice(&[1, 4]);
+
+        run_reader(Cursor::new(frame(&body)), state.clone(), &notify);
+
+        assert_eq!(notify.routes.get(), 1);
+        let st = state.lock().unwrap();
+        assert_eq!(st.routes().len(), 2);
+        assert_eq!(st.route_change(), 1);
     }
 
     #[test]

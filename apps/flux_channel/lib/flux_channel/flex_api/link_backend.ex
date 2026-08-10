@@ -20,6 +20,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
 
   alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.L2.Link
+  alias FluxCore.L3.Router
 
   @connected 1
   @disconnected 0
@@ -34,6 +35,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
        ch: ch,
        local: Keyword.fetch!(opts, :local),
        link_opts: Keyword.get(opts, :link_opts, []),
+       router: Keyword.get(opts, :router),
        qsos: %{},
        links: %{},
        monitoring: false,
@@ -143,7 +145,20 @@ defmodule FluxChannel.FlexApi.LinkBackend do
 
   def handle_info({:ax25_monitor, _frame}, state), do: {[], state}
 
+  # Periodic route refresh → a ROUTES push feeding axroute's region.
+  def handle_info(:refresh_routes, %{router: nil} = state), do: {[], state}
+
+  def handle_info(:refresh_routes, %{router: router} = state) do
+    routes = router |> Router.routes() |> Enum.map(&to_axr/1)
+    {[{:routes, routes}], state}
+  end
+
   def handle_info(_msg, state), do: {[], state}
+
+  # Map an L3 route to an axroute record tuple. `:local` next-hop → local port 0;
+  # cost (RTT units) is clamped into the single metric byte.
+  defp to_axr(%{dest: dest, next_hop: :local, cost: cost}), do: {dest, "#0", min(cost, 255), 2}
+  defp to_axr(%{dest: dest, next_hop: nh, cost: cost}), do: {dest, nh, min(cost, 255), 3}
 
   # Look up the QSO a link belongs to and build a push for it (drop if unknown).
   defp push_for(link, state, build) do

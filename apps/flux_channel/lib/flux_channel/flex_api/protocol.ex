@@ -26,6 +26,7 @@ defmodule FluxChannel.FlexApi.Protocol do
   @p_link_state 0x81
   @p_ch_state 0x82
   @p_monitor 0x83
+  @p_routes 0x84
 
   @typedoc "A decoded action from the sidecar."
   @type action ::
@@ -43,6 +44,8 @@ defmodule FluxChannel.FlexApi.Protocol do
           | {:link_state, qso :: non_neg_integer(), state :: byte()}
           | {:ch_state, chan :: byte(), state :: byte()}
           | {:monitor, data :: binary()}
+          | {:routes,
+             [{dest :: String.t(), neighbour :: String.t(), metric :: byte(), type :: byte()}]}
 
   @doc "Decode an action body from the sidecar."
   @spec decode_action(binary()) :: action()
@@ -65,6 +68,13 @@ defmodule FluxChannel.FlexApi.Protocol do
   def encode_push({:link_state, qso, st}), do: <<@p_link_state, qso::little-16, st>>
   def encode_push({:ch_state, chan, st}), do: <<@p_ch_state, chan, st>>
   def encode_push({:monitor, data}), do: <<@p_monitor, data::binary>>
+
+  # Routes: repeated [dest\0][neighbour\0][metric][type]; a neighbour "#N" = port N.
+  def encode_push({:routes, routes}) do
+    Enum.reduce(routes, <<@p_routes>>, fn {dest, nb, metric, type}, acc ->
+      acc <> dest <> <<0>> <> nb <> <<0>> <> <<metric, type>>
+    end)
+  end
 
   defp split_cstr(bin) do
     case :binary.split(bin, <<0>>) do

@@ -12,6 +12,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
   alias FluxChannel.SharedBus
   alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.L2.Link
+  alias FluxCore.L3.Router
 
   setup do
     {:ok, bus} = SharedBus.start_link()
@@ -71,6 +72,21 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     {pushes, _bstate} = LinkBackend.handle_info({:ax25_monitor, frame}, bstate)
     assert [{:monitor, bytes}] = pushes
     assert {:ok, %Frame{info: "beacon"}} = Frame.decode(bytes)
+  end
+
+  test "route refresh emits a ROUTES push from the L3 router", %{bstate: bstate} do
+    {:ok, router} = Router.start_link(locals: ["DB0ME"])
+    bstate = %{bstate | router: router}
+
+    {pushes, _bstate} = LinkBackend.handle_info(:refresh_routes, bstate)
+
+    assert [{:routes, routes}] = pushes
+    # the local station shows up as a route via local port 0, type 2
+    assert Enum.any?(routes, fn {d, nb, _m, t} -> d =~ "DB0ME" and nb == "#0" and t == 2 end)
+  end
+
+  test "route refresh with no router yields nothing", %{bstate: bstate} do
+    assert {[], _} = LinkBackend.handle_info(:refresh_routes, %{bstate | router: nil})
   end
 
   # Receive the next owner-event from the shim's own link (not the peer), fold it

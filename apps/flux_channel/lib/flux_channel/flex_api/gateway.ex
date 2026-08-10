@@ -25,10 +25,15 @@ defmodule FluxChannel.FlexApi.Gateway do
     exe = Keyword.fetch!(opts, :executable)
     mod = Keyword.fetch!(opts, :backend)
     {:ok, bstate} = mod.init(Keyword.get(opts, :backend_opts, []))
+    refresh = Keyword.get(opts, :route_refresh_ms)
 
     port = Port.open({:spawn_executable, exe}, [:binary, :exit_status, :hide, {:packet, 4}])
-    {:ok, %{port: port, mod: mod, bstate: bstate}}
+    schedule_route_refresh(refresh)
+    {:ok, %{port: port, mod: mod, bstate: bstate, refresh: refresh}}
   end
+
+  defp schedule_route_refresh(nil), do: :ok
+  defp schedule_route_refresh(ms), do: Process.send_after(self(), :refresh_routes, ms)
 
   @impl true
   # An action from the sidecar → drive the backend → send back its pushes.
@@ -40,6 +45,14 @@ defmodule FluxChannel.FlexApi.Gateway do
 
   def handle_info({port, {:exit_status, status}}, %{port: port} = s) do
     {:stop, {:sidecar_exited, status}, s}
+  end
+
+  # Periodic route refresh: reschedule, then let the backend emit a ROUTES push.
+  def handle_info(:refresh_routes, %{port: port} = s) do
+    schedule_route_refresh(s.refresh)
+    {push_bodies, bstate} = Dispatch.on_info(:refresh_routes, s.mod, s.bstate)
+    Enum.each(push_bodies, &Port.command(port, &1))
+    {:noreply, %{s | bstate: bstate}}
   end
 
   # Any other message (e.g. {:l2, link, event} the backend subscribed to) →

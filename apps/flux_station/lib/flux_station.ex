@@ -141,11 +141,19 @@ defmodule FluxStation do
 
   defp flexapi_specs(%Config{flexapi_executable: exe} = c) when is_binary(exe) do
     if File.exists?(exe) do
+      # If the node/router is up, feed axroute's region from it (refresh every 5 s).
+      router = if c.node, do: @router, else: nil
+
       [
         {FlexApi.Gateway,
          executable: exe,
          backend: FlexApi.LinkBackend,
-         backend_opts: [channel: {transport_mod(c.transport), @channel}, local: c.mycall],
+         backend_opts: [
+           channel: {transport_mod(c.transport), @channel},
+           local: c.mycall,
+           router: router
+         ],
+         route_refresh_ms: if(router, do: 5_000, else: nil),
          name: @flexapi}
       ]
     else
