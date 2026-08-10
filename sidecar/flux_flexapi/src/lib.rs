@@ -21,6 +21,7 @@ pub mod core;
 pub mod dispatch;
 pub mod mailbox;
 pub mod protocol;
+pub mod routes;
 
 pub use crate::bridge::{run_reader, BridgedCore, SharedState, State, WriterActions};
 pub use crate::core::{CoreClient, MockCore};

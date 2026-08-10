@@ -57,7 +57,7 @@ fn main() {
 #[cfg(windows)]
 mod windows_server {
     use flux_flexapi::{dispatch, CoreClient, MailboxView, MAILBOX_SIZE};
-    use std::ffi::c_void;
+    use std::ffi::{c_void, CString};
     use std::io::{Error, Result};
     use windows_sys::core::PCSTR;
     use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
@@ -116,25 +116,26 @@ mod windows_server {
     /// (`FLUX_FLEXAPI_PROFILE=legacy`) uses the bare 2000-build names.
     pub fn setup() -> Result<(Server, TraceNotify)> {
         let legacy = std::env::var("FLUX_FLEXAPI_PROFILE").as_deref() == Ok("legacy");
+        let prefix = if legacy { "" } else { "Global\\" };
+        let mk = |name: &str| CString::new(format!("{prefix}{name}")).unwrap();
 
-        // (presence, API RAM, Request, Reply, Trace Data)
-        let (name_presence, name_ram, name_request, name_reply, name_trace) = if legacy {
-            (
-                c"FlexNet-Controller".as_ptr() as PCSTR,
-                c"FlexNet API RAM".as_ptr() as PCSTR,
-                c"FlexNet API Request".as_ptr() as PCSTR,
-                c"FlexNet API Reply".as_ptr() as PCSTR,
-                c"FlexNet Trace Data".as_ptr() as PCSTR,
-            )
+        // The presence/singleton differs by NAME across userlands (NT: the
+        // `Global\FlexNet Kernel` singleton; legacy: `FlexNet-Controller`); the
+        // rest just gain the `Global\` prefix on NT.
+        let name_presence = if legacy {
+            mk("FlexNet-Controller")
         } else {
-            (
-                c"Global\\FlexNet Kernel".as_ptr() as PCSTR,
-                c"Global\\FlexNet API RAM".as_ptr() as PCSTR,
-                c"Global\\FlexNet API Request".as_ptr() as PCSTR,
-                c"Global\\FlexNet API Reply".as_ptr() as PCSTR,
-                c"Global\\FlexNet Trace Data".as_ptr() as PCSTR,
-            )
+            mk("FlexNet Kernel")
         };
+        let name_ram = mk("FlexNet API RAM");
+        let name_request = mk("FlexNet API Request");
+        let name_reply = mk("FlexNet API Reply");
+        let name_trace = mk("FlexNet Trace Data");
+        // axroute route region: mapping `flexnet_routes` + `FlexNet AX.25 Routes`
+        // (lock) + `FlexNet Route Change` (event).
+        let name_routes = mk("flexnet_routes");
+        let name_route_mutex = mk("FlexNet AX.25 Routes");
+        let name_route_change = mk("FlexNet Route Change");
 
         unsafe {
             let mut sd: SECURITY_DESCRIPTOR = std::mem::zeroed();
@@ -143,7 +144,7 @@ mod windows_server {
 
             // Own the presence/singleton FIRST — this is what makes a real FLEXCTL
             // defer to us instead of self-hosting a kernel. Held for our lifetime.
-            let presence = CreateMutexA(psa, 1 /* own */, name_presence);
+            let presence = CreateMutexA(psa, 1 /* own */, name_presence.as_ptr() as PCSTR);
             if presence.is_null() {
                 return Err(Error::last_os_error());
             }
@@ -154,7 +155,7 @@ mod windows_server {
                 PAGE_READWRITE,
                 0,
                 MAILBOX_SIZE as u32,
-                name_ram,
+                name_ram.as_ptr() as PCSTR,
             );
             if mapping.is_null() {
                 return Err(Error::last_os_error());
@@ -167,11 +168,27 @@ mod windows_server {
 
             // Auto-reset events, initially non-signaled. (The mailbox lock is
             // client-owned; the server serialises via the request/reply events.)
-            let req_evt = CreateEventA(psa, 0, 0, name_request);
-            let reply_evt = CreateEventA(psa, 0, 0, name_reply);
+            let req_evt = CreateEventA(psa, 0, 0, name_request.as_ptr() as PCSTR);
+            let reply_evt = CreateEventA(psa, 0, 0, name_reply.as_ptr() as PCSTR);
             // Trace Data: flxtrace opens + waits on it; the reader signals per frame.
-            let trace_evt = CreateEventA(psa, 0, 0, name_trace);
+            let trace_evt = CreateEventA(psa, 0, 0, name_trace.as_ptr() as PCSTR);
             if req_evt.is_null() || reply_evt.is_null() || trace_evt.is_null() {
+                return Err(Error::last_os_error());
+            }
+
+            // axroute route region — created empty (header count 0), so axr_* can
+            // open and read it now; a later ROUTES push populates it.
+            let routes_map = CreateFileMappingA(
+                INVALID_HANDLE_VALUE,
+                psa,
+                PAGE_READWRITE,
+                0,
+                flux_flexapi::routes::REGION_SIZE as u32,
+                name_routes.as_ptr() as PCSTR,
+            );
+            let route_mutex = CreateMutexA(psa, 0, name_route_mutex.as_ptr() as PCSTR);
+            let route_change = CreateEventA(psa, 0, 0, name_route_change.as_ptr() as PCSTR);
+            if routes_map.is_null() || route_mutex.is_null() || route_change.is_null() {
                 return Err(Error::last_os_error());
             }
 
@@ -182,8 +199,8 @@ mod windows_server {
                 if legacy { "legacy" } else { "NT" }
             );
 
-            // presence + mapping handles are held for the process lifetime.
-            let _ = (presence, mapping);
+            // presence + region handles are held for the process lifetime.
+            let _ = (presence, mapping, routes_map, route_mutex, route_change);
             Ok((
                 Server {
                     mailbox,

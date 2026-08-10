@@ -135,9 +135,17 @@ Data` (auto-reset event) and serves `l2_set_monitor`/`l2_chk_monitor`/
 channel (`LinkBackend`: `monitor_set` → subscribe → each frame becomes a `MONITOR`
 push).
 
-Pending: on-Windows validation that this flips a real FLEXCTL into client mode and
-that flxtrace lights up; and the remaining plugin surfaces — the route regions for
-axroute/iprmgr and the parameter surface for flxparms.
+**axroute (AX.25 routes) — region serving started.** The server creates the
+`flexnet_routes` mapping (2.4 MB), the `FlexNet AX.25 Routes` mutex and the
+`FlexNet Route Change` event (all `Global\`-prefixed on NT), so `axr_*` can open
+and read an (empty) route table now. The verified region codec (`routes.rs`:
+12-byte header + stride-49 records, sorted by dest call) is ready; **feeding live
+routes into it** (a `ROUTES` push from the FluxNet L3 router) is the next step.
+
+Pending: on-Windows validation (does a real FLEXCTL go client-mode; do flxtrace /
+axroute light up); populating the route region; **iprmgr** (IP routes); and the
+**NT built-in parameter window** (`Global\FlexNet Parmwindow` + the channel-param
+commands — note flxparms itself is pre-NT/dropped, not an NT plugin).
 
 ## Clean-room
 
