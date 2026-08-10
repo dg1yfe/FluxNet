@@ -110,6 +110,27 @@ Not yet:
 - **Live validation** on real Windows against an unmodified FlexNet client, and a
   Windows-CI job that builds this crate.
 
+## Drop-in on Windows: running the real FLEXCTL
+
+The Windows goal is **drop-in** — the operator keeps FlexNet's own control panel
+(`FLEXCTL.EXE` + its plugins), which run as **clients** against this shim as the
+server, so the user changes nothing. FLEXCTL, on startup, calls `flexnet.dll`'s
+`krnl(0xC9)` and either **self-hosts** a kernel (return `0` → `krnl(0xCA)`) or runs
+as a **client** if one is already present (return `1` — the `Global\FlexNet Kernel`
+singleton).
+
+- **Primary strategy:** the sidecar owns the `Global\`-prefixed object surface,
+  **including the `Global\FlexNet Kernel` singleton**, so `krnl(0xC9)` reports
+  "already running" and FLEXCTL attaches as a client instead of starting a kernel.
+- **Fallback (held in reserve):** if FLEXCTL still tries to self-host, a **minimal
+  stub `flexnet.dll`** whose `krnl()` forces "already running" and forwards the
+  rest — scoped to that one job, **not** a full DLL replacement.
+
+Pending Windows verification (RE in progress): the exact singleton predicate
+`krnl(0xC9)` tests (i.e. precisely which object the sidecar must own), the naming
+convention (`Global\` vs bare) for the target userland, any version handshake, and
+the object surface FLEXCTL's plugins open in client mode.
+
 ## Clean-room
 
 This shim re-expresses the FlexNet API **interoperability contract** — the named
