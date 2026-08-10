@@ -15,13 +15,13 @@
 //! Windows named-object transport that feeds it lives in the binary
 //! (`main.rs`, behind `cfg(windows)`).
 
+pub mod bridge;
 pub mod core;
 pub mod dispatch;
 pub mod mailbox;
 pub mod protocol;
-pub mod remote;
 
+pub use crate::bridge::{run_reader, BridgedCore, SharedState, State, WriterActions};
 pub use crate::core::{CoreClient, MockCore};
 pub use crate::dispatch::{dispatch, Reply};
 pub use crate::mailbox::{MailboxView, MAILBOX_SIZE};
-pub use crate::remote::RemoteCore;

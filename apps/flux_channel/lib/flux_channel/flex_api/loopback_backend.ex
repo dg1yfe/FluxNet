@@ -1,58 +1,30 @@
 defmodule FluxChannel.FlexApi.LoopbackBackend do
   @moduledoc """
-  A simulated-peer backend for the FlexNet-API shim: every `connect` succeeds and
-  is assigned a QSO number, and anything `send`-ed to a QSO is echoed straight
-  back as that QSO's receive data. It moves no real AX.25 traffic — its purpose is
-  to round-trip a genuine FlexNet client through the *entire* shim path
-  (Windows mailbox → dispatcher → sidecar → this gateway) with no radio, so the
-  bridge can be smoke-tested end to end.
+  A simulated-peer backend for the FlexNet-API shim: `connect` immediately
+  reports the QSO connected, and anything `send`-ed to a QSO is echoed back as
+  that QSO's receive data (an `:rx` push). It moves no real AX.25 traffic — its
+  purpose is to round-trip a genuine FlexNet client through the whole shim path
+  (mailbox → dispatcher → sidecar → this gateway) with no radio.
 
-  The live backend that drives real `L2.Link` connections over a station channel
-  is separate (future work).
+  The live backend that drives real `L2.Link` connections is separate (future
+  work); it will emit the same push descriptors, just sourced from link events.
   """
   @behaviour FluxChannel.FlexApi.Backend
 
   @impl true
-  def init(_opts), do: {:ok, %{next_qso: 0, rx: %{}}}
+  def init(_opts), do: {:ok, %{}}
 
   @impl true
-  def ax_init(state), do: {:ok, %{state | next_qso: 0, rx: %{}}}
+  def handle_action(:init, state), do: {[], state}
 
-  @impl true
-  def ax_exit(state), do: {:ok, state}
+  # Connect: report the sidecar-assigned QSO immediately connected (state 1).
+  def handle_action({:connect, qso, _path}, state), do: {[{:link_state, qso, 1}], state}
 
-  @impl true
-  def connect(_path, %{next_qso: n} = state) do
-    qso = n + 1
-    {:ok, qso, %{state | next_qso: qso, rx: Map.put(state.rx, qso, <<>>)}}
-  end
+  # Send: echo the bytes straight back as this QSO's receive data.
+  def handle_action({:send, qso, data}, state), do: {[{:rx, qso, data}], state}
 
-  @impl true
-  def send(qso, data, state) do
-    # Loopback: echo the sent bytes back as this QSO's receive data.
-    {:ok, %{state | rx: Map.update(state.rx, qso, data, &(&1 <> data))}}
-  end
-
-  @impl true
-  def send_ui(_path, _pid, _data, state), do: {:ok, state}
-
-  @impl true
-  def poll_rx(qso, state) do
-    data = Map.get(state.rx, qso, <<>>)
-    {:ok, data, %{state | rx: Map.put(state.rx, qso, <<>>)}}
-  end
-
-  @impl true
-  # Channel 0 reports "up"; there is a single simulated port.
-  def ch_state(0, state), do: {:ok, 1, state}
-  def ch_state(_chan, state), do: {:ok, 0, state}
-
-  @impl true
-  def ch_active(_chan, state), do: {:ok, 1, state}
-
-  @impl true
-  def monitor_set(_on?, state), do: {:ok, state}
-
-  @impl true
-  def monitor_poll(state), do: {:ok, <<>>, state}
+  def handle_action({:send_ui, _path, _pid, _data}, state), do: {[], state}
+  def handle_action({:disconnect, qso}, state), do: {[{:link_state, qso, 0}], state}
+  def handle_action({:monitor_set, _on?}, state), do: {[], state}
+  def handle_action({:unknown, _tag, _body}, state), do: {[], state}
 end

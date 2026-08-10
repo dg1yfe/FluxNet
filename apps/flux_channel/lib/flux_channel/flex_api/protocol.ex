@@ -1,78 +1,70 @@
 defmodule FluxChannel.FlexApi.Protocol do
   @moduledoc """
-  Wire codec for the FlexNet-API shim bridge (the `flux_flexapi` sidecar ⇄ this
-  core gateway).
+  Body codec for the FlexNet-API shim bridge (the `flux_flexapi` sidecar ⇄ this
+  core gateway). Message framing is the Erlang Port's `packet: 4`, so this module
+  deals only with message **bodies**.
 
-  Each message is length-prefixed: `<<len::little-32, body::binary>>`. A request
-  body is `<<op, payload::binary>>`; a reply body is `<<status, payload::binary>>`
-  with `status` 0 = ok, nonzero = error. The op numbers and payload shapes match
-  the sidecar's `src/remote.rs`.
+  Two one-way families (nothing blocks), matching the sidecar's `src/bridge.rs`:
+
+    * **actions** (sidecar → core), first byte a tag — `INIT`, `CONNECT`,
+      `SEND`, `SEND_UI`, `DISCONNECT`, `MONITOR_SET`. QSO numbers are assigned by
+      the sidecar, so no reply is needed.
+    * **pushes** (core → sidecar), first byte a tag — `RX`, `LINK_STATE`,
+      `CH_STATE`, `MONITOR` — that keep the sidecar's read mirror fresh.
   """
 
-  # Op numbers — keep in lockstep with the Rust sidecar (remote.rs `mod op`).
-  @op_init 0x01
-  @op_exit 0x02
-  @op_connect 0x10
-  @op_send 0x11
-  @op_send_ui 0x12
-  @op_poll_rx 0x13
-  @op_ch_state 0x15
-  @op_ch_active 0x16
-  @op_monitor_set 0x17
-  @op_monitor_poll 0x18
+  # Action tags (sidecar → core).
+  @a_init 0x01
+  @a_connect 0x10
+  @a_send 0x11
+  @a_send_ui 0x12
+  @a_disconnect 0x14
+  @a_monitor_set 0x17
 
-  @status_ok 0
-  @status_error 1
+  # Push tags (core → sidecar).
+  @p_rx 0x80
+  @p_link_state 0x81
+  @p_ch_state 0x82
+  @p_monitor 0x83
 
-  @doc "Split one framed message off the front of `buf`: `{:ok, body, rest}` or `:more`."
-  @spec take_frame(binary()) :: {:ok, binary(), binary()} | :more
-  def take_frame(<<len::little-32, body::binary-size(len), rest::binary>>), do: {:ok, body, rest}
-  def take_frame(_), do: :more
+  @typedoc "A decoded action from the sidecar."
+  @type action ::
+          :init
+          | {:connect, qso :: non_neg_integer(), path :: binary()}
+          | {:send, qso :: non_neg_integer(), data :: binary()}
+          | {:send_ui, path :: binary(), pid :: byte(), data :: binary()}
+          | {:disconnect, qso :: non_neg_integer()}
+          | {:monitor_set, on? :: boolean()}
+          | {:unknown, tag :: byte(), body :: binary()}
 
-  @doc "Frame a reply from a status (`:ok`/`:error` or 0/nonzero) and payload."
-  @spec reply(:ok | :error | non_neg_integer(), binary()) :: binary()
-  def reply(status, payload \\ <<>>) do
-    body = <<status_byte(status), payload::binary>>
-    <<byte_size(body)::little-32, body::binary>>
-  end
+  @typedoc "A push the core sends toward the sidecar's mirror."
+  @type push ::
+          {:rx, qso :: non_neg_integer(), data :: binary()}
+          | {:link_state, qso :: non_neg_integer(), state :: byte()}
+          | {:ch_state, chan :: byte(), state :: byte()}
+          | {:monitor, data :: binary()}
 
-  defp status_byte(:ok), do: @status_ok
-  defp status_byte(:error), do: @status_error
-  defp status_byte(n) when is_integer(n), do: n
+  @doc "Decode an action body from the sidecar."
+  @spec decode_action(binary()) :: action()
+  def decode_action(<<@a_init, _::binary>>), do: :init
+  def decode_action(<<@a_connect, qso::little-16, path::binary>>), do: {:connect, qso, path}
+  def decode_action(<<@a_send, qso::little-16, data::binary>>), do: {:send, qso, data}
 
-  @doc """
-  Decode a request body into a tagged op: `{:connect, path}`, `{:send, qso, data}`,
-  `{:send_ui, path, pid, data}`, `{:poll_rx, qso}`, `{:ch_state, chan}`,
-  `{:ch_active, chan}`, `{:monitor_set, on?}`, `:monitor_poll`, `:init`, `:exit`,
-  or `{:unknown, op, payload}`.
-  """
-  @spec decode(binary()) :: term()
-  def decode(<<@op_init, _::binary>>), do: :init
-  def decode(<<@op_exit, _::binary>>), do: :exit
-  def decode(<<@op_connect, payload::binary>>), do: {:connect, cstr(payload)}
-
-  def decode(<<@op_send, qso::little-16, data::binary>>), do: {:send, qso, data}
-
-  def decode(<<@op_send_ui, payload::binary>>) do
-    {path, <<pid, data::binary>>} = split_cstr(payload)
+  def decode_action(<<@a_send_ui, rest::binary>>) do
+    {path, <<pid, data::binary>>} = split_cstr(rest)
     {:send_ui, path, pid, data}
   end
 
-  def decode(<<@op_poll_rx, qso::little-16, _::binary>>), do: {:poll_rx, qso}
-  def decode(<<@op_ch_state, chan, _::binary>>), do: {:ch_state, chan}
-  def decode(<<@op_ch_active, chan, _::binary>>), do: {:ch_active, chan}
-  def decode(<<@op_monitor_set, on, _::binary>>), do: {:monitor_set, on != 0}
-  def decode(<<@op_monitor_poll, _::binary>>), do: :monitor_poll
-  def decode(<<op, payload::binary>>), do: {:unknown, op, payload}
+  def decode_action(<<@a_disconnect, qso::little-16, _::binary>>), do: {:disconnect, qso}
+  def decode_action(<<@a_monitor_set, on, _::binary>>), do: {:monitor_set, on != 0}
+  def decode_action(<<tag, body::binary>>), do: {:unknown, tag, body}
 
-  @doc "Encode a u16 (little-endian) reply payload, e.g. a QSO number."
-  def u16(n), do: <<n::little-16>>
-
-  # Bytes up to (not including) the first NUL, as a String.
-  defp cstr(bin) do
-    {s, _} = split_cstr(bin)
-    s
-  end
+  @doc "Encode a push descriptor into a body for the sidecar."
+  @spec encode_push(push()) :: binary()
+  def encode_push({:rx, qso, data}), do: <<@p_rx, qso::little-16, data::binary>>
+  def encode_push({:link_state, qso, st}), do: <<@p_link_state, qso::little-16, st>>
+  def encode_push({:ch_state, chan, st}), do: <<@p_ch_state, chan, st>>
+  def encode_push({:monitor, data}), do: <<@p_monitor, data::binary>>
 
   defp split_cstr(bin) do
     case :binary.split(bin, <<0>>) do

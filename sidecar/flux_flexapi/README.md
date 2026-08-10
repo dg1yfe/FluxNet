@@ -36,8 +36,8 @@ request/reply struct.
 | `src/protocol.rs` | command numbers + struct shapes | ✅ unit |
 | `src/dispatch.rs` | decode request → drive core → encode reply | ✅ unit |
 | `src/core.rs` | `CoreClient` bridge trait + in-process `MockCore` | ✅ unit |
-| `src/remote.rs` | `RemoteCore` — the real bridge to the FluxNet core over TCP | ✅ unit |
-| `src/main.rs` (`cfg(windows)`) | the Win32 named-object server loop | compile-verified |
+| `src/bridge.rs` | `BridgedCore` — local read mirror + push reader + action emitter | ✅ unit |
+| `src/main.rs` (`cfg(windows)`) | the Win32 named-object server loop + Port wiring | compile-verified |
 
 The gateway core is **pure and cross-platform** — it builds and unit-tests on any
 host. The Win32 transport is behind `cfg(windows)`.
@@ -48,32 +48,45 @@ host. The Win32 transport is behind `cfg(windows)`.
 cargo test                                   # core, any platform
 cargo run                                    # non-Windows: dispatcher dry-run
 cargo check --target x86_64-pc-windows-gnu   # type-check the Windows server anywhere
-# on Windows:
-cargo run --release                          # start the shim server
 ```
+
+On Windows the shim is **spawned by the FluxNet station as a supervised Erlang
+Port** — it is not launched by hand; it talks to the core over stdin/stdout.
 
 ## The bridge to the FluxNet core
 
-`RemoteCore` (`src/remote.rs`) replaces `MockCore` at runtime: it connects to the
-FluxNet Elixir core over TCP (`FLUX_CORE_ADDR`, default `127.0.0.1:8730`) and maps
-each FlexNet call to a small FluxNet-native op protocol. The core side is
-`FluxChannel.FlexApi.Gateway` (in `flux_channel`), which drives a pluggable
-`Backend`; a `LoopbackBackend` round-trips a real client through the whole shim
-without RF. Wire format: `[u32 len][body]`; request `[op][payload]`, reply
-`[status][payload]` — defined once in `remote.rs` and mirrored in the gateway's
-`Protocol`.
+The shim runs as a **supervised Erlang Port** spawned by the station, talking to
+the core over **stdin/stdout** (`packet: 4` framing). It's a **cache-and-push**
+bridge, not per-call RPC:
+
+- `BridgedCore` (`src/bridge.rs`) keeps a **local mirror** of readable state. Every
+  client read/poll (`l2_get_i`, `ch_state`, `l2_get_monitor`, …) is answered from
+  the mirror at memory speed — **no pipe traffic**. Only *actions* (connect, send,
+  disconnect, monitor on/off) go out on stdout, and QSO numbers are sidecar-assigned
+  so nothing blocks on a reply.
+- The core **pushes** deltas (`RX`, `LINK_STATE`, `CH_STATE`, `MONITOR`) in on
+  stdin; a reader thread folds them into the mirror.
+- The core side is `FluxChannel.FlexApi.Gateway` (in `flux_channel`), which decodes
+  actions, drives a pluggable `Backend`, and sends its pushes back. A
+  `LoopbackBackend` round-trips a real client through the whole shim without RF.
+
+Why cache-and-push: the original API was shared memory, so apps may call it far
+faster than radio speed (tight poll loops). Serving reads locally keeps that
+memory-speed feel while the pipe carries only radio-bounded traffic. Wire format
+(bodies; `packet: 4` frames them): action `[tag][payload]`, push `[tag][payload]` —
+defined in `bridge.rs` and mirrored in the gateway's `Protocol`.
 
 ## Status & roadmap
 
 Done: the mailbox codec, the terminal-subset dispatcher, the Windows named-object
-server (cross-checked for Windows), **and the real core bridge** — `RemoteCore` ⇄
-`FlexApi.Gateway`, unit-tested on both sides and round-tripped end-to-end through a
-loopback backend.
+server (cross-checked for Windows), **and the real cache-and-push core bridge** —
+`BridgedCore` (Port/stdio) ⇄ `FlexApi.Gateway`, unit-tested on both sides.
 
 Not yet:
 - **Live `L2.Link` backend.** The gateway's `LoopbackBackend` simulates a peer; the
   next backend drives real connected-mode `L2.Link`s over a station channel
-  (connect/send/receive/monitor), wired at the station and tested on the shared bus.
+  (connect/send/receive/monitor via the push families), wired + supervised at the
+  station and tested on the shared bus.
 - **Server-side request sizing (`inlen`)** and the **pointer-return record
   internals** (`l2_get_i` 320 B, `get_ident` 20 B, monitor 406 B, the 96-B FRAME
   descriptor) — a documented reverse-engineering gap; cross-checking

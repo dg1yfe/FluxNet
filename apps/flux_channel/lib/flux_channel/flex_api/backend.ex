@@ -1,36 +1,27 @@
 defmodule FluxChannel.FlexApi.Backend do
   @moduledoc """
-  The operations a FlexNet-API shim gateway backend must provide. The gateway
-  decodes each bridge op (see `FluxChannel.FlexApi.Protocol`) and calls the
-  matching callback, threading an opaque backend `state`.
+  The core-side logic behind the FlexNet-API shim. The gateway decodes each
+  action from the sidecar and calls `handle_action/2`; the backend drives the
+  FluxNet stack and returns any **pushes** to send back toward the sidecar's read
+  mirror. Async notifications the backend subscribes to (e.g. `{:l2, link,
+  event}` from an `L2.Link`) arrive via `handle_info/2`, which likewise returns
+  pushes.
 
-  Two backends ship:
-    * `FluxChannel.FlexApi.LoopbackBackend` — a simulated peer (connect always
-      succeeds; sent data echoes back as receive data). Lets a real FlexNet
-      client round-trip through the whole shim without RF.
-    * a live `L2.Link` backend over a station channel — future work.
-
-  `handle_l2/2` is optional: backends that own `L2.Link`s implement it to fold
-  `{:l2, link, event}` notifications into their state; others omit it.
+  Backends:
+    * `FluxChannel.FlexApi.LoopbackBackend` — a simulated peer (connect →
+      connected; send → echoed back as RX). Round-trips a real client through the
+      whole shim with no RF.
+    * a live `L2.Link` backend over a station channel — future work; it will use
+      `handle_info/2` to turn link events into `:rx`/`:link_state` pushes.
   """
 
   @type state :: term()
-  @type qso :: non_neg_integer()
 
   @callback init(keyword()) :: {:ok, state()}
-  @callback ax_init(state()) :: {:ok, state()}
-  @callback ax_exit(state()) :: {:ok, state()}
-  @callback connect(path :: String.t(), state()) ::
-              {:ok, qso(), state()} | {:error, state()}
-  @callback send(qso(), data :: binary(), state()) :: {:ok, state()} | {:error, state()}
-  @callback send_ui(path :: String.t(), pid :: byte(), data :: binary(), state()) ::
-              {:ok, state()} | {:error, state()}
-  @callback poll_rx(qso(), state()) :: {:ok, binary(), state()}
-  @callback ch_state(chan :: byte(), state()) :: {:ok, byte(), state()}
-  @callback ch_active(chan :: byte(), state()) :: {:ok, byte(), state()}
-  @callback monitor_set(on? :: boolean(), state()) :: {:ok, state()}
-  @callback monitor_poll(state()) :: {:ok, binary(), state()}
-  @callback handle_l2(msg :: term(), state()) :: {:ok, state()}
+  @callback handle_action(FluxChannel.FlexApi.Protocol.action(), state()) ::
+              {[FluxChannel.FlexApi.Protocol.push()], state()}
+  @callback handle_info(msg :: term(), state()) ::
+              {[FluxChannel.FlexApi.Protocol.push()], state()}
 
-  @optional_callbacks handle_l2: 2
+  @optional_callbacks handle_info: 2
 end

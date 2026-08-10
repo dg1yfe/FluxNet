@@ -3,33 +3,29 @@
 //! At runtime this is **Windows-only**: it creates the `FlexNet API RAM` mailbox
 //! and the `FlexNet API Request`/`Reply`/`Mutex` + `FlexNet Controller` objects
 //! under the exact names the unmodified `Flxapi32.dll` opens, and services the
-//! command RPC by driving the FluxNet core over a local socket (`RemoteCore`).
-//! The crate still builds and unit-tests on every platform — the Win32 transport
-//! is behind `cfg(windows)`; the gateway core and the bridge client are tested
-//! cross-platform.
+//! command RPC by driving the FluxNet core.
 //!
-//! The FluxNet core address defaults to `127.0.0.1:8730`, overridable via the
-//! `FLUX_CORE_ADDR` environment variable. If the core is unreachable the shim
-//! falls back to the in-process `MockCore` so it still starts (for smoke-testing
-//! the named-object side without a live core).
+//! The shim is meant to run as a **supervised Erlang Port** spawned by the
+//! FluxNet station: it talks to the core over **stdin/stdout** (`packet: 4`
+//! framing). Actions go out on stdout; the core's pushes come in on stdin and
+//! keep a local state mirror fresh, so client reads never cross the pipe. The
+//! crate still builds and unit-tests on every platform — the Win32 transport is
+//! behind `cfg(windows)`; the bridge and gateway core are tested cross-platform.
 
 #[cfg(windows)]
 fn main() {
-    use flux_flexapi::{CoreClient, MockCore, RemoteCore};
+    use flux_flexapi::{run_reader, BridgedCore, SharedState, WriterActions};
+    use std::sync::{Arc, Mutex};
 
-    let addr = std::env::var("FLUX_CORE_ADDR").unwrap_or_else(|_| "127.0.0.1:8730".to_string());
-    let mut core: Box<dyn CoreClient> = match RemoteCore::connect(&addr) {
-        Ok(rc) => {
-            eprintln!("flux_flexapi: connected to FluxNet core at {addr}");
-            Box::new(rc)
-        }
-        Err(e) => {
-            eprintln!("flux_flexapi: core at {addr} unreachable ({e}); using in-process mock");
-            Box::new(MockCore::default())
-        }
-    };
+    // Shared mirror: the reader thread folds core pushes in; the server reads out.
+    let state: SharedState = Arc::new(Mutex::new(Default::default()));
+    let reader_state = state.clone();
+    std::thread::spawn(move || run_reader(std::io::stdin(), reader_state));
 
-    if let Err(e) = windows_server::run(core.as_mut()) {
+    let actions = Arc::new(WriterActions::new(std::io::stdout()));
+    let mut core = BridgedCore::new(actions, state);
+
+    if let Err(e) = windows_server::run(&mut core) {
         eprintln!("flux_flexapi: fatal: {e}");
         std::process::exit(1);
     }
