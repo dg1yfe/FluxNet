@@ -36,6 +36,7 @@ request/reply struct.
 | `src/protocol.rs` | command numbers + struct shapes | ✅ unit |
 | `src/dispatch.rs` | decode request → drive core → encode reply | ✅ unit |
 | `src/core.rs` | `CoreClient` bridge trait + in-process `MockCore` | ✅ unit |
+| `src/remote.rs` | `RemoteCore` — the real bridge to the FluxNet core over TCP | ✅ unit |
 | `src/main.rs` (`cfg(windows)`) | the Win32 named-object server loop | compile-verified |
 
 The gateway core is **pure and cross-platform** — it builds and unit-tests on any
@@ -51,17 +52,28 @@ cargo check --target x86_64-pc-windows-gnu   # type-check the Windows server any
 cargo run --release                          # start the shim server
 ```
 
+## The bridge to the FluxNet core
+
+`RemoteCore` (`src/remote.rs`) replaces `MockCore` at runtime: it connects to the
+FluxNet Elixir core over TCP (`FLUX_CORE_ADDR`, default `127.0.0.1:8730`) and maps
+each FlexNet call to a small FluxNet-native op protocol. The core side is
+`FluxChannel.FlexApi.Gateway` (in `flux_channel`), which drives a pluggable
+`Backend`; a `LoopbackBackend` round-trips a real client through the whole shim
+without RF. Wire format: `[u32 len][body]`; request `[op][payload]`, reply
+`[status][payload]` — defined once in `remote.rs` and mirrored in the gateway's
+`Protocol`.
+
 ## Status & roadmap
 
-Done: the mailbox codec, the command dispatcher for the terminal subset, and the
-Windows named-object server — all compiling (the server cross-checked for
-Windows) with the core unit-tested.
+Done: the mailbox codec, the terminal-subset dispatcher, the Windows named-object
+server (cross-checked for Windows), **and the real core bridge** — `RemoteCore` ⇄
+`FlexApi.Gateway`, unit-tested on both sides and round-tripped end-to-end through a
+loopback backend.
 
 Not yet:
-- **Real FluxNet-core client.** `main.rs` wires the dispatcher to `MockCore`; the
-  next step is a client that reaches the FluxNet Elixir core over a local socket
-  (connect/disconnect via `L2.Link`, send/receive frames via the channel, monitor
-  via the trace stream).
+- **Live `L2.Link` backend.** The gateway's `LoopbackBackend` simulates a peer; the
+  next backend drives real connected-mode `L2.Link`s over a station channel
+  (connect/send/receive/monitor), wired at the station and tested on the shared bus.
 - **Server-side request sizing (`inlen`)** and the **pointer-return record
   internals** (`l2_get_i` 320 B, `get_ident` 20 B, monitor 406 B, the 96-B FRAME
   descriptor) — a documented reverse-engineering gap; cross-checking
