@@ -32,8 +32,9 @@ defmodule FluxWeb.Source.Station do
   defp monitor_rows do
     FluxWeb.Trace.recent(12)
     |> Enum.map(fn e ->
-      text = if e.info == "", do: e.type, else: "#{e.type}  #{e.info}"
-      %{ts: e.at, from: e.from, to: e.to, text: text}
+      dir = if e.dir == :tx, do: "»", else: "«"
+      body = if e.info == "", do: e.type, else: "#{e.type}  #{e.info}"
+      %{ts: e.at, from: e.from, to: e.to, text: "#{dir} #{body}"}
     end)
   end
 end

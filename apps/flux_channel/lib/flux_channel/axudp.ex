@@ -41,7 +41,10 @@ defmodule FluxChannel.AXUDP do
   def attach(channel, local, remote, link),
     do: GenServer.call(channel, {:attach, key(local, remote), link})
 
-  @doc "Subscribe `pid` to every received frame as `{:ax25_monitor, frame}`."
+  @doc """
+  Subscribe `pid` to this channel's frames: `{:ax25_monitor, frame}` for received,
+  `{:ax25_monitor_tx, frame}` for transmitted.
+  """
   def monitor(channel, pid), do: GenServer.call(channel, {:monitor, pid})
 
   @doc "Add a transmit/accept peer at runtime (`host` is a string, charlist, or IP tuple)."
@@ -83,6 +86,7 @@ defmodule FluxChannel.AXUDP do
   def handle_cast({:tx, ax25}, s) do
     payload = FluxNative.fcs_append(ax25)
     Enum.each(s.peers, fn {ip, port} -> :gen_udp.send(s.sock, ip, port, payload) end)
+    FluxChannel.Monitor.tx(s.monitors, ax25)
     {:noreply, s}
   end
 

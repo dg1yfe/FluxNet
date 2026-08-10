@@ -43,17 +43,15 @@ The dashboard polls a `FluxWeb.Source` (config `:flux_web, :source`):
 - ✅ **Bundled in the `fluxnet` release** and verified serving (HTTP 200, assets +
   LiveView JS) from a built release, reading the live `Station` source.
 - ✅ **Trace view** (`/trace`) — `FluxWeb.Trace` taps the station channel's monitor
-  (transport-agnostic `{:monitor, pid}`) and fans heard frames out over
-  `Phoenix.PubSub`; verified in a running release (frames injected as a transport
-  would deliver them appear on the page). The dashboard's monitor tail shares the
-  same tap.
+  (transport-agnostic `{:monitor, pid}`) and fans frames out over `Phoenix.PubSub`.
+  Shows **both directions** — received (`« RX`) and transmitted (`TX »`) — like
+  FlexNet's Trace; verified in a running release. The dashboard's monitor tail
+  shares the same tap.
 - ⏳ **Browser live-update** (the `LiveSocket` connect) is wired with the prebuilt
   Phoenix/LiveView JS served straight from the deps (no bundler), but is **pending
   real-browser validation** (server-side render + PubSub push are tested).
 - ⏳ **Station instrumentation** — live `L2.Link`s are still not exposed (the links
-  table reads empty); the monitor tap is now done (above). Frame *direction* isn't
-  labelled yet: transports monitor received frames only, so the trace shows what
-  was heard.
+  table reads empty); the monitor tap (both directions) is done (above).
 - ⏳ **Controls** — read-only for now; connect/disconnect, params, node start/stop,
   and route editing come next.
 

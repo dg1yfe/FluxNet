@@ -91,9 +91,16 @@ defmodule FluxWeb.TraceTest do
       assert entry.from == "DL1ABC"
       assert entry.info == "cq"
       assert entry.id == "f1"
+      assert entry.dir == :rx
       assert is_binary(entry.at)
 
       assert [^entry] = GenServer.call(pid, {:recent, 10})
+
+      # A transmitted frame is monitored too, tagged :tx.
+      tx = %Frame{type: :ui, src: Address.parse("DB0XYZ"), dest: Address.parse("BEACON")}
+      send(pid, {:ax25_monitor_tx, tx})
+      assert_receive {:trace, %{dir: :tx, from: "DB0XYZ"} = txe}
+      assert [^txe, ^entry] = GenServer.call(pid, {:recent, 10})
     end
   end
 end

@@ -11,10 +11,11 @@ defmodule FluxWeb.TraceLiveTest do
     %{conn: Phoenix.ConnTest.build_conn()}
   end
 
-  defp entry(info),
+  defp entry(info, dir \\ :rx),
     do: %{
       id: "f#{System.unique_integer([:positive])}",
       at: "12:00:00",
+      dir: dir,
       from: "DL1ABC",
       to: "APRS",
       via: "",
@@ -33,6 +34,12 @@ defmodule FluxWeb.TraceLiveTest do
     push(entry("hello world"))
     assert render(view) =~ "hello world"
     assert render(view) =~ "DL1ABC"
+
+    # A transmitted frame is tagged TX in the direction column.
+    push(entry("beacon out", :tx))
+    html = render(view)
+    assert html =~ "beacon out"
+    assert html =~ "TX"
   end
 
   test "pause suppresses new frames and counts them", %{conn: conn} do

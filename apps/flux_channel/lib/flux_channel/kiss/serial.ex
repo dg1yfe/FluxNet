@@ -34,7 +34,10 @@ defmodule FluxChannel.KISS.Serial do
   def attach(channel, local, remote, link),
     do: GenServer.call(channel, {:attach, key(local, remote), link})
 
-  @doc "Subscribe `pid` to every received frame as `{:ax25_monitor, frame}`."
+  @doc """
+  Subscribe `pid` to this channel's frames: `{:ax25_monitor, frame}` for received,
+  `{:ax25_monitor_tx, frame}` for transmitted.
+  """
   def monitor(channel, pid), do: GenServer.call(channel, {:monitor, pid})
 
   # ---- GenServer ---------------------------------------------------------------
@@ -66,6 +69,7 @@ defmodule FluxChannel.KISS.Serial do
   @impl GenServer
   def handle_cast({:tx, ax25}, s) do
     :ok = UART.write(s.uart, KISS.frame(ax25, s.crc))
+    FluxChannel.Monitor.tx(s.monitors, ax25)
     {:noreply, s}
   end
 

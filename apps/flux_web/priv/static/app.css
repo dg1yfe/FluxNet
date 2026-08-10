@@ -41,6 +41,10 @@ h2 .more { float: right; font-size: 0.75rem; text-transform: none; letter-spacin
 }
 .controls button:hover { border-color: #7aa2f7; }
 table.trace td, table.trace th { padding: 0.15rem 0.6rem; white-space: nowrap; }
+table.trace td.dir { font-weight: 600; }
+table.trace td.dir.rx { color: #7aa2f7; }
+table.trace td.dir.tx { color: #35c66b; }
+table.trace tr.dir-tx td.call:first-of-type { color: #35c66b; }
 table.trace td.type { color: #e0b341; }
 table.trace td.via { color: #6b7280; }
 table.trace td.info { color: #b7c0cc; white-space: pre; max-width: 46ch; overflow: hidden; text-overflow: ellipsis; }

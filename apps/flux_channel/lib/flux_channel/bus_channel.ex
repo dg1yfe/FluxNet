@@ -23,7 +23,10 @@ defmodule FluxChannel.BusChannel do
   def attach(channel, local, remote, link),
     do: GenServer.call(channel, {:attach, key(local, remote), link})
 
-  @doc "Subscribe `pid` to every received frame as `{:ax25_monitor, frame}`."
+  @doc """
+  Subscribe `pid` to this channel's frames: `{:ax25_monitor, frame}` for received,
+  `{:ax25_monitor_tx, frame}` for transmitted.
+  """
   def monitor(channel, pid), do: GenServer.call(channel, {:monitor, pid})
 
   @doc "This channel's SharedBus ref (for declaring topology with `SharedBus.link/3`)."
@@ -49,6 +52,7 @@ defmodule FluxChannel.BusChannel do
   @impl GenServer
   def handle_cast({:tx, ax25}, s) do
     SharedBus.tx(s.bus, s.ref, ax25)
+    FluxChannel.Monitor.tx(s.monitors, ax25)
     {:noreply, s}
   end
 

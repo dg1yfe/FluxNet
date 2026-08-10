@@ -51,7 +51,10 @@ defmodule FluxChannel.AXIP do
   def attach(channel, local, remote, link),
     do: GenServer.call(channel, {:attach, key(local, remote), link})
 
-  @doc "Subscribe `pid` to every received frame as `{:ax25_monitor, frame}`."
+  @doc """
+  Subscribe `pid` to this channel's frames: `{:ax25_monitor, frame}` for received,
+  `{:ax25_monitor_tx, frame}` for transmitted.
+  """
   def monitor(channel, pid), do: GenServer.call(channel, {:monitor, pid})
 
   @doc "Add a transmit/accept peer at runtime (host string, charlist, or IP tuple)."
@@ -117,6 +120,7 @@ defmodule FluxChannel.AXIP do
       :socket.sendto(s.sock, payload, %{family: :inet, port: 0, addr: ip})
     end)
 
+    FluxChannel.Monitor.tx(s.monitors, ax25)
     {:noreply, s}
   end
 

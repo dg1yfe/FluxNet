@@ -139,11 +139,18 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   end
 
   # A monitored frame from the channel tap → a trace push (only while monitoring).
+  # Both directions: FlexNet's Trace shows transmitted frames as well as received.
   def handle_info({:ax25_monitor, %Frame{} = frame}, %{monitoring: true} = state) do
     {[{:monitor, Frame.encode(frame)}], state}
   end
 
   def handle_info({:ax25_monitor, _frame}, state), do: {[], state}
+
+  def handle_info({:ax25_monitor_tx, %Frame{} = frame}, %{monitoring: true} = state) do
+    {[{:monitor, Frame.encode(frame)}], state}
+  end
+
+  def handle_info({:ax25_monitor_tx, _frame}, state), do: {[], state}
 
   # Periodic route refresh → a ROUTES push feeding axroute's region.
   def handle_info(:refresh_routes, %{router: nil} = state), do: {[], state}

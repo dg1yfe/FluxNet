@@ -194,6 +194,9 @@ defmodule FluxClient.CLI do
       {:ax25_monitor, frame} ->
         IO.puts(format_monitor(frame))
 
+      {:ax25_monitor_tx, frame} ->
+        IO.puts(format_monitor_tx(frame))
+
       _ ->
         :ok
     end
@@ -202,14 +205,19 @@ defmodule FluxClient.CLI do
   end
 
   @doc false
-  def format_monitor(frame) do
+  def format_monitor(frame), do: "MON " <> monitor_body(frame)
+
+  @doc false
+  def format_monitor_tx(frame), do: "MON TX " <> monitor_body(frame)
+
+  defp monitor_body(frame) do
     src = Address.to_string(frame.src)
     dst = Address.to_string(frame.dest)
 
     tail =
       if frame.type in [:i, :ui] and frame.info != <<>>, do: " " <> inspect(frame.info), else: ""
 
-    "MON #{src}>#{dst} [#{frame.type}]#{tail}"
+    "#{src}>#{dst} [#{frame.type}]#{tail}"
   end
 
   # ---- transport setup ---------------------------------------------------------

@@ -90,7 +90,9 @@ defmodule FluxChannel.AXUDPTest do
     :ok = AXUDP.monitor(cha, me)
 
     Link.connect(la)
-    # B's UA (a response to our SABM) is heard at A's channel
+    # Our own SABM is monitored as a *transmitted* frame (a packet monitor shows TX)...
+    assert_receive {:ax25_monitor_tx, %FluxCore.AX25.Frame{type: :sabm}}, 2_000
+    # ...and B's UA (a response to it) is heard as a *received* frame.
     assert_receive {:ax25_monitor, %FluxCore.AX25.Frame{type: :ua}}, 2_000
   end
 

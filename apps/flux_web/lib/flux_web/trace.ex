@@ -13,8 +13,9 @@ defmodule FluxWeb.Trace do
   `flux_web` keeps no hard dependency on the station. When no channel is up the
   trace is simply quiet, and it re-taps automatically if the channel (re)starts.
 
-  Only *received* frames are monitored (transports don't echo their own TX), so
-  the trace is a record of what was heard — like a classic packet monitor.
+  Both directions are shown, like FlexNet's Trace and any packet monitor: received
+  frames arrive as `{:ax25_monitor, frame}` (tagged `dir: :rx`) and transmitted
+  ones as `{:ax25_monitor_tx, frame}` (`dir: :tx`).
   """
   use GenServer
   alias FluxCore.AX25.{Address, Frame}
@@ -79,12 +80,9 @@ defmodule FluxWeb.Trace do
     do: {:reply, Enum.take(state.buffer, limit), state}
 
   @impl true
-  def handle_info({:ax25_monitor, %Frame{} = f}, state) do
-    seq = state.seq + 1
-    entry = format(f) |> Map.merge(%{id: "f#{seq}", at: now()})
-    Phoenix.PubSub.broadcast(state.pubsub, state.topic, {:trace, entry})
-    {:noreply, %{state | buffer: Enum.take([entry | state.buffer], @max), seq: seq}}
-  end
+  def handle_info({:ax25_monitor, %Frame{} = f}, state), do: {:noreply, record(:rx, f, state)}
+
+  def handle_info({:ax25_monitor_tx, %Frame{} = f}, state), do: {:noreply, record(:tx, f, state)}
 
   def handle_info(:resubscribe, state), do: {:noreply, ensure_subscribed(state)}
 
@@ -118,6 +116,14 @@ defmodule FluxWeb.Trace do
             %{state | chan_pid: nil}
         end
     end
+  end
+
+  # Buffer + broadcast one frame, tagged with its direction (:rx heard / :tx sent).
+  defp record(dir, %Frame{} = f, state) do
+    seq = state.seq + 1
+    entry = format(f) |> Map.merge(%{id: "f#{seq}", at: now(), dir: dir})
+    Phoenix.PubSub.broadcast(state.pubsub, state.topic, {:trace, entry})
+    %{state | buffer: Enum.take([entry | state.buffer], @max), seq: seq}
   end
 
   # ---- formatting -------------------------------------------------------------
