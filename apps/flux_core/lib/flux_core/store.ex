@@ -34,8 +34,23 @@ defmodule FluxCore.Store do
          target <- path(name, dir),
          tmp <- target <> ".tmp",
          :ok <- File.write(tmp, JSON.encode!(data)),
-         :ok <- File.rename(tmp, target) do
+         :ok <- replace(tmp, target) do
       :ok
+    end
+  end
+
+  # Atomically move `tmp` onto `target`. On POSIX `File.rename/2` replaces the
+  # destination in one step; on Windows it fails when `target` already exists,
+  # so fall back to remove-then-rename there (a narrow non-atomic window on
+  # Windows only — acceptable for this machine-written state).
+  defp replace(tmp, target) do
+    case File.rename(tmp, target) do
+      :ok ->
+        :ok
+
+      {:error, _} ->
+        _ = File.rm(target)
+        File.rename(tmp, target)
     end
   end
 

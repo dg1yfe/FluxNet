@@ -19,6 +19,14 @@ defmodule Mix.Tasks.Flux.Rawfd do
 
   @impl Mix.Task
   def run(_args) do
+    if match?({:win32, _}, :os.type()) do
+      Mix.raise(
+        "flux_rawfd is Unix-only (it passes a raw-socket fd over an AF_UNIX socket via " <>
+          "SCM_RIGHTS, which Windows lacks). AXIP is not available on Windows; use AXUDP or " <>
+          "KISS instead. The rest of FluxNet builds and runs on Windows normally."
+      )
+    end
+
     root = umbrella_root()
     crate = Path.join([root, "sidecar", "flux_rawfd"])
     priv = Path.join([root, "apps", "flux_channel", "priv"])

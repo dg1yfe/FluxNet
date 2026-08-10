@@ -75,6 +75,9 @@ defmodule FluxChannel.AXIPTest do
   end
 
   describe "raw socket acquisition" do
+    # Unix-only: raw sockets + the AF_UNIX/SCM_RIGHTS helper. The header/pipeline
+    # tests above are pure and run everywhere.
+    @describetag :unix
     test ":direct mode tolerates either privilege state" do
       Process.flag(:trap_exit, true)
 

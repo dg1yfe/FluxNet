@@ -8,6 +8,8 @@ defmodule FluxChannel.RawFdTest do
   `setup_all` if missing, else the suite is skipped.
   """
   use ExUnit.Case, async: false
+  # Unix-only: builds the Rust helper and passes an fd over AF_UNIX via SCM_RIGHTS.
+  @moduletag :unix
   alias FluxChannel.RawFd
 
   @root Path.expand("../../..", __DIR__)

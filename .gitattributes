@@ -1,0 +1,4 @@
+# Normalise all text to LF in the repo and working tree on every platform, so a
+# Windows checkout does not CRLF-convert sources (which would fail the format
+# check and confuse diffs). The BEAM and Rust toolchains read LF fine on Windows.
+* text=auto eol=lf

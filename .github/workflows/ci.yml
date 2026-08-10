@@ -1,0 +1,64 @@
+name: ci
+
+# Build, format-check and test FluxNet on Linux and Windows. Windows is a
+# first-class target (the original ran on Windows), so the suite must stay green
+# there too. macOS is intentionally omitted: we develop on it locally, and its
+# GitHub-hosted runners bill at 10x — Linux (1x) + Windows (2x) cover portability.
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# One in-flight run per ref; a new push cancels the previous one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    env:
+      MIX_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Erlang/OTP + Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20"
+
+      - name: Install Rust (for the flux_native NIF)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache deps and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            deps
+            _build
+          # _build holds the OS/arch-specific compiled NIF, so key by runner OS.
+          key: ${{ runner.os }}-mix-${{ hashFiles('**/mix.lock') }}
+          restore-keys: ${{ runner.os }}-mix-
+
+      - name: Fetch dependencies
+        run: mix deps.get
+
+      # Format is OS-independent — check once, on Linux, to avoid CRLF noise.
+      - name: Check formatting
+        if: runner.os == 'Linux'
+        run: mix format --check-formatted
+
+      - name: Compile (warnings as errors)
+        run: mix compile --warnings-as-errors
+
+      - name: Run tests
+        run: mix test
