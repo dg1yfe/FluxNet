@@ -1,0 +1,31 @@
+[package]
+name = "flux_launcher"
+version = "0.1.0"
+edition = "2021"
+description = """
+FluxNet Windows launcher: a double-clickable tray app that starts/stops the
+FluxNet station (the BEAM release) without a service, and opens the web console.
+The FluxNet analog of double-clicking FLEXCTL. Windows-only at runtime.
+"""
+license = "BSD-3-Clause"
+publish = false
+
+[[bin]]
+name = "flux_launcher"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.59"
+features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",          # WNDCLASSW/RegisterClassW pull in HBRUSH/HCURSOR
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_System_LibraryLoader",
+]
+
+# build.rs draws the flux-capacitor icon (pure Rust) and embeds it (Windows).
+[build-dependencies]
+ico = "0.3"
+png = "0.17"
+winresource = "0.1"
