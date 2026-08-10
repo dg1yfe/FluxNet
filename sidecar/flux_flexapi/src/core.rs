@@ -1,0 +1,123 @@
+//! The bridge from FlexNet API calls to the FluxNet core.
+//!
+//! [`CoreClient`] is the operations the command dispatcher needs. The real
+//! implementation (a client talking to the FluxNet Elixir core over a local
+//! socket) is future work; [`MockCore`] provides an in-process stand-in used by
+//! the unit tests and by a `--dry-run` of the binary, so the whole gateway
+//! (mailbox codec + dispatcher) is exercisable without Windows or a live core.
+
+use crate::protocol::FRAME_DESC_LEN;
+
+/// Operations the FlexNet command dispatcher maps onto. One method per verified
+/// gateway command in the connected-mode terminal subset; connect/send *wrappers*
+/// (`l2_connect`, `l2_send_ui`, …) are client-side in `Flxapi32.dll` and decompose
+/// into these before they ever cross the mailbox, so they are not methods here.
+pub trait CoreClient {
+    fn ax_init(&mut self) -> u8;
+    fn ax_exit(&mut self);
+    /// Build a 96-byte FRAME descriptor from a `"<call> <digis…>"` path string.
+    fn build_frame(&mut self, path: &str) -> [u8; FRAME_DESC_LEN];
+    /// Open a connected-mode QSO for `desc`; returns the QSO number (0 = fail).
+    fn init_qso(&mut self, desc: &[u8], mode: u8) -> u16;
+    /// "Begin/execute frame" — the connect trigger (`func` 1 from `l2_fconnect`).
+    fn bef(&mut self, func: u8, val: u16);
+    fn ialloc(&mut self, qso: u16, len: u16) -> bool;
+    /// Send a fully-built frame via a QSO.
+    fn send_frame(&mut self, qso: u16, frame: &[u8]);
+    /// Transmit a FRAME descriptor + payload (the `l2_tx_frame` path).
+    fn tx_frame(&mut self, desc: &[u8], payload: &[u8]) -> bool;
+    fn puts(&mut self, qso: u16, s: &[u8]);
+    /// Poll one received I-frame record for a QSO (320-byte record, or None).
+    fn get_i(&mut self, qso: u16) -> Option<Vec<u8>>;
+    fn get_f(&mut self, qso: u16) -> [u8; FRAME_DESC_LEN];
+    fn get_qnum(&mut self, desc: &[u8]) -> u16;
+    fn check_path(&mut self, spec: &str) -> u16;
+    /// Poll for an incoming connect (SABM) to `call`; returns QSO number or 0.
+    fn get_sabm(&mut self, call: &str) -> u16;
+    fn stat(&mut self, func: u8, val: u16) -> u16;
+    fn ch_state(&mut self, chan: u8) -> u8;
+    fn ch_active(&mut self, chan: u8) -> u8;
+    fn get_ident(&mut self, chan: u8) -> [u8; 20];
+    fn set_monitor(&mut self, cfg: &[u8]) -> bool;
+    fn get_monitor(&mut self) -> Vec<u8>;
+    fn clr_monitor(&mut self);
+}
+
+/// In-process stand-in for the FluxNet core. Tracks just enough state to make the
+/// gateway's request/reply flow observable in tests; it does **not** move real
+/// AX.25 traffic.
+#[derive(Default)]
+pub struct MockCore {
+    pub initialized: bool,
+    next_qso: u16,
+    pub sent: Vec<(u16, Vec<u8>)>,
+    pub monitor_on: bool,
+}
+
+impl CoreClient for MockCore {
+    fn ax_init(&mut self) -> u8 {
+        self.initialized = true;
+        1
+    }
+    fn ax_exit(&mut self) {
+        self.initialized = false;
+    }
+    fn build_frame(&mut self, _path: &str) -> [u8; FRAME_DESC_LEN] {
+        [0u8; FRAME_DESC_LEN]
+    }
+    fn init_qso(&mut self, _desc: &[u8], _mode: u8) -> u16 {
+        self.next_qso += 1;
+        self.next_qso
+    }
+    fn bef(&mut self, _func: u8, _val: u16) {}
+    fn ialloc(&mut self, _qso: u16, _len: u16) -> bool {
+        true
+    }
+    fn send_frame(&mut self, qso: u16, frame: &[u8]) {
+        self.sent.push((qso, frame.to_vec()));
+    }
+    fn tx_frame(&mut self, _desc: &[u8], payload: &[u8]) -> bool {
+        self.sent.push((0, payload.to_vec()));
+        true
+    }
+    fn puts(&mut self, qso: u16, s: &[u8]) {
+        self.sent.push((qso, s.to_vec()));
+    }
+    fn get_i(&mut self, _qso: u16) -> Option<Vec<u8>> {
+        None
+    }
+    fn get_f(&mut self, _qso: u16) -> [u8; FRAME_DESC_LEN] {
+        [0u8; FRAME_DESC_LEN]
+    }
+    fn get_qnum(&mut self, _desc: &[u8]) -> u16 {
+        0
+    }
+    fn check_path(&mut self, _spec: &str) -> u16 {
+        1
+    }
+    fn get_sabm(&mut self, _call: &str) -> u16 {
+        0
+    }
+    fn stat(&mut self, _func: u8, _val: u16) -> u16 {
+        0
+    }
+    fn ch_state(&mut self, _chan: u8) -> u8 {
+        0
+    }
+    fn ch_active(&mut self, _chan: u8) -> u8 {
+        0
+    }
+    fn get_ident(&mut self, _chan: u8) -> [u8; 20] {
+        [0u8; 20]
+    }
+    fn set_monitor(&mut self, _cfg: &[u8]) -> bool {
+        self.monitor_on = true;
+        true
+    }
+    fn get_monitor(&mut self) -> Vec<u8> {
+        Vec::new()
+    }
+    fn clr_monitor(&mut self) {
+        self.monitor_on = false;
+    }
+}

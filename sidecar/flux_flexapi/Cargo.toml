@@ -1,0 +1,32 @@
+[package]
+name = "flux_flexapi"
+version = "0.1.0"
+edition = "2021"
+description = """
+FlexNet client-API compatibility shim. Reimplements the user-mode server side of \
+the FlexNet API gateway (the role of FLEXCTL.EXE on NT-family Windows) so that \
+unmodified 32-bit FlexNet applications, linked against the original Flxapi32.dll, \
+run against the FluxNet core. Windows-only at runtime; builds and unit-tests on \
+every platform (the named-object transport is behind cfg(windows)).
+"""
+license = "BSD-3-Clause"
+publish = false
+
+[[bin]]
+name = "flux_flexapi"
+path = "src/main.rs"
+
+[lib]
+name = "flux_flexapi"
+path = "src/lib.rs"
+
+# The Windows named-object transport (server end of the gateway). Only pulled in
+# on Windows targets, so `cargo build`/`cargo test` stay clean on Linux/macOS.
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.59"
+features = [
+    "Win32_Foundation",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+    "Win32_Security",
+]

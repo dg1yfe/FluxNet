@@ -1,0 +1,245 @@
+//! The command dispatcher: decode a mailbox request per its verified struct,
+//! call the [`CoreClient`], and encode the reply. Pure and cross-platform, so it
+//! is unit-tested on any host without Windows or a live core.
+//!
+//! Request/reply struct shapes are from `api-flxapi32-structs.md`. Commands whose
+//! *record* internals are not yet mapped (`l2_get_i` 320 B, `get_ident` 20 B,
+//! `l2_get_monitor` 406 B, the 96-B FRAME descriptor) return a correctly-sized
+//! record so the client's read path works; filling those records with real data
+//! is tracked as the next step (needs the record-layout RE).
+
+use crate::core::CoreClient;
+use crate::protocol::{cmd, u16_at, FRAME_DESC_LEN, STATUS_FAIL, STATUS_OK};
+
+/// Fixed sizes of the pointer-return records (outer size verified; inner layout
+/// is a documented gap).
+pub const REC_GET_I_LEN: usize = 320;
+pub const REC_IDENT_LEN: usize = 20;
+pub const REC_MONITOR_LEN: usize = 406;
+
+/// A dispatched reply: the mailbox `status` dword plus the reply data-area bytes.
+pub struct Reply {
+    pub status: u32,
+    pub data: Vec<u8>,
+}
+
+impl Reply {
+    fn ok(data: Vec<u8>) -> Self {
+        Self {
+            status: STATUS_OK,
+            data,
+        }
+    }
+    fn ok_empty() -> Self {
+        Self {
+            status: STATUS_OK,
+            data: Vec::new(),
+        }
+    }
+    /// Unsupported/malformed request: status 0 reads as failure to the client.
+    fn fail() -> Self {
+        Self {
+            status: STATUS_FAIL,
+            data: Vec::new(),
+        }
+    }
+}
+
+/// Decode one command from its request bytes, drive the core, and produce the reply.
+pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
+    match command {
+        cmd::AX_INIT => Reply::ok(vec![core.ax_init()]),
+        cmd::AX_EXIT => {
+            core.ax_exit();
+            Reply::ok_empty()
+        }
+
+        // build_frame: char path[≤256] -> FRAME desc[96]
+        cmd::BUILD_FRAME => Reply::ok(core.build_frame(&cstr(req)).to_vec()),
+
+        // l2_init_qso: {u8 desc[96]; u8 mode} -> u16 qso
+        cmd::L2_INIT_QSO => {
+            if req.len() < FRAME_DESC_LEN + 1 {
+                return Reply::fail();
+            }
+            let qso = core.init_qso(&req[..FRAME_DESC_LEN], req[FRAME_DESC_LEN]);
+            Reply::ok(qso.to_le_bytes().to_vec())
+        }
+
+        // l2_bef: {u8 func; u16 val}
+        cmd::L2_BEF => {
+            let func = req.first().copied().unwrap_or(0);
+            core.bef(func, u16_at(req, 1).unwrap_or(0));
+            Reply::ok_empty()
+        }
+
+        // l2_ialloc: {u16 qso; u16 len} -> u8 ok
+        cmd::L2_IALLOC => {
+            let (qso, len) = (u16_at(req, 0).unwrap_or(0), u16_at(req, 2).unwrap_or(0));
+            Reply::ok(vec![core.ialloc(qso, len) as u8])
+        }
+
+        // l2_send_frame: {u16 qso; u8 frame[]}
+        cmd::L2_SEND_FRAME => {
+            let qso = u16_at(req, 0).unwrap_or(0);
+            core.send_frame(qso, req.get(2..).unwrap_or(&[]));
+            Reply::ok_empty()
+        }
+
+        // l2_tx_frame: {FRAME desc[96]; u8 payload[]} -> u8 ok
+        cmd::L2_TX_FRAME => {
+            if req.len() < FRAME_DESC_LEN {
+                return Reply::fail();
+            }
+            let ok = core.tx_frame(&req[..FRAME_DESC_LEN], &req[FRAME_DESC_LEN..]);
+            Reply::ok(vec![ok as u8])
+        }
+
+        // l2_puts: {u16 qso; char str[]}
+        cmd::L2_PUTS => {
+            let qso = u16_at(req, 0).unwrap_or(0);
+            core.puts(qso, req.get(2..).unwrap_or(&[]));
+            Reply::ok_empty()
+        }
+
+        // l2_get_i: {u16 qso} -> 320-byte record
+        cmd::L2_GET_I => {
+            let qso = u16_at(req, 0).unwrap_or(0);
+            Reply::ok(sized_record(core.get_i(qso), REC_GET_I_LEN))
+        }
+
+        // l2_get_f: {u16 qso} -> 96-byte FRAME descriptor
+        cmd::L2_GET_F => {
+            let qso = u16_at(req, 0).unwrap_or(0);
+            Reply::ok(core.get_f(qso).to_vec())
+        }
+
+        // l2_get_qnum: {u8 desc[96]} -> u16 qso
+        cmd::L2_GET_QNUM => {
+            if req.len() < FRAME_DESC_LEN {
+                return Reply::fail();
+            }
+            Reply::ok(core.get_qnum(&req[..FRAME_DESC_LEN]).to_le_bytes().to_vec())
+        }
+
+        // l2_check_path: char "<src> <dst>"[512] -> u16
+        cmd::L2_CHECK_PATH => Reply::ok(core.check_path(&cstr(req)).to_le_bytes().to_vec()),
+
+        // l2_get_sabm: char callsign -> u16 qso (0 = none)
+        cmd::L2_GET_SABM => Reply::ok(core.get_sabm(&cstr(req)).to_le_bytes().to_vec()),
+
+        // l2_stat: {u8 func; u16 val} -> u16
+        cmd::L2_STAT => {
+            let func = req.first().copied().unwrap_or(0);
+            let r = core.stat(func, u16_at(req, 1).unwrap_or(0));
+            Reply::ok(r.to_le_bytes().to_vec())
+        }
+
+        // ch_state / ch_active: {u8 chan} -> u8
+        cmd::CH_STATE => Reply::ok(vec![core.ch_state(req.first().copied().unwrap_or(0))]),
+        cmd::CH_ACTIVE => Reply::ok(vec![core.ch_active(req.first().copied().unwrap_or(0))]),
+
+        // get_ident: {u8 chan} -> 20-byte record
+        cmd::GET_IDENT => Reply::ok(core.get_ident(req.first().copied().unwrap_or(0)).to_vec()),
+
+        // l2_set_monitor: u8 cfg[13] -> u8 ok
+        cmd::L2_SET_MONITOR => Reply::ok(vec![core.set_monitor(req) as u8]),
+        // l2_get_monitor: () -> 406-byte record
+        cmd::L2_GET_MONITOR => {
+            let mut rec = core.get_monitor();
+            rec.resize(REC_MONITOR_LEN, 0);
+            Reply::ok(rec)
+        }
+        cmd::L2_CLR_MONITOR => {
+            core.clr_monitor();
+            Reply::ok_empty()
+        }
+
+        // Any other verified-but-unimplemented command: report failure (status 0)
+        // rather than a bogus success.
+        _ => Reply::fail(),
+    }
+}
+
+/// Pad/truncate an optional record to its fixed on-wire size (None → zeroed).
+fn sized_record(rec: Option<Vec<u8>>, len: usize) -> Vec<u8> {
+    let mut v = rec.unwrap_or_default();
+    v.resize(len, 0);
+    v
+}
+
+/// Extract a C string (up to the first NUL, else the whole slice) as UTF-8-lossy.
+fn cstr(req: &[u8]) -> String {
+    let end = req.iter().position(|&b| b == 0).unwrap_or(req.len());
+    String::from_utf8_lossy(&req[..end]).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::MockCore;
+    use crate::protocol::FRAME_DESC_LEN;
+
+    #[test]
+    fn ax_init_reports_ok_and_marks_core() {
+        let mut core = MockCore::default();
+        let r = dispatch(cmd::AX_INIT, &[], &mut core);
+        assert_eq!(r.status, STATUS_OK);
+        assert_eq!(r.data, vec![1]);
+        assert!(core.initialized);
+    }
+
+    #[test]
+    fn connect_flow_init_qso_then_bef() {
+        let mut core = MockCore::default();
+        // l2_fconnect => l2_init_qso(desc,mode=1) + l2_bef(func=1)
+        let mut req = vec![0u8; FRAME_DESC_LEN];
+        req.push(1); // mode
+        let r = dispatch(cmd::L2_INIT_QSO, &req, &mut core);
+        assert_eq!(r.status, STATUS_OK);
+        assert_eq!(r.data, 1u16.to_le_bytes(), "first QSO number");
+        let r2 = dispatch(cmd::L2_BEF, &[1, 0, 0], &mut core);
+        assert_eq!(r2.status, STATUS_OK);
+    }
+
+    #[test]
+    fn send_frame_reaches_core() {
+        let mut core = MockCore::default();
+        let mut req = 7u16.to_le_bytes().to_vec(); // qso 7
+        req.extend_from_slice(b"hello");
+        let r = dispatch(cmd::L2_SEND_FRAME, &req, &mut core);
+        assert_eq!(r.status, STATUS_OK);
+        assert_eq!(core.sent, vec![(7u16, b"hello".to_vec())]);
+    }
+
+    #[test]
+    fn pointer_records_are_fixed_size() {
+        let mut core = MockCore::default();
+        assert_eq!(
+            dispatch(cmd::L2_GET_I, &[0, 0], &mut core).data.len(),
+            REC_GET_I_LEN
+        );
+        assert_eq!(
+            dispatch(cmd::GET_IDENT, &[0], &mut core).data.len(),
+            REC_IDENT_LEN
+        );
+        assert_eq!(
+            dispatch(cmd::L2_GET_MONITOR, &[], &mut core).data.len(),
+            REC_MONITOR_LEN
+        );
+    }
+
+    #[test]
+    fn unsupported_command_fails() {
+        let mut core = MockCore::default();
+        let r = dispatch(0x27 /* check_node, not implemented */, &[], &mut core);
+        assert_eq!(r.status, STATUS_FAIL);
+    }
+
+    #[test]
+    fn malformed_init_qso_fails() {
+        let mut core = MockCore::default();
+        let r = dispatch(cmd::L2_INIT_QSO, &[0, 0, 0], &mut core); // too short
+        assert_eq!(r.status, STATUS_FAIL);
+    }
+}

@@ -1,0 +1,25 @@
+//! FlexNet client-API compatibility shim — library core.
+//!
+//! This crate reimplements the **server side** of the FlexNet API gateway (the
+//! role played by `FLEXCTL.EXE` on NT-family Windows), so unmodified 32-bit
+//! FlexNet applications — linked against the original `Flxapi32.dll` — talk to
+//! the FluxNet core instead of the FlexNet kernel.
+//!
+//! The pieces:
+//! * [`mailbox`] — the 1224-byte `FlexNet API RAM` request/reply record codec.
+//! * [`protocol`] — command numbers + request/reply struct shapes.
+//! * [`dispatch`] — decode a request, drive a [`CoreClient`], encode the reply.
+//! * [`core`] — the bridge trait to the FluxNet core (+ an in-process mock).
+//!
+//! Everything here is pure and cross-platform, and unit-tested on any host. The
+//! Windows named-object transport that feeds it lives in the binary
+//! (`main.rs`, behind `cfg(windows)`).
+
+pub mod core;
+pub mod dispatch;
+pub mod mailbox;
+pub mod protocol;
+
+pub use crate::core::{CoreClient, MockCore};
+pub use crate::dispatch::{dispatch, Reply};
+pub use crate::mailbox::{MailboxView, MAILBOX_SIZE};
