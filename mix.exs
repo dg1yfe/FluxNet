@@ -13,15 +13,16 @@ defmodule Fluxnet.MixProject do
     ]
   end
 
-  # The always-on daemon release. Includes flux_station (+ its deps: flux_core,
-  # flux_channel, flux_native). Build with `MIX_ENV=prod mix release`; run/install
-  # as a service per `deploy/`. Station config comes from FLUXNET_CONFIG at boot
-  # (see config/runtime.exs).
+  # The always-on daemon release. Bundles the station (flux_station + its deps:
+  # flux_core, flux_channel, flux_native) and the web console (flux_web, serving
+  # on http://localhost:8080). Build with `MIX_ENV=prod mix release`; run/install
+  # as a service per `deploy/`. Station config comes from FLUXNET_CONFIG at boot;
+  # the console reads the running station (see config/runtime.exs).
   defp releases do
     [
       fluxnet: [
         version: "0.1.0",
-        applications: [flux_station: :permanent]
+        applications: [flux_station: :permanent, flux_web: :permanent]
       ]
     ]
   end

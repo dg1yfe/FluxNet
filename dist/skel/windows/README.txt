@@ -16,7 +16,7 @@ Command line
     start.bat            start the station (opens a console window)
     stop.bat             stop it
     console.bat          remote shell into the running node
-    Web console          http://localhost:8080   (if the console app is bundled)
+    Web console          http://localhost:8080   (bundled; up once the daemon is)
 
 Always-on?
     Install as a Windows service (erlsrv) - see service\README.md.

@@ -8,12 +8,17 @@ UI via the `flux_flexapi` shim).
 
 ## Run it
 
-`flux_web` is an umbrella app; its endpoint starts with the app on
+`flux_web` is an umbrella app; its endpoint (Bandit) starts with the app on
 **http://localhost:8080**:
 
 ```sh
 iex -S mix          # then open http://localhost:8080
 ```
+
+It is also **bundled into the `fluxnet` release** (see the root `mix.exs`), so a
+deployed station serves the console at the same URL with no extra process — there
+the source is switched to `Station` automatically (`FLUX_WEB_PORT` overrides the
+port). See `dist/README.md`.
 
 ## State sources
 
@@ -28,6 +33,8 @@ The dashboard polls a `FluxWeb.Source` (config `:flux_web, :source`):
 
 - ✅ The dashboard **mounts and renders** the full snapshot (channels/links/monitor/
   node), with a 1 s refresh — unit-tested with `Phoenix.LiveViewTest`.
+- ✅ **Bundled in the `fluxnet` release** and verified serving (HTTP 200, assets +
+  LiveView JS) from a built release, reading the live `Station` source.
 - ⏳ **Browser live-update** (the `LiveSocket` connect) is wired with the prebuilt
   Phoenix/LiveView JS served straight from the deps (no bundler), but is **pending
   real-browser validation**.

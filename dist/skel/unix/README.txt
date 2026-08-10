@@ -14,7 +14,7 @@ are bundled inside fluxnet/.
 
      Remote shell into it:  ./console
      Stop it:               ./stop        (from another terminal)
-     Web console:           http://localhost:8080   (if the console app is bundled)
+     Web console:           http://localhost:8080   (bundled; up once the daemon is)
 
 3. Always-on?
      Install as a system service (systemd / launchd) — see service/README.txt.

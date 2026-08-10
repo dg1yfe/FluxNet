@@ -21,7 +21,7 @@ co-located `station.toml` and `FLUXNET_DATA` to `./data`.
 ### Linux / macOS — `fluxnet-<ver>-<os>-<arch>/`
 
 ```
-fluxnet/            the BEAM daemon: bundled Erlang runtime + the flux_native NIF
+fluxnet/            the BEAM daemon (station + web console): Erlang runtime + flux_native NIF
 station.toml        your config (edit this)
 start  stop  console   relocatable run scripts  (./start runs it, foreground)
 flux_rawfd          AXIP raw-socket helper (only if AXIP is used; needs privileges)
@@ -36,7 +36,7 @@ shell). For always-on, install the unit in `service/`.
 ### Windows — `fluxnet-<ver>-windows-x64/`
 
 ```
-fluxnet\            the BEAM daemon: bundled Erlang runtime + the flux_native NIF
+fluxnet\            the BEAM daemon (station + web console): Erlang runtime + flux_native NIF
 flux_launcher.exe   double-click launcher — starts the station hidden + tray icon
 flux_flexapi.exe    FlexNet-API compatibility shim (spawned by the station)
 station.toml        your config (edit this)
@@ -86,12 +86,15 @@ fight over the same objects.
 
 ## The web console (`flux_web`)
 
-The `Open Console` action and `http://localhost:8080` assume the web console is in
-the release. It is a separate umbrella app and **not yet folded into `fluxnet`**;
-until it is, that URL won't answer. Two ways to include it later:
-- add `flux_web` to the release `applications` in the root `mix.exs` (one release,
-  daemon + console together), or
-- ship a second release for it.
+**Included in the release.** The `fluxnet` release bundles `flux_web` alongside the
+station, so the console serves at **`http://localhost:8080`** as soon as the daemon
+is up — no extra process. In the release it reads the **running station** (the
+`FluxWeb.Source.Station` source); a standalone `mix` console still shows canned
+demo data. Bind it elsewhere with `FLUX_WEB_PORT` (default `8080`, localhost-only).
+
+Assets are served straight from the bundled app/deps (no bundler step): `app.css`
+/`app.js` from `flux_web`'s `priv/static`, and the Phoenix/LiveView JS from the
+`phoenix` / `phoenix_live_view` deps — all packaged into the release.
 
 ## Building a bundle
 

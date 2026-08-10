@@ -2,8 +2,9 @@
 
 FluxNet ships an OTP release, **`fluxnet`**, that runs the station daemon
 (`flux_station`: the KISS channel + an optional digipeater) supervised and
-restart-safe. The channel reconnects on its own, so the service rides out the
-TNC/soundmodem restarting.
+restart-safe, together with the **web console** (`flux_web`, on
+`http://localhost:8080`). The channel reconnects on its own, so the service rides
+out the TNC/soundmodem restarting.
 
 ## 1. Build the release
 

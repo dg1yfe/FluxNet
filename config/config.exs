@@ -5,6 +5,8 @@ import Config
 
 # ---- flux_web: the operator console (Phoenix LiveView) ----------------------
 config :flux_web, FluxWeb.Endpoint,
+  # Serve with Bandit (the dep), not the Phoenix-default Cowboy adapter.
+  adapter: Bandit.PhoenixAdapter,
   url: [host: "localhost"],
   http: [ip: {127, 0, 0, 1}, port: 8080],
   # bind a port everywhere except tests (which drive the endpoint in-process)
