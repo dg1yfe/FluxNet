@@ -14,9 +14,15 @@ defmodule FluxCore.L3.Neighbor do
   The caller supplies the link's `:tx` (channel send) and an `:on_link` hook to
   wire the channel's RX routing to the link (e.g. `KISS.TCP.attach/4`).
 
+  The advertisement wire format is pluggable via `:protocol` — FluxNet's native
+  `FluxCore.L3.Protocol` by default, or `FluxCore.L3.Protocol.FlexNet` for
+  bit-exact interop with legacy FlexNet nodes (both expose `encode_advert/1` +
+  `decode_advert/1`).
+
   ## Options
     * `:router`, `:local`, `:neighbor` (callsigns), `:tx` (fun/1) — required
     * `:cost` — base link cost fed to the router's metric (default 1)
+    * `:protocol` — advertisement codec module (default `FluxCore.L3.Protocol`)
     * `:on_link` — `fun(link_pid)` run after the link starts (wire channel routing)
     * `:link_opts` — extra opts for the L2 link (`:t1`, `:n2`, …)
     * `:name`
@@ -40,6 +46,7 @@ defmodule FluxCore.L3.Neighbor do
     neighbor = Keyword.fetch!(opts, :neighbor)
     tx = Keyword.fetch!(opts, :tx)
     cost = Keyword.get(opts, :cost, 1)
+    protocol = Keyword.get(opts, :protocol, Protocol)
 
     {:ok, link} =
       Link.start_link(
@@ -49,10 +56,15 @@ defmodule FluxCore.L3.Neighbor do
 
     if cb = Keyword.get(opts, :on_link), do: cb.(link)
 
-    :ok = Router.add_neighbor(router, neighbor, cost: cost, send: fn adv -> push(link, adv) end)
+    :ok =
+      Router.add_neighbor(router, neighbor,
+        cost: cost,
+        send: fn adv -> push(link, protocol, adv) end
+      )
+
     Link.connect(link)
 
-    {:ok, %{router: router, neighbor: neighbor, link: link}}
+    {:ok, %{router: router, neighbor: neighbor, link: link, protocol: protocol}}
   end
 
   @impl true
@@ -66,7 +78,7 @@ defmodule FluxCore.L3.Neighbor do
   end
 
   def handle_info({:l2, link, {:data, bytes}}, %{link: link} = s) do
-    Router.learn(s.router, s.neighbor, Protocol.decode_advert(bytes))
+    Router.learn(s.router, s.neighbor, s.protocol.decode_advert(bytes))
     {:noreply, s}
   end
 
@@ -82,6 +94,6 @@ defmodule FluxCore.L3.Neighbor do
 
   def handle_info(_msg, s), do: {:noreply, s}
 
-  defp push(_link, []), do: :ok
-  defp push(link, adv), do: Link.send_data(link, Protocol.encode_advert(adv))
+  defp push(_link, _protocol, []), do: :ok
+  defp push(link, protocol, adv), do: Link.send_data(link, protocol.encode_advert(adv))
 end

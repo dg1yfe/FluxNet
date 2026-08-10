@@ -7,6 +7,7 @@ defmodule FluxChannel.L3OnAirTest do
   alias FluxChannel.Loopback
   alias FluxCore.L2.Link
   alias FluxCore.L3.{Neighbor, Relay, Router}
+  alias FluxCore.L3.Protocol.FlexNet
 
   defp eventually(_fun, remaining) when remaining <= 0, do: false
 
@@ -55,6 +56,43 @@ defmodule FluxChannel.L3OnAirTest do
     assert {:ok, %{next_hop: "BBB-2", cost: 1}} = Router.resolve(ra, "SVC-1")
     # and B learns A's local
     assert {:ok, %{cost: 1}} = Router.resolve(rb, "AAA-1")
+  end
+
+  test "two nodes converge using the bit-exact FlexNet inter-node wire format" do
+    {:ok, ch} = Loopback.start_link()
+
+    {:ok, ra} = Router.start_link(locals: ["AAA-1"], advertise_ms: 60_000)
+
+    {:ok, _na} =
+      Neighbor.start_link(
+        router: ra,
+        local: "AAA-1",
+        neighbor: "BBB-2",
+        cost: 1,
+        protocol: FlexNet,
+        tx: fn b -> Loopback.tx(ch, :a, b) end,
+        on_link: fn link -> Loopback.attach(ch, :a, link) end,
+        link_opts: [t1: 500, n2: 8]
+      )
+
+    {:ok, rb} = Router.start_link(locals: ["BBB-2", "SVC-1"], advertise_ms: 60_000)
+
+    {:ok, _nb} =
+      Neighbor.start_link(
+        router: rb,
+        local: "BBB-2",
+        neighbor: "AAA-1",
+        cost: 1,
+        protocol: FlexNet,
+        tx: fn b -> Loopback.tx(ch, :b, b) end,
+        on_link: fn link -> Loopback.attach(ch, :b, link) end,
+        link_opts: [t1: 500, n2: 8]
+      )
+
+    # SVC-1 (behind B) is learned by A purely from B's FlexNet-format advertisement.
+    assert eventually(fn -> match?({:ok, _}, Router.resolve(ra, "SVC-1")) end, 4_000)
+    assert {:ok, %{next_hop: "BBB-2"}} = Router.resolve(ra, "SVC-1")
+    assert {:ok, _} = Router.resolve(rb, "AAA-1")
   end
 
   test "relay splices two connected links (routed CONNECT)" do
