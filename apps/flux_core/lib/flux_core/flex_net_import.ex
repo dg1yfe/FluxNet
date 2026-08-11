@@ -16,7 +16,7 @@ defmodule FluxCore.FlexNetImport do
 
     * `6PACK.DLL` → `type = "sixpack"` (Port→serial, COM Baudrate→speed, TxDelays→txd)
     * `KISS.DLL`  → `type = "serial"`  (Port→serial, Baudrate→speed)
-    * `axip.dll`  → `type = "axudp"`   (peers live outside Drv32 — add by hand)
+    * `axip.dll`  → `type = "axudp"`   (bind `Port` + `Destinations[]`/`Destination Ports[]` → `peers`)
     * `PR430.DLL` (soundcard), `ipx.dll` (obsolete), the node (`flxnod32`) → comments
 
   The output is a starting point to review, not a silent takeover — always writes
@@ -128,7 +128,7 @@ defmodule FluxCore.FlexNetImport do
         {:port, kiss_port(n, v)}
 
       d when d in ["axip.dll", "axip"] ->
-        {:port, axip_port(n)}
+        {:port, axip_port(n, v)}
 
       "pr430.dll" ->
         {:note,
@@ -172,13 +172,73 @@ defmodule FluxCore.FlexNetImport do
     }
   end
 
-  defp axip_port(n) do
-    %{
-      id: n,
-      type: "axudp",
-      note: "axip.dll -> AXUDP; add  peers = [\"host:port\"]  (peers live outside Drv32)"
-    }
+  # axip.dll's peers ARE in the same Drv32\Channel key (verified in the RE): a local
+  # bind `Port` plus the parallel per-channel arrays Destinations[] (u32 IPv4) and
+  # `Destination Ports` (big-endian u16). Peer i is live iff its IP and port are both
+  # non-zero. NB: `Port` here is a 2-byte BE bind port, NOT a COM string as it is for
+  # 6PACK/KISS -- interpret each value in the context of its driver.
+  defp axip_port(n, v) do
+    peers = axip_peers(v)
+
+    base =
+      case axip_bind_port(v) do
+        nil -> %{id: n, type: "axudp"}
+        p -> %{id: n, type: "axudp", port: p}
+      end
+
+    case peers do
+      [] ->
+        Map.put(
+          base,
+          :note,
+          "axip.dll -> AXUDP: no configured peers in the registry; add peers = [\"host:port\"] by hand"
+        )
+
+      _ ->
+        base
+        |> Map.put(:peers, peers)
+        |> Map.put(
+          :note,
+          "axip.dll -> AXUDP (#{length(peers)} peer[s]); per-peer Modes[] not carried (semantics undecoded)"
+        )
+    end
   end
+
+  # `Port` for axip is REG_BINARY, 2 bytes big-endian (the stored htons() result).
+  defp axip_bind_port(v) do
+    case Map.get(v, "Port") do
+      <<p::16-big>> -> p
+      _ -> nil
+    end
+  end
+
+  defp axip_peers(v) do
+    count = int(v, "Channels") || 0
+    ips = chunk(Map.get(v, "Destinations"), 4)
+    ports = chunk(Map.get(v, "Destination Ports"), 2)
+    limit = if count > 0, do: count, else: min(length(ips), length(ports))
+
+    Enum.zip(ips, ports)
+    |> Enum.take(limit)
+    |> Enum.flat_map(fn {ip, port} ->
+      case {ipv4(ip), be16(port)} do
+        {addr, p} when is_binary(addr) and is_integer(p) and p > 0 and addr != "0.0.0.0" ->
+          ["#{addr}:#{p}"]
+
+        _ ->
+          []
+      end
+    end)
+  end
+
+  defp chunk(bin, size) when is_binary(bin), do: for(<<c::binary-size(^size) <- bin>>, do: c)
+  defp chunk(_bin, _size), do: []
+
+  defp ipv4(<<a, b, c, d>>), do: "#{a}.#{b}.#{c}.#{d}"
+  defp ipv4(_), do: nil
+
+  defp be16(<<p::16-big>>), do: p
+  defp be16(_), do: nil
 
   # ---- TOML rendering ---------------------------------------------------------
   defp header do
@@ -201,8 +261,10 @@ defmodule FluxCore.FlexNetImport do
         kv("type", p[:type]),
         kv("serial", p[:serial]),
         kv("speed", p[:speed]),
+        kv("port", p[:port]),
         kv("channel", p[:channel]),
-        kv("txd", p[:txd])
+        kv("txd", p[:txd]),
+        peers_kv(p[:peers])
       ]
       |> Enum.reject(&is_nil/1)
 
@@ -221,6 +283,12 @@ defmodule FluxCore.FlexNetImport do
   defp kv(_k, nil), do: nil
   defp kv(k, v) when is_integer(v), do: "#{k} = #{v}"
   defp kv(k, v) when is_binary(v), do: ~s(#{k} = "#{v}")
+
+  defp peers_kv(nil), do: nil
+  defp peers_kv([]), do: nil
+
+  defp peers_kv(peers) when is_list(peers),
+    do: "peers = [" <> Enum.map_join(peers, ", ", &~s("#{&1}")) <> "]"
 
   # ---- value helpers ----------------------------------------------------------
   defp dll_name(v),

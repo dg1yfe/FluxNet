@@ -18,7 +18,19 @@ defmodule FluxCore.FlexNetImportTest do
         }
       },
       %{channel: 1, values: %{"DLL" => "KISS.DLL", "Port" => "COM3", "Baudrate" => 9600}},
-      %{channel: 2, values: %{"DLL" => "axip.dll"}},
+      %{
+        channel: 2,
+        values: %{
+          "DLL" => "axip.dll",
+          # axip: `Port` is a 2-byte big-endian bind port (93), NOT a COM string.
+          "Port" => <<0, 93>>,
+          "Channels" => 2,
+          # two parallel arrays: 44.0.0.1 and 10.0.0.5 ...
+          "Destinations" => <<44, 0, 0, 1, 10, 0, 0, 5>>,
+          # ... on ports 93 and 10093 (0x276D), both big-endian.
+          "Destination Ports" => <<0, 93, 0x27, 0x6D>>
+        }
+      },
       %{channel: 3, values: %{"DLL" => "PR430.DLL"}},
       %{channel: 15, values: %{"DLL" => "flxnod32.dll"}}
     ]
@@ -36,8 +48,10 @@ defmodule FluxCore.FlexNetImportTest do
     assert toml =~ ~s(type = "serial")
     assert toml =~ ~s(serial = "COM3")
     assert toml =~ "speed = 9600"
-    # axip -> axudp
+    # axip -> axudp, with the bind port and the parallel peer arrays decoded
     assert toml =~ ~s(type = "axudp")
+    assert toml =~ "port = 93"
+    assert toml =~ ~s(peers = ["44.0.0.1:93", "10.0.0.5:10093"])
     # unmapped drivers become review comments (nothing silently dropped)
     assert toml =~ "PR430"
     assert toml =~ "node/digipeater"
@@ -54,6 +68,11 @@ defmodule FluxCore.FlexNetImportTest do
 
     p0 = Enum.find(config.ports, &(&1.id == 0))
     assert p0.serial == "COM1" and p0.speed == 19_200 and p0.txd == 30
+
+    # the axip peers survive the round-trip as {host, port} tuples FluxNet AXUDP uses
+    p2 = Enum.find(config.ports, &(&1.id == 2))
+    assert p2.port == 93
+    assert p2.peers == [{~c"44.0.0.1", 93}, {~c"10.0.0.5", 10_093}]
   end
 
   test "registry read is Windows-only" do
