@@ -1,0 +1,58 @@
+# flxapi32 — clean-room `Flxapi32.dll` (FlexNet client API)
+
+The **client** half of the FlexNet API. FlexNet terminal/monitor apps (Paxon,
+flextalk, FLEXCTL) don't call the kernel directly — they `LoadLibrary`
+**`flxapi32.dll`** and `GetProcAddress` a set of `__cdecl` exports, which reach the
+kernel over a named shared-memory mailbox. FluxNet's [`flux_flexapi`](../flux_flexapi)
+sidecar already implements the **server** end; this crate is the matching **client**
+DLL, so an unmodified app loads *this* and reaches the FluxNet core — with **no
+proprietary FlexNet code on the machine**.
+
+Built **32-bit** (`i686-pc-windows-msvc`): it is loaded into 32-bit client
+processes, so it must match their bitness. The 64-bit `flux_flexapi` server talks to
+it over the bitness-neutral shared-memory mailbox.
+
+## How clients find us — *verified from Paxon (`GeraetFlexnetU.pas`, Ghidra)*
+
+```
+HKLM\Software\FlexNet  value "Home" (REG_SZ)  →  LoadLibraryExA("<Home>\flxapi32.dll")
+                                              →  GetProcAddress(<name>) × 40
+```
+
+So the installer writes `HKLM\Software\FlexNet\Home = <FluxNet install dir>` (only if
+absent — never clobbering a real FlexNet) and drops this DLL there. Paxon also opens
+the FlexNet named objects directly (`FlexNet QSO Data` / `QSO State Change` /
+`Connect Request` / `Unproto Received` / `Channel State` / `Trace Data` / `Node
+Frame` / `Digi`) — exactly the set `flux_flexapi` serves.
+
+## Export contract
+
+The original DLL exports **85** names; we export all 85 (clients bind by name —
+Paxon, FLEXCTL and flextalk all use `GetProcAddress`, so ordinals are not pinned; a
+`.def` can pin them later if a by-ordinal client appears). Paxon binds **40** of
+them, all connected-mode: `ax_init/ax_exit`, `build_frame/build_call/strcall`,
+`l2_connect/l2_fconnect/l2_get_sabm`, `l2_send_ui/l2_get_ui`,
+`l2_ialloc/l2_send_f/l2_send_frame/l2_send_char/l2_puts/l2_printf`,
+`l2_get_i/l2_get_f/l2_get_qnum`, `l2_set_pid/l2_bef`, the `l2_*_monitor` set,
+`l2_stat/l2_check_path`, `ch_state/ch_active/chused`,
+`get_ch*/get_ident/get_stat/get_tic/get_txdelay`, `calibrate/appl_watchdog/flxdbg`,
+`l1_version/l2_version`.
+
+## Status
+
+- **Milestone 1 (this commit) — surface.** All 85 exports present as `__cdecl`
+  stubs returning 0. Resolves "DLL nicht gefunden": a client loads us and binds
+  every symbol. Stub-return is ABI-safe under cdecl (caller-cleanup) regardless of a
+  function's real arity, so partial implementation is safe.
+- **Milestone 2 — the connected-mode 40.** Give the terminal subset real bodies over
+  the mailbox client (mirror of `flux_flexapi`'s `mailbox.rs`): create/open the named
+  objects, `flexnet_call(cmd, in, out)`, and detect the running server via the
+  liveness mutex (never launching `flexctl.exe`). Ordering matches the per-command
+  request/reply layouts in the analysis repo (`api-flxapi32-structs.md`).
+- **Later.** Router/IP/node/config exports for FLEXCTL + its plugins.
+
+## Build
+
+Built by [`dist/build.ps1`](../../dist/build.ps1) (`rustup target add
+i686-pc-windows-msvc` + a static-CRT `cargo build`) and staged into the bundle next
+to `flux_flexapi.exe`; the NSIS installer packages it and writes the `Home` pointer.

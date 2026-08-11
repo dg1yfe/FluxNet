@@ -51,9 +51,16 @@ Write-Host '==> sidecars (flux_launcher, flux_flexapi)'
 $env:RUSTFLAGS = '-C target-feature=+crt-static'
 cargo build --release --manifest-path sidecar\flux_launcher\Cargo.toml | Out-Null
 cargo build --release --manifest-path sidecar\flux_flexapi\Cargo.toml | Out-Null
-$env:RUSTFLAGS = ''
 Copy-Item sidecar\flux_launcher\target\release\flux_launcher.exe "$out\"
 Copy-Item sidecar\flux_flexapi\target\release\flux_flexapi.exe    "$out\"
+
+Write-Host '==> clean-room Flxapi32.dll (32-bit client shim for FlexNet apps, e.g. Paxon)'
+# Must be 32-bit: it is LoadLibrary'd into 32-bit client apps (Paxon/flextalk/FLEXCTL).
+# Static CRT keeps it self-contained inside the host process (no VC++ redist there).
+rustup target add i686-pc-windows-msvc | Out-Null
+cargo build --release --target i686-pc-windows-msvc --manifest-path sidecar\flxapi32\Cargo.toml | Out-Null
+$env:RUSTFLAGS = ''
+Copy-Item sidecar\flxapi32\target\i686-pc-windows-msvc\release\flxapi32.dll "$out\"
 
 Write-Host '==> config, run scripts, service template, docs'
 Copy-Item dist\station.toml.example "$out\station.toml"

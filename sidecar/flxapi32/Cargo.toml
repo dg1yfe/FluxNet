@@ -1,0 +1,21 @@
+[package]
+name = "flxapi32"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Clean-room 32-bit Flxapi32.dll — the FlexNet client API DLL, talking to the flux_flexapi server"
+
+[lib]
+# Produces flxapi32.dll on Windows. Must be built for i686-pc-windows-msvc: it is
+# loaded into 32-bit FlexNet client apps (Paxon, flextalk, FLEXCTL), so it has to
+# match their bitness. The 64-bit flux_flexapi server reaches it over the (bitness-
+# neutral) shared-memory mailbox.
+name = "flxapi32"
+crate-type = ["cdylib"]
+
+[profile.release]
+# Abort on panic: a Rust unwind must never cross the cdecl FFI boundary back into
+# Delphi. Keep the DLL small and dependency-light.
+panic = "abort"
+opt-level = "s"
+strip = true

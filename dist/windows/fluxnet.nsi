@@ -91,6 +91,17 @@ Section "FluxNet (required)" SEC_CORE
 
   ; Registry: install location + Add/Remove Programs entry.
   WriteRegStr HKLM "Software\${APPNAME}" "InstallDir" "$INSTDIR"
+
+  ; FlexNet client apps (Paxon, flextalk, FLEXCTL) locate flxapi32.dll via
+  ; HKLM\Software\FlexNet value "Home": they load "<Home>\flxapi32.dll". Point it at
+  ; our dir so they load OUR clean-room flxapi32.dll -> the FluxNet core. Write it
+  ; only when absent, so we never clobber a real FlexNet install's own pointer
+  ; (tracked with a flag so the uninstaller removes only what we added).
+  ReadRegStr $0 HKLM "Software\FlexNet" "Home"
+  ${If} $0 == ""
+    WriteRegStr HKLM "Software\FlexNet" "Home" "$INSTDIR"
+    WriteRegStr HKLM "Software\${APPNAME}" "WroteFlexNetHome" "1"
+  ${EndIf}
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayName" "${APPNAME} ${VERSION}"
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNINSTKEY}" "Publisher" "${PUBLISHER}"
@@ -202,6 +213,14 @@ Section "Uninstall"
   DeleteRegValue HKLM "${ENVKEY}" "FLUXNET_CONFIG"
   DeleteRegValue HKLM "${ENVKEY}" "FLUXNET_DATA"
   SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
+
+  ; Undo the FlexNet "Home" pointer only if WE set it (leave a real FlexNet's alone).
+  ReadRegStr $0 HKLM "Software\${APPNAME}" "WroteFlexNetHome"
+  ${If} $0 == "1"
+    DeleteRegValue HKLM "Software\FlexNet" "Home"
+    DeleteRegKey /ifempty HKLM "Software\FlexNet"
+  ${EndIf}
+
   DeleteRegKey HKLM "${UNINSTKEY}"
   DeleteRegKey HKLM "Software\${APPNAME}"
 
