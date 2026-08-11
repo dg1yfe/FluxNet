@@ -59,6 +59,12 @@ its internal APIs. The engine is a modern Erlang/OTP + Rust design (see [archite
 and where a modern idiom serves users better than a 1990s constraint, FluxNet takes it — as long as
 the **on-air / on-wire contract** is preserved.
 
+One such internal is FlexNet's **single-kernel port model**: the original L2 core caps at **15
+loadable transports** (port numbers `0x00`–`0x0E`, plus a built-in `SHELL` loopback at `0x0F` and
+the node/`APPL` plane at `0x10` — 17 addressable ports, one kernel; verified in `flexnet.dll`).
+FluxNet does not inherit that ceiling: it runs a channel per station process and scales by running
+more stations, not more ports inside one kernel.
+
 ## Verification status — read this before trusting a ✅/◑
 
 The levels above are deliberately conservative. A **◑ ("by contract")** means FluxNet implements the
