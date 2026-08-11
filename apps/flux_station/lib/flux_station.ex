@@ -20,8 +20,9 @@ defmodule FluxStation do
       just skips the node (with a warning) and stays a plain multi-port station.
     * (if `config.flexapi` names an existing executable) the `FlexApi.Gateway`
       (`FluxStation.FlexApi`) — the `flux_flexapi` sidecar, driving connected-mode
-      AX.25 for unmodified FlexNet apps over **port 0** (multi-port API is a
-      follow-on). Skipped (with a warning) if the sidecar isn't present.
+      AX.25 for unmodified FlexNet apps across **all ports** (the app picks the
+      channel via the FRAME descriptor's port byte, like the original kernel).
+      Skipped (with a warning) if the sidecar isn't present.
 
   Start it directly with `start_link/1`, or let `FluxStation.Application` start it
   from `:flux_station, :station` app env (set by `config/runtime.exs` from
@@ -120,9 +121,7 @@ defmodule FluxStation do
       node_call = c.node_call || base_call(c.mycall)
 
       # One channel entry per port for the node's per-port listeners + egress.
-      channels =
-        for p <- Config.ports(c),
-            do: %{port_id: p.id, mod: transport_mod(p.transport), channel: channel_name(p.id)}
+      channels = node_channels(c)
 
       # Which port each neighbour is reachable on — a routed CONNECT egresses there.
       neighbor_port = for p <- Config.ports(c), nb <- p.neighbors, into: %{}, do: {norm(nb), p.id}
@@ -169,6 +168,14 @@ defmodule FluxStation do
     end
   end
 
+  # One `%{port_id, mod, channel}` per port (for the node's listeners + the shim).
+  defp node_channels(%Config{} = c),
+    do:
+      for(
+        p <- Config.ports(c),
+        do: %{port_id: p.id, mod: transport_mod(p.transport), channel: channel_name(p.id)}
+      )
+
   defp norm(call), do: call |> Address.parse() |> Address.to_string()
 
   defp search_list(%Config{node_search_neighbors: nil} = c), do: c.node_neighbors
@@ -194,9 +201,9 @@ defmodule FluxStation do
          executable: exe,
          backend: FlexApi.LinkBackend,
          backend_opts: [
-           # Bound to port 0 for now; routing the shared-memory API by the FRAME
-           # port byte (so unmodified FlexNet apps see all ports) is a follow-on.
-           channel: {transport_mod(c.transport), channel_name(hd(Config.ports(c)).id)},
+           # All ports: the shim routes each connect/UI to the channel the app
+           # selected in the FRAME descriptor's port byte — like the original kernel.
+           channels: node_channels(c),
            local: c.mycall,
            router: router
          ],

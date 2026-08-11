@@ -6,8 +6,13 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   here via `handle_info/2` — so received data and link-state changes flow back to
   the client through the sidecar's mirror.
 
+  Like the original kernel, it serves **every port** through the one API: the app
+  selects a channel via the FRAME descriptor's port byte (+0x10), and a routed
+  connect/UI egresses that port's channel.
+
   `init/1` opts:
-    * `:channel` — `{mod, server}` (a `FluxChannel`), e.g. `{KISS.TCP, pid}`
+    * `:channels` — the ports to serve: `[%{port_id, mod, channel}]`. (`:channel` —
+      `{mod, server}` — is still accepted as the single-port form = port 0.)
     * `:local` — this station's callsign (SSID) the shim answers as
     * `:link_opts` — extra `L2.Link` opts (`:t1`/`:t3`/`:n2`), optional
 
@@ -27,12 +32,9 @@ defmodule FluxChannel.FlexApi.LinkBackend do
 
   @impl true
   def init(opts) do
-    {mod, ch} = Keyword.fetch!(opts, :channel)
-
     {:ok,
      %{
-       mod: mod,
-       ch: ch,
+       ports: ports_from_opts(opts),
        local: Keyword.fetch!(opts, :local),
        link_opts: Keyword.get(opts, :link_opts, []),
        router: Keyword.get(opts, :router),
@@ -43,19 +45,38 @@ defmodule FluxChannel.FlexApi.LinkBackend do
      }}
   end
 
-  @impl true
-  # ax_init: report the port up so the client's ch_state(0) reads "operational".
-  def handle_action(:init, state), do: {[{:ch_state, 0, @connected}], state}
+  # `channels: [%{port_id, mod, channel}]` (multi-port), or the legacy single
+  # `channel: {mod, ch}` (= port 0). Result: `%{port_id => {mod, channel}}`.
+  defp ports_from_opts(opts) do
+    case Keyword.get(opts, :channels) do
+      [_ | _] = chans ->
+        Map.new(chans, fn %{port_id: id, mod: mod, channel: ch} -> {id, {mod, ch}} end)
 
-  def handle_action({:connect, qso, path}, state) do
+      _ ->
+        {mod, ch} = Keyword.fetch!(opts, :channel)
+        %{0 => {mod, ch}}
+    end
+  end
+
+  # The {mod, channel} for a port; fall back to port 0 / any port if unknown.
+  defp channel_for(state, port),
+    do: state.ports[port] || state.ports[0] || state.ports |> Map.values() |> hd()
+
+  @impl true
+  # ax_init: report every port up so the client's ch_state(N) reads "operational".
+  def handle_action(:init, state),
+    do: {for({id, _} <- state.ports, do: {:ch_state, id, @connected}), state}
+
+  def handle_action({:connect, qso, port, path}, state) do
+    {mod, ch} = channel_for(state, port)
     [dest | digis] = String.split(path)
-    tx = fn bytes -> state.mod.send_frame(state.ch, bytes) end
+    tx = fn bytes -> mod.send_frame(ch, bytes) end
 
     opts =
       [local: state.local, remote: dest, tx: tx, owner: self(), path: digis] ++ state.link_opts
 
     {:ok, link} = Link.start_link(opts)
-    :ok = state.mod.attach(state.ch, state.local, dest, link)
+    :ok = mod.attach(ch, state.local, dest, link)
     Link.connect(link)
 
     state = %{
@@ -73,7 +94,8 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     {[], state}
   end
 
-  def handle_action({:send_ui, path, pid, data}, state) do
+  def handle_action({:send_ui, port, path, pid, data}, state) do
+    {mod, ch} = channel_for(state, port)
     [dest | digis] = String.split(path)
 
     frame = %{
@@ -83,7 +105,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
         digis: Enum.map(digis, &Address.parse/1)
     }
 
-    state.mod.send_frame(state.ch, Frame.encode(frame))
+    mod.send_frame(ch, Frame.encode(frame))
     {[], state}
   end
 
@@ -104,13 +126,13 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   defp subscribe_monitor(%{monitor_subscribed: true} = state, _on?), do: state
   defp subscribe_monitor(state, false), do: state
 
-  defp subscribe_monitor(%{mod: mod, ch: ch} = state, true) do
-    if function_exported?(mod, :monitor, 2) do
+  # Tap every port's monitor, so flxtrace sees traffic on all channels.
+  defp subscribe_monitor(state, true) do
+    for {_id, {mod, ch}} <- state.ports, function_exported?(mod, :monitor, 2) do
       mod.monitor(ch, self())
-      %{state | monitor_subscribed: true}
-    else
-      state
     end
+
+    %{state | monitor_subscribed: true}
   end
 
   @impl true

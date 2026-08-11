@@ -31,9 +31,9 @@ defmodule FluxChannel.FlexApi.Protocol do
   @typedoc "A decoded action from the sidecar."
   @type action ::
           :init
-          | {:connect, qso :: non_neg_integer(), path :: binary()}
+          | {:connect, qso :: non_neg_integer(), port :: byte(), path :: binary()}
           | {:send, qso :: non_neg_integer(), data :: binary()}
-          | {:send_ui, path :: binary(), pid :: byte(), data :: binary()}
+          | {:send_ui, port :: byte(), path :: binary(), pid :: byte(), data :: binary()}
           | {:disconnect, qso :: non_neg_integer()}
           | {:monitor_set, on? :: boolean()}
           | {:unknown, tag :: byte(), body :: binary()}
@@ -50,12 +50,15 @@ defmodule FluxChannel.FlexApi.Protocol do
   @doc "Decode an action body from the sidecar."
   @spec decode_action(binary()) :: action()
   def decode_action(<<@a_init, _::binary>>), do: :init
-  def decode_action(<<@a_connect, qso::little-16, path::binary>>), do: {:connect, qso, path}
+
+  def decode_action(<<@a_connect, qso::little-16, port, path::binary>>),
+    do: {:connect, qso, port, path}
+
   def decode_action(<<@a_send, qso::little-16, data::binary>>), do: {:send, qso, data}
 
-  def decode_action(<<@a_send_ui, rest::binary>>) do
+  def decode_action(<<@a_send_ui, port, rest::binary>>) do
     {path, <<pid, data::binary>>} = split_cstr(rest)
-    {:send_ui, path, pid, data}
+    {:send_ui, port, path, pid, data}
   end
 
   def decode_action(<<@a_disconnect, qso::little-16, _::binary>>), do: {:disconnect, qso}

@@ -18,12 +18,12 @@ defmodule FluxChannel.FlexApi.LoopbackBackend do
   def handle_action(:init, state), do: {[], state}
 
   # Connect: report the sidecar-assigned QSO immediately connected (state 1).
-  def handle_action({:connect, qso, _path}, state), do: {[{:link_state, qso, 1}], state}
+  def handle_action({:connect, qso, _port, _path}, state), do: {[{:link_state, qso, 1}], state}
 
   # Send: echo the bytes straight back as this QSO's receive data.
   def handle_action({:send, qso, data}, state), do: {[{:rx, qso, data}], state}
 
-  def handle_action({:send_ui, _path, _pid, _data}, state), do: {[], state}
+  def handle_action({:send_ui, _port, _path, _pid, _data}, state), do: {[], state}
   def handle_action({:disconnect, qso}, state), do: {[{:link_state, qso, 0}], state}
   def handle_action({:monitor_set, _on?}, state), do: {[], state}
   def handle_action({:unknown, _tag, _body}, state), do: {[], state}

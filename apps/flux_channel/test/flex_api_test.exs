@@ -12,11 +12,14 @@ defmodule FluxChannel.FlexApiTest do
   describe "Protocol" do
     test "decodes each action" do
       assert :init = Protocol.decode_action(<<0x01>>)
-      assert {:connect, 1, "DB0ABC"} = Protocol.decode_action(<<0x10, 1::little-16, "DB0ABC">>)
+
+      assert {:connect, 1, 0, "DB0ABC"} =
+               Protocol.decode_action(<<0x10, 1::little-16, 0, "DB0ABC">>)
+
       assert {:send, 7, "hi"} = Protocol.decode_action(<<0x11, 7::little-16, "hi">>)
 
-      assert {:send_ui, "DB0X", 0xF0, "beacon"} =
-               Protocol.decode_action(<<0x12, "DB0X\0", 0xF0, "beacon">>)
+      assert {:send_ui, 1, "DB0X", 0xF0, "beacon"} =
+               Protocol.decode_action(<<0x12, 1, "DB0X\0", 0xF0, "beacon">>)
 
       assert {:disconnect, 3} = Protocol.decode_action(<<0x14, 3::little-16>>)
       assert {:monitor_set, true} = Protocol.decode_action(<<0x17, 1>>)
@@ -42,7 +45,7 @@ defmodule FluxChannel.FlexApiTest do
 
     test "connect action yields a link_state push", %{state: state} do
       {pushes, _state} =
-        Dispatch.on_action(<<0x10, 1::little-16, "DB0ABC">>, LoopbackBackend, state)
+        Dispatch.on_action(<<0x10, 1::little-16, 0, "DB0ABC">>, LoopbackBackend, state)
 
       assert pushes == [Protocol.encode_push({:link_state, 1, 1})]
     end

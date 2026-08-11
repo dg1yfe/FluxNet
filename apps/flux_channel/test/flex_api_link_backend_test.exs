@@ -35,7 +35,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
 
   test "connect / send / receive over real AX.25 on the bus", %{bstate: bstate, peer: peer} do
     # Connect QSO 1 to DB0PR — starts an L2.Link, SABM goes out, peer accepts.
-    {[], bstate} = LinkBackend.handle_action({:connect, 1, "DB0PR"}, bstate)
+    {[], bstate} = LinkBackend.handle_action({:connect, 1, 0, "DB0PR"}, bstate)
 
     # The shim link reaches :connected → a link_state push for the QSO.
     {pushes, bstate} = feed_backend(bstate, peer)
@@ -52,7 +52,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
   end
 
   test "disconnect tears the QSO down and pushes link_state 0", %{bstate: bstate, peer: peer} do
-    {[], bstate} = LinkBackend.handle_action({:connect, 1, "DB0PR"}, bstate)
+    {[], bstate} = LinkBackend.handle_action({:connect, 1, 0, "DB0PR"}, bstate)
     {[{:link_state, 1, 1}], bstate} = feed_backend(bstate, peer)
 
     {[], bstate} = LinkBackend.handle_action({:disconnect, 1}, bstate)
@@ -87,6 +87,39 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
 
   test "route refresh with no router yields nothing", %{bstate: bstate} do
     assert {[], _} = LinkBackend.handle_info(:refresh_routes, %{bstate | router: nil})
+  end
+
+  test "multi-port: a connect egresses the port selected in the FRAME (+0x10)" do
+    # Two ports on two media. DB0PR is reachable ONLY on port 1's medium.
+    {:ok, bus0} = SharedBus.start_link()
+    {:ok, bus1} = SharedBus.start_link()
+    {:ok, cha0} = BusChannel.start_link(bus: bus0)
+    {:ok, cha1} = BusChannel.start_link(bus: bus1)
+    {:ok, peer_ch} = BusChannel.start_link(bus: bus1)
+    :ok = SharedBus.link(bus1, BusChannel.ref(cha1), BusChannel.ref(peer_ch))
+
+    peer_tx = fn bytes -> BusChannel.send_frame(peer_ch, bytes) end
+    {:ok, peer} = Link.start_link(local: "DB0PR", remote: "DB0ME", tx: peer_tx, owner: self())
+    :ok = BusChannel.attach(peer_ch, "DB0PR", "DB0ME", peer)
+
+    {:ok, bstate} =
+      LinkBackend.init(
+        channels: [
+          %{port_id: 0, mod: BusChannel, channel: cha0},
+          %{port_id: 1, mod: BusChannel, channel: cha1}
+        ],
+        local: "DB0ME"
+      )
+
+    # ax_init reports BOTH ports operational.
+    {ch_states, bstate} = LinkBackend.handle_action(:init, bstate)
+    assert Enum.sort(ch_states) == [{:ch_state, 0, 1}, {:ch_state, 1, 1}]
+
+    # Connect on PORT 1 — the SABM must egress cha1 to reach DB0PR (on bus1). Were
+    # it sent on port 0 — which shares no medium with DB0PR — it would never connect.
+    {[], bstate} = LinkBackend.handle_action({:connect, 1, 1, "DB0PR"}, bstate)
+    {pushes, _bstate} = feed_backend(bstate, peer)
+    assert pushes == [{:link_state, 1, 1}]
   end
 
   # Receive the next owner-event from the shim's own link (not the peer), fold it

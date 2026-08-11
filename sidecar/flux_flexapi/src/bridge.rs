@@ -11,9 +11,11 @@
 //! one-way message families — nothing blocks:
 //!
 //! * **Actions** (sidecar → core), first byte a tag: `INIT`, `CONNECT`
-//!   `{qso:u16, path}`, `SEND {qso:u16, data}`, `SEND_UI {path\0, pid, data}`,
-//!   `DISCONNECT {qso:u16}`, `MONITOR_SET {on:u8}`. QSO numbers are assigned by
-//!   the sidecar, so even `connect` needs no reply.
+//!   `{qso:u16, port:u8, path}`, `SEND {qso:u16, data}`, `SEND_UI {port:u8, path\0,
+//!   pid, data}`, `DISCONNECT {qso:u16}`, `MONITOR_SET {on:u8}`. The `port` is the
+//!   channel the app selected in the FRAME descriptor (+0x10) — the core routes the
+//!   connect/UI to that port's channel. QSO numbers are assigned by the sidecar, so
+//!   even `connect` needs no reply.
 //! * **Pushes** (core → sidecar), first byte a tag: `RX {qso:u16, data}`,
 //!   `LINK_STATE {qso:u16, state:u8}`, `CH_STATE {chan:u8, state:u8}`,
 //!   `MONITOR {data}`. The reader thread folds these into the mirror.
@@ -54,10 +56,10 @@ const DEFAULT_PID: u8 = 0xF0;
 pub(crate) mod desc {
     pub const PEER: usize = 0x00; // target/remote callsign (7-byte internal form)
     pub const DIGI_COUNT: usize = 0x0E;
+    pub const PORT: usize = 0x10; // channel/port the app selects (≤0x10; verified)
     pub const PAYLOAD_LEN: usize = 0x1E; // u16, set by the app for l2_tx_frame
     pub const DIGIS: usize = 0x28; // up to 8, stride 7
     pub const MAX_DIGIS: usize = 8;
-    // (+0x10 port/mode = 0x10 when a node is present; left 0 for a plain station.)
 }
 
 /// The sidecar's local mirror of core state. Reads are served from here.
@@ -315,8 +317,10 @@ impl CoreClient for BridgedCore {
 
     fn init_qso(&mut self, desc: &[u8], _mode: u8) -> u16 {
         let path = decode_path(desc);
+        let port = desc.get(desc::PORT).copied().unwrap_or(0);
         let qso = self.lock().alloc_qso();
         let mut rest = qso.to_le_bytes().to_vec();
+        rest.push(port);
         rest.extend_from_slice(path.as_bytes());
         self.emit(action::CONNECT, &rest);
         qso
@@ -336,10 +340,12 @@ impl CoreClient for BridgedCore {
 
     fn tx_frame(&mut self, desc: &[u8], payload: &[u8]) -> bool {
         // The payload length lives at desc[+0x1e] and is applied dispatcher-side;
-        // here we address the frame from the descriptor's path. UI PID extraction
-        // from the descriptor is a small residual (defaults to no-L3).
+        // here we address the frame from the descriptor's path + port (+0x10). UI
+        // PID extraction from the descriptor is a small residual (defaults no-L3).
         let path = decode_path(desc);
-        let mut r = path.as_bytes().to_vec();
+        let port = desc.get(desc::PORT).copied().unwrap_or(0);
+        let mut r = vec![port];
+        r.extend_from_slice(path.as_bytes());
         r.push(0);
         r.push(DEFAULT_PID);
         r.extend_from_slice(payload);
@@ -493,15 +499,29 @@ mod tests {
     }
 
     #[test]
-    fn init_qso_assigns_qso_locally_and_emits_connect() {
+    fn init_qso_assigns_qso_locally_and_emits_connect_with_port() {
         let (mut core, actions, _) = setup();
-        let desc = build_descriptor("DB0ABC");
+        let desc = build_descriptor("DB0ABC"); // port 0
         assert_eq!(core.init_qso(&desc, 1), 1);
         assert_eq!(core.init_qso(&desc, 1), 2, "sidecar assigns QSO numbers");
         let sent = actions.0.lock().unwrap();
+        // CONNECT = {qso:u16 LE, port:u8, path}
         assert_eq!(
             sent[0],
-            [&[action::CONNECT, 1, 0], b"DB0ABC".as_ref()].concat()
+            [&[action::CONNECT, 1, 0, 0], b"DB0ABC".as_ref()].concat()
+        );
+    }
+
+    #[test]
+    fn init_qso_carries_the_frame_descriptor_port() {
+        let (mut core, actions, _) = setup();
+        let mut desc = build_descriptor("DB0ABC");
+        desc[desc::PORT] = 2; // app selected port 2
+        core.init_qso(&desc, 1);
+        let sent = actions.0.lock().unwrap();
+        assert_eq!(
+            sent[0],
+            [&[action::CONNECT, 1, 0, 2], b"DB0ABC".as_ref()].concat()
         );
     }
 
