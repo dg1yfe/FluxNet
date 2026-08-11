@@ -35,3 +35,7 @@ priv/native/
 
 # Staged distribution artifacts (dist/build.sh output)
 /dist/out/
+
+# Local test scratch — never commit proprietary FlexNet/Paxon installers or downloaded build artifacts
+dist/*.exe
+dist/fluxnet-build/
