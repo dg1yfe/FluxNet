@@ -17,7 +17,11 @@ defmodule FluxCore.FlexNetImportTest do
           "TxDelays" => <<30, 25>>
         }
       },
-      %{channel: 1, values: %{"DLL" => "KISS.DLL", "Port" => "COM3", "Baudrate" => 9600}},
+      # KISS with Mode bit 0x2 set -> RMNC KISS-CRC (verified: kiss.dll Mode & 0x2)
+      %{
+        channel: 1,
+        values: %{"DLL" => "KISS.DLL", "Port" => "COM3", "Baudrate" => 9600, "Mode" => 2}
+      },
       %{
         channel: 2,
         values: %{
@@ -44,10 +48,11 @@ defmodule FluxCore.FlexNetImportTest do
     assert toml =~ ~s(serial = "COM1")
     assert toml =~ "speed = 19200"
     assert toml =~ "txd = 30"
-    # KISS -> serial
+    # KISS -> serial, Mode & 0x2 -> RMNC KISS-CRC
     assert toml =~ ~s(type = "serial")
     assert toml =~ ~s(serial = "COM3")
     assert toml =~ "speed = 9600"
+    assert toml =~ ~s(crc = "rmnc")
     # axip -> axudp, with the bind port and the parallel peer arrays decoded
     assert toml =~ ~s(type = "axudp")
     assert toml =~ "port = 93"
@@ -68,6 +73,10 @@ defmodule FluxCore.FlexNetImportTest do
 
     p0 = Enum.find(config.ports, &(&1.id == 0))
     assert p0.serial == "COM1" and p0.speed == 19_200 and p0.txd == 30
+
+    # KISS Mode & 0x2 -> :rmnc survives the round-trip
+    p1 = Enum.find(config.ports, &(&1.id == 1))
+    assert p1.transport == :serial and p1.kiss_crc == :rmnc
 
     # the axip peers survive the round-trip as {host, port} tuples FluxNet AXUDP uses
     p2 = Enum.find(config.ports, &(&1.id == 2))

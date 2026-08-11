@@ -15,7 +15,7 @@ defmodule FluxCore.FlexNetImport do
   emitted as review comments (nothing is silently dropped):
 
     * `6PACK.DLL` → `type = "sixpack"` (Port→serial, COM Baudrate→speed, TxDelays→txd)
-    * `KISS.DLL`  → `type = "serial"`  (Port→serial, Baudrate→speed)
+    * `KISS.DLL`  → `type = "serial"`  (Port→serial, Baudrate→speed, `Mode`&0x2→`crc="rmnc"`)
     * `axip.dll`  → `type = "axudp"`   (bind `Port` + `Destinations[]`/`Destination Ports[]` → `peers`)
     * `PR430.DLL` (soundcard), `ipx.dll` (obsolete), the node (`flxnod32`) → comments
 
@@ -163,13 +163,22 @@ defmodule FluxCore.FlexNetImport do
   end
 
   defp kiss_port(n, v) do
-    %{
-      id: n,
-      type: "serial",
-      serial: str(v, "Port"),
-      speed: int(v, "Baudrate"),
-      note: "KISS TNC on serial"
-    }
+    base = %{id: n, type: "serial", serial: str(v, "Port"), speed: int(v, "Baudrate")}
+
+    case kiss_crc(v) do
+      nil -> Map.put(base, :note, "KISS TNC on serial")
+      crc -> base |> Map.put(:crc, crc) |> Map.put(:note, "KISS TNC on serial (RMNC KISS-CRC)")
+    end
+  end
+
+  # FlexNet's KISS `Mode` is a REG_DWORD bitfield; bit 0x2 turns on the RMNC KISS-CRC
+  # (DK7WJ "RKISS": CRC-16/CCITT, 0x20 frame marker). No other bit is used by the driver,
+  # and there is no SMACK path. -> FluxNet `crc = "rmnc"`, else plain KISS.
+  defp kiss_crc(v) do
+    case int(v, "Mode") do
+      m when is_integer(m) and Bitwise.band(m, 2) != 0 -> "rmnc"
+      _ -> nil
+    end
   end
 
   # axip.dll's peers ARE in the same Drv32\Channel key (verified in the RE): a local
@@ -261,6 +270,7 @@ defmodule FluxCore.FlexNetImport do
         kv("type", p[:type]),
         kv("serial", p[:serial]),
         kv("speed", p[:speed]),
+        kv("crc", p[:crc]),
         kv("port", p[:port]),
         kv("channel", p[:channel]),
         kv("txd", p[:txd]),
