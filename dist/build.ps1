@@ -26,6 +26,24 @@ New-Item -ItemType Directory -Path "$out\service" | Out-Null
 
 Copy-Item _build\prod\rel\fluxnet "$out\fluxnet" -Recurse
 
+Write-Host '==> MSVC runtime (app-local, so the ZIP is truly copy-and-run)'
+# The prebuilt ERTS (beam.smp.dll) and every NIF — OTP's crypto/asn1/public_key
+# AND our flux_native.dll — link the MSVC runtime dynamically; we cannot static-
+# link a prebuilt runtime. On a clean target with no Visual C++ redistributable
+# that fails with "VCRUNTIME140.dll was not found". Ship the runtime DLLs next to
+# erl.exe/beam.smp.dll: erts\bin is the BEAM process image dir, which the loader
+# searches FIRST, so it resolves the dependency for beam and for every later-loaded
+# NIF. The NSIS installer packages this same staged tree, so it inherits the fix.
+$ertsBin = Join-Path (Get-ChildItem "$out\fluxnet\erts-*" -Directory | Select-Object -First 1).FullName 'bin'
+$sys32 = Join-Path $env:SystemRoot 'System32'
+# UCRT (ucrtbase + api-ms-win-crt-*) is an OS component on Win10+, which OTP 29
+# requires, so only the VC++ 2015-2022 CRT trio needs shipping.
+foreach ($dll in 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'MSVCP140.dll') {
+  $src = Join-Path $sys32 $dll
+  if (Test-Path $src) { Copy-Item $src $ertsBin }
+  else { Write-Warning "MSVC runtime '$dll' not found in System32 — bundle may need the VC++ redist on the target" }
+}
+
 Write-Host '==> sidecars (flux_launcher, flux_flexapi)'
 # Statically link the CRT so the standalone exes need no Visual C++ redistributable
 # (the installer stays prerequisite-free). Scoped to the sidecars — the NIF above

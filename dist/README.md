@@ -4,7 +4,9 @@ The authoritative answer to **"which file goes where."** One command stages a
 **self-contained bundle** — a single directory that carries everything FluxNet
 needs — into `dist/out/`. Copy that directory (or its tarball/zip) to the target
 machine, edit `station.toml`, and run it. Nothing else installs there: the Erlang
-runtime and all native code are inside the bundle.
+runtime and all native code are inside the bundle — on Windows that includes the
+**MSVC runtime DLLs** (`VCRUNTIME140*.dll`, `MSVCP140.dll`) shipped next to
+`beam.smp.dll`, so a clean box needs no Visual C++ redistributable.
 
 - **Linux / macOS:** `dist/build.sh`
 - **Windows:** `dist/build.ps1`
