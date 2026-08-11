@@ -8,9 +8,11 @@ defmodule FluxWeb.Trace do
   join late), and fanned out over `Phoenix.PubSub` (topic `"trace"`, as
   `{:trace, entry}`) to `FluxWeb.TraceLive`.
 
-  The channel is referenced only by atom (`FluxStation.Channel`) and tapped
-  through the transport-agnostic `{:monitor, pid}` call every channel handles, so
-  `flux_web` keeps no hard dependency on the station. When no channel is up the
+  The channel is referenced only by atom (`FluxStation.Channel`), and we tap it by
+  registering into the channel monitor's `Registry` by name
+  (`FluxChannel.MonitorRegistry`, a documented cross-app contract — see
+  `FluxChannel.Monitor`) keyed by the channel's pid. So `flux_web` keeps no
+  compile-time dependency on `flux_channel`/the station. When no channel is up the
   trace is simply quiet, and it re-taps automatically if the channel (re)starts.
 
   Both directions are shown, like FlexNet's Trace and any packet monitor: received
@@ -23,6 +25,8 @@ defmodule FluxWeb.Trace do
   @topic "trace"
   @max 500
   @resubscribe_ms 3_000
+  # The channel monitor registry (flux_channel), joined by name to avoid a dep.
+  @monitor_registry FluxChannel.MonitorRegistry
 
   # ---- API --------------------------------------------------------------------
 
@@ -86,15 +90,17 @@ defmodule FluxWeb.Trace do
 
   def handle_info(:resubscribe, state), do: {:noreply, ensure_subscribed(state)}
 
-  # The tapped channel died — re-tap its successor when it comes back.
+  # The tapped channel died — drop our stale registry entry and re-tap when it
+  # comes back.
   def handle_info({:DOWN, _ref, :process, pid, _reason}, %{chan_pid: pid} = state) do
+    Registry.unregister(@monitor_registry, pid)
     Process.send_after(self(), :resubscribe, @resubscribe_ms)
     {:noreply, %{state | chan_pid: nil}}
   end
 
   def handle_info(_msg, state), do: {:noreply, state}
 
-  # Tap the channel's monitor generically (every transport handles {:monitor, _}).
+  # Tap the channel by joining its monitor registry, keyed by the channel pid.
   # Retry on a timer until it's up; monitor the pid so a restart re-taps.
   defp ensure_subscribed(state) do
     case Process.whereis(state.channel) do
@@ -107,7 +113,7 @@ defmodule FluxWeb.Trace do
 
       pid ->
         try do
-          :ok = GenServer.call(pid, {:monitor, self()})
+          {:ok, _} = Registry.register(@monitor_registry, pid, self())
           Process.monitor(pid)
           %{state | chan_pid: pid}
         catch

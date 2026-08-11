@@ -1,28 +1,92 @@
 defmodule FluxChannel.Monitor do
   @moduledoc """
-  Fan a channel's frames out to its monitor subscribers, by direction.
+  The channel monitor tap — one implementation for every transport.
 
-  Received frames reach subscribers as `{:ax25_monitor, frame}` (the historical
-  tap); transmitted frames as `{:ax25_monitor_tx, frame}`. Consumers that must act
-  only on what was *heard* — the router listener, the digipeater — match the
-  former and ignore TX; a full packet monitor (the web trace view, the `flxtrace`
-  shim, the CLI monitor) handles both. This mirrors FlexNet's Trace, which shows
-  transmitted frames as well as received ones.
+  Subscribers register interest in a channel; the channel's frames are then fanned
+  out to them by direction: received frames as `{:ax25_monitor, frame}`, transmitted
+  ones as `{:ax25_monitor_tx, frame}`. Consumers that must act only on what was
+  *heard* — the router listener, the digipeater — match the former and ignore TX; a
+  full packet monitor (the web trace view, the `flxtrace` shim, the CLI) handles
+  both. This mirrors FlexNet's Trace, which shows transmitted frames as well.
 
-  Received frames are already decoded by the transport, so they're sent inline;
-  this module carries the transmit side, decoding the on-air bytes once (a no-op
-  when nobody is monitoring) so the six transports don't each repeat it.
+  Subscriptions live in a single **duplicate-key `Registry`**
+  (`FluxChannel.MonitorRegistry`, started by `FluxChannel.Application`) keyed by the
+  channel's pid — not in each transport's state. A transport therefore keeps only
+  its wire I/O and calls `rx/1` on receive and `tx/1` on send; both fan out to
+  whoever is watching *this* channel (`self()`), a no-op when nobody is. Entries
+  clear automatically when a subscriber process dies.
+
+  ## Subscribing from another app without a compile-time dependency
+  The registry **name is a public contract**: a subscriber may
+  `Registry.register(FluxChannel.MonitorRegistry, channel_pid, notify_pid)`
+  directly (as `flux_web`'s trace does) to avoid depending on this module. Prefer
+  `subscribe/2` when a dependency is acceptable.
   """
   alias FluxCore.AX25.Frame
 
-  @doc "Notify `monitors` of a transmitted frame, given its on-air AX.25 bytes."
-  @spec tx([pid()], binary()) :: :ok
-  def tx([], _ax25), do: :ok
+  @registry FluxChannel.MonitorRegistry
 
-  def tx(monitors, ax25) when is_binary(ax25) do
-    case Frame.decode(ax25) do
-      {:ok, frame} -> Enum.each(monitors, &send(&1, {:ax25_monitor_tx, frame}))
-      {:error, _} -> :ok
+  @doc "The monitor registry name (a public cross-app contract; see the moduledoc)."
+  def registry, do: @registry
+
+  @doc """
+  Subscribe `pid` (default the caller) to `channel`'s frames. `channel` may be a
+  pid or a registered name. Call from `pid`'s own process so the subscription is
+  cleaned up when it dies. Returns `:ok`, or `{:error, :no_channel}` if the channel
+  isn't running.
+  """
+  @spec subscribe(GenServer.server(), pid()) :: :ok | {:error, :no_channel}
+  def subscribe(channel, pid \\ self()) do
+    case whereis(channel) do
+      chan when is_pid(chan) ->
+        {:ok, _} = Registry.register(@registry, chan, pid)
+        :ok
+
+      _ ->
+        {:error, :no_channel}
     end
   end
+
+  @doc "Remove the caller's subscription to `channel` (pid or name)."
+  @spec unsubscribe(GenServer.server()) :: :ok
+  def unsubscribe(channel) do
+    case whereis(channel) do
+      chan when is_pid(chan) -> Registry.unregister(@registry, chan)
+      _ -> :ok
+    end
+
+    :ok
+  end
+
+  @doc "Fan a received (already-decoded) frame out to this channel's subscribers."
+  @spec rx(Frame.t()) :: :ok
+  def rx(%Frame{} = frame) do
+    Registry.dispatch(@registry, self(), fn subs ->
+      Enum.each(subs, fn {_owner, pid} -> send(pid, {:ax25_monitor, frame}) end)
+    end)
+  end
+
+  @doc """
+  Fan a transmitted frame (its on-air AX.25 bytes) out to this channel's
+  subscribers. Decoded here, once, and only when someone is watching.
+  """
+  @spec tx(binary()) :: :ok
+  def tx(ax25) when is_binary(ax25) do
+    case Registry.lookup(@registry, self()) do
+      [] ->
+        :ok
+
+      subs ->
+        case Frame.decode(ax25) do
+          {:ok, frame} ->
+            Enum.each(subs, fn {_owner, pid} -> send(pid, {:ax25_monitor_tx, frame}) end)
+
+          {:error, _} ->
+            :ok
+        end
+    end
+  end
+
+  defp whereis(pid) when is_pid(pid), do: pid
+  defp whereis(name), do: GenServer.whereis(name)
 end

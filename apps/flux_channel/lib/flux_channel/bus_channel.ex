@@ -27,7 +27,7 @@ defmodule FluxChannel.BusChannel do
   Subscribe `pid` to this channel's frames: `{:ax25_monitor, frame}` for received,
   `{:ax25_monitor_tx, frame}` for transmitted.
   """
-  def monitor(channel, pid), do: GenServer.call(channel, {:monitor, pid})
+  def monitor(channel, pid), do: FluxChannel.Monitor.subscribe(channel, pid)
 
   @doc "This channel's SharedBus ref (for declaring topology with `SharedBus.link/3`)."
   def ref(channel), do: GenServer.call(channel, :ref)
@@ -37,29 +37,26 @@ defmodule FluxChannel.BusChannel do
     bus = Keyword.fetch!(opts, :bus)
     me = self()
     ref = SharedBus.join(bus, fn bytes -> GenServer.cast(me, {:rx, bytes}) end)
-    {:ok, %{bus: bus, ref: ref, routes: %{}, monitors: []}}
+    {:ok, %{bus: bus, ref: ref, routes: %{}}}
   end
 
   @impl GenServer
   def handle_call({:attach, k, link}, _from, s),
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
 
-  def handle_call({:monitor, pid}, _from, s),
-    do: {:reply, :ok, %{s | monitors: [pid | s.monitors]}}
-
   def handle_call(:ref, _from, s), do: {:reply, s.ref, s}
 
   @impl GenServer
   def handle_cast({:tx, ax25}, s) do
     SharedBus.tx(s.bus, s.ref, ax25)
-    FluxChannel.Monitor.tx(s.monitors, ax25)
+    FluxChannel.Monitor.tx(ax25)
     {:noreply, s}
   end
 
   def handle_cast({:rx, bytes}, s) do
     case Frame.decode(bytes) do
       {:ok, f} ->
-        Enum.each(s.monitors, &send(&1, {:ax25_monitor, f}))
+        FluxChannel.Monitor.rx(f)
 
         case Map.get(s.routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
           nil -> :ok

@@ -48,7 +48,7 @@ defmodule FluxChannel.SixPack.Serial do
   Subscribe `pid` to this channel's frames: `{:ax25_monitor, frame}` for received,
   `{:ax25_monitor_tx, frame}` for transmitted.
   """
-  def monitor(channel, pid), do: GenServer.call(channel, {:monitor, pid})
+  def monitor(channel, pid), do: FluxChannel.Monitor.subscribe(channel, pid)
 
   # ---- GenServer ---------------------------------------------------------------
   @impl GenServer
@@ -68,8 +68,7 @@ defmodule FluxChannel.SixPack.Serial do
            parser: SixPack.new(),
            channel: channel,
            txd: txd,
-           routes: %{},
-           monitors: []
+           routes: %{}
          }}
 
       {:error, reason} ->
@@ -81,13 +80,10 @@ defmodule FluxChannel.SixPack.Serial do
   def handle_call({:attach, k, link}, _from, s),
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
 
-  def handle_call({:monitor, pid}, _from, s),
-    do: {:reply, :ok, %{s | monitors: [pid | s.monitors]}}
-
   @impl GenServer
   def handle_cast({:tx, ax25}, s) do
     :ok = UART.write(s.uart, SixPack.frame(ax25, channel: s.channel, txd: s.txd))
-    FluxChannel.Monitor.tx(s.monitors, ax25)
+    FluxChannel.Monitor.tx(ax25)
     {:noreply, s}
   end
 
@@ -115,7 +111,7 @@ defmodule FluxChannel.SixPack.Serial do
   defp dispatch(ax25, s) do
     case Frame.decode(ax25) do
       {:ok, f} ->
-        Enum.each(s.monitors, &send(&1, {:ax25_monitor, f}))
+        FluxChannel.Monitor.rx(f)
 
         case Map.get(s.routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
           nil -> :ok

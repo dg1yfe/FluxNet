@@ -23,7 +23,7 @@ defmodule FluxChannel.MixProject do
   defp elixirc_paths(_), do: ["lib"]
 
   def application do
-    [extra_applications: [:logger]]
+    [extra_applications: [:logger], mod: {FluxChannel.Application, []}]
   end
 
   defp deps do

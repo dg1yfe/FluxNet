@@ -38,7 +38,7 @@ defmodule FluxChannel.KISS.Serial do
   Subscribe `pid` to this channel's frames: `{:ax25_monitor, frame}` for received,
   `{:ax25_monitor_tx, frame}` for transmitted.
   """
-  def monitor(channel, pid), do: GenServer.call(channel, {:monitor, pid})
+  def monitor(channel, pid), do: FluxChannel.Monitor.subscribe(channel, pid)
 
   # ---- GenServer ---------------------------------------------------------------
   @impl GenServer
@@ -52,7 +52,7 @@ defmodule FluxChannel.KISS.Serial do
     # framing None: KISS framing is done here, not by the UART layer.
     case UART.open(uart, device, speed: speed, active: true, framing: UART.Framing.None) do
       :ok ->
-        {:ok, %{uart: uart, buf: <<>>, routes: %{}, monitors: [], crc: crc}}
+        {:ok, %{uart: uart, buf: <<>>, routes: %{}, crc: crc}}
 
       {:error, reason} ->
         {:stop, {:uart_open, reason}}
@@ -63,13 +63,10 @@ defmodule FluxChannel.KISS.Serial do
   def handle_call({:attach, k, link}, _from, s),
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
 
-  def handle_call({:monitor, pid}, _from, s),
-    do: {:reply, :ok, %{s | monitors: [pid | s.monitors]}}
-
   @impl GenServer
   def handle_cast({:tx, ax25}, s) do
     :ok = UART.write(s.uart, KISS.frame(ax25, s.crc))
-    FluxChannel.Monitor.tx(s.monitors, ax25)
+    FluxChannel.Monitor.tx(ax25)
     {:noreply, s}
   end
 
@@ -89,7 +86,7 @@ defmodule FluxChannel.KISS.Serial do
   defp dispatch(payload, s) do
     case Frame.decode(payload) do
       {:ok, f} ->
-        Enum.each(s.monitors, &send(&1, {:ax25_monitor, f}))
+        FluxChannel.Monitor.rx(f)
 
         case Map.get(s.routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
           nil -> :ok

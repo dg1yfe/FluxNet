@@ -38,7 +38,7 @@ defmodule FluxChannel.KISS.TCP do
   Subscribe `pid` to this channel's frames: `{:ax25_monitor, frame}` for received,
   `{:ax25_monitor_tx, frame}` for transmitted.
   """
-  def monitor(channel, pid), do: GenServer.call(channel, {:monitor, pid})
+  def monitor(channel, pid), do: FluxChannel.Monitor.subscribe(channel, pid)
 
   @doc "Whether the underlying socket is currently connected."
   def connected?(channel), do: GenServer.call(channel, :connected?)
@@ -54,8 +54,7 @@ defmodule FluxChannel.KISS.TCP do
       reconnect_ms: Keyword.get(opts, :reconnect_ms, 5_000),
       sock: nil,
       buf: <<>>,
-      routes: %{},
-      monitors: []
+      routes: %{}
     }
 
     if state.reconnect do
@@ -76,9 +75,6 @@ defmodule FluxChannel.KISS.TCP do
   def handle_call({:attach, k, link}, _from, s),
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
 
-  def handle_call({:monitor, pid}, _from, s),
-    do: {:reply, :ok, %{s | monitors: [pid | s.monitors]}}
-
   def handle_call(:connected?, _from, s), do: {:reply, s.sock != nil, s}
 
   @impl GenServer
@@ -87,7 +83,7 @@ defmodule FluxChannel.KISS.TCP do
   def handle_cast({:tx, ax25}, s) do
     # Ignore send errors; a broken socket will surface as tcp_closed/tcp_error.
     _ = :gen_tcp.send(s.sock, KISS.frame(ax25, s.crc))
-    FluxChannel.Monitor.tx(s.monitors, ax25)
+    FluxChannel.Monitor.tx(ax25)
     {:noreply, s}
   end
 
@@ -141,7 +137,7 @@ defmodule FluxChannel.KISS.TCP do
   defp dispatch(payload, s) do
     case Frame.decode(payload) do
       {:ok, f} ->
-        Enum.each(s.monitors, &send(&1, {:ax25_monitor, f}))
+        FluxChannel.Monitor.rx(f)
 
         case Map.get(s.routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
           nil -> :ok

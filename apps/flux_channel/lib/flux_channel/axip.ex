@@ -55,7 +55,7 @@ defmodule FluxChannel.AXIP do
   Subscribe `pid` to this channel's frames: `{:ax25_monitor, frame}` for received,
   `{:ax25_monitor_tx, frame}` for transmitted.
   """
-  def monitor(channel, pid), do: GenServer.call(channel, {:monitor, pid})
+  def monitor(channel, pid), do: FluxChannel.Monitor.subscribe(channel, pid)
 
   @doc "Add a transmit/accept peer at runtime (host string, charlist, or IP tuple)."
   def add_peer(channel, host), do: GenServer.call(channel, {:add_peer, host})
@@ -65,7 +65,7 @@ defmodule FluxChannel.AXIP do
     peers =
       opts |> Keyword.get(:peers, []) |> Enum.map(&resolve_peer_ip/1) |> Enum.reject(&is_nil/1)
 
-    state = %{sock: nil, receiver: nil, peers: peers, routes: %{}, monitors: []}
+    state = %{sock: nil, receiver: nil, peers: peers, routes: %{}}
 
     case acquire_socket(opts) do
       :none ->
@@ -100,9 +100,6 @@ defmodule FluxChannel.AXIP do
   def handle_call({:attach, k, link}, _from, s),
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
 
-  def handle_call({:monitor, pid}, _from, s),
-    do: {:reply, :ok, %{s | monitors: [pid | s.monitors]}}
-
   def handle_call({:add_peer, host}, _from, s) do
     case resolve_peer_ip(host) do
       nil -> {:reply, {:error, :unresolved}, s}
@@ -120,7 +117,7 @@ defmodule FluxChannel.AXIP do
       :socket.sendto(s.sock, payload, %{family: :inet, port: 0, addr: ip})
     end)
 
-    FluxChannel.Monitor.tx(s.monitors, ax25)
+    FluxChannel.Monitor.tx(ax25)
     {:noreply, s}
   end
 
@@ -168,7 +165,7 @@ defmodule FluxChannel.AXIP do
   defp dispatch(ax25, s) do
     case Frame.decode(ax25) do
       {:ok, f} ->
-        Enum.each(s.monitors, &send(&1, {:ax25_monitor, f}))
+        FluxChannel.Monitor.rx(f)
 
         case Map.get(s.routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
           nil -> :ok

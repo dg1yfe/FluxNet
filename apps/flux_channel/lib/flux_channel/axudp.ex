@@ -45,7 +45,7 @@ defmodule FluxChannel.AXUDP do
   Subscribe `pid` to this channel's frames: `{:ax25_monitor, frame}` for received,
   `{:ax25_monitor_tx, frame}` for transmitted.
   """
-  def monitor(channel, pid), do: GenServer.call(channel, {:monitor, pid})
+  def monitor(channel, pid), do: FluxChannel.Monitor.subscribe(channel, pid)
 
   @doc "Add a transmit/accept peer at runtime (`host` is a string, charlist, or IP tuple)."
   def add_peer(channel, host, port), do: GenServer.call(channel, {:add_peer, {host, port}})
@@ -60,7 +60,7 @@ defmodule FluxChannel.AXUDP do
 
     case :gen_udp.open(bind, [:binary, active: true]) do
       {:ok, sock} ->
-        {:ok, %{sock: sock, peers: peers, routes: %{}, monitors: []}}
+        {:ok, %{sock: sock, peers: peers, routes: %{}}}
 
       {:error, reason} ->
         {:stop, {:udp_open, reason}}
@@ -70,9 +70,6 @@ defmodule FluxChannel.AXUDP do
   @impl GenServer
   def handle_call({:attach, k, link}, _from, s),
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
-
-  def handle_call({:monitor, pid}, _from, s),
-    do: {:reply, :ok, %{s | monitors: [pid | s.monitors]}}
 
   def handle_call({:add_peer, hp}, _from, s),
     do: {:reply, :ok, %{s | peers: [resolve_peer(hp) | s.peers]}}
@@ -86,7 +83,7 @@ defmodule FluxChannel.AXUDP do
   def handle_cast({:tx, ax25}, s) do
     payload = FluxNative.fcs_append(ax25)
     Enum.each(s.peers, fn {ip, port} -> :gen_udp.send(s.sock, ip, port, payload) end)
-    FluxChannel.Monitor.tx(s.monitors, ax25)
+    FluxChannel.Monitor.tx(ax25)
     {:noreply, s}
   end
 
@@ -107,7 +104,7 @@ defmodule FluxChannel.AXUDP do
   defp dispatch(ax25, s) do
     case Frame.decode(ax25) do
       {:ok, f} ->
-        Enum.each(s.monitors, &send(&1, {:ax25_monitor, f}))
+        FluxChannel.Monitor.rx(f)
 
         case Map.get(s.routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
           nil -> :ok
