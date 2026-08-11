@@ -1,0 +1,78 @@
+name: release
+
+# Build the Windows deliverables — the copy-and-run bundle (.zip) AND the NSIS
+# installer (FluxNet-Setup-x64.exe) — on a Windows runner (the BEAM release + the
+# Rust sidecars are native). Runs on a version tag (v*) or on demand; on a tag it
+# also attaches the artifacts to a GitHub Release. Not on every push.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write # create the Release + upload assets
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-installer:
+    name: Windows bundle + installer
+    runs-on: windows-latest
+    env:
+      MIX_ENV: prod
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Erlang/OTP + Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Fetch dependencies
+        run: mix deps.get
+
+      # Builds the prod release + both sidecars and stages
+      # dist\out\fluxnet-<ver>-windows-x64\ (+ a .zip).
+      - name: Stage the Windows bundle
+        run: pwsh dist/build.ps1
+
+      - name: Install NSIS
+        run: choco install nsis --no-progress -y
+
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          $bundle = Get-ChildItem dist/out -Directory |
+            Where-Object Name -match '^fluxnet-.+-windows-x64$' | Select-Object -First 1
+          if (-not $bundle) { throw "no staged windows bundle in dist/out" }
+          $vsn = [regex]::Match($bundle.Name, 'fluxnet-(.+)-windows-x64').Groups[1].Value
+          $nsis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          & $nsis "/DVERSION=$vsn" "/DARCH=x64" "/DSRCDIR=$($bundle.FullName)" `
+                  "/DLICENSE=$PWD\LICENSE" "/DOUTFILE=$PWD\FluxNet-Setup-x64.exe" `
+                  dist/windows/fluxnet.nsi
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed ($LASTEXITCODE)" }
+          "vsn=$vsn" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Copy-Item "dist/out/$($bundle.Name).zip" .
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxnet-windows-${{ env.vsn }}
+          path: |
+            FluxNet-Setup-x64.exe
+            fluxnet-*-windows-x64.zip
+          if-no-files-found: error
+
+      - name: Attach to the GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            FluxNet-Setup-x64.exe
+            fluxnet-*-windows-x64.zip

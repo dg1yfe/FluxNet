@@ -1,0 +1,178 @@
+; FluxNet Windows installer (NSIS / "Nullsoft").
+;
+; Packages the staged Windows bundle (dist\out\fluxnet-<ver>-windows-<arch>\,
+; produced by dist\build.ps1) into a single FluxNet-Setup-<arch>.exe.
+;
+; Build (makensis runs on Windows or Linux):
+;   makensis -DVERSION=0.1.0 -DARCH=x64 \
+;            -DSRCDIR="..\out\fluxnet-0.1.0-windows-x64" \
+;            -DLICENSE="..\..\LICENSE" fluxnet.nsi
+;
+; Ships UNSIGNED: SmartScreen shows "unknown publisher" (click More info -> Run).
+; Sign later with a code-signing cert (free for OSS via SignPath / Azure Trusted
+; Signing) to remove the warning.
+
+Unicode true
+!include "MUI2.nsh"
+!include "LogicLib.nsh"
+!include "FileFunc.nsh"
+!include "WinMessages.nsh"
+
+; ---- parameters (override with -D on the makensis command line) --------------
+!ifndef VERSION
+  !define VERSION "0.1.0"
+!endif
+!ifndef ARCH
+  !define ARCH "x64"
+!endif
+!ifndef SRCDIR
+  !define SRCDIR "..\out\fluxnet-${VERSION}-windows-${ARCH}"
+!endif
+!ifndef OUTFILE
+  !define OUTFILE "FluxNet-Setup-${ARCH}.exe"
+!endif
+
+!define APPNAME "FluxNet"
+!define PUBLISHER "FluxNet (dg1yfe)"
+!define FLUXBAT "$INSTDIR\fluxnet\bin\fluxnet.bat"
+!define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
+!define ENVKEY "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+
+Name "${APPNAME} ${VERSION}"
+OutFile "${OUTFILE}"
+InstallDir "$PROGRAMFILES64\${APPNAME}"
+InstallDirRegKey HKLM "Software\${APPNAME}" "InstallDir"
+RequestExecutionLevel admin
+SetCompressor /SOLID lzma
+
+VIProductVersion "${VERSION}.0"
+VIAddVersionKey "ProductName" "${APPNAME}"
+VIAddVersionKey "FileDescription" "FluxNet packet-radio station installer"
+VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "ProductVersion" "${VERSION}"
+VIAddVersionKey "LegalCopyright" "BSD-3-Clause"
+VIAddVersionKey "CompanyName" "${PUBLISHER}"
+
+; ---- UI ----------------------------------------------------------------------
+!define MUI_ABORTWARNING
+!define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\README.txt"
+!define MUI_FINISHPAGE_SHOWREADME_TEXT "Open the Quick-Start (README.txt)"
+; No auto-run: the installer is elevated, and the tray app should run at the
+; user's normal privilege (launch it from the Start Menu shortcut).
+
+!insertmacro MUI_PAGE_WELCOME
+!ifdef LICENSE
+  !insertmacro MUI_PAGE_LICENSE "${LICENSE}"
+!endif
+!insertmacro MUI_PAGE_COMPONENTS
+!insertmacro MUI_PAGE_DIRECTORY
+!insertmacro MUI_PAGE_INSTFILES
+!insertmacro MUI_PAGE_FINISH
+
+!insertmacro MUI_UNPAGE_CONFIRM
+!insertmacro MUI_UNPAGE_INSTFILES
+
+!insertmacro MUI_LANGUAGE "English"
+
+; ---- sections ----------------------------------------------------------------
+Section "FluxNet (required)" SEC_CORE
+  SectionIn RO
+  SetOutPath "$INSTDIR"
+
+  ; Everything except station.toml (preserve the user's config across upgrades).
+  File /r /x "station.toml" "${SRCDIR}\*"
+
+  ; Install the starter config only if none exists yet.
+  ${IfNot} ${FileExists} "$INSTDIR\station.toml"
+    File "${SRCDIR}\station.toml"
+  ${EndIf}
+
+  ; Registry: install location + Add/Remove Programs entry.
+  WriteRegStr HKLM "Software\${APPNAME}" "InstallDir" "$INSTDIR"
+  WriteRegStr HKLM "${UNINSTKEY}" "DisplayName" "${APPNAME} ${VERSION}"
+  WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKLM "${UNINSTKEY}" "Publisher" "${PUBLISHER}"
+  WriteRegStr HKLM "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKLM "${UNINSTKEY}" "DisplayIcon" "$INSTDIR\flux_launcher.exe"
+  WriteRegStr HKLM "${UNINSTKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
+  WriteRegStr HKLM "${UNINSTKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
+  WriteRegDWORD HKLM "${UNINSTKEY}" "NoModify" 1
+  WriteRegDWORD HKLM "${UNINSTKEY}" "NoRepair" 1
+  ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
+  IntFmt $0 "0x%08X" $0
+  WriteRegDWORD HKLM "${UNINSTKEY}" "EstimatedSize" "$0"
+
+  WriteUninstaller "$INSTDIR\uninstall.exe"
+SectionEnd
+
+Section "Start Menu & Desktop shortcuts" SEC_SHORTCUTS
+  CreateDirectory "$SMPROGRAMS\${APPNAME}"
+  CreateShortcut "$SMPROGRAMS\${APPNAME}\FluxNet (tray launcher).lnk" "$INSTDIR\flux_launcher.exe"
+  WriteINIStr "$SMPROGRAMS\${APPNAME}\FluxNet Console.url" "InternetShortcut" "URL" "http://localhost:8080"
+  CreateShortcut "$SMPROGRAMS\${APPNAME}\Edit station.toml.lnk" "notepad.exe" '"$INSTDIR\station.toml"'
+  CreateShortcut "$SMPROGRAMS\${APPNAME}\Uninstall FluxNet.lnk" "$INSTDIR\uninstall.exe"
+  CreateShortcut "$DESKTOP\FluxNet.lnk" "$INSTDIR\flux_launcher.exe"
+SectionEnd
+
+Section /o "Run as a Windows service (start at boot)" SEC_SERVICE
+  CreateDirectory "$INSTDIR\data"
+
+  ; erlsrv captures the environment of the install process, so set it here first,
+  ; then persist it machine-wide for later restarts.
+  System::Call 'Kernel32::SetEnvironmentVariable(t "FLUXNET_CONFIG", t "$INSTDIR\station.toml")i'
+  System::Call 'Kernel32::SetEnvironmentVariable(t "FLUXNET_DATA", t "$INSTDIR\data")i'
+  WriteRegExpandStr HKLM "${ENVKEY}" "FLUXNET_CONFIG" "$INSTDIR\station.toml"
+  WriteRegExpandStr HKLM "${ENVKEY}" "FLUXNET_DATA" "$INSTDIR\data"
+  SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
+
+  nsExec::ExecToLog 'cmd.exe /c ""${FLUXBAT}" install"'
+  nsExec::ExecToLog 'cmd.exe /c ""${FLUXBAT}" start"'
+SectionEnd
+
+Section /o "Start the tray launcher at login" SEC_STARTUP
+  CreateShortcut "$SMSTARTUP\FluxNet.lnk" "$INSTDIR\flux_launcher.exe"
+SectionEnd
+
+!insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_CORE} "The station (bundled Erlang runtime + native NIF), the tray launcher, the FlexNet-API shim, and your config."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "Start Menu + Desktop shortcuts: the tray launcher, the web console, and 'edit station.toml'."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "Tier 1: register FluxNet as a Windows service (erlsrv) that starts at boot and runs headless."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_STARTUP} "Tier 2: launch the tray app automatically when you log in."
+!insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+; ---- uninstaller -------------------------------------------------------------
+Section "Uninstall"
+  ; Stop + remove the service (harmless if it was never installed).
+  nsExec::ExecToLog 'cmd.exe /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" stop"'
+  nsExec::ExecToLog 'cmd.exe /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" remove"'
+
+  Delete "$DESKTOP\FluxNet.lnk"
+  Delete "$SMSTARTUP\FluxNet.lnk"
+  RMDir /r "$SMPROGRAMS\${APPNAME}"
+
+  ; Program files — but KEEP the user's station.toml and data\.
+  RMDir /r "$INSTDIR\fluxnet"
+  RMDir /r "$INSTDIR\service"
+  Delete "$INSTDIR\flux_launcher.exe"
+  Delete "$INSTDIR\flux_flexapi.exe"
+  Delete "$INSTDIR\start.bat"
+  Delete "$INSTDIR\stop.bat"
+  Delete "$INSTDIR\console.bat"
+  Delete "$INSTDIR\README.txt"
+  Delete "$INSTDIR\VERSION"
+  Delete "$INSTDIR\uninstall.exe"
+
+  DeleteRegValue HKLM "${ENVKEY}" "FLUXNET_CONFIG"
+  DeleteRegValue HKLM "${ENVKEY}" "FLUXNET_DATA"
+  SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
+  DeleteRegKey HKLM "${UNINSTKEY}"
+  DeleteRegKey HKLM "Software\${APPNAME}"
+
+  ; Remove the folder only if now empty (i.e. config/data were already gone).
+  RMDir "$INSTDIR"
+  ${IfNot} ${Silent}
+    ${If} ${FileExists} "$INSTDIR\station.toml"
+      MessageBox MB_OK "Kept your config + data in:$\n$INSTDIR$\n$\nDelete that folder by hand if you no longer need them."
+    ${EndIf}
+  ${EndIf}
+SectionEnd

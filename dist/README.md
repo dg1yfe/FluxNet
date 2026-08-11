@@ -116,3 +116,29 @@ Each script: builds `MIX_ENV=prod mix release`, builds that OS's sidecars, copie
 in `station.toml.example` → `station.toml`, the run scripts and the service
 template, writes `VERSION`, and packs an archive. Then copy the directory (or the
 archive) to the target and follow its `README.txt`.
+
+## Windows installer (`FluxNet-Setup-x64.exe`)
+
+An optional NSIS installer wraps the Windows bundle in a click-through setup
+(`dist/windows/fluxnet.nsi`). It installs to `C:\Program Files\FluxNet\` with a
+components page offering **Tier 1 — Windows service** (registers `fluxnet` via
+`erlsrv`, sets `FLUXNET_CONFIG`/`FLUXNET_DATA`, starts at boot) and/or **Tier 2 —
+tray launcher** (Start-Menu/Desktop shortcuts, optional start-at-login), keeps
+`station.toml`/`data\` across upgrades and uninstall, and adds an Add/Remove-Programs
+uninstaller. The copy-and-run `.zip` remains the portable/advanced option.
+
+Build it (needs the staged bundle; `makensis` runs on Windows *or* Linux):
+
+```console
+$ makensis -DVERSION=0.1.0 -DARCH=x64 \
+    -DSRCDIR="dist/out/fluxnet-0.1.0-windows-x64" -DLICENSE="LICENSE" \
+    dist/windows/fluxnet.nsi          # → FluxNet-Setup-x64.exe
+```
+
+CI does this automatically: `.github/workflows/release.yml` (on a `v*` tag or
+manual dispatch) builds the bundle on a Windows runner, runs `makensis`, and
+attaches `FluxNet-Setup-x64.exe` + the `.zip` to the GitHub Release.
+
+> **Unsigned.** SmartScreen will show *"unknown publisher"* (click **More info →
+> Run**). Sign later with a code-signing cert — free for open source via
+> **SignPath** or **Azure Trusted Signing** — to remove the warning.

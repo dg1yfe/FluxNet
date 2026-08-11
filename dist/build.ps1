@@ -27,8 +27,13 @@ New-Item -ItemType Directory -Path "$out\service" | Out-Null
 Copy-Item _build\prod\rel\fluxnet "$out\fluxnet" -Recurse
 
 Write-Host '==> sidecars (flux_launcher, flux_flexapi)'
+# Statically link the CRT so the standalone exes need no Visual C++ redistributable
+# (the installer stays prerequisite-free). Scoped to the sidecars — the NIF above
+# is already built, and a cdylib should not force a static CRT.
+$env:RUSTFLAGS = '-C target-feature=+crt-static'
 cargo build --release --manifest-path sidecar\flux_launcher\Cargo.toml | Out-Null
 cargo build --release --manifest-path sidecar\flux_flexapi\Cargo.toml | Out-Null
+$env:RUSTFLAGS = ''
 Copy-Item sidecar\flux_launcher\target\release\flux_launcher.exe "$out\"
 Copy-Item sidecar\flux_flexapi\target\release\flux_flexapi.exe    "$out\"
 
