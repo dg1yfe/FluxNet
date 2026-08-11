@@ -125,7 +125,11 @@ components page offering **Tier 1 — Windows service** (registers `fluxnet` via
 `erlsrv`, sets `FLUXNET_CONFIG`/`FLUXNET_DATA`, starts at boot) and/or **Tier 2 —
 tray launcher** (Start-Menu/Desktop shortcuts, optional start-at-login), keeps
 `station.toml`/`data\` across upgrades and uninstall, and adds an Add/Remove-Programs
-uninstaller. The copy-and-run `.zip` remains the portable/advanced option.
+uninstaller. When it detects an existing FlexNet install it also pre-checks
+**"Import my FlexNet config"** — that runs the release's `FluxCore.FlexNetImport`
+(via `eval`) to read `HKLM\Software\FlexNet\Drv32` and seed `station.toml` from your
+FlexNet channels (never overwriting an existing config). The copy-and-run `.zip`
+remains the portable/advanced option.
 
 Build it (needs the staged bundle; `makensis` runs on Windows *or* Linux):
 

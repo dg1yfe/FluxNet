@@ -16,6 +16,7 @@ Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "FileFunc.nsh"
+!include "Sections.nsh"
 !include "WinMessages.nsh"
 
 ; ---- parameters (override with -D on the makensis command line) --------------
@@ -82,10 +83,11 @@ Section "FluxNet (required)" SEC_CORE
   ; Everything except station.toml (preserve the user's config across upgrades).
   File /r /x "station.toml" "${SRCDIR}\*"
 
-  ; Install the starter config only if none exists yet.
-  ${IfNot} ${FileExists} "$INSTDIR\station.toml"
-    File "${SRCDIR}\station.toml"
-  ${EndIf}
+  ; Always lay down the starter config as a template. The final station.toml is
+  ; materialised after all sections run (Function .onInstSuccess): the imported
+  ; FlexNet config if SEC_IMPORT wrote one, otherwise a copy of this template.
+  ; This keeps SEC_CORE from having to know whether SEC_IMPORT ran.
+  File /oname=station.toml.example "${SRCDIR}\station.toml"
 
   ; Registry: install location + Add/Remove Programs entry.
   WriteRegStr HKLM "Software\${APPNAME}" "InstallDir" "$INSTDIR"
@@ -103,6 +105,19 @@ Section "FluxNet (required)" SEC_CORE
   WriteRegDWORD HKLM "${UNINSTKEY}" "EstimatedSize" "$0"
 
   WriteUninstaller "$INSTDIR\uninstall.exe"
+SectionEnd
+
+Section /o "Import my existing FlexNet config" SEC_IMPORT
+  ; Read this PC's FlexNet channels from the registry (HKLM\Software\FlexNet\Drv32)
+  ; and translate them into station.toml. The release 'eval' runs the pure importer
+  ; (FluxCore.FlexNetImport) WITHOUT starting the station -- :win32reg does the read,
+  ; the mapping is pure. The target path is passed via FLUXNET_CONFIG so nothing has
+  ; to be quote-escaped through cmd -> .bat -> BEAM. cli_import() never overwrites an
+  ; existing station.toml; if no FlexNet config is present it reports so and no-ops,
+  ; and .onInstSuccess then seeds the template instead.
+  DetailPrint "Importing FlexNet config from the Windows registry..."
+  System::Call 'Kernel32::SetEnvironmentVariable(t "FLUXNET_CONFIG", t "$INSTDIR\station.toml")i'
+  nsExec::ExecToLog 'cmd.exe /c ""${FLUXBAT}" eval FluxCore.FlexNetImport.cli_import()"'
 SectionEnd
 
 Section "Start Menu & Desktop shortcuts" SEC_SHORTCUTS
@@ -135,10 +150,31 @@ SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_CORE} "The station (bundled Erlang runtime + native NIF), the tray launcher, the FlexNet-API shim, and your config."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_IMPORT} "Migrate an existing FlexNet install: read its channels from the registry (HKLM\Software\FlexNet\Drv32) and translate them into your station.toml. Pre-selected when FlexNet is detected. Never overwrites an existing config."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "Start Menu + Desktop shortcuts: the tray launcher, the web console, and 'edit station.toml'."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "Tier 1: register FluxNet as a Windows service (erlsrv) that starts at boot and runs headless."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_STARTUP} "Tier 2: launch the tray app automatically when you log in."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
+
+; ---- install-time callbacks --------------------------------------------------
+Function .onInit
+  ; Pre-select "Import my FlexNet config" when this PC has a FlexNet install: the
+  ; kernel reads HKLM\Software\FlexNet\Drv32\Channel N at boot, so Channel 0's DLL
+  ; value is the tell-tale. Left unchecked otherwise (the user can still tick it;
+  ; with no FlexNet config it just reports so and no-ops).
+  ReadRegStr $0 HKLM "Software\FlexNet\Drv32\Channel 0" "DLL"
+  ${If} $0 != ""
+    !insertmacro SelectSection ${SEC_IMPORT}
+  ${EndIf}
+FunctionEnd
+
+Function .onInstSuccess
+  ; Guarantee a station.toml exists after install: keep an imported/existing one,
+  ; otherwise seed it from the template SEC_CORE laid down. Runs after every section.
+  ${IfNot} ${FileExists} "$INSTDIR\station.toml"
+    CopyFiles /SILENT "$INSTDIR\station.toml.example" "$INSTDIR\station.toml"
+  ${EndIf}
+FunctionEnd
 
 ; ---- uninstaller -------------------------------------------------------------
 Section "Uninstall"
@@ -160,6 +196,7 @@ Section "Uninstall"
   Delete "$INSTDIR\console.bat"
   Delete "$INSTDIR\README.txt"
   Delete "$INSTDIR\VERSION"
+  Delete "$INSTDIR\station.toml.example"
   Delete "$INSTDIR\uninstall.exe"
 
   DeleteRegValue HKLM "${ENVKEY}" "FLUXNET_CONFIG"
