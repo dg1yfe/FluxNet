@@ -60,8 +60,9 @@ and where a modern idiom serves users better than a 1990s constraint, FluxNet ta
 the **on-air / on-wire contract** is preserved.
 
 One such internal is FlexNet's **single-kernel port model**: the original L2 core caps at **15
-loadable transports** (port numbers `0x00`–`0x0E`, plus a built-in `SHELL` loopback at `0x0F` and
-the node/`APPL` plane at `0x10` — 17 addressable ports, one kernel; verified in `flexnet.dll`).
+loadable transports** (port numbers `0x00`–`0x0E`), plus a `LOOP`/`SHELL` local-session plane at
+`0x0F` (a loopback when idle; the **node's** own endpoint when `flxnod32` is loaded) and an `APPL`
+application-client plane at `0x10` — 17 addressable ports in one kernel (verified in `flexnet.dll`).
 FluxNet does not inherit that ceiling: it runs a channel per station process and scales by running
 more stations, not more ports inside one kernel.
 
