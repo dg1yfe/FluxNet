@@ -68,7 +68,8 @@ owns PTT, TXDELAY and CSMA; the radio owns the RF.
 > **Status in a sentence.** Connected-mode QSO, digipeating, UI beacons, config/persistence, the
 > interactive terminal and the always-on daemon are implemented and verified end-to-end against
 > Direwolf 1.8.1. Five transports work — **KISS over TCP and serial**, **AXUDP** and **AXIP** (AX.25
-> over UDP / raw IP), and **6PACK** over serial — all selectable from the config. The L3 router engine
+> over UDP / raw IP; AXIP is **Unix-only** — on Windows use AXUDP, see [§5.4](#54-axudp-and-6pack)),
+> and **6PACK** over serial — all selectable from the config. The L3 router engine
 > and its on-air
 > neighbour exchange, plus the optional node, are implemented and covered by tests. A few pieces are
 > not yet wired — they are called out honestly in [§5.4](#54-axudp-and-6pack) and
@@ -418,6 +419,15 @@ $ sudo setcap cap_net_raw+ep .../priv/flux_rawfd     # Linux
 
 Then run the station normally (unprivileged). If you happen to already run privileged, you can skip the
 helper by starting the channel with `socket_source: :direct` (opens the raw socket in-process).
+
+> **Windows: use AXUDP, not AXIP.** Raw-IP AXIP (protocol 93) is a **Unix-only** transport here — the
+> `flux_rawfd` helper relies on `CAP_NET_RAW`/setuid and `SCM_RIGHTS` file-descriptor passing, and
+> Windows restricts raw protocol sockets outright. The Windows bundle therefore ships **no**
+> `flux_rawfd`, and `type = "axip"` will not come up there. This costs you nothing in practice:
+> **FlexNet/32 on Windows itself carries AX.25 over UDP** — its `axip.dll` is AXUDP on UDP/93, *not*
+> raw proto-93 — so **AXUDP** (above) is the correct transport to reach FlexNet/32 and other
+> internet-linked stations from Windows anyway. Raw AXIP only matters for proto-93 peers of the
+> Unix/DOS lineage.
 
 **6PACK — over serial to a 6PACK TNC.** A serial host↔TNC protocol, an alternative to KISS, in which
 the host keeps real-time channel access (DCD/PTT are signalled continuously) and the TNC just does the
