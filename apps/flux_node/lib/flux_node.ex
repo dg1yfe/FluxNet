@@ -11,8 +11,11 @@ defmodule FluxNode do
   FlexNet install with or without `flxnod32.dll`.
 
   ## Options (`start_link/1`)
-    * `:mod` / `:channel` — the channel module + pid (needs `monitor/2`,
-      `attach/4`, `send_frame/2`)
+    * `:channels` — the ports to serve: `[%{port_id, mod, channel}]` (each channel
+      needs `monitor/2`, `attach/4`, `send_frame/2`). The node runs one
+      `FluxNode.Listener` per channel, so it accepts connects on **every** port.
+    * `:neighbor_port` — `%{neighbour_call => port_id}`: a routed CONNECT is relayed
+      out the port its next-hop neighbour is reachable on (cross-port routing).
     * `:router` — the L3 router (resolve CONNECT targets)
     * `:node_call` — base callsign; `:ssid_lo`/`:ssid_hi` — served SSID range
     * `:search_neighbors` — neighbour callsigns to flood a `FIND`/`FlexNet-Search`
@@ -25,33 +28,75 @@ defmodule FluxNode do
 
   @mheard FluxNode.MHeard
   @session_sup FluxNode.SessionSup
-  @listener FluxNode.Listener
 
   def start_link(opts),
     do: Supervisor.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
 
-  @doc "Currently connected users: `[{call, since_unix}]`."
-  def users, do: FluxNode.Listener.users(@listener)
+  @doc "Currently connected users across all ports: `[{call, since_unix}]`."
+  def users(node \\ __MODULE__) do
+    for {_id, pid, _type, [FluxNode.Listener]} <- Supervisor.which_children(node),
+        is_pid(pid),
+        u <- FluxNode.Listener.users(pid),
+        do: u
+  end
+
+  @doc "Registered name of the listener serving port `id`."
+  def listener_name(id), do: Module.concat(FluxNode, "Listener#{id}")
 
   @impl true
   def init(opts) do
-    children = [
+    channels = Keyword.fetch!(opts, :channels)
+    router = Keyword.fetch!(opts, :router)
+    node_call = Keyword.fetch!(opts, :node_call)
+    egress = build_egress(channels, Keyword.get(opts, :neighbor_port, %{}))
+
+    shared = [
       {FluxNode.MHeard, Keyword.get(opts, :mheard_opts, []) ++ [name: @mheard]},
-      {DynamicSupervisor, name: @session_sup, strategy: :one_for_one},
-      {FluxNode.Listener,
-       mod: Keyword.fetch!(opts, :mod),
-       channel: Keyword.fetch!(opts, :channel),
-       router: Keyword.fetch!(opts, :router),
-       node_call: Keyword.fetch!(opts, :node_call),
-       ssid_lo: Keyword.get(opts, :ssid_lo, 0),
-       ssid_hi: Keyword.get(opts, :ssid_hi, 15),
-       mheard: @mheard,
-       session_sup: @session_sup,
-       link_opts: Keyword.get(opts, :link_opts, []),
-       search_neighbors: Keyword.get(opts, :search_neighbors, []),
-       name: @listener}
+      {DynamicSupervisor, name: @session_sup, strategy: :one_for_one}
     ]
 
-    Supervisor.init(children, strategy: :one_for_one)
+    listeners =
+      for %{port_id: id, mod: mod, channel: ch} <- channels do
+        Supervisor.child_spec(
+          {FluxNode.Listener,
+           mod: mod,
+           channel: ch,
+           port_id: id,
+           router: router,
+           node_call: node_call,
+           ssid_lo: Keyword.get(opts, :ssid_lo, 0),
+           ssid_hi: Keyword.get(opts, :ssid_hi, 15),
+           mheard: @mheard,
+           session_sup: @session_sup,
+           link_opts: Keyword.get(opts, :link_opts, []),
+           search_neighbors: Keyword.get(opts, :search_neighbors, []),
+           egress: egress,
+           name: listener_name(id)},
+          id: {FluxNode.Listener, id}
+        )
+      end
+
+    Supervisor.init(shared ++ listeners, strategy: :one_for_one)
+  end
+
+  # A route's `next_hop` (a normalised neighbour call) → the `{tx, attach}` funs of
+  # its egress port. `:local`, or an unknown next hop, → nil, so the session relays
+  # out its own inbound port (same-port).
+  defp build_egress(channels, neighbor_port) do
+    by_port = Map.new(channels, fn %{port_id: id} = c -> {id, c} end)
+
+    fn
+      next_hop when is_binary(next_hop) ->
+        with port_id when not is_nil(port_id) <- Map.get(neighbor_port, next_hop),
+             %{mod: mod, channel: ch} <- Map.get(by_port, port_id) do
+          {fn b -> mod.send_frame(ch, b) end,
+           fn link, local, rem -> mod.attach(ch, local, rem, link) end}
+        else
+          _ -> nil
+        end
+
+      _ ->
+        nil
+    end
   end
 end

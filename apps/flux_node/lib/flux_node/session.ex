@@ -45,6 +45,7 @@ defmodule FluxNode.Session do
        remote: remote,
        tx: tx,
        attach: attach,
+       egress: Keyword.get(opts, :egress, fn _ -> nil end),
        link_opts: link_opts,
        router: Keyword.fetch!(opts, :router),
        mheard: Keyword.get(opts, :mheard),
@@ -129,19 +130,30 @@ defmodule FluxNode.Session do
     call = target |> String.split(~r/\s+/) |> hd()
 
     case Router.resolve(s.router, call) do
-      {:ok, _route} ->
+      {:ok, route} ->
+        # Relay out the next hop's egress port (cross-port routing); fall back to
+        # this session's own inbound port for :local / same-port destinations.
+        {tx, attach} = egress(route, s)
+
         {:ok, out} =
           Link.start_link(
-            [local: s.node_call, remote: call, owner: self(), tx: s.tx] ++ s.link_opts
+            [local: s.node_call, remote: call, owner: self(), tx: tx] ++ s.link_opts
           )
 
-        s.attach.(out, s.node_call, call)
+        attach.(out, s.node_call, call)
         Link.connect(out)
         send_line(s, "*** trying #{call} ...\r")
         %{s | out: out, dest: call, mode: :connecting}
 
       :no_route ->
         reply(s, "*** no route to #{call}\r")
+    end
+  end
+
+  defp egress(%{next_hop: next_hop}, s) do
+    case s.egress.(next_hop) do
+      {tx, attach} -> {tx, attach}
+      _ -> {s.tx, s.attach}
     end
   end
 

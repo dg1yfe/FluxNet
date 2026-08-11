@@ -60,47 +60,50 @@ defmodule FluxWeb.TraceTest do
     end
 
     test "non-printable info bytes are dotted" do
-      f = %Frame{type: :ui, src: Address.parse("A"), dest: Address.parse("B"), info: <<0, 65, 10>>}
+      f = %Frame{
+        type: :ui,
+        src: Address.parse("A"),
+        dest: Address.parse("B"),
+        info: <<0, 65, 10>>
+      }
+
       assert Trace.format(f).info == ".A."
     end
   end
 
-  describe "tap → buffer + broadcast" do
-    test "a heard frame is buffered and published" do
+  describe "record → buffer + broadcast (per-port taps forward {:heard, …})" do
+    test "buffers + publishes heard/sent frames, tagged with port and direction" do
       topic = "trace_test_#{System.unique_integer([:positive])}"
       name = :"trace_test_#{System.unique_integer([:positive])}"
-      chan = :"no_channel_#{System.unique_integer([:positive])}"
+      # a station namespace with no channels → no taps spawned; we drive :heard
+      station = Module.concat(["NoStation#{System.unique_integer([:positive])}"])
 
       pid =
         start_supervised!(
-          {Trace, name: name, channel: chan, pubsub: FluxWeb.PubSub, topic: topic}
+          {Trace, name: name, station: station, pubsub: FluxWeb.PubSub, topic: topic}
         )
 
       Phoenix.PubSub.subscribe(FluxWeb.PubSub, topic)
 
-      frame = %Frame{
+      rx = %Frame{
         type: :ui,
         src: Address.parse("DL1ABC"),
         dest: Address.parse("APRS"),
         info: "cq"
       }
 
-      send(pid, {:ax25_monitor, frame})
+      send(pid, {:heard, 0, :rx, rx})
 
-      assert_receive {:trace, entry}
-      assert entry.from == "DL1ABC"
-      assert entry.info == "cq"
-      assert entry.id == "f1"
-      assert entry.dir == :rx
-      assert is_binary(entry.at)
+      assert_receive {:trace, %{dir: :rx, port: 0, from: "DL1ABC", info: "cq"} = e0}
+      assert e0.id == "f1"
+      assert is_binary(e0.at)
+      assert [^e0] = GenServer.call(pid, {:recent, 10})
 
-      assert [^entry] = GenServer.call(pid, {:recent, 10})
-
-      # A transmitted frame is monitored too, tagged :tx.
+      # A transmitted frame on a different port is tagged :tx / port 1.
       tx = %Frame{type: :ui, src: Address.parse("DB0XYZ"), dest: Address.parse("BEACON")}
-      send(pid, {:ax25_monitor_tx, tx})
-      assert_receive {:trace, %{dir: :tx, from: "DB0XYZ"} = txe}
-      assert [^txe, ^entry] = GenServer.call(pid, {:recent, 10})
+      send(pid, {:heard, 1, :tx, tx})
+      assert_receive {:trace, %{dir: :tx, port: 1, from: "DB0XYZ"} = e1}
+      assert [^e1, ^e0] = GenServer.call(pid, {:recent, 10})
     end
   end
 end

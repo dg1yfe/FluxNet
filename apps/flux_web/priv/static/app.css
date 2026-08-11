@@ -41,6 +41,7 @@ h2 .more { float: right; font-size: 0.75rem; text-transform: none; letter-spacin
 }
 .controls button:hover { border-color: #7aa2f7; }
 table.trace td, table.trace th { padding: 0.15rem 0.6rem; white-space: nowrap; }
+table.trace td.port-id { color: #8a93a2; text-align: right; }
 table.trace td.dir { font-weight: 600; }
 table.trace td.dir.rx { color: #7aa2f7; }
 table.trace td.dir.tx { color: #35c66b; }

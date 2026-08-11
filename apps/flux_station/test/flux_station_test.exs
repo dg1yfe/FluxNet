@@ -24,8 +24,8 @@ defmodule FluxStationTest do
     # start_supervised tears the station down synchronously between tests.
     sup = start_supervised!({FluxStation, config})
     assert Process.alive?(sup)
-    assert Process.whereis(FluxStation.Channel) != nil
-    assert Process.whereis(FluxStation.Digipeater) != nil
+    assert Process.whereis(FluxStation.channel_name(0)) != nil
+    assert Process.whereis(FluxStation.Digipeater0) != nil
   end
 
   test "starts only the channel when digipeat is disabled", %{port: port} do
@@ -38,8 +38,8 @@ defmodule FluxStationTest do
     }
 
     start_supervised!({FluxStation, config})
-    assert Process.whereis(FluxStation.Channel) != nil
-    assert Process.whereis(FluxStation.Digipeater) == nil
+    assert Process.whereis(FluxStation.channel_name(0)) != nil
+    assert Process.whereis(FluxStation.Digipeater0) == nil
   end
 
   test "starts an AXUDP channel + digipeater for an axudp transport" do
@@ -53,11 +53,41 @@ defmodule FluxStationTest do
     }
 
     start_supervised!({FluxStation, config})
-    channel = Process.whereis(FluxStation.Channel)
+    channel = Process.whereis(FluxStation.channel_name(0))
     assert channel != nil
-    assert Process.whereis(FluxStation.Digipeater) != nil
+    assert Process.whereis(FluxStation.Digipeater0) != nil
     # it really is an AXUDP channel bound to a real socket
     assert is_integer(FluxChannel.AXUDP.port(channel))
+  end
+
+  test "starts a channel (and per-port digipeater) for each port of a multi-port config", %{
+    port: port
+  } do
+    config = %Config{
+      mycall: "MP-1",
+      ports: [
+        %FluxCore.Config.Port{
+          id: 0,
+          transport: :tcp,
+          host: "127.0.0.1",
+          port: port,
+          digipeat: true
+        },
+        %FluxCore.Config.Port{id: 1, transport: :axudp, port: 0}
+      ]
+    }
+
+    start_supervised!({FluxStation, config})
+
+    # both ports' channels are up, distinctly named
+    assert Process.whereis(FluxStation.channel_name(0)) != nil
+    ch1 = Process.whereis(FluxStation.channel_name(1))
+    assert ch1 != nil
+    # digipeater only on the port that asked for it
+    assert Process.whereis(FluxStation.Digipeater0) != nil
+    assert Process.whereis(FluxStation.Digipeater1) == nil
+    # port 1 really is a bound AXUDP socket
+    assert is_integer(FluxChannel.AXUDP.port(ch1))
   end
 
   test "auto-starts the node personality (router + FluxNode) from a [node] config", %{port: port} do
@@ -74,11 +104,11 @@ defmodule FluxStationTest do
 
     start_supervised!({FluxStation, config})
 
-    assert Process.whereis(FluxStation.Channel) != nil
+    assert Process.whereis(FluxStation.channel_name(0)) != nil
     # the L3 router and the node personality came up alongside the channel
     assert Process.whereis(FluxStation.Router) != nil
     assert FluxStation.router() == FluxStation.Router
-    assert Process.whereis(FluxNode.Listener) != nil
+    assert Process.whereis(FluxNode.listener_name(0)) != nil
   end
 
   defp accept_loop(listen) do

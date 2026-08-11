@@ -89,12 +89,13 @@ defmodule FluxWeb.TraceLive do
       <table class="trace">
         <thead>
           <tr>
-            <th>Time</th><th></th><th>From</th><th>To</th><th>Via</th><th>Type</th><th>PID</th><th>Info</th>
+            <th>Time</th><th>Port</th><th></th><th>From</th><th>To</th><th>Via</th><th>Type</th><th>PID</th><th>Info</th>
           </tr>
         </thead>
         <tbody id="frames" phx-update="stream">
           <tr :for={{dom_id, f} <- @streams.frames} id={dom_id} class={"dir-#{f.dir}"}>
             <td class="ts"><%= f.at %></td>
+            <td class="port-id"><%= f.port %></td>
             <td class={["dir", to_string(f.dir)]}><%= if f.dir == :tx, do: "TX »", else: "« RX" %></td>
             <td class="call"><%= f.from %></td>
             <td class="call"><%= f.to %></td>

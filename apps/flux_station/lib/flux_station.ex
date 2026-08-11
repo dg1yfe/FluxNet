@@ -1,23 +1,27 @@
 defmodule FluxStation do
   @moduledoc """
-  The station supervision tree: brings up the configured channel and, if enabled,
-  a digipeater, from a `FluxCore.Config`. This is the always-on core that a
-  `mix release` runs as a service.
+  The station supervision tree: brings up **one channel per configured port** (so a
+  station can work several frequencies at once) and, if enabled, per-port
+  digipeaters and a node that routes between the ports — all from a
+  `FluxCore.Config`. This is the always-on core that a `mix release` runs as a
+  service.
 
-  Children (all `:one_for_one`, started in order):
-    * the channel, chosen by `config.transport`, named `FluxStation.Channel`:
-      `KISS.TCP` (reconnecting), `KISS.Serial`, `AXUDP`, `AXIP`, or `SixPack.Serial`
-    * (if `config.digipeat` and a callsign is set) `FluxChannel.DigipeaterNode`,
-      named `FluxStation.Digipeater`
+  Children (all `:one_for_one`):
+    * **a channel per port** (`FluxCore.Config.ports/1`), named
+      `FluxStation.Channel<id>`, each with the transport of its `[[port]]`
+      (`KISS.TCP` reconnecting / `KISS.Serial` / `AXUDP` / `AXIP` /
+      `SixPack.Serial`); plus a `FluxChannel.DigipeaterNode`
+      (`FluxStation.Digipeater<id>`) for each port with `digipeat = true`.
     * (if `config.node`) an `FluxCore.L3.Router` (`FluxStation.Router`), one
-      `FluxCore.L3.Neighbor` per `config.node_neighbors` (FlexNet inter-node
-      protocol, RTT cost), and the `FluxNode` personality — auto-starting the node
-      from config. `flux_node` is referenced only at runtime, so a release that
-      omits that app just skips the node (with a warning) and stays a plain station.
+      `FluxCore.L3.Neighbor` per **(port, neighbour)** bound to that port's channel,
+      and the `FluxNode` personality — which **listens on every port** and relays a
+      routed CONNECT out the port its next-hop is on (cross-port routing).
+      `flux_node` is referenced only at runtime, so a release that omits that app
+      just skips the node (with a warning) and stays a plain multi-port station.
     * (if `config.flexapi` names an existing executable) the `FlexApi.Gateway`
-      (`FluxStation.FlexApi`) — spawns the `flux_flexapi` sidecar as a supervised
-      Port and drives real connected-mode AX.25 for unmodified FlexNet apps over the
-      station channel. Skipped (with a warning) if the sidecar isn't present.
+      (`FluxStation.FlexApi`) — the `flux_flexapi` sidecar, driving connected-mode
+      AX.25 for unmodified FlexNet apps over **port 0** (multi-port API is a
+      follow-on). Skipped (with a warning) if the sidecar isn't present.
 
   Start it directly with `start_link/1`, or let `FluxStation.Application` start it
   from `:flux_station, :station` app env (set by `config/runtime.exs` from
@@ -28,56 +32,85 @@ defmodule FluxStation do
   alias FluxChannel.{AXIP, AXUDP, DigipeaterNode, FlexApi, KISS, SixPack}
   alias FluxCore.AX25.Address
   alias FluxCore.Config
+  alias FluxCore.Config.Port
   alias FluxCore.L3.{Neighbor, Protocol, Router}
 
-  @channel FluxStation.Channel
-  @digipeater FluxStation.Digipeater
   @router FluxStation.Router
   @flexapi FluxStation.FlexApi
 
   def start_link(%Config{} = config),
     do: Supervisor.start_link(__MODULE__, config, name: __MODULE__)
 
-  @doc "Registered name of the station's channel process."
-  def channel, do: @channel
+  @doc "Registered name of port `id`'s channel process."
+  def channel_name(id), do: Module.concat(FluxStation, "Channel#{id}")
+
+  @doc "Registered name of the first station channel — compat for single-port callers."
+  def channel, do: channel_name(0)
 
   @doc "Registered name of the node's L3 router (when the node is enabled)."
   def router, do: @router
 
+  defp digipeater_name(id), do: Module.concat(FluxStation, "Digipeater#{id}")
+
   @impl true
   def init(%Config{} = config) do
     children =
-      [channel_spec(config) | digipeater_spec(config)] ++
+      Enum.flat_map(Config.ports(config), &port_children(&1, config)) ++
         node_specs(config) ++ flexapi_specs(config)
 
     Supervisor.init(children, strategy: :one_for_one)
   end
 
-  defp channel_spec(%Config{transport: :serial} = c),
-    do: {KISS.Serial, [device: c.serial, speed: c.speed, crc: c.kiss_crc, name: @channel]}
+  # A channel and (optionally) a digipeater for one port. Child ids are per-port
+  # so two ports of the same transport don't collide on the module id.
+  defp port_children(%Port{} = p, %Config{} = config),
+    do: [
+      Supervisor.child_spec(channel_spec(p), id: {:channel, p.id}) | digipeater_spec(p, config)
+    ]
 
-  defp channel_spec(%Config{transport: :axudp} = c),
-    do: {AXUDP, [port: c.port, peers: c.peers, name: @channel]}
+  defp channel_spec(%Port{transport: :serial} = p),
+    do:
+      {KISS.Serial, [device: p.serial, speed: p.speed, crc: p.kiss_crc, name: channel_name(p.id)]}
 
-  defp channel_spec(%Config{transport: :axip} = c),
-    do: {AXIP, [peers: c.peers, name: @channel]}
+  defp channel_spec(%Port{transport: :axudp} = p),
+    do: {AXUDP, [port: p.port, peers: p.peers, name: channel_name(p.id)]}
 
-  defp channel_spec(%Config{transport: :sixpack} = c),
+  defp channel_spec(%Port{transport: :axip} = p),
+    do: {AXIP, [peers: p.peers, name: channel_name(p.id)]}
+
+  defp channel_spec(%Port{transport: :sixpack} = p),
     do:
       {SixPack.Serial,
-       [device: c.serial, speed: c.speed, channel: c.sixpack_channel, txd: c.txd, name: @channel]}
+       [
+         device: p.serial,
+         speed: p.speed,
+         channel: p.sixpack_channel,
+         txd: p.txd,
+         name: channel_name(p.id)
+       ]}
 
-  defp channel_spec(%Config{} = c),
-    do: {KISS.TCP, [host: c.host, port: c.port, crc: c.kiss_crc, reconnect: true, name: @channel]}
+  defp channel_spec(%Port{} = p),
+    do:
+      {KISS.TCP,
+       [host: p.host, port: p.port, crc: p.kiss_crc, reconnect: true, name: channel_name(p.id)]}
 
-  defp digipeater_spec(%Config{digipeat: true, mycall: mycall} = c) when is_binary(mycall) do
+  defp digipeater_spec(%Port{digipeat: true, id: id, transport: t}, %Config{mycall: mycall})
+       when is_binary(mycall) do
     [
-      {DigipeaterNode,
-       [mod: transport_mod(c.transport), channel: @channel, mycall: mycall, name: @digipeater]}
+      Supervisor.child_spec(
+        {DigipeaterNode,
+         [
+           mod: transport_mod(t),
+           channel: channel_name(id),
+           mycall: mycall,
+           name: digipeater_name(id)
+         ]},
+        id: {:digipeater, id}
+      )
     ]
   end
 
-  defp digipeater_spec(_config), do: []
+  defp digipeater_spec(_port, _config), do: []
 
   # ---- node personality (auto-start from config) ------------------------------
   defp node_specs(%Config{node: false}), do: []
@@ -85,14 +118,21 @@ defmodule FluxStation do
   defp node_specs(%Config{node: true} = c) do
     if Code.ensure_loaded?(FluxNode) do
       node_call = c.node_call || base_call(c.mycall)
-      ch_mod = transport_mod(c.transport)
+
+      # One channel entry per port for the node's per-port listeners + egress.
+      channels =
+        for p <- Config.ports(c),
+            do: %{port_id: p.id, mod: transport_mod(p.transport), channel: channel_name(p.id)}
+
+      # Which port each neighbour is reachable on — a routed CONNECT egresses there.
+      neighbor_port = for p <- Config.ports(c), nb <- p.neighbors, into: %{}, do: {norm(nb), p.id}
 
       [{Router, locals: [node_call], name: @router}] ++
-        neighbor_specs(c, node_call, ch_mod) ++
+        neighbor_specs(c, node_call) ++
         [
           {FluxNode,
-           mod: ch_mod,
-           channel: @channel,
+           channels: channels,
+           neighbor_port: neighbor_port,
            router: @router,
            node_call: node_call,
            ssid_lo: c.node_ssid_lo,
@@ -108,10 +148,13 @@ defmodule FluxStation do
     end
   end
 
-  # One permanent inter-node routing link per neighbour (FlexNet wire format,
-  # RTT-derived cost), over the station channel.
-  defp neighbor_specs(c, node_call, ch_mod) do
-    for nb <- c.node_neighbors do
+  # One permanent inter-node routing link per (port, neighbour): FlexNet wire
+  # format, RTT-derived cost, bound to that port's channel.
+  defp neighbor_specs(%Config{} = c, node_call) do
+    for p <- Config.ports(c), nb <- p.neighbors do
+      ch_mod = transport_mod(p.transport)
+      ch = channel_name(p.id)
+
       Supervisor.child_spec(
         {Neighbor,
          router: @router,
@@ -119,12 +162,14 @@ defmodule FluxStation do
          neighbor: nb,
          protocol: Protocol.FlexNet,
          cost: :rtt,
-         tx: fn b -> ch_mod.send_frame(@channel, b) end,
-         on_link: fn link -> ch_mod.attach(@channel, node_call, nb, link) end},
-        id: {:node_neighbor, nb}
+         tx: fn b -> ch_mod.send_frame(ch, b) end,
+         on_link: fn link -> ch_mod.attach(ch, node_call, nb, link) end},
+        id: {:node_neighbor, p.id, nb}
       )
     end
   end
+
+  defp norm(call), do: call |> Address.parse() |> Address.to_string()
 
   defp search_list(%Config{node_search_neighbors: nil} = c), do: c.node_neighbors
   defp search_list(%Config{node_search_neighbors: list}), do: list
@@ -149,7 +194,9 @@ defmodule FluxStation do
          executable: exe,
          backend: FlexApi.LinkBackend,
          backend_opts: [
-           channel: {transport_mod(c.transport), @channel},
+           # Bound to port 0 for now; routing the shared-memory API by the FRAME
+           # port byte (so unmodified FlexNet apps see all ports) is a follow-on.
+           channel: {transport_mod(c.transport), channel_name(hd(Config.ports(c)).id)},
            local: c.mycall,
            router: router
          ],

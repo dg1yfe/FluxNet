@@ -167,6 +167,13 @@ framer/deframer. Because everything hides behind the behaviour, a channel can ch
 (pure Elixir → port → NIF → sidecar) without touching the core. All working channels are selectable
 from `station.toml` (`[transport] type = "tcp"|"serial"|"axudp"|"axip"|"6pack"`).
 
+**Multiple ports.** A station can run **N channels at once** — list a `[[port]]` per frequency (each
+its own transport + optional digipeater + inter-node neighbours), named `FluxStation.Channel<id>`.
+With a `[node]`, the node runs a listener on every port and **routes a CONNECT out the port its
+next-hop is on** — the FlexNet-node capability (FlexNet packs ≤15 ports in one kernel), here with no
+fixed port cap. The routing core (`FluxCore.L3.Router`) is already channel-agnostic; each neighbour
+carries the `tx`/`attach` of its own port, so cross-port egress falls out of the route's next-hop.
+
 ## 6. Native-code boundary policy (NIF vs. sidecar)
 
 Rust runs either **in-process** (a NIF, fast but shares fate with the VM — a crash or block hurts the

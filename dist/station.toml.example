@@ -2,6 +2,8 @@
 mycall = "N0CALL-1"
 # path = ["DB0REL-1"]           # optional outbound digipeater path
 
+# ---- One port (the simple case) --------------------------------------------
+# A single transport. Omit this if you use the [[port]] array below.
 [transport]
 type = "tcp"                     # tcp | serial | axudp | axip | sixpack
 host = "127.0.0.1"
@@ -10,14 +12,39 @@ port = 8001
 # speed  = 9600
 # crc    = "none"               # none | rmnc | smack  (KISS link CRC)
 
+# ---- Many ports (work several frequencies at once) -------------------------
+# Instead of a single [transport], list a [[port]] per frequency/link. Each port
+# is an independent L2 channel with its own transport, optional digipeater, and
+# inter-node neighbours. With a [node] section the node **routes between ports**
+# (a connect heard on one port is relayed out whichever port reaches the target).
+# There is no fixed port limit (FlexNet capped at 15).
+#
+#   [[port]]                     # port 0 — 2 m
+#   type = "tcp"
+#   host = "127.0.0.1"
+#   port = 8001
+#   digipeat  = true
+#   neighbors = ["DB0REL-1"]     # inter-node link reachable on THIS port
+#
+#   [[port]]                     # port 1 — 70 cm soundmodem
+#   type   = "serial"
+#   serial = "/dev/ttyUSB0"
+#   digipeat = true
+#
+#   [[port]]                     # port 2 — internet link
+#   type  = "axudp"
+#   port  = 93
+#   peers = ["44.0.0.1:93"]
+#   neighbors = ["DB0FBB-1"]
+
 [timing]
 t1 = 3000
 t3 = 180000
 n2 = 4
 
-# [node]                         # uncomment to run the node/router personality
-# call = "DB0XYZ"
-# neighbors = ["DB0REL-1"]
+# [node]                         # uncomment to run the node/router personality.
+# call = "DB0XYZ"                # It listens on EVERY port and routes between them.
+# neighbors = ["DB0REL-1"]       # (single-port form; with [[port]] put neighbours per-port)
 
 # [flexapi]                      # Windows only: run unmodified FlexNet apps (FLEXCTL, …)
 # executable = "C:\\Program Files\\FluxNet\\flux_flexapi.exe"

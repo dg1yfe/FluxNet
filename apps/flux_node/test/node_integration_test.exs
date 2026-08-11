@@ -79,8 +79,7 @@ defmodule FluxNode.IntegrationTest do
     # The node: answers NODE with SSID range 1..1 (i.e. NODE-1).
     start_supervised!(
       {FluxNode,
-       mod: BusChannel,
-       channel: node_ch,
+       channels: [%{port_id: 0, mod: BusChannel, channel: node_ch}],
        router: router,
        node_call: "NODE",
        ssid_lo: 1,
@@ -137,6 +136,84 @@ defmodule FluxNode.IntegrationTest do
     await_data(user, "72 de DEST")
   end
 
+  test "cross-port routing: a CONNECT entering on one port is relayed out another", %{dir: dir} do
+    # Two independent media = two ports. The user is on port 0's medium, DEST-1 on
+    # port 1's — they share NO medium, so the only path is *through the node, across
+    # ports*. A single-port node could never bridge this.
+    {:ok, bus0} = SharedBus.start_link()
+    {:ok, bus1} = SharedBus.start_link()
+
+    {:ok, node_ch0} = BusChannel.start_link(bus: bus0)
+    {:ok, user_ch} = BusChannel.start_link(bus: bus0)
+    {:ok, node_ch1} = BusChannel.start_link(bus: bus1)
+    {:ok, dest_ch} = BusChannel.start_link(bus: bus1)
+
+    :ok = SharedBus.link(bus0, BusChannel.ref(user_ch), BusChannel.ref(node_ch0))
+    :ok = SharedBus.link(bus1, BusChannel.ref(node_ch1), BusChannel.ref(dest_ch))
+
+    # DEST-1 is reachable via port 1.
+    {:ok, router} = Router.start_link(advertise_ms: 60_000)
+    :ok = Router.add_neighbor(router, "DEST-1", cost: 1)
+
+    start_supervised!(
+      {FluxNode,
+       channels: [
+         %{port_id: 0, mod: BusChannel, channel: node_ch0},
+         %{port_id: 1, mod: BusChannel, channel: node_ch1}
+       ],
+       neighbor_port: %{"DEST-1" => 1},
+       router: router,
+       node_call: "NODE",
+       ssid_lo: 1,
+       ssid_hi: 1,
+       mheard_opts: [dir: dir],
+       link_opts: [t1: 500, n2: 8]}
+    )
+
+    me = self()
+
+    {:ok, user} =
+      Link.start_link(
+        local: "USR-1",
+        remote: "NODE-1",
+        owner: me,
+        tx: fn b -> BusChannel.send_frame(user_ch, b) end,
+        t1: 500,
+        n2: 8
+      )
+
+    :ok = BusChannel.attach(user_ch, "USR-1", "NODE-1", user)
+
+    {:ok, dest} =
+      Link.start_link(
+        local: "DEST-1",
+        remote: "NODE-1",
+        owner: me,
+        tx: fn b -> BusChannel.send_frame(dest_ch, b) end,
+        t1: 500,
+        n2: 8
+      )
+
+    :ok = BusChannel.attach(dest_ch, "DEST-1", "NODE-1", dest)
+
+    # User connects to the node on port 0.
+    Link.connect(user)
+    assert_receive {:l2, ^user, :connected}, 2_000
+    await_data(user, "FluxNet node NODE-1")
+
+    # Routed CONNECT: the node MUST relay out port 1 to reach DEST-1. Were egress
+    # wrong (out port 0), DEST-1 — sharing no medium with port 0 — never connects.
+    Link.send_data(user, "C DEST-1\r")
+    assert_receive {:l2, ^dest, :connected}, 2_000
+    await_data(user, "connected to DEST-1")
+
+    # Data bridges the two ports, both ways.
+    Link.send_data(user, "hello across ports\r")
+    await_data(dest, "hello across ports")
+    Link.send_data(dest, "72 de DEST\r")
+    await_data(user, "72 de DEST")
+  end
+
   test "FIND: known route answers 'found via'; an unknown dest floods a FlexNet-Search", %{
     dir: dir
   } do
@@ -152,8 +229,7 @@ defmodule FluxNode.IntegrationTest do
 
     start_supervised!(
       {FluxNode,
-       mod: BusChannel,
-       channel: node_ch,
+       channels: [%{port_id: 0, mod: BusChannel, channel: node_ch}],
        router: router,
        node_call: "NODE",
        ssid_lo: 1,
@@ -209,8 +285,7 @@ defmodule FluxNode.IntegrationTest do
 
     start_supervised!(
       {FluxNode,
-       mod: BusChannel,
-       channel: node_ch,
+       channels: [%{port_id: 0, mod: BusChannel, channel: node_ch}],
        router: router,
        node_call: "NODE",
        ssid_lo: 1,
@@ -244,8 +319,7 @@ defmodule FluxNode.IntegrationTest do
 
     start_supervised!(
       {FluxNode,
-       mod: BusChannel,
-       channel: node_ch,
+       channels: [%{port_id: 0, mod: BusChannel, channel: node_ch}],
        router: router,
        node_call: "NODE",
        ssid_lo: 1,

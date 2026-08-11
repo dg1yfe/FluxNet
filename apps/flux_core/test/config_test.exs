@@ -148,6 +148,56 @@ defmodule FluxCore.ConfigTest do
     end
   end
 
+  describe "ports (multi-port)" do
+    test "a [[port]] array parses into per-port structs, id defaults to index" do
+      c =
+        Config.from_map(%{
+          "mycall" => "N0CALL-1",
+          "port" => [
+            %{"type" => "tcp", "host" => "10.0.0.5", "port" => 8010, "digipeat" => true},
+            %{
+              "type" => "axudp",
+              "port" => 93,
+              "peers" => ["44.0.0.1:93"],
+              "neighbors" => ["DB0REL-1"]
+            }
+          ],
+          "node" => %{"call" => "N0CALL"}
+        })
+
+      assert [p0, p1] = c.ports
+      assert p0.id == 0 and p0.transport == :tcp and p0.host == "10.0.0.5" and p0.digipeat
+      assert p1.id == 1 and p1.transport == :axudp and p1.peers == [{~c"44.0.0.1", 93}]
+      assert p1.neighbors == ["DB0REL-1"]
+      # port 0 mirrors the top-level transport fields (single-port consumers)
+      assert c.transport == :tcp and c.host == "10.0.0.5" and c.port == 8010
+      # node search-list defaults to the union of every port's neighbours
+      assert c.node_neighbors == ["DB0REL-1"]
+      assert c.node
+    end
+
+    test "explicit port id is honoured" do
+      c = Config.from_map(%{"port" => [%{"type" => "tcp", "id" => 7}]})
+      assert [%{id: 7}] = c.ports
+    end
+
+    test "a legacy [transport] (no [[port]]) yields a single port 0" do
+      c =
+        Config.from_map(%{
+          "mycall" => "DL0XYZ",
+          "transport" => %{"type" => "serial", "serial" => "/dev/ttyUSB0"},
+          "digipeat" => true
+        })
+
+      assert [%{id: 0, transport: :serial, serial: "/dev/ttyUSB0", digipeat: true}] = c.ports
+    end
+
+    test "Config.ports/1 synthesises a port for a directly-built %Config{} (empty list)" do
+      assert [%FluxCore.Config.Port{id: 0, transport: :axip}] =
+               Config.ports(%Config{transport: :axip, ports: []})
+    end
+  end
+
   describe "merge/2 (CLI overrides win)" do
     test "present keys override, nil/unknown keys ignored" do
       base = Config.from_map(%{"mycall" => "FROMFILE", "transport" => %{"port" => 8001}})

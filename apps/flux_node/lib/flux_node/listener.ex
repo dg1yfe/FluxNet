@@ -47,6 +47,8 @@ defmodule FluxNode.Listener do
      %{
        mod: mod,
        channel: channel,
+       port_id: Keyword.get(opts, :port_id, 0),
+       egress: Keyword.get(opts, :egress, fn _ -> nil end),
        router: Keyword.fetch!(opts, :router),
        node_call: opts |> Keyword.fetch!(:node_call) |> up(),
        lo: Keyword.get(opts, :ssid_lo, 0),
@@ -114,6 +116,7 @@ defmodule FluxNode.Listener do
          sabm: Frame.encode(f),
          tx: fn b -> s.mod.send_frame(s.channel, b) end,
          attach: fn link, local, rem -> s.mod.attach(s.channel, local, rem, link) end,
+         egress: s.egress,
          router: s.router,
          mheard: s.mheard,
          users_fun: fn -> users(me) end,

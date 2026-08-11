@@ -45,6 +45,7 @@ repository; it is not a reference cited here.
 | **AXUDP** — FlexNet's `axip.dll` (AX.25 + CRC-16/X.25 FCS over **UDP/93**, peer auth by source IP:port) | `AXUDP` (`gen_udp`) | ◑ | Matches the documented `axip.dll` contract byte-for-byte (UDP payload = AX.25 + X.25 FCS; default port 93; source-IP+port auth). Not yet cross-tested against a live `axip.dll` peer. |
 | **AXIP** — raw IP **proto 93** (the DOS `ippd` lineage) | `AXIP` (raw `:socket` via the `flux_rawfd` helper) | ◐ | Implements the proto-93 encapsulation contract. **Note:** FlexNet/32 on **Windows** carries AX.25 over **UDP** (`axip.dll`), not raw proto-93 — use **AXUDP** to reach FlexNet/32 stations; raw AXIP is for proto-93 peers (Unix/DOS-style). |
 | **Inter-node routing** — the FlexNet neighbour exchange (PID `0xCE` route-table advertisements) + FlexNet-Search (`FIND`) | `L3.Protocol.FlexNet` + the node `FIND` flood | ◑ | Bit-exact PID-`0xCE` table exchange (split-horizon, accumulating cost) and `FlexNet-Search` flood/answer/relay, implemented + vector-tested. Not yet live-tested against a FlexNet node. |
+| **Multiple ports (multi-frequency) + a node that routes between them** — FlexNet's ≤15 transports in one kernel, node bridging | `[[port]]` config → per-port channels + digipeaters; `FluxNode` runs a listener per port and egresses a routed CONNECT out the next-hop's port | ✅ | **Capability** match (not a wire contract): N ports in one station (no 15-cap), cross-port relay unit-tested. |
 | **Node user command shell** / prompts | `flux_node` command layer | ◐ | Interoperates at the AX.25 + routing layer, but the **user-facing command grammar is FluxNet's own** — not byte-identical to FlexNet's node prompts. Optional command wire-compat is planned. |
 | **IP-over-AX.25** — `ipax.dll` + `IPAX.VXD` / `ipover.sys` (TCP/IP carried over radio) | — | ⏳ | Planned as a TUN / virtual-interface path. Distinct from AXUDP/AXIP (opposite direction). |
 | **Legacy 32-bit Windows client API** (shared-memory RPC used by FlexNet client apps) | `win_compat` sidecar | ⏳ | [FD-5](decisions.md): an isolated Windows sidecar to run **unmodified** legacy clients against the FluxNet core. |
@@ -59,12 +60,15 @@ its internal APIs. The engine is a modern Erlang/OTP + Rust design (see [archite
 and where a modern idiom serves users better than a 1990s constraint, FluxNet takes it — as long as
 the **on-air / on-wire contract** is preserved.
 
-One such internal is FlexNet's **single-kernel port model**: the original L2 core caps at **15
-loadable transports** (port numbers `0x00`–`0x0E`), plus a `LOOP`/`SHELL` local-session plane at
-`0x0F` (a loopback when idle; the **node's** own endpoint when `flxnod32` is loaded) and an `APPL`
-application-client plane at `0x10` — 17 addressable ports in one kernel (verified in `flexnet.dll`).
-FluxNet does not inherit that ceiling: it runs a channel per station process and scales by running
-more stations, not more ports inside one kernel.
+Take **ports** as an example of matching the capability without copying the internals. FlexNet's L2
+core caps at **15 loadable transports** (`0x00`–`0x0E`), plus a `LOOP`/`SHELL` local-session plane at
+`0x0F` (the **node's** endpoint when `flxnod32` is loaded) and an `APPL` application-client plane at
+`0x10` — 17 addressable ports in one kernel (verified in `flexnet.dll`). FluxNet matches the
+capability: **one station runs many ports** (a `[[port]]` per frequency in `station.toml`), each an
+independent L2 channel with its own digipeater, and **the node routes between them** — a connect
+heard on one port is relayed out whichever port reaches the target. But it drops FlexNet's arbitrary
+internal ceiling: there is **no fixed 15-port limit** (N is bounded only by host resources), and you
+can still scale out with more stations on top.
 
 ## Verification status — read this before trusting a ✅/◑
 

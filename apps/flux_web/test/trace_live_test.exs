@@ -16,6 +16,7 @@ defmodule FluxWeb.TraceLiveTest do
       id: "f#{System.unique_integer([:positive])}",
       at: "12:00:00",
       dir: dir,
+      port: 0,
       from: "DL1ABC",
       to: "APRS",
       via: "",

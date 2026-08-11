@@ -22,7 +22,9 @@ defmodule Fluxnet.MixProject do
     [
       fluxnet: [
         version: "0.1.0",
-        applications: [flux_station: :permanent, flux_web: :permanent]
+        # flux_node is a runtime-optional library (FluxStation starts FluxNode only
+        # when [node] is configured); it must be bundled so the node is available.
+        applications: [flux_station: :permanent, flux_node: :permanent, flux_web: :permanent]
       ]
     ]
   end

@@ -1,3 +1,27 @@
+defmodule FluxCore.Config.Port do
+  @moduledoc """
+  One transport/port of a `FluxCore.Config` station — a single frequency's channel.
+
+  A station can run several (the `[[port]]` TOML array); each carries its own
+  transport and params, an optional digipeater, and its own inter-node neighbours.
+  """
+  defstruct id: 0,
+            name: nil,
+            transport: :tcp,
+            host: "127.0.0.1",
+            port: 8001,
+            serial: nil,
+            speed: 9600,
+            kiss_crc: :none,
+            peers: [],
+            sixpack_channel: 0,
+            txd: 0,
+            digipeat: false,
+            neighbors: []
+
+  @type t :: %__MODULE__{}
+end
+
 defmodule FluxCore.Config do
   @moduledoc """
   FluxNet station configuration, loaded from a user-editable **TOML** file.
@@ -24,14 +48,31 @@ defmodule FluxCore.Config do
       t3 = 180000
       n2 = 4
 
+  ## Multiple ports (work several frequencies at once)
+
+  Instead of a single `[transport]`, list a `[[port]]` per frequency/link — each an
+  independent channel with its own transport, optional digipeater, and per-port
+  inter-node neighbours. With a `[node]` section the node routes **between** ports.
+  There is no fixed port limit. A lone `[transport]` is equivalent to one port.
+      [[port]]                          # port 0
+      type = "tcp"
+      port = 8001
+      digipeat  = true
+      neighbors = ["DB0REL-1"]          # inter-node link on THIS port
+      [[port]]                          # port 1
+      type  = "axudp"
+      port  = 93
+      peers = ["44.0.0.1:93"]
+
   A `[node]` section turns on the node personality (the station auto-starts a
-  router + `flux_node`); omit it for a plain station:
+  router + `flux_node`); omit it for a plain station. The node listens on every
+  port and routes a CONNECT out the port its next-hop is on:
       [node]
       call     = "N0CALL"           # base callsign (default: mycall's call part)
       ssid_lo  = 0
       ssid_hi  = 15
-      neighbors        = ["DB0REL-1"]   # inter-node routing links (PID 0xCE, FlexNet, RTT cost)
-      search_neighbors = ["DB0REL-1"]   # FlexNet-Search list (default: = neighbors)
+      neighbors        = ["DB0REL-1"]   # single-port form; with [[port]] use per-port neighbours
+      search_neighbors = ["DB0REL-1"]   # FlexNet-Search list (default: = neighbours)
 
   Other transports:
       [transport]                      [transport]
@@ -41,7 +82,10 @@ defmodule FluxCore.Config do
                                        txd     = 0     # TX delay, 10 ms units
   """
 
+  alias FluxCore.Config.Port
+
   defstruct mycall: "N0CALL",
+            ports: [],
             transport: :tcp,
             host: "127.0.0.1",
             port: 8001,
@@ -74,6 +118,16 @@ defmodule FluxCore.Config do
   @spec defaults() :: t()
   def defaults, do: %__MODULE__{}
 
+  @doc """
+  The station's ports, always at least one. Returns `config.ports` when populated
+  (`from_map/1` fills it); otherwise synthesises a single port 0 from the top-level
+  transport fields — so a `%Config{}` built directly (tests, `flux_client`) still
+  yields one port.
+  """
+  @spec ports(t()) :: [Port.t()]
+  def ports(%__MODULE__{ports: [_ | _] = ports}), do: ports
+  def ports(%__MODULE__{} = c), do: [legacy_port(c)]
+
   @doc "Load and parse a TOML config file into a `%Config{}`."
   @spec load(Path.t()) :: {:ok, t()} | {:error, term()}
   def load(path) do
@@ -96,33 +150,106 @@ defmodule FluxCore.Config do
     flexapi = section(map, "flexapi")
     serial = get(transport, "serial", d.serial)
 
-    %__MODULE__{
-      mycall: get(map, "mycall", d.mycall),
-      transport: transport_type(get(transport, "type", nil), serial),
-      host: get(transport, "host", d.host),
-      port: get(transport, "port", d.port),
+    base =
+      %__MODULE__{
+        mycall: get(map, "mycall", d.mycall),
+        transport: transport_type(get(transport, "type", nil), serial),
+        host: get(transport, "host", d.host),
+        port: get(transport, "port", d.port),
+        serial: serial,
+        speed: get(transport, "speed", d.speed),
+        kiss_crc: parse_crc(get(transport, "crc", nil), d.kiss_crc),
+        peers: parse_peers(get(transport, "peers", d.peers)),
+        sixpack_channel: get(transport, "channel", d.sixpack_channel),
+        txd: get(transport, "txd", d.txd),
+        t1: get(timing, "t1", d.t1),
+        t3: get(timing, "t3", d.t3),
+        t1_max: get(timing, "t1_max", d.t1_max),
+        n2: get(timing, "n2", d.n2),
+        path: get(map, "path", d.path),
+        monitor: get(map, "monitor", d.monitor),
+        digipeat: get(map, "digipeat", d.digipeat),
+        node: Map.has_key?(map, "node"),
+        node_call: get(node, "call", d.node_call),
+        node_ssid_lo: get(node, "ssid_lo", d.node_ssid_lo),
+        node_ssid_hi: get(node, "ssid_hi", d.node_ssid_hi),
+        node_neighbors: get(node, "neighbors", d.node_neighbors),
+        node_search_neighbors: get(node, "search_neighbors", d.node_search_neighbors),
+        flexapi: Map.has_key?(map, "flexapi"),
+        flexapi_executable: get(flexapi, "executable", d.flexapi_executable),
+        data_dir: get(map, "data_dir", d.data_dir)
+      }
+
+    # The multi-port list is authoritative; mirror port 0 into the top-level
+    # transport fields (for CLI merge + single-port consumers like flux_client),
+    # and default node_neighbors to the union across ports (search-list default).
+    ports = build_ports(map, base)
+    p0 = hd(ports)
+
+    %{
+      base
+      | ports: ports,
+        transport: p0.transport,
+        host: p0.host,
+        port: p0.port,
+        serial: p0.serial,
+        speed: p0.speed,
+        kiss_crc: p0.kiss_crc,
+        peers: p0.peers,
+        sixpack_channel: p0.sixpack_channel,
+        txd: p0.txd,
+        digipeat: p0.digipeat,
+        node_neighbors: Enum.flat_map(ports, & &1.neighbors)
+    }
+  end
+
+  # `[[port]]` array → [%Port{}]; a lone `[transport]` (no [[port]]) becomes a
+  # single port 0 synthesised from the top-level transport + digipeat + neighbours.
+  defp build_ports(map, base) do
+    case Map.get(map, "port") do
+      [_ | _] = list ->
+        list |> Enum.with_index() |> Enum.map(fn {pm, i} -> port_from_map(pm, i) end)
+
+      _ ->
+        [legacy_port(base)]
+    end
+  end
+
+  defp legacy_port(%__MODULE__{} = c) do
+    %Port{
+      id: 0,
+      transport: c.transport,
+      host: c.host,
+      port: c.port,
+      serial: c.serial,
+      speed: c.speed,
+      kiss_crc: c.kiss_crc,
+      peers: c.peers,
+      sixpack_channel: c.sixpack_channel,
+      txd: c.txd,
+      digipeat: c.digipeat,
+      neighbors: c.node_neighbors
+    }
+  end
+
+  defp port_from_map(pm, i) do
+    d = %Port{}
+    serial = get(pm, "serial", d.serial)
+
+    %Port{
+      id: get(pm, "id", i),
+      name: get(pm, "name", d.name),
+      transport: transport_type(get(pm, "type", nil), serial),
+      host: get(pm, "host", d.host),
+      port: get(pm, "port", d.port),
       serial: serial,
-      speed: get(transport, "speed", d.speed),
-      kiss_crc: parse_crc(get(transport, "crc", nil), d.kiss_crc),
-      peers: parse_peers(get(transport, "peers", d.peers)),
-      sixpack_channel: get(transport, "channel", d.sixpack_channel),
-      txd: get(transport, "txd", d.txd),
-      t1: get(timing, "t1", d.t1),
-      t3: get(timing, "t3", d.t3),
-      t1_max: get(timing, "t1_max", d.t1_max),
-      n2: get(timing, "n2", d.n2),
-      path: get(map, "path", d.path),
-      monitor: get(map, "monitor", d.monitor),
-      digipeat: get(map, "digipeat", d.digipeat),
-      node: Map.has_key?(map, "node"),
-      node_call: get(node, "call", d.node_call),
-      node_ssid_lo: get(node, "ssid_lo", d.node_ssid_lo),
-      node_ssid_hi: get(node, "ssid_hi", d.node_ssid_hi),
-      node_neighbors: get(node, "neighbors", d.node_neighbors),
-      node_search_neighbors: get(node, "search_neighbors", d.node_search_neighbors),
-      flexapi: Map.has_key?(map, "flexapi"),
-      flexapi_executable: get(flexapi, "executable", d.flexapi_executable),
-      data_dir: get(map, "data_dir", d.data_dir)
+      speed: get(pm, "speed", d.speed),
+      kiss_crc: parse_crc(get(pm, "crc", nil), d.kiss_crc),
+      peers: parse_peers(get(pm, "peers", d.peers)),
+      sixpack_channel: get(pm, "channel", d.sixpack_channel),
+      txd: get(pm, "txd", d.txd),
+      digipeat: get(pm, "digipeat", d.digipeat),
+      neighbors: get(pm, "neighbors", d.neighbors)
     }
   end
 

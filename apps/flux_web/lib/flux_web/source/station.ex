@@ -10,12 +10,14 @@ defmodule FluxWeb.Source.Station do
 
   @impl true
   def snapshot do
-    channel = Process.whereis(FluxStation.Channel)
-    node = Process.whereis(FluxNode.Listener)
+    # The node's L3 router is present only when the node personality is enabled.
+    node = Process.whereis(FluxStation.Router)
+
+    channels = station_channels()
 
     %{
-      station: %{up: channel != nil, name: "FluxNet station"},
-      channels: channel_rows(channel),
+      station: %{up: channels != [], name: "FluxNet station"},
+      channels: channel_rows(channels),
       # TODO: expose live L2.Links from the station.
       links: [],
       monitor: monitor_rows(),
@@ -23,18 +25,28 @@ defmodule FluxWeb.Source.Station do
     }
   end
 
-  defp channel_rows(nil), do: []
+  # Live station channels by port id (FluxStation.Channel0, Channel1, …).
+  defp station_channels do
+    for i <- 0..31,
+        pid = Process.whereis(Module.concat(FluxStation, "Channel#{i}")),
+        not is_nil(pid),
+        do: {i, pid}
+  end
 
-  defp channel_rows(_pid),
-    do: [%{name: "Channel", transport: "—", status: :up, peer: "—"}]
+  defp channel_rows(channels),
+    do:
+      for(
+        {id, _pid} <- channels,
+        do: %{name: "Port #{id}", transport: "—", status: :up, peer: "—"}
+      )
 
-  # The last few heard frames, from the same tap that feeds the full trace view.
+  # The last few heard/sent frames, from the same taps that feed the full trace view.
   defp monitor_rows do
     FluxWeb.Trace.recent(12)
     |> Enum.map(fn e ->
       dir = if e.dir == :tx, do: "»", else: "«"
       body = if e.info == "", do: e.type, else: "#{e.type}  #{e.info}"
-      %{ts: e.at, from: e.from, to: e.to, text: "#{dir} #{body}"}
+      %{ts: e.at, from: e.from, to: e.to, text: "p#{e.port} #{dir} #{body}"}
     end)
   end
 end
