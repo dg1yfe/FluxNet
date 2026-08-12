@@ -18,7 +18,8 @@ version = "0.59"
 features = [
     "Win32_Foundation",            # HANDLE, CloseHandle, GetLastError
     "Win32_System_Memory",         # OpenFileMappingA / MapViewOfFile
-    "Win32_System_Threading",      # OpenEventA / CreateMutexA / OpenMutexA / Wait / SetEvent
+    "Win32_System_Threading",      # OpenEventA / CreateMutexA / Wait / SetEvent / ReleaseMutex
+    "Win32_System_WindowsProgramming", # OpenMutexA lives here, not in Threading
     "Win32_Security",              # SECURITY_ATTRIBUTES that gates CreateMutexA
 ]
 

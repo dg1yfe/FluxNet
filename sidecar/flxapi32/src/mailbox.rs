@@ -35,8 +35,9 @@ mod imp {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::Memory::{MapViewOfFile, OpenFileMappingA};
     use windows_sys::Win32::System::Threading::{
-        CreateMutexA, OpenEventA, OpenMutexA, ReleaseMutex, SetEvent, WaitForSingleObject,
+        CreateMutexA, OpenEventA, ReleaseMutex, SetEvent, WaitForSingleObject,
     };
+    use windows_sys::Win32::System::WindowsProgramming::OpenMutexA;
 
     // Access rights (kept local to avoid feature-gating churn).
     const SYNCHRONIZE: u32 = 0x0010_0000;
