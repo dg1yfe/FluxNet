@@ -23,6 +23,7 @@ features = [
     "Win32_UI_Shell",
     "Win32_System_LibraryLoader",
     "Win32_System_Threading",      # CreateMutexW — single-instance guard
+    "Win32_Security",              # SECURITY_ATTRIBUTES param that gates CreateMutexW
 ]
 
 # build.rs draws the flux-capacitor icon (pure Rust) and embeds it (Windows).
