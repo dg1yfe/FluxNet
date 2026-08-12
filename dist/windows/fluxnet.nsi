@@ -78,6 +78,18 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
 ; ---- sections ----------------------------------------------------------------
 Section "FluxNet (required)" SEC_CORE
   SectionIn RO
+
+  ; A previous FluxNet may still be running — the tray launcher (and the hidden BEAM
+  ; it spawned), the shim, or the Windows service — and would lock its own .exe/.dll,
+  ; failing the copy below with a file-access error. Stop them first; all no-ops on a
+  ; clean install. taskkill /T also takes the launcher's child BEAM (erl.exe) with it.
+  ${If} ${FileExists} "$INSTDIR\fluxnet\bin\fluxnet.bat"
+    nsExec::ExecToLog 'cmd.exe /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" stop"'
+  ${EndIf}
+  nsExec::ExecToLog 'taskkill /F /T /IM flux_launcher.exe'
+  nsExec::ExecToLog 'taskkill /F /IM flux_flexapi.exe'
+  Sleep 800
+
   SetOutPath "$INSTDIR"
 
   ; Everything except station.toml (preserve the user's config across upgrades).
@@ -189,9 +201,13 @@ FunctionEnd
 
 ; ---- uninstaller -------------------------------------------------------------
 Section "Uninstall"
-  ; Stop + remove the service (harmless if it was never installed).
+  ; Stop + remove the service, and kill a running tray launcher / shim (with the
+  ; launcher's child BEAM), else the running files block removal. All harmless no-ops.
   nsExec::ExecToLog 'cmd.exe /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" stop"'
   nsExec::ExecToLog 'cmd.exe /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" remove"'
+  nsExec::ExecToLog 'taskkill /F /T /IM flux_launcher.exe'
+  nsExec::ExecToLog 'taskkill /F /IM flux_flexapi.exe'
+  Sleep 800
 
   Delete "$DESKTOP\FluxNet.lnk"
   Delete "$SMSTARTUP\FluxNet.lnk"

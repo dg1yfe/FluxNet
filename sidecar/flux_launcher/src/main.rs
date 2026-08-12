@@ -30,8 +30,11 @@ mod win {
     use std::process::Command;
     use std::ptr;
 
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows_sys::Win32::Foundation::{
+        GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, WPARAM,
+    };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Threading::CreateMutexW;
     use windows_sys::Win32::UI::Shell::{ShellExecuteW, Shell_NotifyIconW, NOTIFYICONDATAW};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
@@ -79,6 +82,17 @@ mod win {
     }
 
     pub unsafe fn run() {
+        // Single instance. A second launcher would spawn a second hidden BEAM that
+        // fights the first over the web port (8080) and the FlexNet kernel mutex —
+        // which is exactly how you end up with several running in parallel. If one is
+        // already up, bow out quietly (its tray icon is already there). The handle is
+        // held for the process lifetime (never closed) to keep the mutex alive; the
+        // name is session-scoped because a normal user cannot create Global\ objects.
+        let _singleton = CreateMutexW(ptr::null(), 0, w("FluxNet Launcher Singleton").as_ptr());
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            return;
+        }
+
         let hinstance = GetModuleHandleW(ptr::null());
 
         let class_name = w("FluxLauncherWnd");
