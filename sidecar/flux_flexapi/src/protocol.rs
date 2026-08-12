@@ -10,6 +10,7 @@
 /// answered with `E_UNSUPPORTED` until implemented.
 pub mod cmd {
     pub const AX_EXIT: u8 = 0x01;
+    pub const L2_VERSION: u8 = 0x03;
     pub const L2_CHECK_PATH: u8 = 0x04;
     pub const L2_GET_SABM: u8 = 0x05;
     pub const L2_IALLOC: u8 = 0x08;

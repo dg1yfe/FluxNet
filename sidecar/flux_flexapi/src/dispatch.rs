@@ -53,6 +53,8 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             core.ax_exit();
             Reply::ok_empty()
         }
+        // l2_version: () -> NUL-terminated kernel version string.
+        cmd::L2_VERSION => Reply::ok(core.l2_version()),
 
         // build_frame: char path[≤256] -> FRAME desc[96]
         cmd::BUILD_FRAME => Reply::ok(core.build_frame(&cstr(req)).to_vec()),

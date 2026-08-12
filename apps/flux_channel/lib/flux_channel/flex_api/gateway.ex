@@ -27,7 +27,20 @@ defmodule FluxChannel.FlexApi.Gateway do
     {:ok, bstate} = mod.init(Keyword.get(opts, :backend_opts, []))
     refresh = Keyword.get(opts, :route_refresh_ms)
 
-    port = Port.open({:spawn_executable, exe}, [:binary, :exit_status, :hide, {:packet, 4}])
+    # Name profile for the shim's Win32 objects. Default "legacy" = the bare,
+    # unqualified names (+ the `FlexNet-Controller` liveness mutex) that unmodified
+    # clients like Paxon and flextalk open, all in the user's session — the desktop
+    # drop-in case. Override with `[flexapi] profile = "nt"` for the Global\-prefixed
+    # names a service + FLEXCTL want.
+    profile = Keyword.get(opts, :profile, "legacy")
+    env = [{~c"FLUX_FLEXAPI_PROFILE", String.to_charlist(profile)}]
+
+    port =
+      Port.open(
+        {:spawn_executable, exe},
+        [:binary, :exit_status, :hide, {:packet, 4}, {:env, env}]
+      )
+
     schedule_route_refresh(refresh)
     {:ok, %{port: port, mod: mod, bstate: bstate, refresh: refresh}}
   end

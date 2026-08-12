@@ -40,15 +40,20 @@ them, all connected-mode: `ax_init/ax_exit`, `build_frame/build_call/strcall`,
 
 ## Status
 
-- **Milestone 1 (this commit) — surface.** All 85 exports present as `__cdecl`
-  stubs returning 0. Resolves "DLL nicht gefunden": a client loads us and binds
-  every symbol. Stub-return is ABI-safe under cdecl (caller-cleanup) regardless of a
-  function's real arity, so partial implementation is safe.
-- **Milestone 2 — the connected-mode 40.** Give the terminal subset real bodies over
-  the mailbox client (mirror of `flux_flexapi`'s `mailbox.rs`): create/open the named
-  objects, `flexnet_call(cmd, in, out)`, and detect the running server via the
-  liveness mutex (never launching `flexctl.exe`). Ordering matches the per-command
-  request/reply layouts in the analysis repo (`api-flxapi32-structs.md`).
+- **Milestone 1 — surface.** All 85 exports present as `__cdecl` stubs (resolved
+  "DLL nicht gefunden"; a client loads us and binds every symbol).
+- **Milestone 2a (this commit) — the kernel-loaded path.** The mailbox client
+  ([`mailbox.rs`]) is live: it opens the server's bare-named objects, checks the
+  `FlexNet-Controller` liveness mutex (returns "no kernel" instead of launching
+  FLEXCTL if it's absent), and drives `flexnet_call`. Real bodies: `ax_init`/
+  `ax_exit`, `l2_version`, and the channel/status readouts (`ch_state`/`ch_active`/
+  `get_ident`/`get_chbaud`/`get_chmode`/`get_txdelay`/`l2_stat`/`l2_check_path`/
+  `l2_bef`) — enough for a client to see the kernel + its channels. (`l2_version`
+  needed a matching server handler, added to `flux_flexapi`.)
+- **Milestone 2b — connect/send/receive/monitor.** Real bodies for `build_frame`,
+  `l2_init_qso`/`l2_connect`/`l2_fconnect`, `l2_ialloc`/`l2_send_*`/`l2_puts`,
+  `l2_get_i`/`l2_get_f`, the `l2_*_monitor` set, and the client-side helpers
+  (`build_call`/`strcall`). These remain stubs until then.
 - **Later.** Router/IP/node/config exports for FLEXCTL + its plugins.
 
 ## Build

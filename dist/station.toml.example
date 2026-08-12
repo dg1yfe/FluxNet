@@ -46,5 +46,10 @@ n2 = 4
 # call = "DB0XYZ"                # It listens on EVERY port and routes between them.
 # neighbors = ["DB0REL-1"]       # (single-port form; with [[port]] put neighbours per-port)
 
-# [flexapi]                      # Windows only: run unmodified FlexNet apps (FLEXCTL, …)
+# [flexapi]                      # Windows only: run unmodified FlexNet apps (Paxon, FLEXCTL, …)
 # executable = "C:\\Program Files\\FluxNet\\flux_flexapi.exe"
+# profile = "legacy"             # "legacy" (default): bare object names + FlexNet-Controller,
+#                                #   for desktop clients (Paxon/flextalk) in your session.
+#                                #   "nt": Global\-prefixed names (a service + real FLEXCTL).
+# To drive Paxon: enable this, run FluxNet from the tray launcher (same session), and point
+# Paxon's Flexnet device at our flxapi32.dll (the installer writes HKLM\Software\FlexNet\Home).

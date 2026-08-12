@@ -15,6 +15,11 @@ use crate::protocol::FRAME_DESC_LEN;
 pub trait CoreClient {
     fn ax_init(&mut self) -> u8;
     fn ax_exit(&mut self);
+    /// Kernel version string clients show as "PC/FlexNet Kernel Version %s".
+    /// NUL-terminated; a default (all cores share it) so it needs no per-impl code.
+    fn l2_version(&self) -> Vec<u8> {
+        b"FluxNet 0.1.0\0".to_vec()
+    }
     /// Build a 96-byte FRAME descriptor from a `"<call> <digis…>"` path string.
     fn build_frame(&mut self, path: &str) -> [u8; FRAME_DESC_LEN];
     /// Open a connected-mode QSO for `desc`; returns the QSO number (0 = fail).

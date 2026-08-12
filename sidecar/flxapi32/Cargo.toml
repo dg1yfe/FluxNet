@@ -13,6 +13,15 @@ description = "Clean-room 32-bit Flxapi32.dll — the FlexNet client API DLL, ta
 name = "flxapi32"
 crate-type = ["cdylib"]
 
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.59"
+features = [
+    "Win32_Foundation",            # HANDLE, CloseHandle, GetLastError
+    "Win32_System_Memory",         # OpenFileMappingA / MapViewOfFile
+    "Win32_System_Threading",      # OpenEventA / CreateMutexA / OpenMutexA / Wait / SetEvent
+    "Win32_Security",              # SECURITY_ATTRIBUTES that gates CreateMutexA
+]
+
 [profile.release]
 # Abort on panic: a Rust unwind must never cross the cdecl FFI boundary back into
 # Delphi. Keep the DLL small and dependency-light.
