@@ -75,20 +75,33 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
 
 !insertmacro MUI_LANGUAGE "English"
 
+; Force-kill every running process whose executable path is under `dir`. Path-scoped
+; via PowerShell/CIM so an unrelated Erlang or epmd elsewhere on the machine is left
+; alone; catches detached erl.exe/epmd.exe that taskkill /T (parent tree) misses.
+; `$$_` renders as PowerShell's `$_`; the whole command is one back-quoted string.
+!macro KillUnder dir
+  nsExec::ExecToLog `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -like '${dir}\*' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+!macroend
+
 ; ---- sections ----------------------------------------------------------------
 Section "FluxNet (required)" SEC_CORE
   SectionIn RO
 
-  ; A previous FluxNet may still be running — the tray launcher (and the hidden BEAM
-  ; it spawned), the shim, or the Windows service — and would lock its own .exe/.dll,
-  ; failing the copy below with a file-access error. Stop them first; all no-ops on a
-  ; clean install. taskkill /T also takes the launcher's child BEAM (erl.exe) with it.
+  ; A previous FluxNet may still be running — the tray launcher, the shim, the
+  ; service, or (however it was started) the BEAM node and its lingering epmd.exe.
+  ; Any of them locks files under $INSTDIR — including the bundled VCRUNTIME140.dll
+  ; in erts\bin (epmd.exe loads it) — and fails the copy below. Stop everything first
+  ; (all no-ops on a clean install): the service gracefully, then force-kill EVERY
+  ; process whose image lives under $INSTDIR. Path-scoped via PowerShell, so an
+  ; unrelated Erlang/epmd elsewhere on the machine is left alone. taskkill handles
+  ; the launcher tree fast; the PowerShell sweep is the catch-all for detached nodes.
   ${If} ${FileExists} "$INSTDIR\fluxnet\bin\fluxnet.bat"
     nsExec::ExecToLog 'cmd.exe /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" stop"'
   ${EndIf}
   nsExec::ExecToLog 'taskkill /F /T /IM flux_launcher.exe'
   nsExec::ExecToLog 'taskkill /F /IM flux_flexapi.exe'
-  Sleep 800
+  !insertmacro KillUnder "$INSTDIR"
+  Sleep 1500
 
   SetOutPath "$INSTDIR"
 
@@ -207,7 +220,8 @@ Section "Uninstall"
   nsExec::ExecToLog 'cmd.exe /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" remove"'
   nsExec::ExecToLog 'taskkill /F /T /IM flux_launcher.exe'
   nsExec::ExecToLog 'taskkill /F /IM flux_flexapi.exe'
-  Sleep 800
+  !insertmacro KillUnder "$INSTDIR"
+  Sleep 1500
 
   Delete "$DESKTOP\FluxNet.lnk"
   Delete "$SMSTARTUP\FluxNet.lnk"
