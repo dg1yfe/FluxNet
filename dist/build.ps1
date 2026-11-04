@@ -36,8 +36,10 @@ Write-Host '==> MSVC runtime (app-local, so the ZIP is truly copy-and-run)'
 # NIF. The NSIS installer packages this same staged tree, so it inherits the fix.
 $ertsBin = Join-Path (Get-ChildItem "$out\fluxnet\erts-*" -Directory | Select-Object -First 1).FullName 'bin'
 $sys32 = Join-Path $env:SystemRoot 'System32'
-# UCRT (ucrtbase + api-ms-win-crt-*) is an OS component on Win10+, which OTP 29
-# requires, so only the VC++ 2015-2022 CRT trio needs shipping.
+# UCRT (ucrtbase + api-ms-win-crt-*) is an OS component on Win10+, and OTP 26+
+# needs Win10 1511 (build 10586) / Server 2016 anyway (its TTY layer's
+# SetConsoleMode VT flags; erlang/otp#8427), so only the VC++ 2015-2022 CRT trio
+# needs shipping.
 foreach ($dll in 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'MSVCP140.dll') {
   $src = Join-Path $sys32 $dll
   if (Test-Path $src) { Copy-Item $src $ertsBin }

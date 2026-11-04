@@ -52,6 +52,15 @@ Run it: **double-click `flux_launcher.exe`** (starts hidden, tray icon), or
 `start.bat` / `stop.bat` from a prompt. For always-on, install the service (see
 `service\README.md`).
 
+> **Minimum Windows: Windows 10 version 1511 (build 10586) / Windows Server 2016.**
+> This is the Erlang/OTP floor, not ours: since OTP 26 the rewritten TTY layer calls
+> `SetConsoleMode` with virtual-terminal flags that older Windows rejects, so `erl.exe`
+> fails at startup (`prim_tty:init/1`, "The parameter is incorrect") on e.g. Server
+> 2012 R2 — stated by the OTP team in
+> [erlang/otp#8427](https://github.com/erlang/otp/issues/8427). Windows 7/8.x and XP
+> cannot run the bundle. Erlang's own download pages state no runtime minimum.
+> FluxNet itself has so far been tested on Windows Server 2025 (CI) only.
+
 > **Per-OS builds are not optional.** A release bundles the native Erlang runtime
 > and the compiled NIF, and the sidecars are native code — so build **on** the
 > target OS/arch: Linux on Linux, macOS on macOS, Windows on Windows. There is no
