@@ -59,7 +59,8 @@ Run it: **double-click `flux_launcher.exe`** (starts hidden, tray icon), or
 > 2012 R2 — stated by the OTP team in
 > [erlang/otp#8427](https://github.com/erlang/otp/issues/8427). Windows 7/8.x and XP
 > cannot run the bundle. Erlang's own download pages state no runtime minimum.
-> FluxNet itself has so far been tested on Windows Server 2025 (CI) only.
+> FluxNet itself has so far been tested on Windows Server 2025 x64 (CI: build + `mix test`)
+> and by hand on Windows 11 x64 (installer, launcher, station; exact build not recorded).
 
 > **Per-OS builds are not optional.** A release bundles the native Erlang runtime
 > and the compiled NIF, and the sidecars are native code — so build **on** the
