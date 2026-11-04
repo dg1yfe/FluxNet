@@ -94,16 +94,25 @@ defmodule FluxWeb.TraceTest do
 
       send(pid, {:heard, 0, :rx, rx})
 
-      assert_receive {:trace, %{dir: :rx, port: 0, from: "DL1ABC", info: "cq"} = e0}
+      # Synchronise on the server instead of a receive timeout. The trace handles
+      # our `:heard` before this call (messages from one sender arrive in order),
+      # and Phoenix.PubSub's local dispatch `send`s `{:trace, _}` from the trace
+      # process itself, before it sends the reply. So once the call returns, the
+      # broadcast is already in our mailbox. A fixed `assert_receive` timeout
+      # failed on a cold VM, where the first `:heard` also loads `Time` from disk
+      # (seen on the windows-latest CI runner).
+      recent = GenServer.call(pid, {:recent, 10})
+      assert_received {:trace, %{dir: :rx, port: 0, from: "DL1ABC", info: "cq"} = e0}
       assert e0.id == "f1"
       assert is_binary(e0.at)
-      assert [^e0] = GenServer.call(pid, {:recent, 10})
+      assert [^e0] = recent
 
       # A transmitted frame on a different port is tagged :tx / port 1.
       tx = %Frame{type: :ui, src: Address.parse("DB0XYZ"), dest: Address.parse("BEACON")}
       send(pid, {:heard, 1, :tx, tx})
-      assert_receive {:trace, %{dir: :tx, port: 1, from: "DB0XYZ"} = e1}
-      assert [^e1, ^e0] = GenServer.call(pid, {:recent, 10})
+      recent = GenServer.call(pid, {:recent, 10})
+      assert_received {:trace, %{dir: :tx, port: 1, from: "DB0XYZ"} = e1}
+      assert [^e1, ^e0] = recent
     end
   end
 end
