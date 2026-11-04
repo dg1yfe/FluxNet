@@ -141,9 +141,11 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   (`socket_source: :helper`); `:direct` keeps the old in-process open for when the VM is already
   privileged. The privilege is granted to the helper binary at install (`setcap cap_net_raw+ep` on
   Linux, setuid root on macOS/BSD); `mix flux.rawfd` builds it into `priv/` and a `mix release` bundles it.
-- **Verified (OTP 29):** `recvmsg` decodes the `SCM_RIGHTS` control message to an integer fd,
-  `:socket.open(Fd, …)` wraps the *same* live kernel socket, and `recvfrom` works from the receiver
-  process. Tested end-to-end against the real helper (`--udp` mode, unprivileged).
+- **Verified (OTP 29; also passes on OTP 25.3, macOS):** `recvmsg` returns the `SCM_RIGHTS` control
+  message as `%{level: :socket, type: :rights, data: binary}` — the fd is **not** pre-decoded; `RawFd`
+  reads it from the raw `data` as `<<fd::native-32, _::binary>>` (`raw_fd.ex`, `extract_fd/1`).
+  `:socket.open(Fd, …)` then wraps the *same* live kernel socket, and `recvfrom` works from the
+  receiver process. Tested end-to-end against the real helper (`--udp` mode, unprivileged).
 - **Consequences:** the FluxNet core never needs elevation for AXIP; the privileged surface is ~150
   lines of auditable, dependency-light Rust that runs briefly and exits. The same pattern generalises to
   any future privileged resource (e.g. an IP-over-AX TUN device).
