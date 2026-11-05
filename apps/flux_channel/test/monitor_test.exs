@@ -5,11 +5,13 @@ defmodule FluxChannel.MonitorTest do
 
   # An Agent stands in for a channel process: Agent.update runs the fun *in* that
   # process, so `self()` inside rx/tx is the "channel" the subscription is keyed to.
-  defp channel do
-    {:ok, chan} = Agent.start_link(fn -> nil end)
-    on_exit(fn -> if Process.alive?(chan), do: Agent.stop(chan) end)
-    chan
-  end
+  #
+  # Started under the test supervisor, which stops it synchronously after the
+  # test. The earlier `start_link` + `on_exit(if alive?, do: Agent.stop)` raced:
+  # on_exit runs after the test process has exited, and that exit kills the
+  # linked Agent asynchronously, so it could die between the alive? check and
+  # GenServer.stop (exit :noproc, seen 1 in 60 runs).
+  defp channel, do: start_supervised!({Agent, fn -> nil end})
 
   test "rx and tx fan out to this channel's subscribers, by direction" do
     chan = channel()

@@ -36,7 +36,26 @@ defmodule FluxChannel.RawFdTest do
     # Prove it is a working socket: send it a datagram and receive it.
     {:ok, tx} = :socket.open(:inet, :dgram, :udp)
     :ok = :socket.sendto(tx, "ping", %{family: :inet, port: port, addr: {127, 0, 0, 1}})
-    assert {:ok, {_from, "ping"}} = :socket.recvfrom(sock, [], 2_000)
+
+    case :socket.recvfrom(sock, [], 2_000) do
+      {:ok, {_from, "ping"}} ->
+        :ok
+
+      other ->
+        # Seen rarely (3 in 60 full flux_channel runs, never reproduced since):
+        # {:ok, {%{family: :unspec, addr: ""}, ""}}. OTP zeroes the source address
+        # before recvfrom(), so that is the kernel returning 0 bytes with no
+        # address -- what a connected *stream* socket at EOF returns, never an
+        # AF_INET datagram socket. I.e. the fd number no longer named our UDP
+        # socket (closed elsewhere and reused) -- suspected, not proven. Record
+        # what the fd is now (getsockname is a kernel call) so a recurrence
+        # settles it.
+        flunk("""
+        expected the "ping" datagram on 127.0.0.1:#{port}, got #{inspect(other)}
+        the wrapped fd now: sockname=#{inspect(:socket.sockname(sock))} \
+        peername=#{inspect(:socket.peername(sock))}
+        """)
+    end
 
     :socket.close(tx)
     :socket.close(sock)
