@@ -14,7 +14,8 @@ defmodule FluxCore.FlexNetImportTest do
           "Port" => "COM1",
           "COM Baudrate" => 19_200,
           "Channels" => 2,
-          "TxDelays" => <<30, 25>>
+          "TxDelays" => <<30, 25>>,
+          "Baudrates" => <<12, 0, 96, 0>>
         }
       },
       # KISS with Mode bit 0x2 set -> RMNC KISS-CRC (verified: kiss.dll Mode & 0x2)
@@ -85,6 +86,15 @@ defmodule FluxCore.FlexNetImportTest do
     # TxD4800 > 255 falls back to 12, as296.dll's clamp bug (channel-as296.md §3)
     assert %{mode: 4, txd9600: 10, txd4800: 12, txd1200: 30} = a.as296
     assert %{mode: 0, txd9600: 12, txd4800: 16, txd1200: 25} = b.as296
+  end
+
+  test "a 6PACK channel without an HF rate (Baudrates missing or 0) is disabled, as in FlexNet" do
+    for v <- [%{}, %{"Baudrates" => <<0, 0>>}] do
+      chans = [%{channel: 4, values: Map.merge(%{"DLL" => "6PACK.DLL", "Port" => "COM1"}, v)}]
+      toml = FlexNetImport.to_toml(chans)
+      refute toml =~ ~s(type = "sixpack")
+      assert toml =~ "channel 4: 6PACK with no HF bit rate"
+    end
   end
 
   test "6PACK Baudrates and Modes (u16 per channel) become baud and duplex" do

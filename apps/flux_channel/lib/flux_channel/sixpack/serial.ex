@@ -19,7 +19,7 @@ defmodule FluxChannel.SixPack.Serial do
     * x → TX count −1 (our TX sends the priority byte `0xA0|ch`, +1). A TX
       count above 0 counts as our own PTT.
   The gate holds while DCD or an announced RX is set. Slot = `:txd` x 10 ms;
-  scale = `6144 / (baud / 100)` from the **on-air** `:baud`.
+  scale = `6144 / (baud / 100)` from the configured **on-air** `:baud`.
   _TODO: verify_: the channel-access model is the 2002 kernel's; the ring
   auto-config, LED, calibration and TNC-alive watchdog are not modelled.
 
@@ -29,9 +29,11 @@ defmodule FluxChannel.SixPack.Serial do
     * `:channel` — 6PACK channel / TNC address 0..7 (default 0)
     * `:txd` — TX-delay in 10 ms units sent with each packet (default 0;
       clamped to 0xFB)
-    * `:baud` — the radio's bit rate, for channel access's scale (default 1200:
-      _TODO: verify_, no FlexNet default known; the importer takes the
-      channel's `Baudrates` value)
+    * `:baud` — the radio's (HF) bit rate, the only source of channel
+      access's scale (`0x1800 / (baud / 100)`). The TNC does **not** report its
+      rate (analysis repo `channel-6pack.md` "HF bit rate"); FlexNet takes it
+      from the channel's `Baudrates` value, and a missing or 0 rate disables
+      the channel there. **The default 1200 is FluxNet's own**: FlexNet has none.
     * `:duplex` — FlexNet's duplex port mode: no carrier sense (default false)
     * `:own_calls` — this station's calls, for the heard-station count
     * `:name` — optional GenServer name
@@ -181,6 +183,12 @@ defmodule FluxChannel.SixPack.Serial do
   # ---- frame handling ----------------------------------------------------------
   defp handle_frame(wire, s) do
     case FluxNative.sixpack_decode(wire) do
+      # TXD 0xFC..0xFF: a TNC status/init record (e.g. the TXD 0xFF "statistics"
+      # frame at init), never AX.25. 6PACK.DLL never delivers these; drop them
+      # explicitly rather than relying on Frame.decode failing on a short frame.
+      {:ok, {_ch, <<txd, _::binary>>}} when txd >= 0xFC ->
+        s
+
       # payload = TXD :: AX.25; strip the TX-delay byte
       {:ok, {_ch, <<_txd, ax25::binary>>}} ->
         dispatch(ax25, %{s | rx_announced: max(s.rx_announced - 1, 0)})

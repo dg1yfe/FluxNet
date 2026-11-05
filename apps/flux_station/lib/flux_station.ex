@@ -119,6 +119,7 @@ defmodule FluxStation do
          speed: p.speed,
          channel: p.sixpack_channel,
          txd: p.txd,
+         # FluxNet's own default; FlexNet has none (SixPack.Serial :baud).
          baud: p.baud || 1200,
          duplex: p.duplex,
          own_calls: own_calls(c),

@@ -274,7 +274,17 @@ defmodule FluxCore.FlexNetImport do
   defp map_channel(%{channel: n, values: v}) do
     case dll_name(v) do
       d when d in ["6pack.dll", "6pack"] ->
-        {:port, sixpack_port(n, v)}
+        # The channel's HF rate (Baudrates, u16 / 100) is 6PACK.DLL's only
+        # source for it; missing or 0 disables the channel (channel-6pack.md
+        # "HF bit rate"). So such a channel is not imported as a port.
+        case u16_0(v, "Baudrates") do
+          b when is_integer(b) and b > 0 ->
+            {:port, sixpack_port(n, v)}
+
+          _ ->
+            {:note,
+             "channel #{n}: 6PACK with no HF bit rate (Baudrates missing or 0): disabled in FlexNet, skipped"}
+        end
 
       d when d in ["kiss.dll", "kiss"] ->
         {:port, kiss_port(n, v)}

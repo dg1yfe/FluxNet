@@ -185,7 +185,7 @@ n2     = 4                 # max retransmission attempts before giving up
 | `peers` | `[transport]` | list of `"host:port"` | `[]` | `axudp`/`axip`: peers to transmit to and accept datagrams from (`axudp` authenticates source IP:port, `axip` source IP — its port is ignored). |
 | `channel` | `[transport]` | integer 0–7 | `0` | `6pack`: the 6PACK channel / TNC address. |
 | `txd` | `[transport]` | integer | `0` | `6pack`: TX-delay sent with each packet (10 ms units). |
-| `baud` | `[[port]]` | integer | `nil` (6PACK: 1200) | `6pack`: the radio's bit rate; sizes channel access's base wait (§5.6). |
+| `baud` | `[[port]]` | integer | `nil` (6PACK: 1200, FluxNet's own default) | `6pack`: the radio's bit rate; sizes channel access's base wait (§5.6). The TNC does not report it. |
 | `duplex` | `[[port]]` | boolean | `false` | KISS serial / `6pack` / `as296`: FlexNet's duplex port mode — no carrier sense, short backoff (§5.6). |
 | `channel_access` | `[[port]]` | `"flexnet"` / `"none"` | `"flexnet"` (KISS serial) | `"none"` writes KISS-serial frames at once, without the post-burst wait (§5.6). |
 | `mode`, `txd9600`, `txd4800`, `txd1200`, `pid`, `usb_serial`, `hid_path`, `executable`, `refuse_on_flexnet` | `[[port]]` (`type = "as296"`) | see §5.5 | `0`, `12`, `16`, `25`, `0x0296`, —, —, next to the release, `false` | The AS296 modem (§5.5). |
@@ -549,7 +549,10 @@ same, with the same model, for **6PACK**, **AS296** and **KISS over serial**:
 - `channel_access = "none"` on a `[[port]]` turns this off for KISS serial (each frame is written at
   once, as before). KISS over TCP (Direwolf and other soundmodems) does not use it.
 
-For 6PACK, also set `baud` to the radio's bit rate (default 1200): it sizes the base wait.
+For 6PACK, also set `baud` to the radio's bit rate: it sizes the base wait. The TNC does not report
+its rate, so this setting is the only source, as in FlexNet (its channel's `Baudrates` value; the
+importer carries it over). The default 1200 is FluxNet's own: FlexNet has none and disables a 6PACK
+channel without a rate, and the importer skips such a channel.
 
 > These rules are read from the **2002** FlexNet kernel. The 2000 kernel has not been compared yet.
 

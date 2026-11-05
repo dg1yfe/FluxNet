@@ -140,6 +140,17 @@ defmodule FluxChannel.SixPackTest do
       assert Serial.on_bytes(rx_state(), <<0x8B>>).tq.ca.dcd == false
     end
 
+    test "frames with TXD 0xFC..0xFF (TNC status/init records) are dropped, not decoded as AX.25" do
+      f = ax25("N0BBB", "N0AAA", "a frame long enough to decode")
+      now = fn -> System.monotonic_time(:millisecond) end
+      status = FluxNative.sixpack_encode(0, <<0xFF>> <> f)
+      s = Serial.on_bytes(rx_state(), status)
+      assert FluxChannel.ChannelAccess.heard_count(s.tq.ca, now.()) == 0
+      data = FluxNative.sixpack_encode(0, <<0xFB>> <> f)
+      s = Serial.on_bytes(rx_state(), data)
+      assert FluxChannel.ChannelAccess.heard_count(s.tq.ca, now.()) == 1
+    end
+
     test "the slot is the port's TX delay and the scale comes from the on-air baud" do
       ca = rx_state().tq.ca
       assert {ca.slot_ms, ca.scale} == {50, 512}
