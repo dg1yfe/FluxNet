@@ -25,6 +25,7 @@ defmodule FluxChannel.FlexApi.Protocol do
   @a_monitor_set 0x17
   @a_accept 0x18
   @a_refuse 0x19
+  @a_drop 0x1A
 
   # Push tags (core → sidecar).
   @p_rx 0x80
@@ -43,12 +44,13 @@ defmodule FluxChannel.FlexApi.Protocol do
              %{own: binary(), mode: byte(), desc_mode: byte()}}
           | {:send, qso :: non_neg_integer(), pid :: byte(), data :: binary()}
           | {:send_ui, port :: byte(), path :: binary(), pid :: byte(), data :: binary()}
-          | {:disconnect, qso :: non_neg_integer(), :flush | :abort}
+          | {:disconnect, qso :: non_neg_integer(), :flush | :abort | :discard | :release}
           | {:monitor_set, on? :: boolean()}
           | {:set_pid, qso :: non_neg_integer(), pid :: byte()}
           | {:resp_dm, port :: byte(), own :: binary(), path :: binary()}
           | {:accept, qso :: non_neg_integer(), ref :: non_neg_integer()}
           | {:refuse, qso :: non_neg_integer(), ref :: non_neg_integer()}
+          | {:drop, qso :: non_neg_integer(), ref :: non_neg_integer()}
           | {:unknown, tag :: byte(), body :: binary()}
 
   @typedoc "A push the core sends toward the sidecar's mirror."
@@ -84,10 +86,18 @@ defmodule FluxChannel.FlexApi.Protocol do
     {:send_ui, port, path, pid, data}
   end
 
-  # DISCONNECT = {u16 qso; u8 kind}: from l2_bef func 5 (kind 0: flush TX, then
-  # DISC) or func 3 (kind 1: abort, DM). No kind byte = 0.
+  # DISCONNECT = {u16 qso; u8 kind} from l2_bef (bridge.rs `disconnect`): kind 0
+  # = func 4 (:flush: DISC once the queued data is acked), 1 = func 3 (:abort,
+  # DM), 2 = func 5 (:discard the queued data, DISC at once), 3 = func 6
+  # (:release locally, nothing sent). No kind byte = 0.
   def decode_action(<<@a_disconnect, qso::little-16, 1, _::binary>>),
     do: {:disconnect, qso, :abort}
+
+  def decode_action(<<@a_disconnect, qso::little-16, 2, _::binary>>),
+    do: {:disconnect, qso, :discard}
+
+  def decode_action(<<@a_disconnect, qso::little-16, 3, _::binary>>),
+    do: {:disconnect, qso, :release}
 
   def decode_action(<<@a_disconnect, qso::little-16, _::binary>>),
     do: {:disconnect, qso, :flush}
@@ -110,6 +120,10 @@ defmodule FluxChannel.FlexApi.Protocol do
 
   def decode_action(<<@a_refuse, qso::little-16, ref::little-16, _::binary>>),
     do: {:refuse, qso, ref}
+
+  # DROP = {u16 qso; u16 ref}: l2_bef 4/5/6 on a pending connect: forget it, no frame.
+  def decode_action(<<@a_drop, qso::little-16, ref::little-16, _::binary>>),
+    do: {:drop, qso, ref}
 
   def decode_action(<<tag, body::binary>>), do: {:unknown, tag, body}
 

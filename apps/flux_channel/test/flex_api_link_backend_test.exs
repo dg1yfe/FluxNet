@@ -235,6 +235,71 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     assert {dm.dest.call, dm.src.call, dm.src.ssid} == {"DB0PR", "DB0ME", 2}
   end
 
+  describe "l2_bef teardown funcs 4/5/6 (verified in both kernels)" do
+    test "func 5 (:discard): DISC at once, the QSO reads disconnected (1)", %{
+      bstate: bstate,
+      peer: peer
+    } do
+      {[{:link_state, 1, 2}], bstate} =
+        LinkBackend.handle_action({:connect, 1, 0, "DB0PR", meta("DB0ME")}, bstate)
+
+      {[{:link_state, 1, 5}], bstate} = feed_backend(bstate, peer)
+      {[], bstate} = LinkBackend.handle_action({:disconnect, 1, :discard}, bstate)
+      # (feed_backend skips the peer's own {:disconnected, :remote})
+      assert {[{:link_state, 1, 1}], _} = feed_backend(bstate, peer)
+      assert Link.state(peer) == :disconnected
+    end
+
+    test "func 6 (:release): nothing is sent, QSO[6] = 0 at once", %{
+      bstate: bstate,
+      peer: peer,
+      chb: chb
+    } do
+      {[{:link_state, 1, 2}], bstate} =
+        LinkBackend.handle_action({:connect, 1, 0, "DB0PR", meta("DB0ME")}, bstate)
+
+      {[{:link_state, 1, 5}], bstate} = feed_backend(bstate, peer)
+      :ok = BusChannel.monitor(chb, self())
+      %{1 => link} = bstate.qsos
+
+      assert {[{:link_state, 1, 0}], bstate} =
+               LinkBackend.handle_action({:disconnect, 1, :release}, bstate)
+
+      assert bstate.qsos == %{}
+      refute Process.alive?(link), "stopped: it cannot answer for the address later"
+      refute_receive {:ax25_monitor, _}, 300
+      assert Link.state(peer) == :connected, "the peer is not told"
+    end
+
+    test "a teardown while still connecting drops it silently (state 2 -> 0)", %{
+      bstate: bstate,
+      chb: chb
+    } do
+      :ok = BusChannel.monitor(chb, self())
+
+      {[{:link_state, 1, 2}], bstate} =
+        LinkBackend.handle_action({:connect, 1, 0, "NOBODY", meta("DB0ME")}, bstate)
+
+      assert_receive {:ax25_monitor, %Frame{type: :sabm}}, 2000
+
+      assert {[{:link_state, 1, 0}], bstate} =
+               LinkBackend.handle_action({:disconnect, 1, :flush}, bstate)
+
+      refute_receive {:ax25_monitor, _}, 300
+
+      # func 3 while connecting: DM, then 0
+      {[{:link_state, 2, 2}], bstate} =
+        LinkBackend.handle_action({:connect, 2, 0, "NOBODY", meta("DB0ME")}, bstate)
+
+      assert_receive {:ax25_monitor, %Frame{type: :sabm}}, 2000
+
+      assert {[{:link_state, 2, 0}], _} =
+               LinkBackend.handle_action({:disconnect, 2, :abort}, bstate)
+
+      assert_receive {:ax25_monitor, %Frame{type: :dm}}, 2000
+    end
+  end
+
   test "abort (l2_bef func 3) sends DM and reports the QSO disconnected", %{
     bstate: bstate,
     peer: peer
@@ -352,6 +417,18 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
       assert bstate.pending_in == %{}
       # an unknown ref (already answered) reads as disconnected
       assert {[{:link_state, 9, 1}], _} = LinkBackend.handle_action({:accept, 9, ref}, bstate)
+    end
+
+    test "drop (l2_bef 4/5/6 while pending) forgets it, a repeat is offered anew", %{
+      bstate: bstate,
+      chb: chb
+    } do
+      _ = caller(chb, "DB0ME", t1: 300)
+      {[_, {:incoming, ref, 0, _}], bstate} = tapped_sabm(bstate)
+      assert {[], bstate} = LinkBackend.handle_action({:drop, 3, ref}, bstate)
+      assert bstate.pending_in == %{}
+      {[_, {:incoming, ref2, 0, _}], _} = tapped_sabm(bstate)
+      assert ref2 != ref
     end
 
     test "not offered: foreign calls, node SSIDs, and addresses a link answers", %{

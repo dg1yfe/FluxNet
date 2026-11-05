@@ -13,7 +13,7 @@
 //! * **Actions** (sidecar → core), first byte a tag: `INIT`, `CONNECT`
 //!   `{qso:u16, port:u8, mode:u8, desc_mode:u8, own\0, path}`, `SEND {qso:u16,
 //!   pid:u8, data}` (pid 0 = the link's PID), `SEND_UI {port:u8, path\0, pid, data}`, `DISCONNECT {qso:u16,
-//!   kind:u8}` (0 = flush then DISC, 1 = abort with DM), `MONITOR_SET {on:u8}`. The `port` is the
+//!   kind:u8}` ([`disconnect`]), `MONITOR_SET {on:u8}`. The `port` is the
 //!   channel the app selected in the FRAME descriptor (+0x10) — the core routes the
 //!   connect/UI to that port's channel. QSO numbers are assigned by the sidecar, so
 //!   even `connect` needs no reply.
@@ -49,6 +49,20 @@ pub mod action {
     pub const ACCEPT: u8 = 0x18;
     /// `{u16 qso; u16 ref}`: refuse the pending incoming connect `ref` (DM).
     pub const REFUSE: u8 = 0x19;
+    /// `{u16 qso; u16 ref}`: forget the pending incoming connect `ref`, no frame.
+    pub const DROP: u8 = 0x1A;
+}
+
+/// DISCONNECT `kind` byte: which `l2_bef` teardown the app asked for.
+pub mod disconnect {
+    /// func 4: DISC after all queued data is acknowledged.
+    pub const GRACEFUL: u8 = 0;
+    /// func 3: DM.
+    pub const ABORT: u8 = 1;
+    /// func 5: discard queued data, DISC at once.
+    pub const DISCARD: u8 = 2;
+    /// func 6: local release, nothing sent.
+    pub const RELEASE: u8 = 3;
 }
 
 /// Push tags (core → sidecar).
@@ -744,32 +758,34 @@ impl CoreClient for BridgedCore {
         qso
     }
 
-    /// `l2_bef(func, qso)` (0x19), per the 2002 kernel's `FUN_10004c50`
-    /// (analysis repo `api-flxapi32-structs.md`, "Gap resolutions"):
-    /// * 5 = flush TX, then DISC once the queue drains -> DISCONNECT kind 0
-    /// * 4 = what Paxon's "Trennen" and TNC32's `D` command send. The RE lists
-    ///   only "set TX-req flag QSO+7 |= 4" (_inferred_). Until the original's
-    ///   case 4 is verified (_TODO: verify_), it is treated as a graceful
-    ///   disconnect: the TX queue drains, then DISC -> also DISCONNECT kind 0
-    ///   (our kind 0 already delivers queued data first).
-    /// * 3 = refuse/abort: DM + disconnect -> DISCONNECT kind 1
+    /// `l2_bef(func, qso)` (0x19). Funcs 1-6 are verified in both kernels
+    /// (analysis repo `api-flxapi32-structs.md`, "`l2_bef` (0x19) funcs 1-6":
+    /// `FUN_10004c50` + the FSM matrix, identical in FLEXCTL 2000 and
+    /// flexnet.dll 2002):
     /// * 1 = connect (SABM): already sent by our CONNECT on `l2_init_qso`, so a
     ///   no-op here (`l2_fconnect` = init_qso + bef(1)).
     /// * 2 = accept an incoming connect (UA) -> ACCEPT, for a QSO from
     ///   `l2_get_sabm` that is still pending.
+    /// * 3 = refuse/abort: DM -> DISCONNECT kind 1.
+    /// * 4 = graceful disconnect: DISC once every queued I-frame is sent and
+    ///   acknowledged -> DISCONNECT kind 0.
+    /// * 5 = discard the TX queue (unsent and unacknowledged), then DISC at once
+    ///   -> DISCONNECT kind 2.
+    /// * 6 = local release: nothing is sent, the QSO is gone -> DISCONNECT kind 3.
     /// * others: semantics only inferred in the RE, no-op.
     ///
-    /// On a pending incoming connect (not yet accepted): 2 -> ACCEPT, 3 -> REFUSE
-    /// (DM: the original's `l2_event(0x80)` sends DM in every state). 4 and 5
-    /// also -> REFUSE: the original's `0x58` event drops a state-0 QSO without a
-    /// frame, but FluxNet has no QSO there to drop, and the AX.25 answer to a
-    /// SABM that will not be accepted is DM (_inferred_ choice).
+    /// On a pending incoming connect (QSO[6] = 0, not yet accepted): 2 ->
+    /// ACCEPT, 3 -> REFUSE (DM: `l2_event(0x80)` sends DM in every state). 4
+    /// and 5 send nothing in state 0 (event `0x58`: 0 -> 0), and 6 releases
+    /// without a frame, so all three -> DROP: forgotten, no frame (a repeated
+    /// SABM is offered again, as the original re-queues it).
     fn bef(&mut self, func: u8, val: u16) {
         let pending = self.lock().pending_in.get(&val).copied();
         if let Some(r) = pending {
             let tag = match func {
                 2 => action::ACCEPT,
-                3..=5 => action::REFUSE,
+                3 => action::REFUSE,
+                4..=6 => action::DROP,
                 _ => return,
             };
             self.lock().pending_in.remove(&val);
@@ -777,8 +793,10 @@ impl CoreClient for BridgedCore {
             return;
         }
         let kind = match func {
-            4 | 5 => 0,
-            3 => 1,
+            3 => disconnect::ABORT,
+            4 => disconnect::GRACEFUL,
+            5 => disconnect::DISCARD,
+            6 => disconnect::RELEASE,
             _ => return,
         };
         let mut r = val.to_le_bytes().to_vec();
@@ -1474,7 +1492,7 @@ mod tests {
     // ---- l2_bef (0x19): disconnect / abort ("Gap resolutions" func table)
 
     #[test]
-    fn bef_5_flush_disconnect_and_3_abort_reach_the_core() {
+    fn bef_funcs_3_to_6_reach_the_core_as_disconnect_kinds() {
         let (mut core, actions, _) = setup();
         // through the dispatcher: {u8 func@0; u16 val@1} = qso 7
         let bef = |core: &mut BridgedCore, func: u8| {
@@ -1482,19 +1500,20 @@ mod tests {
             req.extend_from_slice(&7u16.to_le_bytes());
             crate::dispatch::dispatch(crate::protocol::cmd::L2_BEF, &req, core)
         };
-        bef(&mut core, 5);
-        bef(&mut core, 3);
-        bef(&mut core, 4); // Paxon "Trennen" / TNC32 D: graceful (_TODO: verify_)
+        for func in [3u8, 4, 5, 6] {
+            bef(&mut core, func);
+        }
         for func in [1u8, 2, 7] {
-            bef(&mut core, func); // connect (sent with CONNECT), accept, enqueue: no action
+            bef(&mut core, func); // connect (sent with CONNECT), accept (none pending), enqueue
         }
         let sent = actions.0.lock().unwrap();
         assert_eq!(
             *sent,
             vec![
-                vec![action::DISCONNECT, 7, 0, 0], // kind 0: flush, then DISC
-                vec![action::DISCONNECT, 7, 0, 1], // kind 1: abort, DM
-                vec![action::DISCONNECT, 7, 0, 0], // func 4: graceful
+                vec![action::DISCONNECT, 7, 0, 1], // 3: DM
+                vec![action::DISCONNECT, 7, 0, 0], // 4: DISC after the data is acked
+                vec![action::DISCONNECT, 7, 0, 2], // 5: discard the data, DISC
+                vec![action::DISCONNECT, 7, 0, 3], // 6: local release, no frame
             ]
         );
     }
@@ -1959,7 +1978,7 @@ mod tests {
     }
 
     #[test]
-    fn bef_3_refuses_a_pending_connect_and_4_5_too() {
+    fn bef_3_refuses_a_pending_connect_4_to_6_drop_it() {
         let (mut core, actions, state) = setup();
         let now = Instant::now();
         state.lock().unwrap().get_sabm(b"DB0ME", now);
@@ -1969,15 +1988,16 @@ mod tests {
         }
         let qsos: Vec<u16> = (0..4).map(|_| core.get_sabm(b"DB0ME")).collect();
         assert_eq!(qsos, vec![1, 2, 3, 4]);
-        for (q, func) in [(1u16, 3u8), (2, 4), (3, 5), (4, 1)] {
+        for (q, func) in [(1u16, 3u8), (2, 4), (3, 5), (4, 6), (4, 1)] {
             core.bef(func, q);
         }
         assert_eq!(
             *actions.0.lock().unwrap(),
             vec![
                 vec![action::REFUSE, 1, 0, 1, 0],
-                vec![action::REFUSE, 2, 0, 2, 0],
-                vec![action::REFUSE, 3, 0, 3, 0],
+                vec![action::DROP, 2, 0, 2, 0],
+                vec![action::DROP, 3, 0, 3, 0],
+                vec![action::DROP, 4, 0, 4, 0],
             ],
             "func 1 on a pending connect does nothing"
         );

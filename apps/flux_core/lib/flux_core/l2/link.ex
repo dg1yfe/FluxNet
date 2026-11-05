@@ -88,12 +88,17 @@ defmodule FluxCore.L2.Link do
   def disconnect(link), do: :gen_statem.cast(link, :disconnect)
 
   @doc """
-  Disconnect after the send queue has drained: queued and unacknowledged
-  I-frames are delivered first, then DISC goes out (FlexNet `l2_bef` func 5:
-  flush TX, DISC when the queue drains). Before the link is up it acts like
-  `disconnect/1`.
+  Disconnect with a policy for the queued data. Before the link is up both act
+  like `disconnect/1`.
+
+    * `:flush`: queued and unacknowledged I-frames are delivered first, then DISC
+      goes out (FlexNet `l2_bef` func 4: DISC once the queue is acknowledged).
+    * `:discard`: queued and unacknowledged I-frames are dropped and DISC goes out
+      at once (FlexNet `l2_bef` func 5: flush the TX queue, then DISC).
   """
   def disconnect(link, :flush), do: :gen_statem.cast(link, {:disconnect, :flush})
+
+  def disconnect(link, :discard), do: :gen_statem.cast(link, {:disconnect, :discard})
 
   @doc """
   Abort: send DM and drop the link at once, discarding queued data (FlexNet
@@ -212,7 +217,7 @@ defmodule FluxCore.L2.Link do
   def awaiting_connection(:cast, :disconnect, data),
     do: {:next_state, :disconnected, data, [t1_stop(), t3_stop()]}
 
-  def awaiting_connection(:cast, {:disconnect, :flush}, data),
+  def awaiting_connection(:cast, {:disconnect, _how}, data),
     do: awaiting_connection(:cast, :disconnect, data)
 
   def awaiting_connection(:cast, :abort, data), do: abort_link(data)
@@ -247,6 +252,9 @@ defmodule FluxCore.L2.Link do
   def connected(:cast, {:disconnect, :flush}, data),
     do: maybe_release({:keep_state, %{data | release_pending: true}, []})
 
+  def connected(:cast, {:disconnect, :discard}, data),
+    do: connected(:cast, :disconnect, discard_tx(data))
+
   def connected(:cast, :abort, data), do: abort_link(data)
 
   # T1 expiry: begin timer-recovery with a polled enquiry.
@@ -279,6 +287,9 @@ defmodule FluxCore.L2.Link do
     do: {:keep_state, %{data | release_pending: true}}
 
   def timer_recovery(:cast, :abort, data), do: abort_link(data)
+
+  def timer_recovery(:cast, {:disconnect, :discard}, data),
+    do: timer_recovery(:cast, :disconnect, discard_tx(data))
 
   def timer_recovery(:cast, :disconnect, data) do
     tx(data, Frame.disc(true))
@@ -512,6 +523,10 @@ defmodule FluxCore.L2.Link do
 
   defp unchanged(:connected, d, actions), do: {:keep_state, d, actions}
   defp unchanged(:recovered, d, actions), do: {:next_state, :connected, d, actions}
+
+  # Drop everything not yet sent or not yet acknowledged.
+  defp discard_tx(data),
+    do: %{data | sendq: :queue.new(), unacked: [], release_pending: false, sent_at: nil}
 
   defp abort_link(data) do
     tx(data, Frame.dm(true))

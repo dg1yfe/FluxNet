@@ -199,17 +199,18 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     {[], state}
   end
 
-  # l2_bef func 5 -> :flush (queued data first, then DISC); func 3 -> :abort (DM).
-  # The link-state push follows from the link's :disconnected owner-event.
+  # l2_bef teardown (analysis repo api-flxapi32-structs.md, "l2_bef funcs 1-6",
+  # verified in both kernels): func 4 -> :flush (DISC once the queued data is
+  # acked), 5 -> :discard (drop it, DISC at once), 3 -> :abort (DM), 6 ->
+  # :release (nothing sent, QSO[6] = 0). The link-state push follows from the
+  # link's :disconnected owner-event, except where the original ends in state 0
+  # at once: a release, and any teardown of a connect still in progress (event
+  # 0x58 in state 2 -> 0 without a frame; event 0x80 in state 2 -> DM, 0).
   def handle_action({:disconnect, qso, kind}, state) do
-    with %{^qso => link} <- state.qsos do
-      case kind do
-        :flush -> Link.disconnect(link, :flush)
-        :abort -> Link.abort(link)
-      end
+    case state.qsos do
+      %{^qso => link} -> teardown(state, qso, link, kind, Link.state(link))
+      _ -> {[], state}
     end
-
-    {[], state}
   end
 
   # The port taps run from init/1 on (they also feed the listen slots); the flag
@@ -261,7 +262,67 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     {[{:link_state, qso, @disconnected}], state}
   end
 
+  # l2_bef 4/5/6 on a pending incoming connect: forget it, no frame.
+  def handle_action({:drop, _qso, ref}, state) do
+    {_, state} = take_pending(state, ref)
+    {[], state}
+  end
+
   def handle_action({:unknown, _tag, _body}, state), do: {[], state}
+
+  defp teardown(state, qso, link, :release, _ls), do: drop_link(state, qso, link)
+
+  defp teardown(state, qso, link, :abort, :awaiting_connection),
+    do: abort_and_drop(state, qso, link)
+
+  defp teardown(state, qso, link, _kind, :awaiting_connection), do: drop_link(state, qso, link)
+  defp teardown(state, _qso, link, :flush, _ls), do: cast_ok(state, Link.disconnect(link, :flush))
+
+  defp teardown(state, _qso, link, :discard, _ls),
+    do: cast_ok(state, Link.disconnect(link, :discard))
+
+  defp teardown(state, _qso, link, :abort, _ls), do: cast_ok(state, Link.abort(link))
+
+  defp cast_ok(state, :ok), do: {[], state}
+
+  defp abort_and_drop(state, qso, link) do
+    Link.abort(link)
+    drop_link(state, qso, link)
+  end
+
+  # Forget a QSO's link at once and report QSO[6] = 0. Stopping the link (after
+  # anything already cast to it) keeps it from answering for the address later.
+  defp drop_link(state, qso, link) do
+    {_, state} = forget_link(state, link)
+    stop_link(link)
+    {[{:link_state, qso, 0}], state}
+  end
+
+  defp forget_link(state, link) do
+    case Map.get(state.links, link) do
+      nil ->
+        {nil, state}
+
+      qso ->
+        {qso,
+         %{
+           state
+           | qsos: Map.delete(state.qsos, qso),
+             links: Map.delete(state.links, link),
+             link_keys: Map.delete(state.link_keys, qso),
+             qso_pid: Map.delete(state.qso_pid, qso)
+         }}
+    end
+  end
+
+  # A torn-down link stays attached to its channel; were it left running in
+  # :disconnected, it would answer the next SABM to that address with UA by itself.
+  defp stop_link(link) do
+    Process.unlink(link)
+    :gen_statem.stop(link)
+  catch
+    :exit, _ -> :ok
+  end
 
   defp take_pending(state, ref) do
     case Map.pop(state.pending_in, ref) do
@@ -464,19 +525,12 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   end
 
   def handle_info({:l2, link, {:disconnected, _reason}}, state) do
-    case Map.get(state.links, link) do
-      nil ->
+    case forget_link(state, link) do
+      {nil, state} ->
         {[], state}
 
-      qso ->
-        state = %{
-          state
-          | qsos: Map.delete(state.qsos, qso),
-            links: Map.delete(state.links, link),
-            link_keys: Map.delete(state.link_keys, qso),
-            qso_pid: Map.delete(state.qso_pid, qso)
-        }
-
+      {qso, state} ->
+        stop_link(link)
         {[{:link_state, qso, @disconnected}], state}
     end
   end

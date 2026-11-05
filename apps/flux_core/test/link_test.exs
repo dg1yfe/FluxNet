@@ -175,7 +175,7 @@ defmodule FluxCore.L2.LinkTest do
     end
   end
 
-  describe "disconnect(link, :flush) and abort/1 (FlexNet l2_bef func 5 / func 3)" do
+  describe "disconnect(link, :flush | :discard) and abort/1 (FlexNet l2_bef func 4 / 5 / 3)" do
     setup do
       {:ok, a} = start(t1: 5_000, t3: 60_000, n2: 5)
       %{a: bring_up(a)}
@@ -213,6 +213,19 @@ defmodule FluxCore.L2.LinkTest do
       assert %Frame{type: :i, info: "one"} = next_tx()
       from_peer(a, Frame.rr(1, false, false))
       assert %Frame{type: :disc} = next_tx()
+    end
+
+    test ":discard drops unsent and unacknowledged data and sends DISC at once", %{a: a} do
+      Link.send_data(a, "sent, not acked")
+      assert %Frame{type: :i, info: "sent, not acked"} = next_tx()
+      from_peer(a, Frame.rnr(0, false, false))
+      Link.send_data(a, "queued")
+      Link.disconnect(a, :discard)
+      assert %Frame{type: :disc} = next_tx()
+      assert Link.state(a) == :awaiting_release
+      from_peer(a, Frame.ua(true))
+      assert_receive {:l2, ^a, {:disconnected, :local}}, 500
+      assert drain_tx() == [], "neither I-frame went out (again)"
     end
 
     test "abort sends DM and drops the link, discarding queued data", %{a: a} do
