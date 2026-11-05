@@ -76,8 +76,9 @@ Both live in the same bundle; pick one — don't run both against the same stati
   tray (open the console, start/stop). No service, no admin rights. The FluxNet
   analog of double-clicking `FLEXCTL`.
   See [`sidecar/flux_launcher/README.md`](../sidecar/flux_launcher/README.md).
-- **Service (for a permanent node):** `service\README.md` registers `fluxnet` via
-  `erlsrv` so it starts at boot and runs headless.
+- **Service (for a permanent node):** `service\README.md` registers the
+  `fluxnet_fluxnet` service via `erlsrv` so it starts at boot and runs headless (or
+  tick "Run as a Windows service" in the installer).
 
 ### Running unmodified FlexNet apps (FLEXCTL, …)
 
@@ -133,8 +134,10 @@ archive) to the target and follow its `README.txt`.
 
 An optional NSIS installer wraps the Windows bundle in a click-through setup
 (`dist/windows/fluxnet.nsi`). It installs to `C:\Program Files\FluxNet\` with a
-components page offering **Tier 1 — Windows service** (registers `fluxnet` via
-`erlsrv`, sets `FLUXNET_CONFIG`/`FLUXNET_DATA`, starts at boot) and/or **Tier 2 —
+components page offering **Tier 1 — Windows service** (registers `fluxnet_fluxnet`
+via `erlsrv` with `FLUXNET_CONFIG`/`FLUXNET_DATA` in the service's own environment,
+starts it now and at every boot; an upgrade or uninstall stops and removes the old
+service first) and/or **Tier 2 —
 tray launcher** (Start-Menu/Desktop shortcuts, optional start-at-login), keeps
 `station.toml`/`data\` across upgrades and uninstall, and adds an Add/Remove-Programs
 uninstaller. When it detects an existing FlexNet install it also pre-checks

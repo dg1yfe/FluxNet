@@ -505,18 +505,19 @@ Then install it per platform (unit files and full steps are in **[`deploy/`](../
   `launchctl load` it. It runs at load, keeps the service alive, and logs to
   `/usr/local/var/log/fluxnet.log`.
 
-- **Windows — erlsrv.** From an elevated Command Prompt in the release directory, set the environment
-  machine-wide and register the service:
+- **Windows — erlsrv.** The installer's "Run as a Windows service" option does all of this. By
+  hand, from an elevated Command Prompt in the release directory, register the service, hand it
+  its config, and start it (`erlsrv.exe` is in `erts-<vsn>\bin`):
 
   ```bat
-  setx FLUXNET_CONFIG "C:\fluxnet\station.toml" /M
-  setx FLUXNET_DATA   "C:\fluxnet\data"        /M
   bin\fluxnet.bat install
-  bin\fluxnet.bat start
+  erts-17.1\bin\erlsrv.exe set fluxnet_fluxnet -env "FLUXNET_CONFIG=C:\fluxnet\station.toml" -env "FLUXNET_DATA=C:\fluxnet\data" -workdir "C:\fluxnet\data" -stopaction "init:stop()."
+  erts-17.1\bin\erlsrv.exe start fluxnet_fluxnet
   ```
 
-  Manage it later with `bin\fluxnet.bat stop` / `remove`, or the Services console. See
-  [`deploy/windows/README.md`](../deploy/windows/README.md).
+  The service is named `fluxnet_fluxnet`. Manage it with `erlsrv stop|start|remove fluxnet_fluxnet`
+  or the Services console. `bin\fluxnet.bat` has no `remove`, and its `start` runs a separate
+  foreground node, not the service. See [`deploy/windows/README.md`](../deploy/windows/README.md).
 
 ### 6.3 Running a digipeater
 

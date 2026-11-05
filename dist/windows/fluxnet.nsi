@@ -18,6 +18,7 @@ Unicode true
 !include "FileFunc.nsh"
 !include "Sections.nsh"
 !include "WinMessages.nsh"
+!include "WordFunc.nsh"
 
 ; ---- parameters (override with -D on the makensis command line) --------------
 !ifndef VERSION
@@ -38,6 +39,11 @@ Unicode true
 !define FLUXBAT "$INSTDIR\fluxnet\bin\fluxnet.bat"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
 !define ENVKEY "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+; The Windows service. `fluxnet.bat install` (Elixir's release script) registers
+; it with `erlsrv add "<release>_<release>"`, so the erlsrv name is fluxnet_fluxnet.
+; erlsrv (64-bit) keeps its options under this key, in the 64-bit registry view.
+!define SERVICE "fluxnet_fluxnet"
+!define ERLSRVKEY "SOFTWARE\Ericsson\Erlang\ErlSrv\1.1\${SERVICE}"
 
 Name "${APPNAME} ${VERSION}"
 OutFile "${OUTFILE}"
@@ -83,6 +89,53 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
   nsExec::ExecToLog `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -like '${dir}\*' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
 !macroend
 
+; Path of the INSTALLED release's erlsrv.exe, or "" if there is none. The erts
+; version comes from releases\start_erl.data ("<erts-vsn> <rel-vsn>"), which is
+; the erts the release boots, so a leftover erts-* dir from an older version is
+; never picked. Clobbers $R7/$R8.
+!macro FindErlsrv OUT
+  StrCpy ${OUT} ""
+  ClearErrors
+  FileOpen $R8 "$INSTDIR\fluxnet\releases\start_erl.data" r
+  ${IfNot} ${Errors}
+    FileRead $R8 $R7
+    FileClose $R8
+    ${WordFind} "$R7" " " "+1" $R7
+    ${If} ${FileExists} "$INSTDIR\fluxnet\erts-$R7\bin\erlsrv.exe"
+      StrCpy ${OUT} "$INSTDIR\fluxnet\erts-$R7\bin\erlsrv.exe"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; Is the FluxNet service registered with erlsrv? Sets OUT to "1" or "".
+!macro ServiceRegistered OUT
+  SetRegView 64
+  ClearErrors
+  EnumRegValue ${OUT} HKLM "${ERLSRVKEY}" 0
+  SetRegView default
+  ${If} ${OUT} != ""
+    StrCpy ${OUT} "1"
+  ${EndIf}
+!macroend
+
+; Stop and unregister the FluxNet service, if registered. `erlsrv remove` stops
+; it first (waiting up to 60 s), then deletes it with all its options. This also
+; covers a service from an older install, e.g. one registered with -sname. A
+; no-op when nothing is registered. Clobbers $R6..$R9.
+!macro RemoveService
+  !insertmacro ServiceRegistered $R6
+  ${If} $R6 == "1"
+    !insertmacro FindErlsrv $R9
+    ${If} $R9 != ""
+      DetailPrint "Stopping and removing the ${SERVICE} service..."
+      nsExec::ExecToLog '"$R9" remove ${SERVICE}'
+      Pop $R6
+    ${Else}
+      DetailPrint "The ${SERVICE} service is registered, but no erlsrv.exe was found under $INSTDIR; it was not removed."
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 ; ---- sections ----------------------------------------------------------------
 Section "FluxNet (required)" SEC_CORE
   SectionIn RO
@@ -95,6 +148,10 @@ Section "FluxNet (required)" SEC_CORE
   ; process whose image lives under $INSTDIR. Path-scoped via PowerShell, so an
   ; unrelated Erlang/epmd elsewhere on the machine is left alone. taskkill handles
   ; the launcher tree fast; the PowerShell sweep is the catch-all for detached nodes.
+  ; The service is unregistered too (with the OLD install's erlsrv, before its files
+  ; are replaced): its registration names that erts path, and SEC_SERVICE
+  ; re-registers it if selected (.onInit pre-selects it when one exists).
+  !insertmacro RemoveService
   ${If} ${FileExists} "$INSTDIR\fluxnet\bin\fluxnet.bat"
     nsExec::ExecToLog 'cmd.exe /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" stop"'
   ${EndIf}
@@ -169,16 +226,49 @@ SectionEnd
 Section /o "Run as a Windows service (start at boot)" SEC_SERVICE
   CreateDirectory "$INSTDIR\data"
 
-  ; erlsrv captures the environment of the install process, so set it here first,
-  ; then persist it machine-wide for later restarts.
-  System::Call 'Kernel32::SetEnvironmentVariable(t "FLUXNET_CONFIG", t "$INSTDIR\station.toml")i'
-  System::Call 'Kernel32::SetEnvironmentVariable(t "FLUXNET_DATA", t "$INSTDIR\data")i'
-  WriteRegExpandStr HKLM "${ENVKEY}" "FLUXNET_CONFIG" "$INSTDIR\station.toml"
-  WriteRegExpandStr HKLM "${ENVKEY}" "FLUXNET_DATA" "$INSTDIR\data"
-  SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
+  ; The service starts at once, so it needs its config now. .onInstSuccess only
+  ; seeds station.toml after all sections. SEC_IMPORT, if ticked, has already
+  ; run and written one.
+  ${IfNot} ${FileExists} "$INSTDIR\station.toml"
+    CopyFiles /SILENT "$INSTDIR\station.toml.example" "$INSTDIR\station.toml"
+  ${EndIf}
 
+  ; Register through the release script: `erlsrv add fluxnet_fluxnet` with
+  ; -name fluxnet@127.0.0.1 (rel/env.bat.eex), the RELEASE_* env and
+  ; -args_file vm.args (loopback epmd/dist). `add` refuses an existing name, so
+  ; drop any old registration first (SEC_CORE already did; this is idempotent).
+  !insertmacro RemoveService
   nsExec::ExecToLog 'cmd.exe /c ""${FLUXBAT}" install"'
-  nsExec::ExecToLog 'cmd.exe /c ""${FLUXBAT}" start"'
+  Pop $0
+  !insertmacro ServiceRegistered $1
+  !insertmacro FindErlsrv $R9
+  ${If} $1 != "1"
+  ${OrIf} $R9 == ""
+    DetailPrint "Registering the ${SERVICE} service failed (fluxnet.bat install exit code $0)."
+    MessageBox MB_OK|MB_ICONEXCLAMATION "FluxNet could not be registered as a Windows service.$\nThe rest of the installation is complete; you can start the station with start.bat or the tray launcher." /SD IDOK
+  ${Else}
+    ; Pass the config and data paths in the service's own environment.
+    ; `erlsrv set -env` edits only the listed variables and keeps the RELEASE_*
+    ; ones (erlsrv_interactive.c: edit_env). The service merges them into its
+    ; environment at start, so nothing depends on a machine-wide variable and
+    ; no reboot is needed.
+    ; StopAction: stop with init:stop() (graceful) instead of erlsrv's default
+    ; TerminateProcess. WorkDir: data\, so an erl_crash.dump lands there and not
+    ; in System32.
+    nsExec::ExecToLog '"$R9" set ${SERVICE} -env "FLUXNET_CONFIG=$INSTDIR\station.toml" -env "FLUXNET_DATA=$INSTDIR\data" -workdir "$INSTDIR\data" -stopaction "init:stop()." -comment "FluxNet packet-radio station"'
+    Pop $0
+    ${If} $0 != 0
+      DetailPrint "erlsrv set ${SERVICE} failed (exit code $0)."
+    ${EndIf}
+    ; Start the SERVICE. Never `fluxnet.bat start`: that runs a foreground node
+    ; and nsExec would wait on it forever. `erlsrv start` waits at most 60 s for
+    ; the running state.
+    nsExec::ExecToLog '"$R9" start ${SERVICE}'
+    Pop $0
+    ${If} $0 != 0
+      DetailPrint "erlsrv start ${SERVICE} failed (exit code $0); it starts at the next boot, or run: $\"$R9$\" start ${SERVICE}"
+    ${EndIf}
+  ${EndIf}
 SectionEnd
 
 Section /o "Start the tray launcher at login" SEC_STARTUP
@@ -189,7 +279,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_CORE} "The station (bundled Erlang runtime + native NIF), the tray launcher, the FlexNet-API shim, and your config."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_IMPORT} "Migrate an existing FlexNet install: read its channels from the registry (HKLM\Software\FlexNet\Drv32) and translate them into your station.toml. Pre-selected when FlexNet is detected. Never overwrites an existing config."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "Start Menu + Desktop shortcuts: the tray launcher, the web console, and 'edit station.toml'."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "Tier 1: register FluxNet as a Windows service (erlsrv) that starts at boot and runs headless."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "Tier 1: register FluxNet as a Windows service (erlsrv, ${SERVICE}) that starts now and at every boot, and runs headless. Pre-selected when the service already exists."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_STARTUP} "Tier 2: launch the tray app automatically when you log in."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
@@ -212,6 +302,13 @@ Function .onInit
   ${If} $0 != ""
     !insertmacro SelectSection ${SEC_IMPORT}
   ${EndIf}
+
+  ; Keep an existing service across an upgrade: SEC_CORE unregisters it before
+  ; replacing the files, and SEC_SERVICE re-registers it with the new release.
+  !insertmacro ServiceRegistered $1
+  ${If} $1 == "1"
+    !insertmacro SelectSection ${SEC_SERVICE}
+  ${EndIf}
 FunctionEnd
 
 Function .onInstSuccess
@@ -224,10 +321,12 @@ FunctionEnd
 
 ; ---- uninstaller -------------------------------------------------------------
 Section "Uninstall"
-  ; Stop + remove the service, and kill a running tray launcher / shim (with the
-  ; launcher's child BEAM), else the running files block removal. All harmless no-ops.
+  ; Stop + remove the service (erlsrv, while its files still exist), stop a node
+  ; started by hand, and kill a running tray launcher / shim (with the launcher's
+  ; child BEAM), else the running files block removal. All harmless no-ops.
+  ; (Elixir's fluxnet.bat has no `remove` command; erlsrv does it.)
+  !insertmacro RemoveService
   nsExec::ExecToLog 'cmd.exe /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" stop"'
-  nsExec::ExecToLog 'cmd.exe /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" remove"'
   nsExec::ExecToLog 'taskkill /F /T /IM flux_launcher.exe'
   nsExec::ExecToLog 'taskkill /F /IM flux_flexapi.exe'
   !insertmacro KillUnder "$INSTDIR"
@@ -254,6 +353,8 @@ Section "Uninstall"
   Delete "$INSTDIR\station.toml.example"
   Delete "$INSTDIR\uninstall.exe"
 
+  ; Machine-wide FLUXNET_* were written by older installers (the service now
+  ; carries them in its own erlsrv -env); remove them if present.
   DeleteRegValue HKLM "${ENVKEY}" "FLUXNET_CONFIG"
   DeleteRegValue HKLM "${ENVKEY}" "FLUXNET_DATA"
   SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
