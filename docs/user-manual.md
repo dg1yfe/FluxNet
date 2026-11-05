@@ -62,8 +62,11 @@ flowchart LR
   radio -->|"RF"| air(("The air / the network"))
 ```
 
-FluxNet's job is everything from your keystrokes down to the KISS byte stream. The TNC or soundmodem
-owns PTT, TXDELAY and CSMA; the radio owns the RF.
+FluxNet's job is everything from your keystrokes down to the KISS byte stream. It hands each frame
+to the TNC or soundmodem at once: on KISS ports FluxNet does no channel access of its own and sends no
+KISS parameter frames. The KISS spec (Chepponis/Karn 1987) puts carrier sense, p-persistence and
+TXDELAY in the TNC, but whether your TNC's firmware does that is unverified; check its manual. The
+radio owns the RF.
 
 > **Status in a sentence.** Connected-mode QSO, digipeating, UI beacons, config/persistence, the
 > interactive terminal and the always-on daemon are implemented and verified end-to-end against
@@ -638,8 +641,10 @@ Linux, your user may need to be in the `dialout` group). Remember `--serial` ove
 FluxNet adapts its retransmit timer automatically (it measures round-trip time and backs off per
 retry), but the defaults assume a reasonably prompt link. On a slow or heavily contended half-duplex
 channel, raise the timing values in `[timing]` — increase `t1` (base timer) and `t1_max` (the upper
-bound), and if needed `n2` (retry count). Remember the TNC/soundmodem owns TXDELAY, CSMA and PTT;
-FluxNet's timers sit *above* that turnaround, so give them enough headroom to cover one TXDELAY plus
+bound), and if needed `n2` (retry count). On KISS ports FluxNet leaves TXDELAY and PTT to the
+TNC/soundmodem and does no channel access itself (the KISS spec puts carrier sense there too; that
+real TNC firmware does it is unverified). FluxNet's timers sit *above* that turnaround, so give them
+enough headroom to cover one TXDELAY plus
 the transmit time of a frame.
 
 **"config error (...)" and the program exits.**

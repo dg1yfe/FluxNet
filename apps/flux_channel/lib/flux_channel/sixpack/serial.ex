@@ -7,10 +7,11 @@ defmodule FluxChannel.SixPack.Serial do
   packets carried across reads), checksum-verified, the TX-delay byte stripped, and
   the AX.25 frame routed to the matching link — the same contract as `KISS.Serial`.
 
-  Unlike KISS, 6PACK deliberately puts **no channel-access logic in the TNC**:
-  DCD/PTT are conveyed in real time so the host's L2 does channel access. This
-  driver emits the priority/PTT byte on TX; the fuller real-time handshake
-  (priority counters, DCD, ring auto-config) is not yet modelled.
+  Per the 6PACK spec the TNC does **no channel access**: DCD/PTT are conveyed in
+  real time so that the host does it. This driver does **not** do it yet: it
+  emits the priority/PTT byte on TX and sends each frame at once; the fuller
+  real-time handshake (priority counters, DCD, ring auto-config) is not yet
+  modelled.
 
   ## Options (`start_link/1`)
     * `:device` — port name, e.g. `"/dev/ttyUSB0"`, `"COM3"`, or a PTY (required)

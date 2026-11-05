@@ -135,7 +135,10 @@ adaptive-timing idea as the reversed FlexNet LCB), applying **Karn's algorithm**
 frame's ack is ambiguous, so it is not measured). The effective timeout is `RTO = SRTT`, **doubled per
 retry** (exponential backoff) and bounded to `[100 ms, t1_max]`. This keeps a fast link responsive
 while backing off gracefully on a slow/contended **half-duplex** channel. On real half-duplex radio
-the TNC/modem owns PTT, TXDELAY and CSMA (e.g. Direwolf); FluxNet's job is the L2 timing above it, so
+FluxNet does **no channel access** on KISS ports: it hands each frame to the TNC/modem at once and
+sends no KISS parameter frames. The KISS spec (Chepponis/Karn 1987, §4/§6) puts carrier sense and
+p-persistence in the TNC (defaults P = 63, SlotTime 100 ms); whether a given TNC firmware really does
+that is **unverified**. FluxNet's job is the L2 timing, so
 `t1`/`t1_max` are set generously enough to cover one TXDELAY + turnaround (the defaults, and Direwolf's
 `FULLDUP`, are discussed in [`integration/direwolf/`](../integration/direwolf/)).
 
