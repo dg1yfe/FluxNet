@@ -455,6 +455,45 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
       assert {[{:rx_frame, 0, _}], _} = tapped_sabm(bstate)
     end
 
+    test "l2_set_link cross-connects two QSOs: data flows between the peers", %{
+      bstate: bstate,
+      peer: peer,
+      chb: chb
+    } do
+      # QSO 1: our connect to DB0PR; QSO 2: DB0XY's connect to us, accepted
+      {[{:link_state, 1, 2}], bstate} =
+        LinkBackend.handle_action({:connect, 1, 0, "DB0PR", meta("DB0ME")}, bstate)
+
+      {[{:link_state, 1, 5}], bstate} = feed_backend(bstate, peer)
+      remote = caller(chb, "DB0ME-1")
+      {[_, {:incoming, ref, 0, _}], bstate} = tapped_sabm(bstate)
+      {[], bstate} = LinkBackend.handle_action({:accept, 2, ref}, bstate)
+      {[{:link_state, 2, 5}], bstate} = feed_backend(bstate, remote)
+
+      {[], bstate} = LinkBackend.handle_action({:set_link, 1, 2}, bstate)
+      Link.send_data(peer, "pr to xy")
+      assert {[], bstate} = feed_shim(bstate, [peer, remote]), "not to the app"
+      assert_receive {:l2, ^remote, {:data, "pr to xy"}}, 2000
+      Link.send_data(remote, "xy to pr")
+      assert {[], bstate} = feed_shim(bstate, [peer, remote])
+      assert_receive {:l2, ^peer, {:data, "xy to pr"}}, 2000
+
+      # unlink QSO 1 (b = 0): its data goes to the app again
+      {[], bstate} = LinkBackend.handle_action({:set_link, 1, 0}, bstate)
+      Link.send_data(peer, "app")
+      assert {[{:rx, 1, 0xF0, "app"}], _} = feed_shim(bstate, [peer, remote])
+    end
+
+    # The next owner-event of one of the shim's own links (not the test's peers).
+    defp feed_shim(bstate, peers) do
+      receive do
+        {:l2, link, _ev} = m ->
+          if link in peers, do: feed_shim(bstate, peers), else: LinkBackend.handle_info(m, bstate)
+      after
+        2000 -> flunk("no backend L2 event received")
+      end
+    end
+
     test "Gateway bodies: INCOMING push, then ACCEPT action", %{bstate: bstate, chb: chb} do
       remote = caller(chb, "DB0ME-3")
       assert_receive {:flexapi_monitor, 0, :rx, %Frame{type: :sabm}} = msg, 2000

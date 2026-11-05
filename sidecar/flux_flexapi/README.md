@@ -200,6 +200,20 @@ Not yet:
 - **Live validation** on real Windows against an unmodified FlexNet client, and a
   Windows-CI job that builds this crate.
 
+## Opcode coverage
+
+Against the 2002 kernel's `api_server_thread` switch (flexnet.dll) and the
+command table in the analysis repo (`gateway-ipc.md`, `api-flxapi32*.md`).
+Paxon 2.0.0.1114 uses `01 03 05 08 0b 0c 0f 11 12 13 14 15 16 17 18 19 1a 1e
+25 27 36` (Chekov's census); all of these have handlers.
+
+| status | opcodes |
+|---|---|
+| served | `01 03 05 07 08 09 0a 0b 0c 0d 0f 10 11 12 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 20 21 22 23 24 25 26 27 2b 2f 35 36 38 39 3c` |
+| served, partly | `04` l2_check_path (always 1: the 2002 kernel has no case for it, and its return units are unresolved); `08` l2_ialloc (always grants); `21` calibrate (no-op); `26` get_stat (zero counters: FluxNet keeps none per driver); `29` l1_init (reports the OR of `ch_active`, re-initialises nothing); `2b` l1_version (FluxNet's version); `l2_bef` funcs other than 1–6 (no-op) |
+| status 0 on purpose | `02` version (both kernels answer 0 on NT); `0e` appl_watchdog and `13` l2_ack_monitor (no case in either kernel); `27` check_node (node mode off); `28` drvsegs (0 on NT); `2e` nodpl (node mode off: no node frames) |
+| no handler (status 0) | `06 31 32 3f` (unobserved); `2a` l1_zch, `2c` l1_scale, `37` l1_sp, `3a` cdrv, `3b` cfg_info, `3d` chhcfg, `3e` dok (channel-driver calls whose meaning is not reversed); `2d` nogpa, `30` get_int_count, `33` device_vector, `34` to_flat (VxD/9x-era); `40` set_nc (the node call register; node mode is off) |
+
 ## Drop-in on Windows: running the real FLEXCTL
 
 The Windows goal is **drop-in** — the operator keeps FlexNet's own control panel

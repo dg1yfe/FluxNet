@@ -19,6 +19,8 @@ pub const REC_MONITOR_LEN: usize = 406;
 /// What the client reads for `l2_report_mh` (Flxapi32.dll `l2_report_mh`
 /// @ `0x10003400`: `outlen 0x14`).
 pub const REC_REPORT_MH_LEN: usize = 0x14;
+/// What the client reads for `get_mc` (export table: `void*(void)` -> 40 B).
+pub const REC_GET_MC_LEN: usize = 40;
 
 /// A dispatched reply: the mailbox `status` dword plus the reply data-area bytes.
 pub struct Reply {
@@ -211,12 +213,13 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // get_ident: {u8 chan} -> 20-byte record
         cmd::GET_IDENT => Reply::ok(core.get_ident(req.first().copied().unwrap_or(0)).to_vec()),
 
-        // Channel parameters for the NT parameter window (get: {chan}; set:
-        // {chan, value}). Reply widths are a documented RE gap (chmode/txdelay as
-        // u8, chbaud as u16) — to confirm on Windows.
+        // Channel parameters for the NT parameter window. Widths from the
+        // client prototypes (api-flxapi32.md export table): get_chmode and
+        // get_chbaud are u16, get_txdelay u8; the 2002 kernel's case 0x23 returns
+        // the u16 mode word DAT_1000c680[chan].
         cmd::GET_CHMODE => {
             let chan = req.first().copied().unwrap_or(0);
-            Reply::ok(vec![core.param_get(chan, param::CHMODE) as u8])
+            Reply::ok(core.param_get(chan, param::CHMODE).to_le_bytes().to_vec())
         }
         cmd::GET_TXDELAY => {
             let chan = req.first().copied().unwrap_or(0);
@@ -226,11 +229,19 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             let chan = req.first().copied().unwrap_or(0);
             Reply::ok(core.param_get(chan, param::CHBAUD).to_le_bytes().to_vec())
         }
-        cmd::SET_CHMODE => {
-            let chan = req.first().copied().unwrap_or(0);
-            core.param_set(chan, param::CHMODE, req.get(1).copied().unwrap_or(0) as u16);
-            Reply::ok_empty()
-        }
+        // set_chmode: {u8 chan; u16 mode@1; u16 baud@3} -> u8 (2002 case 0x1f:
+        // FUN_10003f90(chan, mode, baud) stores the mode word, hands both to the
+        // channel driver and returns its byte; chan >= 16 -> 0). FluxNet has no
+        // driver to apply them to; it keeps them for get_chmode / get_chbaud and
+        // answers 1 (_TODO: verify_ what a driver returns).
+        cmd::SET_CHMODE => match (req.first().copied(), u16_at(req, 1), u16_at(req, 3)) {
+            (Some(chan), Some(mode), Some(baud)) if chan < 0x10 => {
+                core.param_set(chan, param::CHMODE, mode);
+                core.param_set(chan, param::CHBAUD, baud);
+                Reply::ok(vec![1])
+            }
+            _ => Reply::fail(),
+        },
         cmd::SET_TXDELAY => {
             let chan = req.first().copied().unwrap_or(0);
             core.param_set(
@@ -336,8 +347,50 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             data: Vec::new(),
         },
 
-        // Any other verified-but-unimplemented command: report failure (status 0)
-        // rather than a bogus success.
+        // get_mc (0x38): () -> the 7-byte "mc" call; set_mc (0x39): {call[7]}.
+        // 2002 kernel: case 0x38 copies DAT_1000c668 (dword + u16 + u8) to the
+        // reply with status 1, case 0x39 stores the request's 7 bytes there. What
+        // the call is used for (cfg_info of channel 15 shows it) is not traced.
+        // The client reads 40 bytes; the rest is 0.
+        cmd::GET_MC => {
+            let mut rec = vec![0u8; REC_GET_MC_LEN];
+            rec[..7].copy_from_slice(&core.mc_call());
+            Reply::ok(rec)
+        }
+        cmd::SET_MC => match req.get(..7) {
+            Some(call) => {
+                core.set_mc_call(call.try_into().expect("7 bytes"));
+                Reply::ok_empty()
+            }
+            None => Reply::fail(),
+        },
+
+        // l2_set_link (0x35): {u16 a; u16 b} -> none. Cross-connect two QSOs
+        // (2002 FUN_10005020: QSO a +0x13 = b, QSO b +0x13 = a, each if valid).
+        cmd::L2_SET_LINK => match (u16_at(req, 0), u16_at(req, 2)) {
+            (Some(a), Some(b)) => {
+                core.set_link(a, b);
+                Reply::ok_empty()
+            }
+            _ => Reply::fail(),
+        },
+
+        // l1_init (0x29): () -> u8. The 2002 kernel re-initialises every channel
+        // driver (FUN_10008350) and returns the OR of their ch_active bytes.
+        // FluxNet's channels are run by the station, so this only reports the
+        // OR of ch_active over channels 0..16 (the re-init is not done).
+        cmd::L1_INIT => Reply::ok(vec![(0..=16u8).fold(0, |a, c| a | core.ch_active(c))]),
+
+        // Status 0 on purpose:
+        // * 0x02 version: both kernels answer status 0 on the NT path (NT
+        //   clients must not use it; api-flxapi32-structs.md server §1).
+        // * 0x2e nodpl: the node module's frame queue; FluxNet reports node mode
+        //   off (check_node = 0), so there is never a node frame.
+        // * 0x28 drvsegs: 0 on NT (export table).
+        cmd::VERSION | cmd::NODPL | cmd::DRVSEGS => Reply::fail(),
+
+        // Any other command: status 0 rather than a bogus success. The list of
+        // opcodes without a handler, and why, is in the README ("Status").
         _ => Reply::fail(),
     }
 }
@@ -617,6 +670,15 @@ mod tests {
         }
         assert_eq!(core.sent.len(), 1);
         assert_eq!(core.sent[0].1.len(), 1 + 359);
+    }
+
+    #[test]
+    fn version_nodpl_drvsegs_answer_status_0() {
+        let mut core = MockCore::default();
+        for c in [cmd::VERSION, cmd::NODPL, cmd::DRVSEGS] {
+            let r = dispatch(c, &[0, 0], &mut core);
+            assert_eq!((r.status, r.data.len()), (STATUS_FAIL, 0), "cmd {c:#x}");
+        }
     }
 
     #[test]

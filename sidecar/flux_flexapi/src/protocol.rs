@@ -50,6 +50,13 @@ pub mod cmd {
     pub const CH_ACTIVE: u8 = 0x1E;
     pub const GET_IDENT: u8 = 0x25;
     pub const AX_INIT: u8 = 0x36;
+    pub const VERSION: u8 = 0x02;
+    pub const DRVSEGS: u8 = 0x28;
+    pub const L1_INIT: u8 = 0x29;
+    pub const NODPL: u8 = 0x2E;
+    pub const L2_SET_LINK: u8 = 0x35;
+    pub const GET_MC: u8 = 0x38;
+    pub const SET_MC: u8 = 0x39;
 }
 
 /// Per-channel parameter kinds (index into the sidecar's param mirror). The
@@ -118,6 +125,7 @@ pub fn name(cmd: u8) -> &'static str {
         0x29 => "l1_init",
         0x2A => "l1_zch",
         0x2B => "l1_version",
+        0x2C => "l1_scale",
         0x2D => "nogpa",
         0x2E => "nodpl",
         0x2F => "l2_report_mh",
@@ -125,6 +133,15 @@ pub fn name(cmd: u8) -> &'static str {
         0x33 => "device_vector",
         0x35 => "l2_set_link",
         0x36 => "ax_init",
+        0x37 => "l1_sp",
+        0x38 => "get_mc",
+        0x39 => "set_mc",
+        0x3A => "cdrv",
+        0x3B => "cfg_info",
+        0x3C => "chused",
+        0x3D => "chhcfg",
+        0x3E => "dok",
+        0x40 => "set_nc",
         _ => "unknown",
     }
 }

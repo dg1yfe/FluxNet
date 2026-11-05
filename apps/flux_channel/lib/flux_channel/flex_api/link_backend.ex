@@ -81,6 +81,8 @@ defmodule FluxChannel.FlexApi.LinkBackend do
        pending_keys: %{},
        next_ref: 0,
        node: Keyword.get(opts, :node),
+       # l2_set_link partners: qso => qso whose link gets what this one receives
+       splice: %{},
        # l2_set_pid per QSO, for sends that name no PID (l2_puts, send_char)
        qso_pid: %{},
        links: %{},
@@ -263,6 +265,18 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     {[{:link_state, qso, @disconnected}], state}
   end
 
+  # l2_set_link(a, b) (2002 kernel FUN_10005020): QSO a's partner := b and QSO
+  # b's := a, each only if it is a valid QSO number (1..1000); 0 unlinks. With a
+  # partner, the kernel hands a QSO's received data to the partner's TX queue
+  # instead of to the app (gateway-ipc.md, "QSO Data": LCB+0x13 = peer qsonum ->
+  # FUN_100062c0 -> l2_send_frame_core). FluxNet forwards each received I-frame
+  # with its PID; that the original first assembles lines (FUN_100062c0) is
+  # _TODO: verify_.
+  def handle_action({:set_link, a, b}, state) do
+    splice = state.splice |> set_partner(a, b) |> set_partner(b, a)
+    {[], %{state | splice: splice}}
+  end
+
   # l2_bef 4/5/6 on a pending incoming connect: forget it, no frame.
   def handle_action({:drop, _qso, ref}, state) do
     {_, state} = take_pending(state, ref)
@@ -270,6 +284,28 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   end
 
   def handle_action({:unknown, _tag, _body}, state), do: {[], state}
+
+  defp set_partner(splice, q, _p) when q < 1 or q > 1000, do: splice
+  defp set_partner(splice, q, 0), do: Map.delete(splice, q)
+  defp set_partner(splice, q, p), do: Map.put(splice, q, p)
+
+  # Received data: to the app, or (l2_set_link) on to the partner QSO's link.
+  defp deliver(link, pid, info, state) do
+    case Map.get(state.links, link) do
+      nil ->
+        {[], state}
+
+      qso ->
+        case state.qsos[state.splice[qso]] do
+          nil ->
+            {[{:rx, qso, pid, info}], state}
+
+          plink ->
+            Link.send_data(plink, info, pid)
+            {[], state}
+        end
+    end
+  end
 
   defp teardown(state, qso, link, :release, _ls), do: drop_link(state, qso, link)
 
@@ -311,7 +347,8 @@ defmodule FluxChannel.FlexApi.LinkBackend do
            | qsos: Map.delete(state.qsos, qso),
              links: Map.delete(state.links, link),
              link_keys: Map.delete(state.link_keys, qso),
-             qso_pid: Map.delete(state.qso_pid, qso)
+             qso_pid: Map.delete(state.qso_pid, qso),
+             splice: Map.delete(state.splice, qso)
          }}
     end
   end
@@ -516,14 +553,10 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     push_for(link, state, fn qso -> {:link_state, qso, @connected} end)
   end
 
-  def handle_info({:l2, link, {:data, info}}, state) do
-    push_for(link, state, fn qso -> {:rx, qso, 0xF0, info} end)
-  end
+  def handle_info({:l2, link, {:data, info}}, state), do: deliver(link, 0xF0, info, state)
 
   # Our links run with data_pid: true, so the I-frame's PID comes along.
-  def handle_info({:l2, link, {:data, info, pid}}, state) do
-    push_for(link, state, fn qso -> {:rx, qso, pid, info} end)
-  end
+  def handle_info({:l2, link, {:data, info, pid}}, state), do: deliver(link, pid, info, state)
 
   def handle_info({:l2, link, {:disconnected, _reason}}, state) do
     case forget_link(state, link) do

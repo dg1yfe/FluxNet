@@ -51,6 +51,8 @@ pub mod action {
     pub const REFUSE: u8 = 0x19;
     /// `{u16 qso; u16 ref}`: forget the pending incoming connect `ref`, no frame.
     pub const DROP: u8 = 0x1A;
+    /// `{u16 a; u16 b}` (l2_set_link): cross-connect QSOs a and b.
+    pub const SET_LINK: u8 = 0x1B;
 }
 
 /// DISCONNECT `kind` byte: which `l2_bef` teardown the app asked for.
@@ -126,6 +128,8 @@ pub struct State {
     idents: HashMap<u8, Vec<u8>>,
     /// The FRAME descriptor each QSO was opened with (`l2_get_f`, `l2_get_qnum`).
     qso_desc: HashMap<u16, [u8; FRAME_DESC_LEN]>,
+    /// `get_mc` / `set_mc` register (7-byte internal call; 0 = unset).
+    mc_call: [u8; callsign::CALL_LEN],
     /// The kernel's per-port heard lists (`l2_report_mh`), newest first.
     heard: HashMap<u8, VecDeque<HeardEntry>>,
     /// The kernel's listen slots ([`ListenSlot`]), at most [`MAX_LISTEN_SLOTS`].
@@ -1070,6 +1074,22 @@ impl CoreClient for BridgedCore {
 
     fn get_ui(&mut self, call: &[u8]) -> Option<Vec<u8>> {
         self.lock().get_ui(call, Instant::now())
+    }
+
+    fn mc_call(&mut self) -> [u8; 7] {
+        self.lock().mc_call
+    }
+
+    fn set_mc_call(&mut self, call: [u8; 7]) {
+        self.lock().mc_call = call;
+    }
+
+    /// `l2_set_link` (0x35) -> SET_LINK `{u16 a; u16 b}`: the core forwards
+    /// what either QSO receives to the other.
+    fn set_link(&mut self, a: u16, b: u16) {
+        let mut r = a.to_le_bytes().to_vec();
+        r.extend_from_slice(&b.to_le_bytes());
+        self.emit(action::SET_LINK, &r);
     }
 
     fn report_mh(&mut self, port: u8) -> Option<[u8; callsign::CALL_LEN]> {
@@ -2637,8 +2657,53 @@ mod tests {
 
         assert_eq!(dispatch(cmd::SET_TXDELAY, &[0, 30], &mut core).status, 1);
         assert_eq!(dispatch(cmd::GET_TXDELAY, &[0], &mut core).data, vec![30]);
-        // an untouched channel/param reads 0
-        assert_eq!(dispatch(cmd::GET_CHMODE, &[0], &mut core).data, vec![0]);
+        // an untouched channel/param reads 0 (get_chmode is a u16)
+        assert_eq!(dispatch(cmd::GET_CHMODE, &[0], &mut core).data, vec![0, 0]);
+        // set_chmode {u8 chan; u16 mode; u16 baud} -> u8 1; both read back
+        let r = dispatch(cmd::SET_CHMODE, &[2, 0x34, 0x12, 0x80, 0x25], &mut core);
+        assert_eq!((r.status, r.data), (1, vec![1]));
+        assert_eq!(
+            dispatch(cmd::GET_CHMODE, &[2], &mut core).data,
+            vec![0x34, 0x12]
+        );
+        assert_eq!(
+            dispatch(cmd::GET_CHBAUD, &[2], &mut core).data,
+            9600u16.to_le_bytes()
+        );
+        assert_eq!(
+            dispatch(cmd::SET_CHMODE, &[16, 0, 0, 0, 0], &mut core).status,
+            0
+        );
+        assert_eq!(
+            dispatch(cmd::SET_CHMODE, &[2, 0], &mut core).status,
+            0,
+            "short"
+        );
+    }
+
+    #[test]
+    fn mc_register_set_link_and_l1_init() {
+        use crate::dispatch::dispatch;
+        use crate::protocol::cmd;
+        let (mut core, actions, state) = setup();
+        let r = dispatch(cmd::GET_MC, &[], &mut core);
+        assert_eq!((r.status, r.data), (1, vec![0u8; 40]), "unset");
+        dispatch(cmd::SET_MC, b"DB0ME \x31", &mut core);
+        assert_eq!(
+            &dispatch(cmd::GET_MC, &[], &mut core).data[..7],
+            b"DB0ME \x31"
+        );
+        assert_eq!(dispatch(cmd::SET_MC, b"DB0", &mut core).status, 0, "short");
+
+        dispatch(cmd::L2_SET_LINK, &[3, 0, 9, 0], &mut core);
+        assert_eq!(
+            *actions.0.lock().unwrap(),
+            vec![vec![action::SET_LINK, 3, 0, 9, 0]]
+        );
+
+        assert_eq!(dispatch(cmd::L1_INIT, &[], &mut core).data, vec![0]);
+        apply_push(&[push::CH_STATE, 1, 8], &state);
+        assert_eq!(dispatch(cmd::L1_INIT, &[], &mut core).data, vec![1]);
     }
 
     #[test]

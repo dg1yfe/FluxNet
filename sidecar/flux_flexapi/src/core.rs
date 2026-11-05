@@ -56,6 +56,13 @@ pub trait CoreClient {
     fn report_mh(&mut self, _port: u8) -> Option<[u8; 7]> {
         None
     }
+    /// `get_mc` / `set_mc`: the kernel's 7-byte "mc" call register.
+    fn mc_call(&mut self) -> [u8; 7] {
+        [0; 7]
+    }
+    fn set_mc_call(&mut self, _call: [u8; 7]) {}
+    /// `l2_set_link(a, b)`: cross-connect QSOs a and b.
+    fn set_link(&mut self, _a: u16, _b: u16) {}
     /// Housekeeping before each request (the original kernel's once-a-second
     /// slot timers); a no-op by default.
     fn tick(&mut self) {}

@@ -26,6 +26,7 @@ defmodule FluxChannel.FlexApi.Protocol do
   @a_accept 0x18
   @a_refuse 0x19
   @a_drop 0x1A
+  @a_set_link 0x1B
 
   # Push tags (core → sidecar).
   @p_rx 0x80
@@ -52,6 +53,7 @@ defmodule FluxChannel.FlexApi.Protocol do
           | {:accept, qso :: non_neg_integer(), ref :: non_neg_integer()}
           | {:refuse, qso :: non_neg_integer(), ref :: non_neg_integer()}
           | {:drop, qso :: non_neg_integer(), ref :: non_neg_integer()}
+          | {:set_link, a :: non_neg_integer(), b :: non_neg_integer()}
           | {:unknown, tag :: byte(), body :: binary()}
 
   @typedoc "A push the core sends toward the sidecar's mirror."
@@ -126,6 +128,10 @@ defmodule FluxChannel.FlexApi.Protocol do
   # DROP = {u16 qso; u16 ref}: l2_bef 4/5/6 on a pending connect: forget it, no frame.
   def decode_action(<<@a_drop, qso::little-16, ref::little-16, _::binary>>),
     do: {:drop, qso, ref}
+
+  # SET_LINK = {u16 a; u16 b} (l2_set_link): cross-connect QSOs a and b.
+  def decode_action(<<@a_set_link, a::little-16, b::little-16, _::binary>>),
+    do: {:set_link, a, b}
 
   def decode_action(<<tag, body::binary>>), do: {:unknown, tag, body}
 
