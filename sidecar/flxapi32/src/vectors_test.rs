@@ -473,6 +473,12 @@ fn mailbox_layout_matches_the_vectors() {
     assert_eq!(off("reply"), mailbox::REPLY_OFF);
 }
 
+/// Client-side vectors (no mailbox exchange) that a dedicated `#[test]` in this
+/// file checks against the shim's own code.
+const CLIENT_SIDE_TESTS: &[&str] = &[
+    "axr.store_route.rx", // axr_store_route_rx_matches_the_vector
+];
+
 #[test]
 fn shared_vectors_through_the_exports() {
     let doc: Value = serde_json::from_str(FIXTURE).unwrap();
@@ -489,8 +495,21 @@ fn shared_vectors_through_the_exports() {
         match kind {
             "request_reply" | "request" => {}
             "sequence" => {
+                // No mailbox steps: a client-side computation (the server's
+                // harness classifies it as `Side::Client`). It must have its own
+                // test here, or it would count as checked without being driven.
+                let Some(steps) = v["sequence"].as_array().cloned() else {
+                    if CLIENT_SIDE_TESTS.contains(&id.as_str()) {
+                        skipped.push(format!("{id} (client-side: dedicated test)"));
+                    } else {
+                        failures.push(format!(
+                            "{id}: client-side sequence without a dedicated test (add one, \
+                             then list it in CLIENT_SIDE_TESTS)"
+                        ));
+                    }
+                    continue;
+                };
                 // Steps through the matching exports, request bytes only.
-                let steps = v["sequence"].as_array().cloned().unwrap_or_default();
                 let mut ok = true;
                 for st in &steps {
                     let (Some(op), Some(q)) = (
