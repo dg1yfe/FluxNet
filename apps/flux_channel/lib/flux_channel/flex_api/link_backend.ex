@@ -16,6 +16,9 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     * `:local` — this station's callsign (SSID) the shim answers as
     * `:calls` — further callsigns of this station (e.g. the node call), optional
     * `:link_opts` — extra `L2.Link` opts (`:t1`/`:t3`/`:n2`), optional
+    * `:node` — `%{call, ssid_lo, ssid_hi}` when the station's node is on: the
+      node answers connects to those SSIDs itself, so they are not offered to
+      FlexNet apps
 
   QSO numbers are assigned by the sidecar and arrive in each action. A connect
   leaves from the app's own call/SSID (the FRAME descriptor's `+0x07`, e.g.
@@ -30,6 +33,18 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   connecting (SABM sent), `5` = connected, `1` = disconnected after teardown.
   Paxon treats `< 2` as not connected. `send_ui` and monitor are minimal for now;
   connected mode is the priority path.
+
+  ## Incoming connects (`l2_get_sabm`)
+  A SABM heard on a port is offered to the sidecar's listen slots (an `INCOMING`
+  push, with a `ref`) when: every digi has repeated it, its destination is one of
+  this station's calls (the own-call rule above), the node does not serve that
+  SSID (`:node`), and no link of ours answers that address. Nothing is sent
+  yet. Repeats of the SABM come with the same `ref`. When the app accepts
+  (`l2_bef` 2 → `ACCEPT`), an `L2.Link` is started for the QSO and fed the
+  SABM, so it answers UA and reports connected (5). A refusal (`l2_bef` 3 →
+  `REFUSE`) sends DM (F = the SABM's P) and reports the QSO disconnected (1).
+  Connects nobody accepts are dropped at the next `ax_init`, or when more than
+  64 are pending (oldest first).
   """
   @behaviour FluxChannel.FlexApi.Backend
 
@@ -59,6 +74,13 @@ defmodule FluxChannel.FlexApi.LinkBackend do
        link_opts: Keyword.get(opts, :link_opts, []),
        router: Keyword.get(opts, :router),
        qsos: %{},
+       # {port, own, peer} per QSO with a link: SABMs to those go to the link
+       link_keys: %{},
+       # incoming connects offered to the sidecar: ref => %{port, own, peer, bytes, key, at}
+       pending_in: %{},
+       pending_keys: %{},
+       next_ref: 0,
+       node: Keyword.get(opts, :node),
        # l2_set_pid per QSO, for sends that name no PID (l2_puts, send_char)
        qso_pid: %{},
        links: %{},
@@ -97,10 +119,12 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   @impl true
   # ax_init: report every port up so the client's ch_state(N) reads "operational",
   # and give each its get_ident text.
+  # The sidecar resets its mirror (listen slots too) on ax_init, so connects
+  # still pending here can never be accepted any more: drop them.
   def handle_action(:init, state) do
     up = for {id, _} <- state.ports, do: {:ch_state, id, @ch_up}
     idents = for {id, text} <- state.idents, do: {:ident, id, text}
-    {up ++ idents, state}
+    {up ++ idents, %{state | pending_in: %{}, pending_keys: %{}}}
   end
 
   def handle_action({:connect, qso, port, path, meta}, state) do
@@ -193,7 +217,132 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   # straight onto it.
   def handle_action({:monitor_set, on?}, state), do: {[], %{state | monitoring: on?}}
 
+  # l2_bef 2 on a pending incoming connect: answer it with a link of its own.
+  def handle_action({:accept, qso, ref}, state) do
+    case take_pending(state, ref) do
+      {nil, state} ->
+        {[{:link_state, qso, @disconnected}], state}
+
+      {p, state} ->
+        {mod, ch} = channel_for(state, p.port)
+        tx = fn bytes -> mod.send_frame(ch, bytes) end
+
+        opts =
+          [local: p.own, remote: p.peer, tx: tx, owner: self(), data_pid: true] ++
+            state.link_opts
+
+        {:ok, link} = Link.start_link(opts)
+        :ok = mod.attach(ch, p.own, p.peer, link)
+        # The link is disconnected: the SABM makes it answer UA (path reversed
+        # from the SABM's digis) and report :connected -> link_state 5.
+        Link.deliver(link, p.bytes)
+        {[], register_link(state, qso, link, p.key)}
+    end
+  end
+
+  # l2_bef 3 (or a listen slot timing out) on a pending incoming connect: DM.
+  def handle_action({:refuse, qso, ref}, state) do
+    {p, state} = take_pending(state, ref)
+
+    with %{port: port, bytes: bytes} <- p,
+         {:ok, %Frame{} = sabm} <- Frame.decode(bytes) do
+      {mod, ch} = channel_for(state, port)
+
+      dm = %{
+        Frame.dm(sabm.pf)
+        | dest: sabm.src,
+          src: sabm.dest,
+          digis: sabm.digis |> Enum.reverse() |> Enum.map(&%{&1 | command: false, last: false})
+      }
+
+      mod.send_frame(ch, Frame.encode(dm))
+    end
+
+    {[{:link_state, qso, @disconnected}], state}
+  end
+
   def handle_action({:unknown, _tag, _body}, state), do: {[], state}
+
+  defp take_pending(state, ref) do
+    case Map.pop(state.pending_in, ref) do
+      {nil, _} ->
+        {nil, state}
+
+      {p, rest} ->
+        {p, %{state | pending_in: rest, pending_keys: Map.delete(state.pending_keys, p.key)}}
+    end
+  end
+
+  defp register_link(state, qso, link, key) do
+    %{
+      state
+      | qsos: Map.put(state.qsos, qso, link),
+        links: Map.put(state.links, link, qso),
+        link_keys: Map.put(state.link_keys, qso, key)
+    }
+  end
+
+  defp link_key(port, own, peer), do: {port, norm(own), norm(peer)}
+  defp norm(call), do: call |> Address.parse() |> Address.to_string() |> String.upcase()
+
+  # A received SABM: offer it to the sidecar's listen slots, or not (moduledoc).
+  defp maybe_incoming(port, %Frame{type: :sabm} = f, bytes, state) do
+    key = link_key(port, Address.to_string(f.dest), Address.to_string(f.src))
+
+    cond do
+      not Enum.all?(f.digis, & &1.command) -> {[], state}
+      not own_call?(Address.to_string(f.dest), state) -> {[], state}
+      node_served?(f.dest, state) -> {[], state}
+      key in Map.values(state.link_keys) -> {[], state}
+      true -> offer_incoming(port, key, bytes, state)
+    end
+  end
+
+  defp maybe_incoming(_port, _frame, _bytes, state), do: {[], state}
+
+  @max_pending 64
+
+  defp offer_incoming(port, {_, own, peer} = key, bytes, state) do
+    {ref, state} =
+      case state.pending_keys do
+        %{^key => ref} -> {ref, state}
+        _ -> new_ref(state |> evict_pending(), key)
+      end
+
+    entry = %{port: port, own: own, peer: peer, bytes: bytes, key: key, at: now_ms()}
+    state = %{state | pending_in: Map.put(state.pending_in, ref, entry)}
+    {[{:incoming, ref, port, bytes}], state}
+  end
+
+  defp new_ref(state, key) do
+    ref = next_free_ref(state.next_ref, state.pending_in)
+
+    {ref,
+     %{
+       state
+       | next_ref: rem(ref + 1, 0x10000),
+         pending_keys: Map.put(state.pending_keys, key, ref)
+     }}
+  end
+
+  defp next_free_ref(ref, pending) do
+    if Map.has_key?(pending, ref), do: next_free_ref(rem(ref + 1, 0x10000), pending), else: ref
+  end
+
+  defp evict_pending(%{pending_in: p} = state) when map_size(p) < @max_pending, do: state
+
+  defp evict_pending(state) do
+    {ref, _} = Enum.min_by(state.pending_in, fn {_r, e} -> e.at end)
+    {_, state} = take_pending(state, ref)
+    state
+  end
+
+  defp now_ms, do: System.monotonic_time(:millisecond)
+
+  defp node_served?(%Address{} = dest, %{node: %{call: call, ssid_lo: lo, ssid_hi: hi}}),
+    do: base_call(dest.call) == base_call(call) and dest.ssid >= lo and dest.ssid <= hi
+
+  defp node_served?(_dest, _state), do: false
 
   defp start_link(qso, port, path, own, state) do
     {mod, ch} = channel_for(state, port)
@@ -207,12 +356,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     {:ok, link} = Link.start_link(opts)
     :ok = mod.attach(ch, own, dest, link)
     Link.connect(link)
-
-    state = %{
-      state
-      | qsos: Map.put(state.qsos, qso, link),
-        links: Map.put(state.links, link, qso)
-    }
+    state = register_link(state, qso, link, link_key(port, own, dest))
 
     # Connecting now (SABM out); :connected follows from the link's owner-event.
     {[{:link_state, qso, @connecting}], state}
@@ -329,6 +473,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
           state
           | qsos: Map.delete(state.qsos, qso),
             links: Map.delete(state.links, link),
+            link_keys: Map.delete(state.link_keys, qso),
             qso_pid: Map.delete(state.qso_pid, qso)
         }
 
@@ -340,11 +485,17 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   # FlexNet's Trace shows transmitted frames as well as received), and for every
   # received frame an RX_FRAME push, which the sidecar's listen slots match
   # (l2_get_ui). The original kernel sees every received frame in its RX parser.
+  # A received SABM may also be an incoming connect for an app (INCOMING).
   def handle_info({:flexapi_monitor, port, dir, %Frame{} = frame}, state) do
     bytes = Frame.encode(frame)
     trace = if state.monitoring, do: [{:monitor, port, dir, bytes}], else: []
-    rx = if dir == :rx, do: [{:rx_frame, port, bytes}], else: []
-    {trace ++ rx, state}
+
+    if dir == :rx do
+      {incoming, state} = maybe_incoming(port, frame, bytes, state)
+      {trace ++ [{:rx_frame, port, bytes}] ++ incoming, state}
+    else
+      {trace, state}
+    end
   end
 
   # Periodic route refresh → a ROUTES push feeding axroute's region.

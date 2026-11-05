@@ -188,6 +188,9 @@ mod windows_server {
         fn on_unproto(&self) {
             self.events.pulse(3);
         }
+        fn on_connect_request(&self) {
+            self.events.pulse(2);
+        }
     }
 
     /// Create all named objects (owning the presence singleton) and return the

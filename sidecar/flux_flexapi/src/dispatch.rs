@@ -172,8 +172,12 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // l2_check_path: char "<src> <dst>"[512] -> u16
         cmd::L2_CHECK_PATH => Reply::ok(core.check_path(&cstr(req)).to_le_bytes().to_vec()),
 
-        // l2_get_sabm: char callsign -> u16 qso (0 = none)
-        cmd::L2_GET_SABM => Reply::ok(core.get_sabm(&cstr(req)).to_le_bytes().to_vec()),
+        // l2_get_sabm: char callsign -> u16 qso. The original's case 5 sets
+        // status = the qso, so "none" is status 0 (the client then returns 0).
+        cmd::L2_GET_SABM => match core.get_sabm(cstr_bytes(req)) {
+            0 => Reply::fail(),
+            qso => Reply::ok(qso.to_le_bytes().to_vec()),
+        },
 
         // l2_get_ui: char callsign -> 396-byte record {RX FRAME desc; payload @0x60}
         // (bridge::ui_record), or status 0 and no data when none is queued (the

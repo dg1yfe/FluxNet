@@ -241,6 +241,8 @@ defmodule FluxStation do
             local: c.mycall,
             # Further own calls a FlexNet app may connect as (any SSID).
             calls: Enum.reject([c.node_call], &is_nil/1),
+            # The node answers connects to its SSID range itself.
+            node: flexapi_node(c),
             router: router
           ],
           route_refresh_ms: if(router, do: 5_000, else: nil),
@@ -264,6 +266,15 @@ defmodule FluxStation do
 
     []
   end
+
+  defp flexapi_node(%Config{node: true} = c),
+    do: %{
+      call: c.node_call || base_call(c.mycall),
+      ssid_lo: c.node_ssid_lo,
+      ssid_hi: c.node_ssid_hi
+    }
+
+  defp flexapi_node(_c), do: nil
 
   defp flexapi_profile(p) when is_binary(p) do
     case String.downcase(p) do

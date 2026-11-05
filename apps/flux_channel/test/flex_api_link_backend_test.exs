@@ -299,6 +299,99 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     end
   end
 
+  describe "incoming connects (l2_get_sabm, l2_bef 2/3)" do
+    alias FluxChannel.FlexApi.Dispatch
+
+    # A remote station on chb that connects to `to` (one of the shim's calls).
+    defp caller(chb, to, opts \\ []) do
+      tx = fn bytes -> BusChannel.send_frame(chb, bytes) end
+      {:ok, link} = Link.start_link([local: "DB0XY", remote: to, tx: tx, owner: self()] ++ opts)
+      :ok = BusChannel.attach(chb, "DB0XY", to, link)
+      Link.connect(link)
+      link
+    end
+
+    # The backend's tap delivers the SABM; fold it in like the Gateway does.
+    defp tapped_sabm(bstate) do
+      assert_receive {:flexapi_monitor, 0, :rx, %Frame{type: :sabm}} = msg, 2000
+      LinkBackend.handle_info(msg, bstate)
+    end
+
+    test "a SABM to the station's call is offered; accept answers UA, data flows", %{
+      bstate: bstate,
+      chb: chb
+    } do
+      remote = caller(chb, "DB0ME-3")
+      {pushes, bstate} = tapped_sabm(bstate)
+      assert [{:rx_frame, 0, sabm}, {:incoming, ref, 0, sabm}] = pushes
+      assert {:ok, %Frame{type: :sabm, dest: %{call: "DB0ME", ssid: 3}}} = Frame.decode(sabm)
+      refute_received {:l2, ^remote, _}, "nothing answered before the app accepts"
+
+      # the sidecar gave it QSO 4; the app accepts (l2_bef 2 -> ACCEPT)
+      {[], bstate} = LinkBackend.handle_action({:accept, 4, ref}, bstate)
+      assert_receive {:l2, ^remote, :connected}, 2000
+      {pushes, bstate} = feed_backend(bstate, remote)
+      assert pushes == [{:link_state, 4, 5}], "UA sent: connected"
+
+      Link.send_data(remote, "hello app")
+      assert {[{:rx, 4, 0xF0, "hello app"}], bstate} = feed_backend(bstate, remote)
+      {[], _} = LinkBackend.handle_action({:send, 4, 0, "hello caller"}, bstate)
+      assert_receive {:l2, ^remote, {:data, "hello caller"}}, 2000
+    end
+
+    test "a repeated SABM keeps its ref; refuse answers DM", %{bstate: bstate, chb: chb} do
+      remote = caller(chb, "DB0ME", t1: 300)
+      {[_, {:incoming, ref, 0, _}], bstate} = tapped_sabm(bstate)
+      # T1 runs out, the caller repeats its SABM: same ref
+      {[_, {:incoming, ^ref, 0, _}], bstate} = tapped_sabm(bstate)
+
+      assert {[{:link_state, 9, 1}], bstate} =
+               LinkBackend.handle_action({:refuse, 9, ref}, bstate)
+
+      assert_receive {:l2, ^remote, {:disconnected, :refused}}, 2000
+      assert bstate.pending_in == %{}
+      # an unknown ref (already answered) reads as disconnected
+      assert {[{:link_state, 9, 1}], _} = LinkBackend.handle_action({:accept, 9, ref}, bstate)
+    end
+
+    test "not offered: foreign calls, node SSIDs, and addresses a link answers", %{
+      bstate: bstate,
+      chb: chb
+    } do
+      _ = caller(chb, "N0PAX")
+      assert {[{:rx_frame, 0, _}], bstate} = tapped_sabm(bstate)
+
+      node = %{bstate | node: %{call: "DB0ME", ssid_lo: 8, ssid_hi: 9}}
+      _ = caller(chb, "DB0ME-8")
+      assert {[{:rx_frame, 0, _}], _} = tapped_sabm(node)
+
+      # QSO 1 is our own link DB0ME -> DB0XY: a SABM from DB0XY is that link's
+      {[{:link_state, 1, 2}], bstate} =
+        LinkBackend.handle_action({:connect, 1, 0, "DB0XY", meta("DB0ME")}, bstate)
+
+      sabm = %{Frame.sabm() | dest: Address.parse("DB0ME"), src: Address.parse("DB0XY")}
+      BusChannel.send_frame(chb, Frame.encode(sabm))
+      assert {[{:rx_frame, 0, _}], bstate} = tapped_sabm(bstate)
+      # ... and one that is not repeated by its digi yet is not for us either
+      via = %{sabm | src: Address.parse("DB0ZZ"), digis: [Address.parse("DIGI")]}
+      BusChannel.send_frame(chb, Frame.encode(via))
+      assert {[{:rx_frame, 0, _}], _} = tapped_sabm(bstate)
+    end
+
+    test "Gateway bodies: INCOMING push, then ACCEPT action", %{bstate: bstate, chb: chb} do
+      remote = caller(chb, "DB0ME-3")
+      assert_receive {:flexapi_monitor, 0, :rx, %Frame{type: :sabm}} = msg, 2000
+
+      {[<<0x86, 0, sabm::binary>>, <<0x87, ref::little-16, 0, sabm::binary>>], bstate} =
+        Dispatch.on_info(msg, LinkBackend, bstate)
+
+      {[], bstate} =
+        Dispatch.on_action(<<0x18, 2::little-16, ref::little-16>>, LinkBackend, bstate)
+
+      assert {[<<0x81, 2::little-16, 5>>], _} = dispatch_next(bstate, remote)
+    end
+  end
+
   # The Gateway's codec core (Dispatch: what the Gateway runs per Port message)
   # over a real AX.25 exchange. The exact push bodies here are what the sidecar's
   # reader folds in and turns into kernel-event pulses (bridge.rs test

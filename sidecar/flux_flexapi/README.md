@@ -67,7 +67,7 @@ handles:
 | `FlexNet QSO Data` | RX I-frame data reaches a QSO (`RX` push) |
 | `FlexNet QSO State Change` | a QSO's `l2_stat(0)` state changes (`LINK_STATE` push) |
 | `FlexNet Channel State` | a channel's state changes (`CH_STATE` push) |
-| `FlexNet Connect Request` | never yet (no listen slots / `l2_get_sabm`) |
+| `FlexNet Connect Request` | an incoming SABM is queued in a listen slot (`INCOMING` push; apps read it with `l2_get_sabm`) |
 | `FlexNet Unproto Received` | a received UI frame is queued in a listen slot (`RX_FRAME` push; apps read it with `l2_get_ui`) |
 | `FlexNet Node Frame` | never (node mode off) |
 

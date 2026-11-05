@@ -23,6 +23,8 @@ defmodule FluxChannel.FlexApi.Protocol do
   @a_set_pid 0x15
   @a_resp_dm 0x16
   @a_monitor_set 0x17
+  @a_accept 0x18
+  @a_refuse 0x19
 
   # Push tags (core → sidecar).
   @p_rx 0x80
@@ -32,6 +34,7 @@ defmodule FluxChannel.FlexApi.Protocol do
   @p_routes 0x84
   @p_ident 0x85
   @p_rx_frame 0x86
+  @p_incoming 0x87
 
   @typedoc "A decoded action from the sidecar."
   @type action ::
@@ -44,6 +47,8 @@ defmodule FluxChannel.FlexApi.Protocol do
           | {:monitor_set, on? :: boolean()}
           | {:set_pid, qso :: non_neg_integer(), pid :: byte()}
           | {:resp_dm, port :: byte(), own :: binary(), path :: binary()}
+          | {:accept, qso :: non_neg_integer(), ref :: non_neg_integer()}
+          | {:refuse, qso :: non_neg_integer(), ref :: non_neg_integer()}
           | {:unknown, tag :: byte(), body :: binary()}
 
   @typedoc "A push the core sends toward the sidecar's mirror."
@@ -54,6 +59,7 @@ defmodule FluxChannel.FlexApi.Protocol do
           | {:monitor, port :: byte(), :rx | :tx, ax25 :: binary()}
           | {:ident, chan :: byte(), text :: binary()}
           | {:rx_frame, port :: byte(), ax25 :: binary()}
+          | {:incoming, ref :: non_neg_integer(), port :: byte(), ax25 :: binary()}
           | {:routes,
              [{dest :: String.t(), neighbour :: String.t(), metric :: byte(), type :: byte()}]}
 
@@ -97,6 +103,14 @@ defmodule FluxChannel.FlexApi.Protocol do
     {:resp_dm, port, own, path}
   end
 
+  # ACCEPT / REFUSE = {u16 qso; u16 ref}: the app answered the pending incoming
+  # connect `ref` (INCOMING push) with l2_bef func 2 (UA) or 3 (DM).
+  def decode_action(<<@a_accept, qso::little-16, ref::little-16, _::binary>>),
+    do: {:accept, qso, ref}
+
+  def decode_action(<<@a_refuse, qso::little-16, ref::little-16, _::binary>>),
+    do: {:refuse, qso, ref}
+
   def decode_action(<<tag, body::binary>>), do: {:unknown, tag, body}
 
   @doc "Encode a push descriptor into a body for the sidecar."
@@ -117,6 +131,11 @@ defmodule FluxChannel.FlexApi.Protocol do
   # RX_FRAME = {u8 port; raw AX.25 frame}: every frame received on a port (not
   # gated by monitoring). The sidecar's listen slots match it (l2_get_ui).
   def encode_push({:rx_frame, port, data}), do: <<@p_rx_frame, port, data::binary>>
+
+  # INCOMING = {u16 ref; u8 port; raw SABM}: a connect to one of the station's
+  # calls that no link answers; the sidecar queues it in a listen slot.
+  def encode_push({:incoming, ref, port, data}),
+    do: <<@p_incoming, ref::little-16, port, data::binary>>
 
   # Routes: repeated [dest\0][neighbour\0][metric][type]; a neighbour "#N" = port N.
   def encode_push({:routes, routes}) do

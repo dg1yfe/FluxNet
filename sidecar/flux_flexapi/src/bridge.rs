@@ -44,6 +44,11 @@ pub mod action {
     pub const SET_PID: u8 = 0x15;
     /// `{u8 port; own NUL; path}` (l2_resp_dm)
     pub const RESP_DM: u8 = 0x16;
+    /// `{u16 qso; u16 ref}`: accept the pending incoming connect `ref` as `qso`
+    /// (`l2_bef` func 2: UA).
+    pub const ACCEPT: u8 = 0x18;
+    /// `{u16 qso; u16 ref}`: refuse the pending incoming connect `ref` (DM).
+    pub const REFUSE: u8 = 0x19;
 }
 
 /// Push tags (core → sidecar).
@@ -58,6 +63,10 @@ pub mod push {
     /// `{u8 port; raw on-air AX.25 frame}`: one frame received on `port` (every
     /// frame, not only monitored ones). Feeds the listen slots (`l2_get_ui`).
     pub const RX_FRAME: u8 = 0x86;
+    /// `{u16 ref; u8 port; raw SABM}`: an incoming connect to one of the
+    /// station's calls that no link answers. `ref` names it in ACCEPT/REFUSE; a
+    /// repeated SABM from the same peer comes with the same `ref`.
+    pub const INCOMING: u8 = 0x87;
 }
 
 const DEFAULT_PID: u8 = 0xF0;
@@ -100,6 +109,9 @@ pub struct State {
     qso_desc: HashMap<u16, [u8; FRAME_DESC_LEN]>,
     /// The kernel's listen slots ([`ListenSlot`]), at most [`MAX_LISTEN_SLOTS`].
     slots: Vec<ListenSlot>,
+    /// Incoming connects given a QSO number but not yet accepted or refused:
+    /// qso -> the core's `ref`.
+    pending_in: HashMap<u16, u16>,
 }
 
 /// Number of listen slots: flexnet.dll's table `DAT_1000aee0` is 20 × 0x18 B
@@ -127,6 +139,10 @@ struct ListenSlot {
     ui_poll: Option<Instant>,
     /// Received UI frames for this call: `l2_get_ui` records, oldest first.
     uis: VecDeque<Vec<u8>>,
+    /// Last `l2_get_sabm` poll (None = SABM timer run out).
+    sabm_poll: Option<Instant>,
+    /// Incoming connects for this call (their QSO numbers), oldest first.
+    sabms: VecDeque<u16>,
 }
 
 impl ListenSlot {
@@ -135,6 +151,8 @@ impl ListenSlot {
             call,
             ui_poll: None,
             uis: VecDeque::new(),
+            sabm_poll: None,
+            sabms: VecDeque::new(),
         }
     }
 }
@@ -294,15 +312,76 @@ impl State {
 
     /// The slot timers running out (`FUN_10004520`, once per second there; here
     /// before every request, see [`CoreClient::tick`]): a UI timer at 0 drops the
-    /// slot's queued UI frames, and a slot with both timers at 0 is freed.
-    fn expire_slots(&mut self, now: Instant) {
+    /// slot's queued UI frames; a SABM timer below `0x6fe` refuses (`l2_bef` 3)
+    /// every connect still queued; a slot with both timers at 0 is freed.
+    /// Returns the refused `(qso, ref)`s, for REFUSE actions.
+    fn expire_slots(&mut self, now: Instant) -> Vec<(u16, u16)> {
+        let mut refused = Vec::new();
         for s in &mut self.slots {
             if !within_window(s.ui_poll, now) {
                 s.ui_poll = None;
                 s.uis.clear();
             }
+            if !within_window(s.sabm_poll, now) {
+                s.sabm_poll = None;
+                for qso in s.sabms.drain(..) {
+                    if let Some(r) = self.pending_in.remove(&qso) {
+                        refused.push((qso, r));
+                    }
+                }
+            }
         }
-        self.slots.retain(|s| s.ui_poll.is_some());
+        self.slots
+            .retain(|s| s.ui_poll.is_some() || s.sabm_poll.is_some());
+        refused
+    }
+
+    /// `l2_get_sabm` (0x05) for `call` (`FUN_10004350`): reload the slot's SABM
+    /// timer (allocating the slot on the first poll) and dequeue the oldest
+    /// incoming connect's QSO number, 0 if none.
+    fn get_sabm(&mut self, call: &[u8], now: Instant) -> u16 {
+        let call = callsign::encode_bytes(call);
+        if call[0] == b' ' {
+            return 0;
+        }
+        match self.slot_for(call) {
+            Some(slot) => {
+                slot.sabm_poll = Some(now);
+                slot.sabms.pop_front().unwrap_or(0)
+            }
+            None => 0,
+        }
+    }
+
+    /// An incoming SABM (`FUN_10004120`, internal type 5): if the slot for its
+    /// destination is listening (polled within the window), give it a QSO
+    /// number, store the reply descriptor (`FUN_10007850` of the RX descriptor:
+    /// `+0x00` = the peer, `+0x07` = our call, digis reversed) for `l2_get_f`,
+    /// and queue it. The original allocates the QSO with `l2_init_qso_core(desc,
+    /// 1)`, which leaves `QSO[6]` = 0, so `l2_stat(0)` reads 0 until the app
+    /// accepts. A repeated SABM (same `ref`) is not queued twice (the original
+    /// finds its QSO already in the slot's queue). Returns whether it was queued
+    /// ("Connect Request").
+    fn offer_sabm(&mut self, r: u16, port: u8, rx: &RxFrame, now: Instant) -> bool {
+        if rx.frame_type != frame_type::SABM
+            || rx.repeated != rx.digis.len()
+            || self.pending_in.values().any(|&p| p == r)
+        {
+            return false;
+        }
+        match self.slot_mut(&rx.dest) {
+            Some(slot) if within_window(slot.sabm_poll, now) => {}
+            _ => return false,
+        }
+        let qso = self.alloc_qso();
+        self.qso_desc
+            .insert(qso, reply_descriptor(&rx_descriptor(port, rx)));
+        self.link_state.insert(qso, 0);
+        self.pending_in.insert(qso, r);
+        if let Some(slot) = self.slot_mut(&rx.dest) {
+            slot.sabms.push_back(qso);
+        }
+        true
     }
 
     /// `l2_get_ui` (0x07) for `call` (`FUN_10004440`): reload the slot's UI timer
@@ -313,8 +392,10 @@ impl State {
         if call[0] == b' ' {
             return None;
         }
-        self.expire_slots(now);
         let slot = self.slot_for(call)?;
+        if !within_window(slot.ui_poll, now) {
+            slot.uis.clear(); // the timer ran out since the last poll
+        }
         slot.ui_poll = Some(now);
         slot.uis.pop_front()
     }
@@ -380,6 +461,8 @@ pub enum PushKind {
     ChannelState,
     /// A received UI frame was queued in a listen slot (`l2_get_ui`).
     Unproto,
+    /// An incoming connect was queued in a listen slot (`l2_get_sabm`).
+    ConnectRequest,
 }
 
 /// The kernel's notification events, by name (each gets the server's profile
@@ -393,8 +476,8 @@ pub mod events {
     pub const QSO_DATA: &str = "FlexNet QSO Data";
     /// Any QSO state (`QSO[6]`) change (apps then read `l2_stat(0, q)`).
     pub const QSO_STATE_CHANGE: &str = "FlexNet QSO State Change";
-    /// An incoming SABM matched a listen slot (`l2_get_sabm`). Created, never
-    /// pulsed yet: no listen slots.
+    /// An incoming SABM was queued in a listen slot (apps then read
+    /// `l2_get_sabm`).
     pub const CONNECT_REQUEST: &str = "FlexNet Connect Request";
     /// An incoming UI was queued in a listen slot (apps then read `l2_get_ui`).
     pub const UNPROTO_RECEIVED: &str = "FlexNet Unproto Received";
@@ -431,6 +514,8 @@ pub trait Notify {
     fn on_channel_state(&self) {}
     /// Pulse [`events::UNPROTO_RECEIVED`].
     fn on_unproto(&self) {}
+    /// Pulse [`events::CONNECT_REQUEST`].
+    fn on_connect_request(&self) {}
 }
 
 /// A do-nothing notifier (tests / non-Windows dry runs).
@@ -454,6 +539,7 @@ pub fn run_reader<R: Read>(mut r: R, state: SharedState, notify: &dyn Notify) {
             PushKind::QsoState => notify.on_qso_state(),
             PushKind::ChannelState => notify.on_channel_state(),
             PushKind::Unproto => notify.on_unproto(),
+            PushKind::ConnectRequest => notify.on_connect_request(),
             PushKind::Other => {}
         }
     }
@@ -493,6 +579,11 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
         // RX_FRAME = {u8 port; raw AX.25 frame}: every received frame.
         push::RX_FRAME if !rest.is_empty() => match parse_rx(&rest[1..]) {
             Some(rx) if st.offer_ui(rest[0], &rx, now) => PushKind::Unproto,
+            _ => PushKind::Other,
+        },
+        // INCOMING = {u16 ref; u8 port; raw SABM}
+        push::INCOMING if rest.len() >= 3 => match parse_rx(&rest[3..]) {
+            Some(rx) if st.offer_sabm(u16_le(rest), rest[2], &rx, now) => PushKind::ConnectRequest,
             _ => PushKind::Other,
         },
         // RX = {u16 qso; u8 PID; info}
@@ -605,6 +696,12 @@ impl BridgedCore {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap()
     }
+    /// ACCEPT / REFUSE = `{u16 qso; u16 ref}`.
+    fn emit_pending(&self, tag: u8, qso: u16, r: u16) {
+        let mut b = qso.to_le_bytes().to_vec();
+        b.extend_from_slice(&r.to_le_bytes());
+        self.emit(tag, &b);
+    }
 }
 
 impl CoreClient for BridgedCore {
@@ -658,10 +755,27 @@ impl CoreClient for BridgedCore {
     /// * 3 = refuse/abort: DM + disconnect -> DISCONNECT kind 1
     /// * 1 = connect (SABM): already sent by our CONNECT on `l2_init_qso`, so a
     ///   no-op here (`l2_fconnect` = init_qso + bef(1)).
-    /// * 2 = accept an incoming connect (UA): no-op until incoming connects
-    ///   (listen slots, `l2_get_sabm`) exist.
+    /// * 2 = accept an incoming connect (UA) -> ACCEPT, for a QSO from
+    ///   `l2_get_sabm` that is still pending.
     /// * others: semantics only inferred in the RE, no-op.
+    ///
+    /// On a pending incoming connect (not yet accepted): 2 -> ACCEPT, 3 -> REFUSE
+    /// (DM: the original's `l2_event(0x80)` sends DM in every state). 4 and 5
+    /// also -> REFUSE: the original's `0x58` event drops a state-0 QSO without a
+    /// frame, but FluxNet has no QSO there to drop, and the AX.25 answer to a
+    /// SABM that will not be accepted is DM (_inferred_ choice).
     fn bef(&mut self, func: u8, val: u16) {
+        let pending = self.lock().pending_in.get(&val).copied();
+        if let Some(r) = pending {
+            let tag = match func {
+                2 => action::ACCEPT,
+                3..=5 => action::REFUSE,
+                _ => return,
+            };
+            self.lock().pending_in.remove(&val);
+            self.emit_pending(tag, val, r);
+            return;
+        }
         let kind = match func {
             4 | 5 => 0,
             3 => 1,
@@ -726,16 +840,21 @@ impl CoreClient for BridgedCore {
         1
     }
 
-    fn get_sabm(&mut self, _call: &str) -> u16 {
-        0
+    fn get_sabm(&mut self, call: &[u8]) -> u16 {
+        self.lock().get_sabm(call, Instant::now())
     }
 
     fn get_ui(&mut self, call: &[u8]) -> Option<Vec<u8>> {
         self.lock().get_ui(call, Instant::now())
     }
 
+    /// Run the slot timers; refuse (DM) the connects of a slot that stopped
+    /// listening, as `FUN_10004520` does with `l2_action(3)`.
     fn tick(&mut self) {
-        self.lock().expire_slots(Instant::now());
+        let refused = self.lock().expire_slots(Instant::now());
+        for (qso, r) in refused {
+            self.emit_pending(action::REFUSE, qso, r);
+        }
     }
 
     fn stat(&mut self, func: u8, val: u16) -> u16 {
@@ -1021,6 +1140,30 @@ pub(crate) fn rx_descriptor(port: u8, rx: &RxFrame) -> [u8; FRAME_DESC_LEN] {
     for (k, digi) in rx.digis.iter().enumerate() {
         let off = desc::DIGIS + k * callsign::CALL_LEN;
         d[off..off + 7].copy_from_slice(digi);
+    }
+    d
+}
+
+/// flexnet.dll `FUN_10007850`: the descriptor for answering a received frame.
+/// The first 0x28 bytes are copied, then `+0x00`/`+0x07` are swapped, the digi
+/// list is reversed, and `+0x0f` = digis − repeated (0 for a frame that every
+/// digi has repeated).
+pub(crate) fn reply_descriptor(rx: &[u8; FRAME_DESC_LEN]) -> [u8; FRAME_DESC_LEN] {
+    let mut d = [0u8; FRAME_DESC_LEN];
+    d[..desc::DIGIS].copy_from_slice(&rx[..desc::DIGIS]);
+    d[desc::PEER..desc::PEER + 7].copy_from_slice(&rx[desc::OWN..desc::OWN + 7]);
+    d[desc::OWN..desc::OWN + 7].copy_from_slice(&rx[desc::PEER..desc::PEER + 7]);
+    let n = (rx[desc::DIGI_COUNT] as usize).min(desc::MAX_DIGIS);
+    let done = rx[desc::DIGI_INDEX];
+    d[desc::DIGI_INDEX] = if (done as usize) < n {
+        n as u8 - done
+    } else {
+        0
+    };
+    for k in 0..n {
+        let from = desc::DIGIS + (n - 1 - k) * callsign::CALL_LEN;
+        let to = desc::DIGIS + k * callsign::CALL_LEN;
+        d[to..to + 7].copy_from_slice(&rx[from..from + 7]);
     }
     d
 }
@@ -1431,8 +1574,12 @@ mod tests {
         qso_state: std::cell::Cell<u32>,
         channel_state: std::cell::Cell<u32>,
         unproto: std::cell::Cell<u32>,
+        connect_request: std::cell::Cell<u32>,
     }
     impl Notify for CountNotify {
+        fn on_connect_request(&self) {
+            self.connect_request.set(self.connect_request.get() + 1);
+        }
         fn on_unproto(&self) {
             self.unproto.set(self.unproto.get() + 1);
         }
@@ -1723,6 +1870,155 @@ mod tests {
             st.get_ui(b"", now).is_none() && st.slots.len() == 20,
             "empty call ignored"
         );
+    }
+
+    // ---- l2_get_sabm (0x05) + l2_bef 2/3: incoming connects
+
+    fn incoming_push(r: u16, port: u8, raw: &[u8]) -> Vec<u8> {
+        let mut b = vec![push::INCOMING];
+        b.extend_from_slice(&r.to_le_bytes());
+        b.push(port);
+        b.extend_from_slice(raw);
+        b
+    }
+
+    #[test]
+    fn reply_descriptor_swaps_the_calls_and_reverses_the_digis() {
+        let raw = ax25(&["DB0ME-3", "DB0PR", "D1", "D2"], 2, 0x3F, None, b"");
+        let rx = rx_descriptor(1, &parse_rx(&raw).unwrap());
+        assert_eq!((rx[0x0e], rx[0x0f], rx[0x13]), (2, 2, frame_type::SABM));
+        let d = reply_descriptor(&rx);
+        assert_eq!(&d[0x00..0x07], b"DB0PR \x30", "+0x00 = the peer");
+        assert_eq!(&d[0x07..0x0e], b"DB0ME \x33", "+0x07 = our call");
+        assert_eq!(
+            (d[0x0e], d[0x0f], d[0x10]),
+            (2, 0, 1),
+            "count, none to go, port"
+        );
+        assert_eq!(&d[0x28..0x2f], b"D2    \x30", "digis reversed");
+        assert_eq!(&d[0x2f..0x36], b"D1    \x30");
+        assert_eq!(d[0x13], frame_type::SABM, "bytes 0x10..0x28 copied");
+        let half = rx_descriptor(
+            0,
+            &parse_rx(&ax25(&["A", "B", "D1", "D2"], 1, 0x3F, None, b"")).unwrap(),
+        );
+        assert_eq!(reply_descriptor(&half)[0x0f], 1, "n - repeated");
+    }
+
+    #[test]
+    fn an_incoming_connect_is_queued_dequeued_and_accepted() {
+        let (mut core, actions, state) = setup();
+        let notify = CountNotify::default();
+        let sabm = ax25(&["DB0ME-3", "DB0PR"], 0, 0x3F, None, b"");
+        let get_sabm = |core: &mut BridgedCore| {
+            crate::dispatch::dispatch(crate::protocol::cmd::L2_GET_SABM, b"DB0ME-3\0", core)
+        };
+
+        // nobody listens yet: not queued
+        run_reader(
+            Cursor::new(frame(&incoming_push(9, 0, &sabm))),
+            state.clone(),
+            &notify,
+        );
+        assert_eq!(notify.connect_request.get(), 0);
+        // the first poll registers the call; nothing pending -> status 0
+        let r = get_sabm(&mut core);
+        assert_eq!((r.status, r.data.len()), (crate::protocol::STATUS_FAIL, 0));
+
+        // the peer repeats its SABM (same ref): one Connect Request, one QSO
+        let mut stream = frame(&incoming_push(9, 0, &sabm));
+        stream.extend(frame(&incoming_push(9, 0, &sabm)));
+        run_reader(Cursor::new(stream), state.clone(), &notify);
+        assert_eq!(notify.connect_request.get(), 1);
+
+        let r = get_sabm(&mut core);
+        assert_eq!(r.status, crate::protocol::STATUS_OK);
+        let qso = u16::from_le_bytes([r.data[0], r.data[1]]);
+        assert_eq!(qso, 1);
+        assert_eq!(
+            get_sabm(&mut core).status,
+            crate::protocol::STATUS_FAIL,
+            "dequeued"
+        );
+
+        // what the app shows (l2_get_f) and its state before accepting
+        let d = core.get_f(qso);
+        assert_eq!(callsign::decode(&d[0x00..0x07]), "DB0PR");
+        assert_eq!(callsign::decode(&d[0x07..0x0e]), "DB0ME-3");
+        assert_eq!(core.stat(0, qso), 0, "QSO[6] = 0 until accepted");
+
+        // l2_bef(2, qso) -> ACCEPT {qso; ref}
+        crate::dispatch::dispatch(crate::protocol::cmd::L2_BEF, &[2, qso as u8, 0], &mut core);
+        assert_eq!(
+            *actions.0.lock().unwrap(),
+            vec![vec![action::ACCEPT, 1, 0, 9, 0]]
+        );
+        // no longer pending: a second func 2 does nothing
+        crate::dispatch::dispatch(crate::protocol::cmd::L2_BEF, &[2, qso as u8, 0], &mut core);
+        assert_eq!(actions.0.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn bef_3_refuses_a_pending_connect_and_4_5_too() {
+        let (mut core, actions, state) = setup();
+        let now = Instant::now();
+        state.lock().unwrap().get_sabm(b"DB0ME", now);
+        for (r, peer) in [(1u16, "P1"), (2, "P2"), (3, "P3"), (4, "P4")] {
+            let sabm = ax25(&["DB0ME", peer], 0, 0x3F, None, b"");
+            apply_push_at(&incoming_push(r, 0, &sabm), &state, now);
+        }
+        let qsos: Vec<u16> = (0..4).map(|_| core.get_sabm(b"DB0ME")).collect();
+        assert_eq!(qsos, vec![1, 2, 3, 4]);
+        for (q, func) in [(1u16, 3u8), (2, 4), (3, 5), (4, 1)] {
+            core.bef(func, q);
+        }
+        assert_eq!(
+            *actions.0.lock().unwrap(),
+            vec![
+                vec![action::REFUSE, 1, 0, 1, 0],
+                vec![action::REFUSE, 2, 0, 2, 0],
+                vec![action::REFUSE, 3, 0, 3, 0],
+            ],
+            "func 1 on a pending connect does nothing"
+        );
+    }
+
+    #[test]
+    fn a_slot_that_stops_listening_refuses_its_queued_connects() {
+        let (mut core, actions, state) = setup();
+        let t0 = Instant::now();
+        let sabm = ax25(&["DB0ME", "DB0PR"], 0, 0x3F, None, b"");
+        {
+            let mut st = state.lock().unwrap();
+            st.get_sabm(b"DB0ME", t0);
+            let rx = parse_rx(&sabm).unwrap();
+            assert!(
+                st.offer_sabm(5, 0, &rx, t0 + Duration::from_secs(10)),
+                "10 s: still listening"
+            );
+            let rx2_raw = ax25(&["DB0ME", "DB0XY"], 0, 0x3F, None, b"");
+            let rx2 = parse_rx(&rx2_raw).unwrap();
+            assert!(
+                !st.offer_sabm(6, 0, &rx2, t0 + Duration::from_secs(11)),
+                "past the window"
+            );
+            // and only to the call listened for, with all digis repeated
+            let other_raw = ax25(&["DB0ME-1", "DB0XY"], 0, 0x3F, None, b"");
+            let other = parse_rx(&other_raw).unwrap();
+            assert!(!st.offer_sabm(7, 0, &other, t0));
+            let via_raw = ax25(&["DB0ME", "DB0XY", "D1"], 0, 0x3F, None, b"");
+            let via = parse_rx(&via_raw).unwrap();
+            assert!(!st.offer_sabm(8, 0, &via, t0));
+        }
+        // the app never dequeued it; once the timer is out, tick refuses it
+        core.tick(); // real time: t0 was "now", still within the window
+        assert!(actions.0.lock().unwrap().is_empty());
+        let refused = state
+            .lock()
+            .unwrap()
+            .expire_slots(t0 + Duration::from_secs(11));
+        assert_eq!(refused, vec![(1, 5)]);
+        assert!(state.lock().unwrap().slots.is_empty(), "slot freed");
     }
 
     #[test]

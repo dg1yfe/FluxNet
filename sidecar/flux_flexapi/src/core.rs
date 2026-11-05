@@ -42,7 +42,7 @@ pub trait CoreClient {
     fn get_qnum(&mut self, desc: &[u8]) -> u16;
     fn check_path(&mut self, spec: &str) -> u16;
     /// Poll for an incoming connect (SABM) to `call`; returns QSO number or 0.
-    fn get_sabm(&mut self, call: &str) -> u16;
+    fn get_sabm(&mut self, call: &[u8]) -> u16;
     /// `l2_get_ui` (0x07): listen for UI frames to `call` (the request's ASCII
     /// callsign) and return the next one as its reply record, or None.
     fn get_ui(&mut self, _call: &[u8]) -> Option<Vec<u8>> {
@@ -130,7 +130,7 @@ impl CoreClient for MockCore {
     fn check_path(&mut self, _spec: &str) -> u16 {
         1
     }
-    fn get_sabm(&mut self, _call: &str) -> u16 {
+    fn get_sabm(&mut self, _call: &[u8]) -> u16 {
         0
     }
     fn stat(&mut self, _func: u8, _val: u16) -> u16 {
