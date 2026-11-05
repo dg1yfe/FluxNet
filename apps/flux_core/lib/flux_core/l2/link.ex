@@ -24,8 +24,9 @@ defmodule FluxCore.L2.Link do
   sequencing, digipeater paths, segmentation, and connected-mode DAMA.
 
   ## Owner notifications
-  `{:l2, link_pid, event}` where event is `:connected`, `{:data, binary}`, or
-  `{:disconnected, reason}`.
+  `{:l2, link_pid, event}` where event is `:connected`, `{:data, binary}` (or
+  `{:data, binary, pid}` with `data_pid: true`), or `{:disconnected, reason}`
+  (`:local`, `:remote`, `:refused`, `:timeout`, `:error`, `:abort`).
 
   ## Config (`start_link/1` opts)
     * `:local` / `:remote` — `"CALL[-SSID]"` (required)
@@ -51,6 +52,8 @@ defmodule FluxCore.L2.Link do
             remote: %Address{},
             tx: &Function.identity/1,
             owner: nil,
+            # report received data as {:data, info, pid} instead of {:data, info}
+            data_pid: false,
             t1: @default_t1,
             t3: @default_t3,
             t1_max: @default_t1_max,
@@ -114,6 +117,7 @@ defmodule FluxCore.L2.Link do
       n2: Keyword.get(opts, :n2, @default_n2),
       path: parse_path(Keyword.get(opts, :path, [])),
       pid: Keyword.get(opts, :pid, 0xF0),
+      data_pid: Keyword.get(opts, :data_pid, false),
       # SRTT starts at the configured T1 and adapts to the measured round trip.
       srtt: Keyword.get(opts, :t1, @default_t1)
     }
@@ -432,11 +436,11 @@ defmodule FluxCore.L2.Link do
   defp nr_valid?(%{vs: vs, va: va}, nr), do: rem(nr - va + 8, 8) <= rem(vs - va + 8, 8)
 
   # An I-frame: deliver if in sequence, else send REJ once.
-  defp accept_or_reject(data, %Frame{ns: ns, info: info, command: cmd, pf: pf}) do
+  defp accept_or_reject(data, %Frame{ns: ns, info: info, command: cmd, pf: pf} = f) do
     final = cmd and pf
 
     if ns == data.vr do
-      notify(data, {:data, info})
+      notify(data, data_event(data, info, f.pid))
       d = %{data | vr: rem(data.vr + 1, 8), reject_sent: false}
       tx(d, Frame.rr(d.vr, false, final))
       d
@@ -606,4 +610,9 @@ defmodule FluxCore.L2.Link do
   end
 
   defp notify(data, msg), do: send(data.owner, {:l2, self(), msg})
+
+  # `data_pid: true` owners (the FlexNet-API shim, whose l2_get_i record carries
+  # the PID) also get the I-frame's PID.
+  defp data_event(%{data_pid: true}, info, pid), do: {:data, info, pid || 0xF0}
+  defp data_event(_data, info, _pid), do: {:data, info}
 end

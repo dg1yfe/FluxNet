@@ -41,7 +41,7 @@ defmodule FluxChannel.FlexApi.Protocol do
 
   @typedoc "A push the core sends toward the sidecar's mirror."
   @type push ::
-          {:rx, qso :: non_neg_integer(), data :: binary()}
+          {:rx, qso :: non_neg_integer(), pid :: byte(), data :: binary()}
           | {:link_state, qso :: non_neg_integer(), state :: byte()}
           | {:ch_state, chan :: byte(), state :: byte()}
           | {:monitor, data :: binary()}
@@ -80,7 +80,9 @@ defmodule FluxChannel.FlexApi.Protocol do
 
   @doc "Encode a push descriptor into a body for the sidecar."
   @spec encode_push(push()) :: binary()
-  def encode_push({:rx, qso, data}), do: <<@p_rx, qso::little-16, data::binary>>
+  # RX = {u16 qso; u8 PID; info}: one received I-frame (l2_get_i serves one
+  # frame per call, as {u16 len; u8 PID; info}).
+  def encode_push({:rx, qso, pid, data}), do: <<@p_rx, qso::little-16, pid, data::binary>>
   def encode_push({:link_state, qso, st}), do: <<@p_link_state, qso::little-16, st>>
   def encode_push({:ch_state, chan, st}), do: <<@p_ch_state, chan, st>>
   def encode_push({:monitor, data}), do: <<@p_monitor, data::binary>>

@@ -23,7 +23,7 @@ defmodule FluxChannel.FlexApi.LoopbackBackend do
     do: {[{:link_state, qso, 5}], state}
 
   # Send: echo the bytes straight back as this QSO's receive data.
-  def handle_action({:send, qso, data}, state), do: {[{:rx, qso, data}], state}
+  def handle_action({:send, qso, data}, state), do: {[{:rx, qso, 0xF0, data}], state}
 
   def handle_action({:send_ui, _port, _path, _pid, _data}, state), do: {[], state}
   def handle_action({:disconnect, qso, _kind}, state), do: {[{:link_state, qso, 1}], state}

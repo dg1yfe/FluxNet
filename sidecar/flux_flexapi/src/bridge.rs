@@ -17,7 +17,7 @@
 //!   channel the app selected in the FRAME descriptor (+0x10) — the core routes the
 //!   connect/UI to that port's channel. QSO numbers are assigned by the sidecar, so
 //!   even `connect` needs no reply.
-//! * **Pushes** (core → sidecar), first byte a tag: `RX {qso:u16, data}`,
+//! * **Pushes** (core → sidecar), first byte a tag: `RX {qso:u16, pid:u8, data}`,
 //!   `LINK_STATE {qso:u16, state:u8}`, `CH_STATE {chan:u8, state:u8}`,
 //!   `MONITOR {data}`. The reader thread folds these into the mirror.
 
@@ -72,7 +72,9 @@ pub(crate) mod desc {
 #[derive(Default)]
 pub struct State {
     next_qso: u16,
-    rx: HashMap<u16, VecDeque<u8>>,
+    /// Received I-frames per QSO, one `(PID, info)` per frame (`l2_get_i` hands
+    /// out one frame per call).
+    rx: HashMap<u16, VecDeque<(u8, Vec<u8>)>>,
     link_state: HashMap<u16, u8>,
     ch_state: HashMap<u8, u8>,
     monitor: VecDeque<Vec<u8>>,
@@ -99,14 +101,14 @@ impl State {
     fn reset(&mut self) {
         *self = State::default();
     }
-    fn push_rx(&mut self, qso: u16, data: &[u8]) {
-        self.rx.entry(qso).or_default().extend(data.iter().copied());
+    fn push_rx(&mut self, qso: u16, pid: u8, data: &[u8]) {
+        self.rx
+            .entry(qso)
+            .or_default()
+            .push_back((pid, data.to_vec()));
     }
-    fn drain_rx(&mut self, qso: u16) -> Option<Vec<u8>> {
-        match self.rx.get_mut(&qso) {
-            Some(q) if !q.is_empty() => Some(q.drain(..).collect()),
-            _ => None,
-        }
+    fn drain_rx(&mut self, qso: u16) -> Option<(u8, Vec<u8>)> {
+        self.rx.get_mut(&qso).and_then(VecDeque::pop_front)
     }
     fn set_link_state(&mut self, qso: u16, st: u8) {
         self.link_state.insert(qso, st);
@@ -341,11 +343,12 @@ fn apply_push(body: &[u8], state: &SharedState) -> PushKind {
     };
     let mut st = state.lock().unwrap();
     match tag {
-        push::RX if rest.len() >= 2 => {
-            if rest.len() == 2 {
+        // RX = {u16 qso; u8 PID; info}
+        push::RX if rest.len() >= 3 => {
+            if rest.len() == 3 {
                 return PushKind::Other; // no data, nothing to announce
             }
-            st.push_rx(u16_le(rest), &rest[2..]);
+            st.push_rx(u16_le(rest), rest[2], &rest[3..]);
             PushKind::QsoData
         }
         // The kernel pulses on a *change* only (l2_event on an LCB+6 transition).
@@ -527,7 +530,7 @@ impl CoreClient for BridgedCore {
         self.send_frame(qso, s);
     }
 
-    fn get_i(&mut self, qso: u16) -> Option<Vec<u8>> {
+    fn get_i(&mut self, qso: u16) -> Option<(u8, Vec<u8>)> {
         self.lock().drain_rx(qso)
     }
 
@@ -870,7 +873,7 @@ mod tests {
         assert_eq!(core.stat(0, q), link::CONNECTING as u16, "2 = SABM out");
         state.lock().unwrap().set_link_state(q, link::CONNECTED);
         assert_eq!(core.stat(0, q), 5);
-        state.lock().unwrap().push_rx(q, b"x");
+        state.lock().unwrap().push_rx(q, 0xF0, b"x");
         assert_eq!(core.stat(0, q), 5 | 0x40, "data queued");
     }
 
@@ -902,9 +905,9 @@ mod tests {
     fn reads_are_served_from_the_mirror_without_actions() {
         let (mut core, actions, state) = setup();
         // core pushes: RX for qso 5, and channel 0 state = 3
-        apply_push(&[push::RX, 5, 0, b'h', b'i'], &state);
+        apply_push(&[push::RX, 5, 0, 0xF0, b'h', b'i'], &state);
         apply_push(&[push::CH_STATE, 0, 3], &state);
-        assert_eq!(core.get_i(5), Some(b"hi".to_vec()));
+        assert_eq!(core.get_i(5), Some((0xF0, b"hi".to_vec())));
         assert_eq!(core.get_i(5), None, "drained");
         assert_eq!(core.ch_state(0), 3);
         assert_eq!(core.ch_active(0), 1);
@@ -947,15 +950,15 @@ mod tests {
         stream.extend(frame(&[push::LINK_STATE, 3, 0, link::CONNECTING]));
         stream.extend(frame(&[push::LINK_STATE, 3, 0, link::CONNECTED]));
         stream.extend(frame(&[push::LINK_STATE, 3, 0, link::CONNECTED])); // unchanged
-        stream.extend(frame(&[push::RX, 3, 0, b'h', b'i']));
-        stream.extend(frame(&[push::RX, 3, 0])); // empty: nothing to read
+        stream.extend(frame(&[push::RX, 3, 0, 0xF0, b'h', b'i']));
+        stream.extend(frame(&[push::RX, 3, 0, 0xF0])); // empty: nothing to read
         run_reader(Cursor::new(stream), state, &notify);
 
         assert_eq!(notify.channel_state.get(), 1, "Channel State: on a change");
         assert_eq!(notify.qso_state.get(), 2, "QSO State Change: 2 and 5");
         assert_eq!(notify.qso_data.get(), 1, "QSO Data: per delivered data");
         assert_eq!(core.stat(0, 3), (link::CONNECTED | 0x40) as u16);
-        assert_eq!(core.get_i(3), Some(b"hi".to_vec()));
+        assert_eq!(core.get_i(3), Some((0xF0, b"hi".to_vec())));
     }
 
     #[test]
@@ -977,11 +980,14 @@ mod tests {
     #[test]
     fn reader_folds_framed_pushes_into_state() {
         let (mut core, _actions, state) = setup();
-        let mut stream = frame(&[push::RX, 7, 0, b'a']);
-        stream.extend(frame(&[push::RX, 7, 0, b'b']));
+        let mut stream = frame(&[push::RX, 7, 0, 0xF0, b'a']);
+        stream.extend(frame(&[push::RX, 7, 0, 0xF0, b'b']));
         stream.extend(frame(&[push::LINK_STATE, 7, 0, 1]));
         run_reader(Cursor::new(stream), state, &NoNotify);
-        assert_eq!(core.get_i(7), Some(b"ab".to_vec()));
+        // one l2_get_i per received frame
+        assert_eq!(core.get_i(7), Some((0xF0, b"a".to_vec())));
+        assert_eq!(core.get_i(7), Some((0xF0, b"b".to_vec())));
+        assert_eq!(core.get_i(7), None);
     }
 
     #[test]
@@ -1040,7 +1046,7 @@ mod tests {
     #[test]
     fn shutdown_fires_once_at_eof_after_folding_pushes() {
         let (mut core, _actions, state) = setup();
-        let stream = frame(&[push::RX, 7, 0, b'a']);
+        let stream = frame(&[push::RX, 7, 0, 0xF0, b'a']);
         let closed = std::cell::Cell::new(0);
         run_reader_then(Cursor::new(stream), state, &NoNotify, || {
             closed.set(closed.get() + 1)
@@ -1048,7 +1054,7 @@ mod tests {
         assert_eq!(closed.get(), 1);
         assert_eq!(
             core.get_i(7),
-            Some(b"a".to_vec()),
+            Some((0xF0, b"a".to_vec())),
             "push folded before close"
         );
     }
@@ -1083,7 +1089,9 @@ mod tests {
             });
         });
 
-        writer.write_all(&frame(&[push::RX, 3, 0, b'z'])).unwrap();
+        writer
+            .write_all(&frame(&[push::RX, 3, 0, 0xF0, b'z']))
+            .unwrap();
         writer.flush().unwrap();
         assert!(
             rx.recv_timeout(Duration::from_millis(200)).is_err(),
@@ -1095,6 +1103,6 @@ mod tests {
             .expect("shutdown callback after the writer closed");
         t.join().unwrap();
         let mut core = BridgedCore::new(Arc::new(VecActions::default()), state);
-        assert_eq!(core.get_i(3), Some(b"z".to_vec()));
+        assert_eq!(core.get_i(3), Some((0xF0, b"z".to_vec())));
     }
 }

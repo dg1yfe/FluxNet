@@ -30,7 +30,7 @@ defmodule FluxChannel.FlexApiTest do
     end
 
     test "encodes each push (matching the sidecar's reader)" do
-      assert <<0x80, 5::little-16, "hi">> = Protocol.encode_push({:rx, 5, "hi"})
+      assert <<0x80, 5::little-16, 0xF0, "hi">> = Protocol.encode_push({:rx, 5, 0xF0, "hi"})
       assert <<0x81, 5::little-16, 1>> = Protocol.encode_push({:link_state, 5, 1})
       assert <<0x82, 0, 3>> = Protocol.encode_push({:ch_state, 0, 3})
       assert <<0x83, "mon">> = Protocol.encode_push({:monitor, "mon"})
@@ -57,7 +57,7 @@ defmodule FluxChannel.FlexApiTest do
       {pushes, _state} =
         Dispatch.on_action(<<0x11, 42::little-16, "hello">>, LoopbackBackend, state)
 
-      assert pushes == [<<0x80, 42::little-16, "hello">>]
+      assert pushes == [<<0x80, 42::little-16, 0xF0, "hello">>]
     end
 
     test "init and monitor_set produce no pushes", %{state: state} do

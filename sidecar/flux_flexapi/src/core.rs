@@ -34,7 +34,8 @@ pub trait CoreClient {
     fn tx_frame(&mut self, desc: &[u8], payload: &[u8]) -> bool;
     fn puts(&mut self, qso: u16, s: &[u8]);
     /// Poll one received I-frame record for a QSO (320-byte record, or None).
-    fn get_i(&mut self, qso: u16) -> Option<Vec<u8>>;
+    /// The next received I-frame of `qso`: `(PID, info)`.
+    fn get_i(&mut self, qso: u16) -> Option<(u8, Vec<u8>)>;
     fn get_f(&mut self, qso: u16) -> [u8; FRAME_DESC_LEN];
     fn get_qnum(&mut self, desc: &[u8]) -> u16;
     fn check_path(&mut self, spec: &str) -> u16;
@@ -95,7 +96,7 @@ impl CoreClient for MockCore {
     fn puts(&mut self, qso: u16, s: &[u8]) {
         self.sent.push((qso, s.to_vec()));
     }
-    fn get_i(&mut self, _qso: u16) -> Option<Vec<u8>> {
+    fn get_i(&mut self, _qso: u16) -> Option<(u8, Vec<u8>)> {
         None
     }
     fn get_f(&mut self, _qso: u16) -> [u8; FRAME_DESC_LEN] {

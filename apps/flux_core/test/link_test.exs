@@ -52,6 +52,13 @@ defmodule FluxCore.L2.LinkTest do
       assert Link.state(a) == :connected
     end
 
+    test "data_pid: true also reports the I-frame's PID" do
+      {:ok, b} = start(t1: 5_000, t3: 60_000, n2: 5, data_pid: true)
+      b = bring_up(b)
+      from_peer(b, Frame.info(0, 0, "ip", false, 0xCC))
+      assert_receive {:l2, ^b, {:data, "ip", 0xCC}}, 500
+    end
+
     test "delivers a received I-frame and acknowledges with RR", %{a: a} do
       from_peer(a, Frame.info(0, 0, "ping"))
       assert_receive {:l2, ^a, {:data, "ping"}}, 500

@@ -149,7 +149,9 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     [dest | digis] = String.split(path)
     tx = fn bytes -> mod.send_frame(ch, bytes) end
 
-    opts = [local: own, remote: dest, tx: tx, owner: self(), path: digis] ++ state.link_opts
+    opts =
+      [local: own, remote: dest, tx: tx, owner: self(), path: digis, data_pid: true] ++
+        state.link_opts
 
     {:ok, link} = Link.start_link(opts)
     :ok = mod.attach(ch, own, dest, link)
@@ -207,7 +209,12 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   end
 
   def handle_info({:l2, link, {:data, info}}, state) do
-    push_for(link, state, fn qso -> {:rx, qso, info} end)
+    push_for(link, state, fn qso -> {:rx, qso, 0xF0, info} end)
+  end
+
+  # Our links run with data_pid: true, so the I-frame's PID comes along.
+  def handle_info({:l2, link, {:data, info, pid}}, state) do
+    push_for(link, state, fn qso -> {:rx, qso, pid, info} end)
   end
 
   def handle_info({:l2, link, {:disconnected, _reason}}, state) do

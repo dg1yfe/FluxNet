@@ -50,7 +50,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     # The peer replies → the shim link delivers it → an :rx push for the QSO.
     Link.send_data(peer, "world")
     {pushes, _bstate} = feed_backend(bstate, peer)
-    assert pushes == [{:rx, 1, "world"}]
+    assert pushes == [{:rx, 1, 0xF0, "world"}], "PID from the I-frame"
   end
 
   test "disconnect tears the QSO down and pushes link_state 1", %{bstate: bstate, peer: peer} do
@@ -211,7 +211,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     {[<<0x81, 1::little-16, 5>>], bstate} = dispatch_next(bstate, peer)
 
     Link.send_data(peer, "hi")
-    {[<<0x80, 1::little-16, "hi">>], bstate} = dispatch_next(bstate, peer)
+    {[<<0x80, 1::little-16, 0xF0, "hi">>], bstate} = dispatch_next(bstate, peer)
 
     {[], bstate} = Dispatch.on_action(<<0x14, 1::little-16, 0>>, LinkBackend, bstate)
     assert {[<<0x81, 1::little-16, 1>>], _} = dispatch_next(bstate, peer)
