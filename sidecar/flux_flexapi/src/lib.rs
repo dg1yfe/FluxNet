@@ -25,7 +25,7 @@ pub mod protocol;
 pub mod routes;
 
 pub use crate::bridge::{
-    run_reader, BridgedCore, NoNotify, Notify, SharedState, State, WriterActions,
+    run_reader, run_reader_then, BridgedCore, NoNotify, Notify, SharedState, State, WriterActions,
 };
 pub use crate::core::{CoreClient, MockCore};
 pub use crate::dispatch::{dispatch, Reply};

@@ -14,7 +14,7 @@
 
 #[cfg(windows)]
 fn main() {
-    use flux_flexapi::{run_reader, BridgedCore, SharedState, WriterActions};
+    use flux_flexapi::{run_reader_then, BridgedCore, SharedState, WriterActions};
     use std::sync::{Arc, Mutex};
 
     // Create the named objects up front so the reader thread can hold the Trace
@@ -32,7 +32,14 @@ fn main() {
     let reader_state = state.clone();
     std::thread::spawn(move || {
         let notify = windows_server::WinNotify { trace, routes };
-        run_reader(std::io::stdin(), reader_state, &notify);
+        // stdin EOF = the station closed the Port (or the BEAM died). The main
+        // thread is parked in `serve()` and would never notice, so end the
+        // process here. Windows closes our handles and releases the named
+        // objects, so a later station start can create them afresh.
+        run_reader_then(std::io::stdin(), reader_state, &notify, || {
+            eprintln!("flux_flexapi: core closed the port (stdin EOF); exiting");
+            std::process::exit(0);
+        });
     });
 
     let actions = Arc::new(WriterActions::new(std::io::stdout()));

@@ -67,6 +67,10 @@ bridge, not per-call RPC:
   so nothing blocks on a reply.
 - The core **pushes** deltas (`RX`, `LINK_STATE`, `CH_STATE`, `MONITOR`) in on
   stdin; a reader thread folds them into the mirror.
+- **Lifetime:** the shim lives exactly as long as the Port. When stdin reaches EOF
+  (the station stopped, or the BEAM died), the reader thread ends the process
+  (`run_reader_then` → `process::exit(0)`). The main thread is parked in the Win32
+  serve loop and would never notice the pipe close on its own.
 - The core side is `FluxChannel.FlexApi.Gateway` (in `flux_channel`), which decodes
   actions, drives a pluggable `Backend`, and sends its pushes back. A
   `LoopbackBackend` round-trips a real client through the whole shim without RF.

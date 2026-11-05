@@ -213,6 +213,25 @@ pub fn run_reader<R: Read>(mut r: R, state: SharedState, notify: &dyn Notify) {
     }
 }
 
+/// The sidecar's shutdown path: run [`run_reader`] until the core closes the
+/// stream, then call `on_close` exactly once.
+///
+/// The Port's stdin reaching EOF (or failing) means the station closed the Port
+/// or the BEAM is gone. Then the shim has no core to drive and must exit. The
+/// binary passes `std::process::exit` here, because its main thread sits in
+/// the Win32 serve loop (`WaitForSingleObject(…, INFINITE)`) and never sees
+/// the pipe close. Without this the shim outlived the station (release
+/// 41974951622 on Windows 11: it kept running ~7 min after `stop.bat`).
+pub fn run_reader_then<R: Read>(
+    r: R,
+    state: SharedState,
+    notify: &dyn Notify,
+    on_close: impl FnOnce(),
+) {
+    run_reader(r, state, notify);
+    on_close();
+}
+
 /// Fold one push into the mirror; returns its [`PushKind`].
 fn apply_push(body: &[u8], state: &SharedState) -> PushKind {
     let Some((&tag, rest)) = body.split_first() else {
@@ -631,5 +650,66 @@ mod tests {
         core.send_frame(9, b"data");
         let sent = actions.0.lock().unwrap();
         assert_eq!(sent[0], [&[action::SEND, 9, 0], b"data".as_ref()].concat());
+    }
+
+    #[test]
+    fn shutdown_fires_once_at_eof_after_folding_pushes() {
+        let (mut core, _actions, state) = setup();
+        let stream = frame(&[push::RX, 7, 0, b'a']);
+        let closed = std::cell::Cell::new(0);
+        run_reader_then(Cursor::new(stream), state, &NoNotify, || {
+            closed.set(closed.get() + 1)
+        });
+        assert_eq!(closed.get(), 1);
+        assert_eq!(
+            core.get_i(7),
+            Some(b"a".to_vec()),
+            "push folded before close"
+        );
+    }
+
+    #[test]
+    fn shutdown_fires_on_a_truncated_frame() {
+        let (_core, _actions, state) = setup();
+        // A length prefix promising 10 bytes, then the stream ends.
+        let mut stream = 10u32.to_be_bytes().to_vec();
+        stream.extend_from_slice(b"abc");
+        let closed = std::cell::Cell::new(false);
+        run_reader_then(Cursor::new(stream), state, &NoNotify, || closed.set(true));
+        assert!(closed.get());
+    }
+
+    // The production shape: the reader thread blocks on a real OS pipe (the
+    // Port's stdin) while the "server" waits elsewhere; only closing the write
+    // end (the BEAM closing the Port) triggers the shutdown callback.
+    #[test]
+    fn shutdown_waits_for_the_pipe_writer_to_close() {
+        use std::io::Write;
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let (reader, mut writer) = std::io::pipe().expect("pipe");
+        let state: SharedState = Arc::new(Mutex::new(State::default()));
+        let (tx, rx) = mpsc::channel();
+        let reader_state = state.clone();
+        let t = std::thread::spawn(move || {
+            run_reader_then(reader, reader_state, &NoNotify, move || {
+                tx.send(()).unwrap()
+            });
+        });
+
+        writer.write_all(&frame(&[push::RX, 3, 0, b'z'])).unwrap();
+        writer.flush().unwrap();
+        assert!(
+            rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "no shutdown while the core still holds the pipe open"
+        );
+
+        drop(writer);
+        rx.recv_timeout(Duration::from_secs(5))
+            .expect("shutdown callback after the writer closed");
+        t.join().unwrap();
+        let mut core = BridgedCore::new(Arc::new(VecActions::default()), state);
+        assert_eq!(core.get_i(3), Some(b"z".to_vec()));
     }
 }
