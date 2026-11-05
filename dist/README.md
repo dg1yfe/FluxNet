@@ -174,6 +174,26 @@ station, in your session). See `sidecar/flux_flexapi/README.md` for the namespac
 rules. An existing `[flexapi]` section is left untouched. The station-only default
 (no component) runs no shim.
 
+#### Command-line options
+
+| option | effect |
+|---|---|
+| `/S` | silent install: no pages, the default component selection (NSIS built-in) |
+| `/FLEXAPPS` | select **"Support FlexNet apps"** even when no FlexNet is detected |
+| `/NOFLEXAPPS` | deselect it even when FlexNet is detected |
+| `/D=<dir>` | install directory (NSIS built-in; must be the **last** option, no quotes) |
+
+A silent install on a PC without FlexNet leaves "Support FlexNet apps" off, so
+it writes no `[flexapi]` and no `HKLM\Software\FlexNet\Home`. For a silent
+install that runs FlexNet apps:
+
+```console
+> FluxNet-Setup-x64.exe /S /FLEXAPPS
+```
+
+The options also work for an interactive install: they set the initial ticks on
+the components page.
+
 The copy-and-run `.zip` remains the portable/advanced option.
 
 Build it (needs the staged bundle; `makensis` runs on Windows *or* Linux):

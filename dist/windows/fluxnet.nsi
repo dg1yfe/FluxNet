@@ -415,6 +415,24 @@ Function .onInit
   ${If} $1 == "1"
     !insertmacro SelectSection ${SEC_SERVICE}
   ${EndIf}
+
+  ; Command line (dist/README.md, "Command-line options"): /FLEXAPPS selects
+  ; "Support FlexNet apps", /NOFLEXAPPS deselects it. Last, so it overrides the
+  ; detection above. A silent install (/S) has no components page, so on a PC
+  ; without FlexNet this is the only way to get [flexapi] and FlexNet\Home.
+  ; GetOptions matches case-insensitively; "/FLEXAPPS" is not a substring of
+  ; "/NOFLEXAPPS".
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/FLEXAPPS" $R1
+  ${IfNot} ${Errors}
+    !insertmacro SelectSection ${SEC_FLEXAPPS}
+  ${EndIf}
+  ClearErrors
+  ${GetOptions} $R0 "/NOFLEXAPPS" $R1
+  ${IfNot} ${Errors}
+    !insertmacro UnselectSection ${SEC_FLEXAPPS}
+  ${EndIf}
 FunctionEnd
 
 Function .onInstSuccess
