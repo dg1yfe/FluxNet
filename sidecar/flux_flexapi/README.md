@@ -224,11 +224,12 @@ Paxon 2.0.0.1114 uses `01 03 05 08 0b 0c 0f 11 12 13 14 15 16 17 18 19 1a 1e
 
 | status | opcodes |
 |---|---|
-| served | `01 03 05 07 08 09 0a 0b 0c 0d 0f 10 11 12 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 20 21 22 23 24 25 26 27 2b 2f 35 36 38 39 3c` |
+| served | `01 03 05 07 08 09 0a 0b 0c 0d 0f 10 11 12 14 15 16 17 18 19 1a 1b 1c 1d 1e 1f 20 21 22 23 24 25 26 27 2b 2f 35 36 38 39 3c` (`08 09 0a 17` + `l2_bef` 7: see the TX buffer note) |
 | served, partly | `08` l2_ialloc (always grants); `21` calibrate (no-op); `26` get_stat (zero counters: FluxNet keeps none per driver); `29` l1_init (reports the OR of `ch_active`, re-initialises nothing); `2b` l1_version (FluxNet's version); `l2_bef` funcs other than 1–6 (no-op) |
 | status 0 on purpose | `02` version (both kernels answer 0 on NT); `27` check_node (node mode off); `2e` nodpl (node mode off: no node frames) |
 | no case in the kernel: status untouched | `04` l2_check_path, `06`, `0e` appl_watchdog, `13` l2_ack_monitor, `28` drvsegs, `2d` nogpa, `30` get_int_count, `31`–`34`, `3f`, and anything above `0x40`; also `37` l1_sp and `40` set_nc, whose cases write no status (node mode is off, so `set_nc` stores nothing) |
-| case in the kernel, not served yet (status 0) | `2a` l1_zch, `2c` l1_scale, `3a` cdrv, `3b` cfg_info, `3d` chhcfg, `3e` dok (channel-driver calls whose meaning is not reversed) |
+| channel-driver queries (FLEXCTL 2002), answered for "no FlexNet driver behind the port" | `2a` l1_zch = 0, `3a` cdrv = 0, `3b` cfg_info = empty string (channel 15: the `get_mc` call), `3d` chhcfg = 0 (15: 2), `3e` dok = port served |
+| case in the kernel, not served yet (status 0) | `2c` l1_scale (the driver's timing scale; unit not known) |
 
 **Reply status, as the kernels do it** (`dispatch.rs` `Reply`; analysis repo
 `api-conformance.md` §5.5). Scalar results go in `status` itself (and the

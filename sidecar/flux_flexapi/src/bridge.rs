@@ -2897,6 +2897,26 @@ mod tests {
         assert_eq!(dispatch(cmd::L1_INIT, &[], &mut core).status, 0);
         apply_push(&[push::CH_STATE, 1, 8], &state);
         assert_eq!(dispatch(cmd::L1_INIT, &[], &mut core).status, 1);
+
+        // FLEXCTL 2002's driver queries: no FlexNet drivers behind the ports
+        apply_push(b"\x85\x01KISS\0", &state);
+        assert_eq!(
+            dispatch(cmd::DOK, &[1], &mut core).status,
+            1,
+            "port 1 served"
+        );
+        assert_eq!(dispatch(cmd::DOK, &[2], &mut core).status, 0);
+        assert_eq!(dispatch(cmd::L1_ZCH, &[1], &mut core).status, 0);
+        assert_eq!(dispatch(cmd::CHHCFG, &[15], &mut core).status, 2);
+        assert_eq!(dispatch(cmd::CHHCFG, &[1], &mut core).status, 0);
+        assert_eq!(
+            dispatch(cmd::CDRV, &[1, 0, 0, 0, 0, 0], &mut core).status,
+            0
+        );
+        let r = dispatch(cmd::CFG_INFO, &[15], &mut core);
+        assert!(r.keep_status, "cfg_info writes no status");
+        assert_eq!(r.data, b"DB0ME-1\0", "channel 15: the mc call");
+        assert_eq!(dispatch(cmd::CFG_INFO, &[1], &mut core).data, vec![0]);
     }
 
     #[test]

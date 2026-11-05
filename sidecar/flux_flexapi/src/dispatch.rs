@@ -412,11 +412,43 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         //   off (check_node = 0), so there is never a node frame.
         cmd::VERSION | cmd::NODPL => Reply::fail(),
 
-        // Cases the 2002 kernel has, with a result FluxNet does not produce yet
-        // (README "Opcode coverage"): status 0.
-        cmd::L1_ZCH | cmd::L1_SCALE | cmd::CDRV | cmd::CFG_INFO | cmd::CHHCFG | cmd::DOK => {
-            Reply::fail()
+        // The channel-driver queries of the 2002 FLEXCTL. In the kernel each
+        // channel 0..14 is a loaded driver DLL (`flexnet_driver`), 15 the local
+        // LOOP/SHELL plane, 16 APPL; FluxNet's ports are no FlexNet drivers.
+        // * l1_zch (0x2a): DAT_1000a9b8[chan], which the driver loader sets to 1
+        //   for the extra channels of a multi-channel driver (FUN_10001600). Each
+        //   FluxNet port stands alone: 0.
+        cmd::L1_ZCH => Reply::value(0),
+        // * dok (0x3e): DAT_1000a7a8[chan] = "the driver's init (cmd 6) succeeded"
+        //   (FUN_10001600). For FluxNet: the port is served (= chused).
+        cmd::DOK => Reply::value(core.chused(req.first().copied().unwrap_or(0)) as u32),
+        // * chhcfg (0x3d, FUN_10001300): 2 for channel 15; else the driver's
+        //   probe (cmd 1) if the channel has a driver with a config-info string,
+        //   else 0. FluxNet ports have no driver config: 0.
+        cmd::CHHCFG => Reply::value(if req.first() == Some(&15) { 2 } else { 0 }),
+        // * cdrv (0x3a, FUN_100013a0): open the driver's config dialog / reload
+        //   its params. Returns 0 when chhcfg is 0, as it is here.
+        cmd::CDRV => Reply::value(0),
+        // * cfg_info (0x3b, FUN_10001230): the driver's config-info string
+        //   (driver cmd 5); for channel 15 the "mc" call (get_mc) as text if one
+        //   is set. The case writes reply[0] = 0 first and never writes status.
+        //   FluxNet ports have no driver string: an empty one.
+        cmd::CFG_INFO => {
+            let mc = core.mc_call();
+            let mut text = Vec::new();
+            if req.first() == Some(&15) && mc[0] != 0 {
+                text = crate::callsign::decode(&mc).into_bytes();
+            }
+            text.push(0);
+            Reply {
+                data: text,
+                ..Reply::keep()
+            }
         }
+
+        // l1_scale (0x2c): the driver's timing scale (driver cmd 0x0d, halved in
+        // mode bit 0x80; FUN_10008410). Its unit is not known: status 0.
+        cmd::L1_SCALE => Reply::fail(),
 
         // Everything else is an opcode with no case in the 2002 kernel (04 l2_check_path,
         // 06, 0e, 13, 28 drvsegs, 2d, 30-34, 3f, > 0x40) or a case that writes no
