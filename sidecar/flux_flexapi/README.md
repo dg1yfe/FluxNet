@@ -54,8 +54,17 @@ by hand without the variable defaults to NT):
 
 | profile | prefix `P` | presence (owned mutex) | also creates (all `P` + name, null DACL) |
 |---|---|---|---|
-| `legacy` | none | `FlexNet-Controller` | `FlexNet API RAM`, `FlexNet API Request`, `FlexNet API Reply`, `FlexNet API Mutex`, `FlexNet Trace Data`, the six kernel events below, route/IP regions, … |
-| `nt` | `Global\` | `Global\FlexNet Kernel` | the same names, each with `Global\` |
+| `legacy` | none | `FlexNet-Controller` | `FlexNet API RAM`, `FlexNet API Request`, `FlexNet API Reply`, mailbox lock `FlexNet API Mutex`, `FlexNet Trace Data`, the six kernel events below, route section `flexnet_routes` + mutex `FlexNet AX.25 Routes`, IP region, … |
+| `nt` | `Global\` | `Global\FlexNet Kernel` | the same with `Global\`, except: the mailbox lock is **`Global\FlexNet API Lock`** (2002 client; `Global\FlexNet API Mutex` is created as well, for clients of the earlier contract), the route section is **`Global\FlexNet AX25 routes`** (2002 client), and **`FlexNet Node Frame` stays bare** (as in the 2002 kernel) |
+
+Both profiles also own a hidden top-level window of class **`FlexNet Control`**:
+the 2002 client's `ax_init` looks for it with `FindWindowA` and otherwise
+launches `flexctl.exe` and waits 30 s for it. `FindWindowA` sees only the
+caller's desktop, so this helps a station in the user's session; a 2002 client
+cannot find the window of a station running as a service (session 0).
+
+The names are in `src/names.rs` (unit-tested), the single place to read them.
+Evidence: analysis repo `api-conformance.md` §4 and §5.2/§5.3.
 
 **Kernel notification events** (manual-reset, null DACL, pulsed like the NT
 kernel `flexnet.dll`; analysis repo `gateway-ipc.md` "NT server side"). Paxon
@@ -69,7 +78,8 @@ handles:
 | `FlexNet Channel State` | a channel's state changes (`CH_STATE` push) |
 | `FlexNet Connect Request` | an incoming SABM is queued in a listen slot (`INCOMING` push; apps read it with `l2_get_sabm`) |
 | `FlexNet Unproto Received` | a received UI frame is queued in a listen slot (`RX_FRAME` push; apps read it with `l2_get_ui`) |
-| `FlexNet Node Frame` | never (node mode off) |
+| `FlexNet Node Frame` | never (node mode off). Bare name in both profiles |
+| `FlexNet Trace Data` | after each monitored frame, `PulseEvent` on a manual-reset event (as the 2002 kernel). Paxon waits on it (bare name); flxtrace polls |
 
 `FlexNet Digi`, also in Paxon's strings, is not created: its type and role are
 _TODO: verify_.
@@ -96,9 +106,14 @@ another session never has to *create* a global object.
    succeeds, use `P = ""`.
 3. **Else** there is no server ("Kernel nicht geladen").
 4. With `P`, open `P+"FlexNet API RAM"`, `P+"FlexNet API Request"` and
-   `P+"FlexNet API Reply"`, and `CreateMutexA(P+"FlexNet API Mutex")`
-   (create-or-open). Use one prefix for all four. Never mix a global presence
-   with local mailbox objects.
+   `P+"FlexNet API Reply"`, and create-or-open the mailbox lock: `"FlexNet API
+   Mutex"` with `P = ""`, `"Global\FlexNet API Lock"` with `P = "Global\"` (the
+   2002 name; the NT server also still creates `Global\FlexNet API Mutex`). Use
+   one prefix for all of them. Never mix a global presence with local mailbox
+   objects.
+4a. Route section: `"flexnet_routes"` with `P = ""`, `"Global\FlexNet AX25
+   routes"` with `P = "Global\"` (mutex `P+"FlexNet AX.25 Routes"` in both).
+4b. Events: `P` + name, except `"FlexNet Node Frame"`, always bare.
 5. Re-run steps 1–3 on every (re)connect attempt instead of caching the first
    result. A station restart, or a switch between service and tray, can move the
    server between namespaces.
@@ -240,10 +255,10 @@ selects the bare 2000-build names + `FlexNet-Controller` instead. **No stub
 `flexnet.dll` is needed** — owning the mutex suffices (a stub would also have to
 beat FLEXCTL's `chkf` CRC self-check on the DLL).
 
-**Trace stream (flxtrace) — served.** The server creates `Global\FlexNet Trace
-Data` (auto-reset event) and serves `l2_set_monitor`/`l2_chk_monitor`/
-`l2_get_monitor`; when a monitored frame arrives from the core, the reader thread
-**signals the Trace Data event** so flxtrace wakes and drains via `l2_get_monitor`.
+**Trace stream (flxtrace, Paxon) — served.** The server serves
+`l2_set_monitor`/`l2_chk_monitor`/`l2_get_monitor` and pulses the manual-reset
+`FlexNet Trace Data` event after each monitored frame (Paxon waits on it;
+flxtrace polls from its timer and opens no event).
 Like the kernel, the shim keeps one **monitor slot per client** (keyed by
 `req_pid`) with that client's 13-byte `l2_set_monitor` filter (port mask, flags,
 direction mask, callsign); `l2_chk_monitor` answers "slot still exists". A record
@@ -252,12 +267,15 @@ direction at `+0x19`, QSO at `+0x24`, …) plus the payload (`bridge::trace_reco
 channel (`LinkBackend`: `monitor_set` → subscribe → each frame becomes a `MONITOR`
 push).
 
-**axroute (AX.25 routes) — served.** The server creates the `flexnet_routes`
-mapping (2.4 MB), the `FlexNet AX.25 Routes` mutex and the `FlexNet Route Change`
-event (all `Global\`-prefixed on NT). On a `ROUTES` push the reader **writes the
-region** (`routes.rs`: 12-byte header + stride-49 records sorted by dest call,
-internal 7-byte callsigns) under the mutex and signals Route Change, so `axr_*` /
-axroute see a live table. The core side taps the **L3 router** (`LinkBackend` +
+**axroute (AX.25 routes) — served.** The server creates the route section
+(2.4 MB; `flexnet_routes` in legacy, `Global\FlexNet AX25 routes` in NT) and the
+`FlexNet AX.25 Routes` mutex. (In the original the client DLLs create both; the
+server creating them first lets clients in another session just open them.) On
+a `ROUTES` push the reader **writes the region** (`routes.rs`: 12-byte header +
+stride-49 records sorted by dest call, internal 7-byte callsigns) under the
+mutex, so `axr_*` / axroute see a live table. It also sets an event named
+`FlexNet Route Change`; in the original that name is a registered window
+message that `axr_chk` broadcasts, so nothing waits on the event. The core side taps the **L3 router** (`LinkBackend` +
 `Gateway`: a 5 s `:refresh_routes` tick maps `Router.routes/1` → a `ROUTES` push).
 
 **iprmgr (IP routes) — region served (empty).** The server creates the

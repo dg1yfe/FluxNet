@@ -110,18 +110,25 @@ mod windows_server {
         reply_evt: HANDLE,
     }
 
-    /// A cross-thread signaler for the `…Trace Data` event, so the reader thread
-    /// can wake flxtrace when a monitored frame arrives. `SetEvent` is thread-safe.
+    /// A cross-thread signaler for the `…Trace Data` event. The 2002 kernel
+    /// creates it manual-reset and `PulseEvent`s it after each monitored frame
+    /// (analysis repo `api-conformance.md` §4 row 16). Its only known waiter is
+    /// Paxon (bare name, 200 ms timeout, it polls either way); flxtrace polls
+    /// `l2_chk_monitor`/`l2_get_monitor` and opens no event. Thread-safe.
     pub struct TraceNotify(HANDLE);
     unsafe impl Send for TraceNotify {}
     impl TraceNotify {
         pub fn signal(&self) {
-            unsafe { SetEvent(self.0) };
+            unsafe { PulseEvent(self.0) };
         }
     }
 
-    /// The mapped axroute region + its lock/change event, so the reader thread can
-    /// rewrite it from the mirror's routes when a `ROUTES` push arrives.
+    /// The mapped axroute region + its lock mutex, so the reader thread can
+    /// rewrite it from the mirror's routes when a `ROUTES` push arrives. The
+    /// `FlexNet Route Change` event set after a rewrite is FluxNet's own: in the
+    /// original that name is a *registered window message* that `axr_chk`
+    /// broadcasts (analysis repo `api-conformance.md` §4 row 10); no client waits
+    /// on an event of that name, so the event is harmless and unused.
     pub struct RouteRegion {
         region: *mut u8,
         mutex: HANDLE,
@@ -210,23 +217,27 @@ mod windows_server {
         // The presence/singleton differs by NAME across userlands (NT: the
         // `Global\FlexNet Kernel` singleton; legacy: `FlexNet-Controller`); the
         // rest just gain the `Global\` prefix on NT.
-        let name_presence = if legacy {
-            mk("FlexNet-Controller")
-        } else {
-            mk("FlexNet Kernel")
-        };
+        use flux_flexapi::names;
+        let cs = |s: String| CString::new(s).unwrap();
+        let name_presence = cs(names::presence(legacy));
         let name_ram = mk("FlexNet API RAM");
         let name_request = mk("FlexNet API Request");
         let name_reply = mk("FlexNet API Reply");
         // The client-side mailbox lock. Clients CreateMutexA it (create-or-open);
         // creating it here as well puts it in OUR namespace with a null DACL, so a
         // client in another session only ever *opens* it (no Global\ creation on
-        // the client side). See README "Object names and sessions".
-        let name_api_mutex = mk("FlexNet API Mutex");
+        // the client side). See README "Object names and sessions". The 2000
+        // client names it `FlexNet API Mutex`, the 2002 client `Global\FlexNet API
+        // Lock`; the NT profile creates both (the second for clients that follow
+        // the earlier contract).
+        let api_lock_names: Vec<CString> = names::api_locks(legacy).into_iter().map(cs).collect();
         let name_trace = mk("FlexNet Trace Data");
         // axroute route region: mapping `flexnet_routes` + `FlexNet AX.25 Routes`
         // (lock) + `FlexNet Route Change` (event).
-        let name_routes = mk("flexnet_routes");
+        // The route section: `flexnet_routes` in the 2000 build, `Global\FlexNet
+        // AX25 routes` in the 2002 build, whose DllMain creates-or-opens it and
+        // fails to load if that fails (api-conformance.md §5.2).
+        let name_routes = cs(names::route_section(legacy));
         let name_route_mutex = mk("FlexNet AX.25 Routes");
         let name_route_change = mk("FlexNet Route Change");
         // iprmgr IP-route region + its update mutex.
@@ -268,15 +279,20 @@ mod windows_server {
             // client-owned; the server serialises via the request/reply events.)
             let req_evt = CreateEventA(psa, 0, 0, name_request.as_ptr() as PCSTR);
             let reply_evt = CreateEventA(psa, 0, 0, name_reply.as_ptr() as PCSTR);
-            // Trace Data: flxtrace opens + waits on it; the reader signals per frame.
-            let trace_evt = CreateEventA(psa, 0, 0, name_trace.as_ptr() as PCSTR);
+            // Trace Data: manual reset, pulsed per monitored frame (as the 2002
+            // kernel); Paxon waits on it, flxtrace does not.
+            let trace_evt = CreateEventA(psa, 1, 0, name_trace.as_ptr() as PCSTR);
             if req_evt.is_null() || reply_evt.is_null() || trace_evt.is_null() {
                 return Err(Error::last_os_error());
             }
             // Not owned: clients take it around each request/reply.
-            let api_mutex = CreateMutexA(psa, 0, name_api_mutex.as_ptr() as PCSTR);
-            if api_mutex.is_null() {
-                return Err(Error::last_os_error());
+            let mut api_locks = Vec::new();
+            for n in &api_lock_names {
+                let m = CreateMutexA(psa, 0, n.as_ptr() as PCSTR);
+                if m.is_null() {
+                    return Err(Error::last_os_error());
+                }
+                api_locks.push(m);
             }
 
             // axroute route region — created empty (header count 0), so axr_* can
@@ -339,7 +355,9 @@ mod windows_server {
                 .iter_mut()
                 .zip(flux_flexapi::bridge::events::ALL)
             {
-                let n = mk(name);
+                // `FlexNet Node Frame` keeps its bare name in the 2002 kernel too
+                // (api-conformance.md §4 row 19); the others get the prefix.
+                let n = cs(names::kernel_event(legacy, name));
                 *slot = CreateEventA(psa, 1 /* manual reset */, 0, n.as_ptr() as PCSTR);
                 if slot.is_null() {
                     return Err(Error::last_os_error());
@@ -363,8 +381,9 @@ mod windows_server {
             // presence + mapping/region handles are held for the process lifetime;
             // route_mutex/route_change move into the RouteRegion.
             let _ = (
-                presence, mapping, api_mutex, routes_map, ip_map, ip_mutex, parm_evt,
+                presence, mapping, api_locks, routes_map, ip_map, ip_mutex, parm_evt,
             );
+            control_window::spawn();
             Ok((
                 Server {
                     mailbox,
@@ -379,6 +398,73 @@ mod windows_server {
                 },
                 KernelEvents(kernel_events),
             ))
+        }
+    }
+
+    /// The `FlexNet Control` window. The 2002 client's `ax_init` (Flxapi32.dll
+    /// `FUN_10002840`) calls `FindWindowA("FlexNet Control", NULL)` first; with
+    /// no such window it launches `flexctl.exe` from `%FLEXNET%` or its own
+    /// directory, polls 30 s for the window, and fails (analysis repo
+    /// `api-conformance.md` §5.3). So the shim owns a hidden top-level window of
+    /// that class (FLEXCTL's main window in the original). It needs a message
+    /// loop: `axr_chk` broadcasts `FlexNet Route Change` with
+    /// `SendMessageA(HWND_BROADCAST)`, which waits for every top-level window.
+    /// `FindWindowA` only sees windows on the caller's desktop, so this works for
+    /// a station in the user's session, not for one running as a service in
+    /// session 0.
+    mod control_window {
+        use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleA;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExA, DefWindowProcA, DispatchMessageA, GetMessageA, RegisterClassA,
+            TranslateMessage, MSG, WNDCLASSA, WS_POPUP,
+        };
+
+        // = flux_flexapi::names::CONTROL_WINDOW_CLASS, NUL-terminated
+        const CLASS: &[u8] = b"FlexNet Control\0";
+        const TITLE: &[u8] = b"FluxNet FlexNet API\0";
+
+        unsafe extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+            DefWindowProcA(h, m, w, l)
+        }
+
+        pub fn spawn() {
+            std::thread::spawn(|| unsafe {
+                let inst = GetModuleHandleA(std::ptr::null());
+                let mut wc: WNDCLASSA = std::mem::zeroed();
+                wc.lpfnWndProc = Some(wndproc);
+                wc.hInstance = inst;
+                wc.lpszClassName = CLASS.as_ptr();
+                if RegisterClassA(&wc) == 0 {
+                    eprintln!("flux_flexapi: RegisterClassA(FlexNet Control) failed");
+                    return;
+                }
+                // Not shown (no WS_VISIBLE), but a real top-level window:
+                // FindWindowA does not see message-only (HWND_MESSAGE) windows.
+                let hwnd = CreateWindowExA(
+                    0,
+                    CLASS.as_ptr(),
+                    TITLE.as_ptr(),
+                    WS_POPUP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    inst,
+                    std::ptr::null(),
+                );
+                if hwnd.is_null() {
+                    eprintln!("flux_flexapi: CreateWindowExA(FlexNet Control) failed");
+                    return;
+                }
+                let mut msg: MSG = std::mem::zeroed();
+                while GetMessageA(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageA(&msg);
+                }
+            });
         }
     }
 

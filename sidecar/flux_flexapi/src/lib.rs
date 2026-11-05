@@ -21,6 +21,7 @@ pub mod core;
 pub mod dispatch;
 pub mod ip_routes;
 pub mod mailbox;
+pub mod names;
 pub mod protocol;
 pub mod routes;
 
