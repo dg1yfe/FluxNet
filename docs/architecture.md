@@ -267,4 +267,4 @@ that same contract so **unmodified legacy clients run on the FluxNet core**.
 10. ⏳ **FlexNet port MODE features** — `x` (TX off), `u` (refuse a DAMA master), **DAMA slave**, `m`
     (**DAMA master**) and `s` (shared-transmitter turns), configurable per port in `ChannelAccess`/L2,
     each with tests and verification against the original. This is part of the goal of reaching
-    **FlexNet's complete feature set** (see [compatibility.md](compatibility.md)).
+    **FlexNet's complete feature set** ([FD-13](decisions.md), [compatibility.md](compatibility.md)).

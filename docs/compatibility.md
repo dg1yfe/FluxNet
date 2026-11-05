@@ -27,9 +27,7 @@ repository; it is not a reference cited here.
 
 FluxNet aims at **FlexNet/32's complete feature set**, not a subset. Every FlexNet feature that is
 identified will be implemented and then verified against the original. Features not built yet are
-listed below as ⏳ **Planned**. This target was decided on 2026-11-05 and is recorded as ADR-0014 in
-the separate analysis project's decision log. Only the decision is referenced here, never that
-project's material.
+listed below as ⏳ **Planned**. The decision is [FD-13](decisions.md).
 
 ## Compatibility levels
 

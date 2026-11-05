@@ -154,3 +154,29 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
 - **Decision:** First deliverable is one real connected-mode QSO end-to-end over KISS (serial + TCP):
   primitives → KISS channel → minimal L2 `gen_statem` → CLI client, gated on the vectors. Then L3,
   more channels, IP-over-AX, the Windows compat sidecar, and hardware.
+
+## FD-13 — Target: FlexNet/32's complete feature set
+- **Status:** Accepted (2026-11-05).
+- **Context:** FluxNet set out as a compatible replacement for FlexNet (FD-3, FD-6). Running the
+  original against FluxNet showed that FlexNet's per-port operating modes are real, working on-air
+  features, not leftovers:
+  - a port can act as a **DAMA master**, polling its connected stations in turn;
+  - a port can **refuse a DAMA master**;
+  - a port can **share one transmitter with other ports**, taking turns;
+  - a port can have its **transmitter switched off** while it keeps receiving.
+
+  A station that lacks these cannot fully replace a FlexNet installation.
+- **Decision:** FluxNet targets **FlexNet/32's complete feature set**, not a subset. Specifically:
+  - **DAMA master** and **DAMA-slave** behaviour;
+  - the port operating modes **TX off**, **refuse a DAMA master** and **shared transmitter**,
+    configurable per port;
+  - **IP over AX.25 on all supported platforms** (Windows, Linux, macOS);
+  - **node / L3 parity** with FlexNet's node and routing behaviour;
+  - any further FlexNet feature once its observable behaviour is established.
+- **Consequences:**
+  - Each feature is specified from **observable on-air / on-wire behaviour** and is accepted only
+    after it has been verified against the original (FD-7). Behaviour that has not been established
+    yet (for example, exactly when a polled DAMA slave may transmit) is measured first, never guessed.
+  - The clean-room boundary (FD-6) is unchanged.
+  - The [compatibility matrix](compatibility.md) lists these features as ⏳ Planned until they pass
+    that verification, and the roadmap is [architecture.md](architecture.md) §10.
