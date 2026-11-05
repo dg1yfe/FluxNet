@@ -486,6 +486,14 @@ mod imp {
     /// One mailbox call; returns the reply status (0 = failure). Reconnects once if
     /// the server went away (station restart).
     pub fn call(cmd: u8, req: &[u8], out: &mut [u8]) -> u32 {
+        call_answered(cmd, req, out).unwrap_or(0)
+    }
+
+    /// One mailbox call. `Some(status)` once the server has answered (echoed our
+    /// request), whatever the status; `None` if no server answered (none found,
+    /// timeout, gone). Void handlers leave the status untouched, as the original
+    /// kernels do, so for a void export "answered" is the only meaningful result.
+    pub fn call_answered(cmd: u8, req: &[u8], out: &mut [u8]) -> Option<u32> {
         let mut g = slot().lock().unwrap_or_else(|e| e.into_inner());
         let id = unsafe { GetCurrentThreadId() };
         for attempt in 0..2 {
@@ -501,13 +509,11 @@ mod imp {
                     }
                 }
             }
-            let Some(conn) = g.as_mut() else {
-                return 0;
-            };
+            let conn = g.as_mut()?;
             match transact(conn, id, cmd, req, out) {
                 Ok(status) => {
                     census(cmd, status);
-                    return status;
+                    return Some(status);
                 }
                 Err(CallError::Gone) => {
                     crate::log::line(&format!(
@@ -523,11 +529,11 @@ mod imp {
                         "mailbox: cmd {cmd:#04x}: timeout; dropping connection"
                     ));
                     *g = None;
-                    return 0;
+                    return None;
                 }
             }
         }
-        0
+        None
     }
 
     /// Opcode census for the debug log: the first answered call of each command,
@@ -573,7 +579,7 @@ mod imp {
 }
 
 #[cfg(windows)]
-pub use imp::{call, connected_profile, connection, ensure_connected, mark_session};
+pub use imp::{call, call_answered, connected_profile, connection, ensure_connected, mark_session};
 
 // Off-Windows the DLL is never actually loaded, but keeping the surface lets the
 // crate build and unit-test on any host.
@@ -590,12 +596,16 @@ pub fn ensure_connected() -> bool {
 }
 #[cfg(not(windows))]
 pub fn call(cmd: u8, req: &[u8], out: &mut [u8]) -> u32 {
+    call_answered(cmd, req, out).unwrap_or(0)
+}
+#[cfg(not(windows))]
+pub fn call_answered(cmd: u8, req: &[u8], out: &mut [u8]) -> Option<u32> {
     #[cfg(test)]
-    if let Some(st) = test_server::call(cmd, req, out) {
-        return st;
+    if let Some(r) = test_server::call(cmd, req, out) {
+        return r;
     }
     let _ = (cmd, req, out);
-    0
+    None
 }
 
 /// Test-only scripted server for host builds. With one installed, every export's
@@ -687,7 +697,8 @@ pub mod test_server {
         }
     }
 
-    pub fn call(cmd: u8, req: &[u8], out: &mut [u8]) -> Option<u32> {
+    /// `None` = no script installed; `Some(None)` = installed but no answer.
+    pub fn call(cmd: u8, req: &[u8], out: &mut [u8]) -> Option<Option<u32>> {
         S.with(|s| {
             let mut g = s.borrow_mut();
             let st = g.as_mut()?;
@@ -696,7 +707,7 @@ pub mod test_server {
                 st,
                 signalled: false,
             };
-            Some(transact(&mut link, 1, cmd, req, out).unwrap_or(0))
+            Some(transact(&mut link, 1, cmd, req, out).ok())
         })
     }
 }
