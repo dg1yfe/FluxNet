@@ -39,6 +39,13 @@ pub trait ConflictProbe {
 /// choice, not a hardware fact.
 pub const REOPEN_DELAY: Duration = Duration::from_millis(500);
 
+/// How long a set "not ready" bit holds TX back. The device's NAK on the OUT
+/// endpoint is the primary back-pressure (FlexNet's own driver ignores the
+/// bit), so a bit that stays set longer is not trusted: after this the frame is
+/// written anyway and the write blocks if the device really cannot take it.
+/// _TODO: verify_ the value against real firmware.
+pub const BUSY_HOLD: Duration = Duration::from_secs(10);
+
 /// Most input reports drained per `poll` before the collected RX bytes go out.
 const RX_BATCH: usize = 64;
 
@@ -56,6 +63,10 @@ pub struct Engine<O: Opener, P: ConflictProbe> {
     warned_conflict: bool,
     /// The last status byte from the modem (0 while closed).
     status: u8,
+    /// Since when the "not ready" bit has been set ([`BUSY_HOLD`]).
+    busy_since: Option<Instant>,
+    /// The firmware version byte of the first status report since the open.
+    version: Option<u8>,
 }
 
 impl<O: Opener, P: ConflictProbe> Engine<O, P> {
@@ -70,6 +81,8 @@ impl<O: Opener, P: ConflictProbe> Engine<O, P> {
             last_device: None,
             warned_conflict: false,
             status: 0,
+            busy_since: None,
+            version: None,
         }
     }
 
@@ -123,6 +136,8 @@ impl<O: Opener, P: ConflictProbe> Engine<O, P> {
         self.dev = None;
         self.txd_sent = None;
         self.status = 0;
+        self.busy_since = None;
+        self.version = None;
         self.next_open = Some(now + REOPEN_DELAY);
         self.report(out, DeviceState::Down, why);
     }
@@ -185,10 +200,22 @@ impl<O: Opener, P: ConflictProbe> Engine<O, P> {
             return;
         };
         // "Modem not ready" (firmware 1.0g+, Linux driver): send nothing; the
-        // core holds the frame until a status report clears the bit.
+        // core holds the frame until a status report clears the bit, at most
+        // BUSY_HOLD, then it goes out anyway (the device's NAK paces it).
         if self.status & proto::STATUS_BUSY != 0 {
-            out.push(Out::TxDone(TxResult::Busy));
-            return;
+            if self
+                .busy_since
+                .is_some_and(|t| now.duration_since(t) < BUSY_HOLD)
+            {
+                out.push(Out::TxDone(TxResult::Busy));
+                return;
+            }
+            out.push(Out::Log(
+                Level::Warning,
+                format!(
+                    "the modem's not-ready bit has been set for over {BUSY_HOLD:?}; sending anyway"
+                ),
+            ));
         }
         let txd = cfg.txd.for_rate(rate);
         let mut reports = Vec::new();
@@ -224,7 +251,32 @@ impl<O: Opener, P: ConflictProbe> Engine<O, P> {
                         if !rx.is_empty() {
                             out.push(Out::Rx(std::mem::take(&mut rx)));
                         }
+                        if status & proto::STATUS_BUSY == 0 {
+                            self.busy_since = None;
+                        } else if self.busy_since.is_none() {
+                            self.busy_since = Some(now);
+                        }
                         self.status = status;
+                        // A different firmware version byte while the handles
+                        // stayed open means the modem restarted (or was swapped)
+                        // without re-enumerating: send it the configuration again.
+                        // A suspend/resume keeps mode and TX delays on the device,
+                        // so nothing is resent for that, as the original hosts do.
+                        if self.version.is_some_and(|v| v != version) {
+                            if let Some(cfg) = self.cfg.as_ref() {
+                                let rep = proto::config_report(cfg.mode, cfg.txd);
+                                if let Err(e) = dev.send_feature(&rep) {
+                                    self.lose(now, format!("config report failed: {e}"), out);
+                                    break;
+                                }
+                                self.txd_sent = cfg.mode.tx_rate().map(|r| cfg.txd.for_rate(r));
+                                out.push(Out::Log(
+                                    Level::Info,
+                                    format!("modem firmware version changed to {version}; configuration resent"),
+                                ));
+                            }
+                        }
+                        self.version = Some(version);
                         out.push(Out::Status {
                             version,
                             status,
@@ -457,6 +509,65 @@ mod tests {
             e.on_msg(In::Tx(vec![0xC0, 0x20, 0xC0]), t),
             vec![Out::TxDone(TxResult::Ok)]
         );
+    }
+
+    #[test]
+    fn a_stuck_busy_bit_holds_tx_only_for_busy_hold() {
+        let (mut e, w) = rig(true);
+        let t = Instant::now();
+        e.on_msg(In::Config(cfg(Mode::M9696)), t);
+        w.borrow_mut()
+            .input
+            .push_back(Ok(vec![0xC0, 0x21, 0, 9, 0x02, 0, 0, 0xC0]));
+        e.poll(t, 0);
+        let frame = vec![0xC0, 0x20, 0xC0];
+        let later = t + BUSY_HOLD - Duration::from_millis(1);
+        assert_eq!(
+            e.on_msg(In::Tx(frame.clone()), later),
+            vec![Out::TxDone(TxResult::Busy)]
+        );
+        // Past the hold: written anyway, with a warning.
+        let o = e.on_msg(In::Tx(frame.clone()), t + BUSY_HOLD);
+        assert!(matches!(o[0], Out::Log(Level::Warning, _)));
+        assert_eq!(o.last(), Some(&Out::TxDone(TxResult::Ok)));
+        assert_eq!(w.borrow().written, proto::chunk(&frame));
+    }
+
+    #[test]
+    fn a_new_firmware_version_mid_session_gets_the_config_again() {
+        let (mut e, w) = rig(true);
+        let t = Instant::now();
+        e.on_msg(In::Config(cfg(Mode::M1212)), t);
+        let st = |v: u8| Ok(vec![0xC0, 0x21, 0, v, 0, 0, 0, 0xC0]);
+        // The same version again (heartbeats): nothing resent.
+        for _ in 0..3 {
+            w.borrow_mut().input.push_back(st(8));
+        }
+        e.poll(t, 0);
+        assert_eq!(w.borrow().features.len(), 1);
+        // A different version: the modem restarted without re-enumerating.
+        w.borrow_mut().input.push_back(st(9));
+        let o = e.poll(t, 0);
+        assert_eq!(w.borrow().features.len(), 2);
+        assert_eq!(w.borrow().features[1], w.borrow().features[0]);
+        assert!(o.iter().any(|m| matches!(m, Out::Log(Level::Info, _))));
+    }
+
+    #[test]
+    fn status_is_recognised_only_as_a_whole_aligned_report() {
+        let (mut e, w) = rig(true);
+        let t = Instant::now();
+        e.on_msg(In::Config(cfg(Mode::M9696)), t);
+        // "C0 21 .. C0" straddling two reports, and starting mid-report: data.
+        let r1 = vec![0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0xC0, 0x21];
+        let r2 = vec![0, 5, 0x04, 0, 0, 0xC0, 0xC0, 0xC0];
+        let r3 = vec![0x41, 0xC0, 0x21, 0, 5, 0x04, 0, 0xC0];
+        for r in [r1.clone(), r2.clone(), r3.clone()] {
+            w.borrow_mut().input.push_back(Ok(r));
+        }
+        let o = e.poll(t, 0);
+        assert_eq!(o, vec![Out::Rx([r1, r2, r3].concat())]);
+        assert_eq!(e.status, 0, "no status taken from the stream");
     }
 
     #[test]

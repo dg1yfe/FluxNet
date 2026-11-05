@@ -6,6 +6,7 @@
 //! * `hid`: the real modem through `hidapi`.
 //! * `conflict`: the Windows check for a running original FlexNet kernel.
 //! * `fake`: a loopback stand-in for end-to-end tests without hardware.
+//! * `reader`: the reader thread that drains input reports while a write blocks.
 
 pub mod conflict;
 pub mod engine;
@@ -13,3 +14,4 @@ pub mod fake;
 pub mod hid;
 pub mod msg;
 pub mod proto;
+pub mod reader;

@@ -20,12 +20,28 @@ are used.
   - If the TX delay for the mode's TX rate has changed since the modem last got one, the
     sidecar first sends the KISS TXDELAY command `C0 01 <txd> C0` as its own report (as the DLL
     does).
-- **RX:** it reads the 8-byte input reports. Status reports `C0 21 ?? VV SS ?? ?? C0` are taken
-  out and sent as STATUS; all other bytes go to the core as the KISS stream.
+- **RX:** it reads the 8-byte input reports. A status report is recognised only as a **whole,
+  aligned report** whose bytes 0, 1 and 7 are `C0 21 … C0`, as the original hosts do; it is taken
+  out and sent as STATUS. Every other report goes to the core as KISS stream bytes, whatever its
+  padding. The byte stream is never scanned for `C0 21`.
+- **Two handles, a reader thread:** the modem is opened twice. A thread owns the read handle and
+  keeps draining input reports while a write is held off by the device (a NAK on the OUT
+  endpoint is the device's primary back-pressure), so received frames and status reports are
+  not lost to an OS buffer overflow. On Windows, hidapi's write gives up after 1 s of NAK and the
+  modem is reopened; whether the firmware ever NAKs that long is _TODO: verify_.
 - **"Not ready":** while the last status has bit `0x02` set (firmware 1.0g and later, per the
-  Linux driver), a TX is refused with `busy`, and the core holds the frame.
+  Linux driver), a TX is refused with `busy`, and the core holds the frame, but for at most
+  10 s (`BUSY_HOLD`): after that the frame is written anyway and the device's NAK paces it.
+  FlexNet's own driver ignores the bit altogether.
 - **Re-find and reopen** after any read/write error, a short report or an unplug, every 500 ms,
   and resend the configuration.
+- **Resume and firmware restarts.** A USB suspend/resume keeps mode and TX delays on the device,
+  and the original hosts do not resend the configuration after one, so neither does this
+  sidecar. If the firmware version byte in the status reports changes while the handles stay
+  open (the modem restarted or was swapped without re-enumerating), the configuration is sent
+  again. A change of the resync counter alone does not trigger it: a device may count our own
+  configuration reports there, which would loop. What the original firmware does after a
+  resume is _TODO: verify_ on hardware.
 - **POCSAG modes** (5, 6) are receive-only, so TX is refused.
 
 Channel access (when to transmit) is **not** done here. The core does it from the DCD/PTT bits,
@@ -113,7 +129,9 @@ big-endian. Source of truth: `src/msg.rs`; the Elixir side is `FluxChannel.AS296
   - not-ready `0x02` is the Linux driver's only;
   - the other status bytes are unknown.
 - The config report's three `02` bytes: try `00`/`01`/`02`/`FF`.
-- What the modem fills a partial input report with.
+- What the modem fills a partial input report with. (The core's deframer does not depend on it:
+  any bytes after a frame's closing `C0` are dropped up to the next `C0`, provided each frame
+  starts with its own `C0 20`.)
 - POCSAG: what the firmware delivers in modes 5 and 6.
 - Whether AS296 units have distinct USB serial strings (for `usb_serial`).
 - The AS607 as a whole.
