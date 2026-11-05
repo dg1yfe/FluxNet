@@ -1,0 +1,13 @@
+# Allowlist for scripts/check-clean-room.sh: genuine false positives only.
+#
+# Format: one entry per line, "<path><TAB><fixed text>". A guard hit in <path> is
+# excused when the hit line contains <fixed text> (a plain substring, not a
+# regex). "<path><TAB>*" excuses the whole file; use that only for files whose
+# whole purpose requires it, and say why in a comment above the entry.
+#
+# Typical false positives: a protocol constant that looks like a code address
+# (e.g. a 0x40xxxx value from a public spec), or an identifier of FluxNet's own
+# that happens to match an analyst-name pattern. Every entry needs a comment
+# saying why it is an interface fact or FluxNet's own name, not an artifact.
+#
+# (no entries)

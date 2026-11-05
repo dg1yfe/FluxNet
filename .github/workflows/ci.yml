@@ -58,6 +58,12 @@ jobs:
       - name: Fetch dependencies
         run: mix deps.get
 
+      # ADR-0012 / FD-6: no artifacts of studying the original, and no outside
+      # project references, in the tree (patterns and allowlist in scripts/).
+      - name: Clean-room check
+        if: runner.os == 'Linux'
+        run: bash scripts/check-clean-room.sh
+
       # Format is OS-independent — check once, on Linux, to avoid CRLF noise.
       - name: Check formatting
         if: runner.os == 'Linux'

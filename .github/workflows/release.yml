@@ -37,6 +37,10 @@ jobs:
       - name: Fetch dependencies
         run: mix deps.get
 
+      - name: Clean-room check
+        shell: bash
+        run: bash scripts/check-clean-room.sh
+
       # Builds the prod release + both sidecars and stages
       # dist\out\fluxnet-<ver>-windows-x64\ (+ a .zip).
       - name: Stage the Windows bundle
