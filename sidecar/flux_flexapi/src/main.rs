@@ -74,7 +74,7 @@ mod windows_server {
     use std::ffi::{c_void, CString};
     use std::io::{Error, Result};
     use windows_sys::core::PCSTR;
-    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::Foundation::{HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT};
     use windows_sys::Win32::Security::{
         InitializeSecurityDescriptor, SetSecurityDescriptorDacl, SECURITY_ATTRIBUTES,
         SECURITY_DESCRIPTOR,
@@ -468,12 +468,22 @@ mod windows_server {
         }
     }
 
+    /// How long the serve loop waits for a request before it runs the timers.
+    const TICK_MS: u32 = 1000;
+
     /// Serve the command RPC forever, driving `core`. A Request signal without a
     /// pending command gets no reply (see `serve_request`).
     pub fn serve(server: Server, core: &mut dyn CoreClient) -> ! {
         let mailbox = unsafe { std::slice::from_raw_parts_mut(server.mailbox, MAILBOX_SIZE) };
         loop {
-            unsafe { WaitForSingleObject(server.req_evt, INFINITE) };
+            // Wake at least once a second without a request: the QSO poll
+            // timers and the listen slots must run out even when the client is
+            // gone (a dead Paxon sends nothing).
+            let w = unsafe { WaitForSingleObject(server.req_evt, TICK_MS) };
+            if w == WAIT_TIMEOUT {
+                core.tick();
+                continue;
+            }
             if serve_request(mailbox, core) {
                 unsafe { SetEvent(server.reply_evt) };
             }

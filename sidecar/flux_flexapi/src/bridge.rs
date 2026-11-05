@@ -162,7 +162,33 @@ pub struct State {
     /// `l2_get_qnum` returns the first match.
     qso_seq: HashMap<u16, u64>,
     seq: u64,
+    /// Per QSO: when its poll timer runs out ([`POLL_TIMEOUT`]; LCB `+0x0d`).
+    poll_until: HashMap<u16, Instant>,
+    /// Per QSO: its last activity, for the idle release ([`IDLE_RELEASE`]).
+    active_at: HashMap<u16, Instant>,
 }
+
+/// The QSO poll timer: `0x708` ticks x 100 ms = 180 s. Both kernels reload it
+/// only in `l2_stat(0, q)`, at QSO creation and at the first local release,
+/// and release the QSO locally, **sending no frame**, when it runs out (2000
+/// `l2_timer_tick` `0x00406040` LCB `+0x0e`, 2002 `FUN_100063b0` LCB `+0x0d`;
+/// analysis repo `api-flxapi32-structs.md` "Client death"). Measured on the
+/// 2000 oracle: after a hard kill of Paxon the link answered the peer's polls
+/// until about 180 s after the last `l2_stat(0, q)`, then went silent.
+pub const POLL_TIMEOUT: Duration = Duration::from_secs(180);
+/// `l2_bef(0x12, q)` sets the poll timer to 32000 ticks (2000 `FUN_00404a50`
+/// case 0x12): 3200 s, about 53 min. Paxon calls it on a graceful exit; the
+/// link was measured alive at +951 s. The release itself was not yet reached
+/// on the oracle: _TODO: verify_ the exact value.
+pub const BEF12_TIMEOUT: Duration = Duration::from_secs(3200);
+/// The idle release: LCB `+0x0f` (2002; 2000 `+0x10`) counts ticks up, is
+/// zeroed by a frame received for the link or sent by it, and releases the
+/// link at `0x4651` ticks = 1800.1 s. FluxNet applies it to QSOs that are
+/// neither connecting nor connected: the mirror does not see the link's
+/// RR/T3 traffic, which keeps a live link's counter low in the kernel anyway
+/// (with `t3` under 30 min; with a longer `t3` the kernel could release an idle
+/// connected link that FluxNet keeps).
+pub const IDLE_RELEASE: Duration = Duration::from_millis(0x4651 * 100);
 
 /// The kernel's TX buffers of one QSO (2002 `FUN_10005320`, `FUN_10005210`,
 /// `FUN_100050e0`, `FUN_10005150`, `l2_bef` case 7; analysis repo
@@ -528,6 +554,54 @@ impl State {
     fn set_link_state(&mut self, qso: u16, st: u8) {
         self.link_state.insert(qso, st);
     }
+    /// Reload `qso`'s poll timer to `d` from `now` (no-op for a released QSO).
+    fn reload_poll(&mut self, qso: u16, now: Instant, d: Duration) {
+        if self.qso_live(qso) {
+            self.poll_until.insert(qso, now + d);
+        }
+    }
+    /// `qso` saw traffic (the idle-release counter's reset).
+    fn touch(&mut self, qso: u16, now: Instant) {
+        if self.qso_live(qso) {
+            self.active_at.insert(qso, now);
+        }
+    }
+    /// Release `qso` locally, as `l2_bef(6)` does: nothing is sent, its TX
+    /// buffers go, and it is torn down (`l2_get_qnum`/`l2_stat` skip it).
+    fn release_local(&mut self, qso: u16) {
+        self.tx.remove(&qso);
+        self.pending_connect.remove(&qso);
+        self.disc_req.remove(&qso);
+        self.poll_until.remove(&qso);
+        self.active_at.remove(&qso);
+        self.torn_down.insert(qso);
+    }
+    /// The QSOs whose poll timer ran out, or that sat idle for
+    /// [`IDLE_RELEASE`] while neither connecting nor connected: released here
+    /// (no frame); the caller tells the core. A pending incoming connect is not
+    /// a client QSO yet and is left to the listen slots.
+    fn expire_qsos(&mut self, now: Instant) -> Vec<u16> {
+        let mut gone: Vec<u16> = self
+            .qso_desc
+            .keys()
+            .copied()
+            .filter(|q| self.qso_live(*q) && !self.pending_in.contains_key(q))
+            .filter(|q| {
+                let polled_out = self.poll_until.get(q).is_some_and(|t| now > *t);
+                let idle = self.link_state.get(q).copied().unwrap_or(0) & 7 < link::CONNECTING
+                    && self
+                        .active_at
+                        .get(q)
+                        .is_some_and(|t| now.duration_since(*t) >= IDLE_RELEASE);
+                polled_out || idle
+            })
+            .collect();
+        gone.sort_unstable();
+        for q in &gone {
+            self.release_local(*q);
+        }
+        gone
+    }
     /// `l2_init_qso_core` (2002 `FUN_100047e0`; analysis repo
     /// `api-flxapi32-structs.md`, "Kernel semantics", `l2_init_qso`):
     /// * port > 16, more than 8 digis, or `+0x0f > +0x0e` -> 0;
@@ -539,7 +613,7 @@ impl State {
     /// * new and reused QSOs start in `QSO[6] = 0` (`l2_stat(0)` = 0 until
     ///   `l2_bef(1)` sends the SABM);
     /// * descriptor `+0x11 == 0` releases the QSO at once: 0.
-    fn init_qso(&mut self, d: &[u8]) -> u16 {
+    fn init_qso(&mut self, d: &[u8], now: Instant) -> u16 {
         if d.len() < FRAME_DESC_LEN
             || d[desc::PORT] > 0x10
             || d[desc::DIGI_COUNT] > 8
@@ -567,6 +641,9 @@ impl State {
             self.torn_down.insert(qso);
             return 0;
         }
+        // QSO creation reloads the poll timer (l2_init_qso_core).
+        self.reload_poll(qso, now, POLL_TIMEOUT);
+        self.touch(qso, now);
         qso
     }
     /// `l2_get_qnum`'s match rule (2002 `FUN_10004a60`, 2000 `0x404850`, the
@@ -827,7 +904,7 @@ impl State {
         // connect with the same addresses
         let mut d = reply_descriptor(&rx_descriptor(port, rx));
         d[desc::MODE] = 1;
-        let qso = self.init_qso(&d);
+        let qso = self.init_qso(&d, now);
         if qso == 0 {
             return false;
         }
@@ -1057,6 +1134,7 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
                 return PushKind::Other; // no data, nothing to announce
             }
             st.push_rx(u16_le(rest), rest[2], &rest[3..]);
+            st.touch(u16_le(rest), now);
             PushKind::QsoData
         }
         // The kernel pulses on a *change* only (l2_event on an LCB+6 transition).
@@ -1064,6 +1142,7 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
             let qso = u16_le(rest);
             let changed = st.link_state.get(&qso) != Some(&rest[2]);
             st.set_link_state(qso, rest[2]);
+            st.touch(qso, now);
             if changed {
                 PushKind::QsoState
             } else {
@@ -1100,6 +1179,7 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
         },
         push::TX_STATUS if rest.len() >= 4 => {
             st.tx_status.insert(u16_le(rest), (rest[2], rest[3]));
+            st.touch(u16_le(rest), now);
             PushKind::Other
         }
         push::READY => {
@@ -1185,6 +1265,25 @@ impl BridgedCore {
     }
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap()
+    }
+    /// The timers at `now`: the listen slots (refuse the connects of a slot
+    /// that stopped listening, as `FUN_10004520` does with `l2_action(3)`) and
+    /// the QSO poll/idle timers (release locally: DISCONNECT kind 3, nothing
+    /// on air). The serve loop also ticks when no request comes, so a dead
+    /// client's QSOs run out.
+    pub(crate) fn tick_at(&mut self, now: Instant) {
+        let (refused, gone) = {
+            let mut st = self.lock();
+            (st.expire_slots(now), st.expire_qsos(now))
+        };
+        for (qso, r) in refused {
+            self.emit_pending(action::REFUSE, qso, r);
+        }
+        for qso in gone {
+            let mut r = qso.to_le_bytes().to_vec();
+            r.push(disconnect::RELEASE);
+            self.emit(action::DISCONNECT, &r);
+        }
     }
     /// `l2_bef(1)`'s connect: CONNECT = `{u16 qso LE; u8 port; u8 mode; u8
     /// desc_mode; char own[]; NUL; char path[]}` from the descriptor the QSO
@@ -1275,7 +1374,7 @@ impl CoreClient for BridgedCore {
     /// (`l2_fconnect` = `l2_init_qso` + `l2_bef(1)`).
     fn init_qso(&mut self, d: &[u8], mode: u8) -> u16 {
         let mut st = self.lock();
-        let qso = st.init_qso(d);
+        let qso = st.init_qso(d, Instant::now());
         if qso != 0 {
             st.pending_connect.insert(qso, mode);
             st.qso_mode.insert(qso, mode);
@@ -1329,6 +1428,11 @@ impl CoreClient for BridgedCore {
             self.send_commits(val, done);
             return;
         }
+        if func == 0x12 {
+            // Set the poll timer to ~53 min (Paxon's graceful exit; measured).
+            self.lock().reload_poll(val, Instant::now(), BEF12_TIMEOUT);
+            return;
+        }
         {
             // 4 and 5 set the disconnect request (QSO+7 |= 4), which stops
             // l2_ialloc; 5 (FUN_10007120) and 6 free the TX buffers.
@@ -1341,7 +1445,7 @@ impl CoreClient for BridgedCore {
             }
         }
         if func == 6 {
-            self.lock().torn_down.insert(val);
+            self.lock().release_local(val);
         }
         let kind = match func {
             3 => disconnect::ABORT,
@@ -1444,10 +1548,7 @@ impl CoreClient for BridgedCore {
     /// Run the slot timers; refuse (DM) the connects of a slot that stopped
     /// listening, as `FUN_10004520` does with `l2_action(3)`.
     fn tick(&mut self) {
-        let refused = self.lock().expire_slots(Instant::now());
-        for (qso, r) in refused {
-            self.emit_pending(action::REFUSE, qso, r);
-        }
+        self.tick_at(Instant::now());
     }
 
     /// `l2_stat(func, val)` (0x1A), per the two-build selector table (analysis
@@ -1471,11 +1572,17 @@ impl CoreClient for BridgedCore {
     ///   `ch_state & 0x70`, 0x22-0x26 = the 10-minute statistics (not kept: 0),
     ///   any other = the number of QSOs on the channel.
     fn stat(&mut self, func: u8, val: u16) -> u16 {
-        let st = self.lock();
+        let mut st = self.lock();
         if func < 0x20 {
             let exists = st.qso_desc.contains_key(&val) || st.link_state.contains_key(&val);
             if !exists || st.torn_down.contains(&val) {
                 return 0;
+            }
+            // l2_stat(0, q) is the QSO's only keep-alive: it reloads the 180 s
+            // poll timer (both kernels; a restarted client that finds the QSO
+            // again with l2_get_qnum keeps it alive this way).
+            if func == 0 {
+                st.reload_poll(val, Instant::now(), POLL_TIMEOUT);
             }
             let rx = st.rx.get(&val);
             return match func {
@@ -2122,6 +2229,147 @@ mod tests {
         let state: SharedState = Arc::new(Mutex::new(State::default()));
         let core = BridgedCore::new(Arc::new(actions.clone()), state.clone());
         (core, actions, state)
+    }
+
+    // ---- N1: client death (the QSO poll timer, l2_bef 0x12, the idle release)
+
+    fn releases(actions: &VecActions) -> Vec<Vec<u8>> {
+        actions
+            .0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|a| a[0] == action::DISCONNECT)
+            .cloned()
+            .collect()
+    }
+
+    fn stat0(core: &mut BridgedCore, q: u16) -> u16 {
+        core.stat(0, q)
+    }
+
+    #[test]
+    fn an_unpolled_qso_is_released_after_180_s_without_a_frame() {
+        let (mut core, actions, _) = setup();
+        let d = build_descriptor(b"N0PAX", b"N0NOD");
+        let t0 = Instant::now();
+        let q = core.init_qso(&d, 1);
+        core.tick_at(t0 + Duration::from_secs(170));
+        assert!(releases(&actions).is_empty(), "still within 180 s");
+        assert_eq!(core.get_qnum(&d), q, "and findable");
+        core.tick_at(t0 + Duration::from_secs(181));
+        // DISCONNECT kind 3 = local release: the core drops the link, no DISC/DM.
+        assert_eq!(
+            releases(&actions),
+            vec![vec![action::DISCONNECT, q as u8, 0, 3]]
+        );
+        assert_eq!(stat0(&mut core, q), 0, "the qsonum is free");
+        assert_eq!(core.get_qnum(&d), 0);
+        // Released once only.
+        core.tick_at(t0 + Duration::from_secs(400));
+        assert_eq!(releases(&actions).len(), 1);
+    }
+
+    #[test]
+    fn l2_stat_0_is_the_keepalive_and_a_restarted_client_picks_the_qso_up() {
+        let (mut core, actions, state) = setup();
+        let d = build_descriptor(b"N0PAX", b"N0NOD");
+        let q = core.init_qso(&d, 1);
+        state.lock().unwrap().set_link_state(q, link::CONNECTED);
+        // Other l2_stat selectors do not reload it.
+        let t1 = Instant::now();
+        core.stat(1, q);
+        core.stat(9, q);
+        // The client dies; 170 s later a new one finds the QSO and polls it.
+        assert_eq!(core.get_qnum(&d), q);
+        assert_eq!(stat0(&mut core, q), link::CONNECTED as u16);
+        let t2 = Instant::now();
+        core.tick_at(t2 + Duration::from_secs(179));
+        assert!(releases(&actions).is_empty());
+        core.tick_at(t1.max(t2) + Duration::from_secs(181));
+        assert_eq!(releases(&actions).len(), 1);
+    }
+
+    #[test]
+    fn l2_bef_0x12_sets_the_long_release_timer() {
+        let (mut core, actions, state) = setup();
+        let q = core.init_qso(&build_descriptor(b"N0PAX", b"N0NOD"), 1);
+        // Connected, as in the measurement (an idle state-0/1 QSO would go after
+        // 30 min by the idle rule first).
+        state.lock().unwrap().set_link_state(q, link::CONNECTED);
+        let mut req = vec![0x12];
+        req.extend_from_slice(&q.to_le_bytes());
+        let t = Instant::now();
+        crate::dispatch::dispatch(crate::protocol::cmd::L2_BEF, &req, &mut core);
+        assert!(releases(&actions).is_empty(), "0x12 sends nothing itself");
+        core.tick_at(t + Duration::from_secs(951)); // measured alive at +951 s
+        assert!(releases(&actions).is_empty());
+        core.tick_at(t + BEF12_TIMEOUT - Duration::from_secs(1));
+        assert!(releases(&actions).is_empty());
+        core.tick_at(Instant::now() + BEF12_TIMEOUT + Duration::from_secs(1));
+        assert_eq!(
+            releases(&actions),
+            vec![vec![action::DISCONNECT, q as u8, 0, 3]]
+        );
+    }
+
+    #[test]
+    fn ax_exit_and_appl_watchdog_neither_close_nor_keep_a_qso_alive() {
+        let (mut core, actions, _) = setup();
+        let q = core.init_qso(&build_descriptor(b"N0PAX", b"N0NOD"), 1);
+        let t = Instant::now();
+        crate::dispatch::dispatch(crate::protocol::cmd::APPL_WATCHDOG, &[1, 0], &mut core);
+        crate::dispatch::dispatch(crate::protocol::cmd::AX_EXIT, &[], &mut core);
+        core.tick_at(t + Duration::from_secs(100));
+        assert!(releases(&actions).is_empty(), "ax_exit closes nothing");
+        assert_eq!(stat0(&mut core, q), 0, "state 0, but the QSO exists");
+        core.tick_at(Instant::now() + POLL_TIMEOUT + Duration::from_secs(1));
+        assert_eq!(
+            releases(&actions).len(),
+            1,
+            "only the poll timer releases it"
+        );
+    }
+
+    #[test]
+    fn an_idle_disconnected_qso_is_released_after_1800_1_s_even_when_polled() {
+        let mut st = State::default();
+        let d = build_descriptor(b"N0PAX", b"N0NOD");
+        let t0 = Instant::now();
+        let q = st.init_qso(&d, t0);
+        st.set_link_state(q, link::DISCONNECTED);
+        st.touch(q, t0);
+        // The client keeps polling (l2_stat(0) every minute), no traffic at all.
+        let mut t = t0;
+        while t < t0 + Duration::from_secs(1800) {
+            t += Duration::from_secs(60);
+            st.reload_poll(q, t, POLL_TIMEOUT);
+            assert!(st.expire_qsos(t).is_empty(), "at {:?}", t - t0);
+        }
+        assert_eq!(
+            st.expire_qsos(t0 + IDLE_RELEASE + Duration::from_millis(1)),
+            vec![q]
+        );
+        // A connected QSO is not idle-released (its T3 traffic resets the
+        // kernel's counter; the mirror does not see it).
+        let q2 = st.init_qso(&build_descriptor(b"N0PAX-1", b"N0NOD"), t0);
+        st.set_link_state(q2, link::CONNECTED);
+        st.reload_poll(q2, t0 + Duration::from_secs(3000), POLL_TIMEOUT);
+        assert!(st.expire_qsos(t0 + Duration::from_secs(3100)).is_empty());
+    }
+
+    #[test]
+    fn traffic_resets_the_idle_counter() {
+        let mut st = State::default();
+        let t0 = Instant::now();
+        let q = st.init_qso(&build_descriptor(b"N0PAX", b"N0NOD"), t0);
+        st.reload_poll(q, t0 + Duration::from_secs(2000), POLL_TIMEOUT);
+        st.touch(q, t0 + Duration::from_secs(1000));
+        assert!(st.expire_qsos(t0 + Duration::from_secs(2000)).is_empty());
+        assert_eq!(
+            st.expire_qsos(t0 + Duration::from_secs(1000) + IDLE_RELEASE + Duration::from_secs(1)),
+            vec![q]
+        );
     }
 
     #[test]

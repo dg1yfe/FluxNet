@@ -244,6 +244,29 @@ repo `api-conformance.md` §5.1; the 2002 code and the oracle's captures of the
 `l2_get_i` returns the oldest received I-frame until `l2_bef(qso, 0x0f)` (or
 `0x11`) consumes it.
 
+## When a client goes away (QSO lifetime)
+
+Like both original kernels, the shim cannot see a client process end, and
+neither `ax_exit` nor `appl_watchdog` closes a QSO (analysis repo
+`api-flxapi32-structs.md` "Client death"; measured on the 2000 oracle). A QSO
+lives on at L2 — the core's link keeps answering the peer, T1/T3 run — until:
+
+- **its poll timer runs out: 180 s** (`POLL_TIMEOUT`) after the last
+  `l2_stat(0, q)` for it. Only `l2_stat(0, q)`, QSO creation and the release
+  reload it; other `l2_stat` selectors don't. A client restarted in time finds
+  the QSO again (`l2_get_qnum` matches in any state) and keeps it alive by
+  polling it;
+- **`l2_bef(0x12, q)`** sets that timer to **3200 s** (`BEF12_TIMEOUT`, 32000
+  ticks; Paxon calls it on a graceful exit; the exact release time is
+  _TODO: verify_ on the oracle);
+- **or it sat idle for 1800.1 s** (`IDLE_RELEASE`, `0x4651` ticks) while neither
+  connecting nor connected.
+
+Then the shim releases the QSO **locally, sending no frame** (no DISC, no DM):
+DISCONNECT kind 3 to the core, which stops the link; the QSO number is free.
+The serve loop runs these timers at least once a second, with or without
+requests.
+
 ## Opcode coverage
 
 Against the 2002 kernel's `api_server_thread` switch (flexnet.dll) and the
