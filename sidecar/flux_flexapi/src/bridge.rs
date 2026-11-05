@@ -50,13 +50,18 @@ pub mod push {
 
 const DEFAULT_PID: u8 = 0xF0;
 
-/// Field offsets in the 96-byte FRAME descriptor (verified in `data-formats.md` /
-/// the FLEXCTL RE). `PEER` holds the target/remote callsign (flextalk-verified as
-/// the field it reads with `strcall(l2_get_f(qso))`); digis are `DIGIS + i*7`.
+/// Field offsets in the 96-byte FRAME descriptor (analysis repo,
+/// `api-flxapi32-structs.md` "96-byte FRAME descriptor" and "Connect path" §2,
+/// from FLEXCTL's `build_frame_impl`). `PEER` is the far end (flextalk reads it
+/// with `strcall(l2_get_f(qso))`), `OWN` the local call/SSID; digis are
+/// `DIGIS + i*7`.
 pub(crate) mod desc {
-    pub const PEER: usize = 0x00; // target/remote callsign (7-byte internal form)
+    pub const PEER: usize = 0x00; // remote callsign (7-byte internal form)
+    pub const OWN: usize = 0x07; // own callsign + SSID (7-byte internal form)
     pub const DIGI_COUNT: usize = 0x0E;
+    pub const DIGI_INDEX: usize = 0x0F; // current/next digi; build_frame writes 0
     pub const PORT: usize = 0x10; // channel/port the app selects (≤0x10; verified)
+    pub const MODE: usize = 0x11; // 1 = default; 0 => "immediate teardown" (_TODO: verify_)
     pub const PAYLOAD_LEN: usize = 0x1E; // u16, set by the app for l2_tx_frame
     pub const DIGIS: usize = 0x28; // up to 8, stride 7
     pub const MAX_DIGIS: usize = 8;
@@ -73,6 +78,16 @@ pub struct State {
     routes: Vec<Route>,
     route_change: u32,
     params: HashMap<u8, [u16; 3]>, // chan → [chmode, txdelay, chbaud]
+    /// The FRAME descriptor each QSO was opened with (`l2_get_f`, `l2_get_qnum`).
+    qso_desc: HashMap<u16, [u8; FRAME_DESC_LEN]>,
+}
+
+/// `l2_stat(0)` link-state codes, FlexNet's `QSO[6]` enum (analysis repo,
+/// `api-flxapi32-structs.md` §4 / `l2-engine.md`, verified in `flexnet.dll`).
+pub mod link {
+    pub const DISCONNECTED: u8 = 1; // after teardown (0 = never connected)
+    pub const CONNECTING: u8 = 2; // SABM sent, awaiting UA
+    pub const CONNECTED: u8 = 5; // steady / info transfer
 }
 
 impl State {
@@ -95,16 +110,51 @@ impl State {
     fn set_link_state(&mut self, qso: u16, st: u8) {
         self.link_state.insert(qso, st);
     }
+    fn open_qso(&mut self, qso: u16, d: &[u8]) {
+        let mut stored = [0u8; FRAME_DESC_LEN];
+        let n = d.len().min(FRAME_DESC_LEN);
+        stored[..n].copy_from_slice(&d[..n]);
+        self.qso_desc.insert(qso, stored);
+        // Like the original kernel, the QSO is "connecting" as soon as
+        // l2_init_qso returns; the core confirms (2) or reports the outcome.
+        self.link_state.insert(qso, link::CONNECTING);
+    }
+    /// A live QSO (connecting or later; low 3 bits of the state >= 2) whose peer
+    /// (+0x00) and own call (+0x07) equal the request's. The lowest qsonum wins.
+    /// Which bytes FLEXCTL's `l2_get_qnum_impl` compares (port? digis?) is
+    /// _TODO: verify_; this is the rule the spec calls obvious.
+    fn find_qso(&self, d: &[u8]) -> u16 {
+        let key = |x: &[u8]| -> Option<Vec<u8>> {
+            x.get(desc::PEER..desc::OWN + callsign::CALL_LEN)
+                .map(<[u8]>::to_vec)
+        };
+        let Some(want) = key(d) else { return 0 };
+        self.qso_desc
+            .iter()
+            .filter(|(q, stored)| {
+                self.link_state.get(q).is_some_and(|st| st & 0x07 >= 2)
+                    && key(&stored[..]).as_ref() == Some(&want)
+            })
+            .map(|(q, _)| *q)
+            .min()
+            .unwrap_or(0)
+    }
+    fn qso_desc(&self, qso: u16) -> [u8; FRAME_DESC_LEN] {
+        self.qso_desc
+            .get(&qso)
+            .copied()
+            .unwrap_or([0u8; FRAME_DESC_LEN])
+    }
     fn set_ch_state(&mut self, chan: u8, st: u8) {
         self.ch_state.insert(chan, st);
     }
     fn ch_state(&self, chan: u8) -> u8 {
         self.ch_state.get(&chan).copied().unwrap_or(0)
     }
-    /// FlexNet `l2_stat(func=0)` link status: the link-state byte OR'd with `0x40`
-    /// when an I-frame is queued for reading (verified from FLEXCTL.EXE). `0` =
-    /// disconnected; the exact connecting/connected codes are a documented gap
-    /// (the core pushes `1` for connected for now).
+    /// FlexNet `l2_stat(func=0)` link status: the `QSO[6]` state ([`link`]) OR'd
+    /// with `0x40` when an I-frame is queued for reading (verified from
+    /// FLEXCTL.EXE). The `QSO[7] & 0x18` bits (REJ pending, peer busy) are not
+    /// modelled and read 0.
     fn link_stat(&self, qso: u16) -> u16 {
         let base = *self.link_state.get(&qso).unwrap_or(&0) as u16;
         let has_rx = self.rx.get(&qso).is_some_and(|q| !q.is_empty());
@@ -330,16 +380,32 @@ impl CoreClient for BridgedCore {
 
     fn ax_exit(&mut self) {}
 
-    fn build_frame(&mut self, path: &str) -> [u8; FRAME_DESC_LEN] {
-        build_descriptor(path)
+    fn build_frame(&mut self, own: &[u8], path: &[u8]) -> [u8; FRAME_DESC_LEN] {
+        build_descriptor(own, path)
     }
 
-    fn init_qso(&mut self, desc: &[u8], _mode: u8) -> u16 {
-        let path = decode_path(desc);
-        let port = desc.get(desc::PORT).copied().unwrap_or(0);
-        let qso = self.lock().alloc_qso();
+    /// CONNECT = `{u16 qso LE; u8 port; u8 mode; u8 desc_mode; char own[]; NUL;
+    /// char path[]}`. `own` is the descriptor's `+0x07` (the app's chosen call and
+    /// SSID); `mode` is the request byte (1 = connect, from `l2_fconnect`);
+    /// `desc_mode` is `+0x11`. The core decides what to do with them.
+    fn init_qso(&mut self, d: &[u8], mode: u8) -> u16 {
+        let path = decode_path(d);
+        let own = d
+            .get(desc::OWN..desc::OWN + callsign::CALL_LEN)
+            .map(callsign::decode)
+            .unwrap_or_default();
+        let port = d.get(desc::PORT).copied().unwrap_or(0);
+        let desc_mode = d.get(desc::MODE).copied().unwrap_or(0);
+        let qso = {
+            let mut st = self.lock();
+            let qso = st.alloc_qso();
+            st.open_qso(qso, d);
+            qso
+        };
         let mut rest = qso.to_le_bytes().to_vec();
-        rest.push(port);
+        rest.extend_from_slice(&[port, mode, desc_mode]);
+        rest.extend_from_slice(own.trim().as_bytes());
+        rest.push(0);
         rest.extend_from_slice(path.as_bytes());
         self.emit(action::CONNECT, &rest);
         qso
@@ -380,12 +446,12 @@ impl CoreClient for BridgedCore {
         self.lock().drain_rx(qso)
     }
 
-    fn get_f(&mut self, _qso: u16) -> [u8; FRAME_DESC_LEN] {
-        [0u8; FRAME_DESC_LEN]
+    fn get_f(&mut self, qso: u16) -> [u8; FRAME_DESC_LEN] {
+        self.lock().qso_desc(qso)
     }
 
-    fn get_qnum(&mut self, _desc: &[u8]) -> u16 {
-        0
+    fn get_qnum(&mut self, d: &[u8]) -> u16 {
+        self.lock().find_qso(d)
     }
 
     fn check_path(&mut self, _spec: &str) -> u16 {
@@ -448,25 +514,64 @@ fn u16_le(v: &[u8]) -> u16 {
     u16::from_le_bytes([v[0], v[1]])
 }
 
-/// Build a real FlexNet FRAME descriptor from a `"TARGET DIGI1 DIGI2"` path:
-/// the target callsign (internal 7-byte form) at `PEER`, up to 8 digis at
-/// `DIGIS` (stride 7), the digi count at `DIGI_COUNT`. Port/mode left 0 (plain
-/// station). The remaining fields are set by the app / kernel as needed.
-fn build_descriptor(path: &str) -> [u8; FRAME_DESC_LEN] {
+/// `build_frame` (0x14): the 96-byte FRAME descriptor from the two request
+/// strings, `s1` = own call, `s2` = `"PEER [V|VIA] [port] DIGI …"`. Spec: analysis
+/// repo `api-flxapi32-structs.md`, "Connect path" §2 + §4 (FLEXCTL 2000
+/// `build_frame_impl` @ `0x407770`, node mode off; derived from disassembly):
+///
+/// | off | value |
+/// |---|---|
+/// | `+0x00` | peer = first token of `s2` (7 × `0x20` if `s2` is empty) |
+/// | `+0x07` | own call = `s1` |
+/// | `+0x0e` | digi count (0–8) |
+/// | `+0x0f` | 0 |
+/// | `+0x10` | port: 0, or a 1–2-digit number `< 16` given as the first via-element |
+/// | `+0x11` | 1 |
+/// | `+0x28 + 7i` | digipeaters |
+///
+/// Everything else is zero (FLEXCTL leaves stale bytes; zeroing is the spec's
+/// safer choice). Tokens are separated by `,`, space, `\t`, `\n`, `\r` or NUL; a
+/// token whose encoded form starts `"V "` or `"VIA "` is the "via" keyword and
+/// skipped.
+fn build_descriptor(own: &[u8], path: &[u8]) -> [u8; FRAME_DESC_LEN] {
     let mut d = [0u8; FRAME_DESC_LEN];
-    let mut parts = path.split_whitespace();
+    let mut tokens = path
+        .split(|c| matches!(c, b',' | b' ' | b'\t' | b'\n' | b'\r' | 0))
+        .filter(|t| !t.is_empty());
 
-    if let Some(target) = parts.next() {
-        d[desc::PEER..desc::PEER + callsign::CALL_LEN].copy_from_slice(&callsign::encode(target));
+    d[desc::PEER..desc::PEER + callsign::CALL_LEN].copy_from_slice(&match tokens.next() {
+        Some(peer) => callsign::encode_bytes(peer),
+        None => [b' '; callsign::CALL_LEN],
+    });
+    d[desc::OWN..desc::OWN + callsign::CALL_LEN].copy_from_slice(&callsign::encode_bytes(own));
+
+    // Up to 8 via-elements, the "via" keyword skipped.
+    let mut fields: Vec<&[u8]> = tokens
+        .filter(|t| {
+            let e = callsign::encode_bytes(t);
+            !(e.starts_with(b"V ") || e.starts_with(b"VIA "))
+        })
+        .take(desc::MAX_DIGIS)
+        .collect();
+
+    // A leading 1–2-digit number < 16 is the port, not a digipeater.
+    if let Some(first) = fields.first() {
+        if (1..=2).contains(&first.len()) && first.iter().all(u8::is_ascii_digit) {
+            let n = first.iter().fold(0u8, |n, c| n * 10 + (c - b'0'));
+            if n < 16 {
+                d[desc::PORT] = n;
+                fields.remove(0);
+            }
+        }
     }
 
-    let mut count = 0u8;
-    for digi in parts.take(desc::MAX_DIGIS) {
-        let off = desc::DIGIS + count as usize * callsign::CALL_LEN;
-        d[off..off + callsign::CALL_LEN].copy_from_slice(&callsign::encode(digi));
-        count += 1;
+    for (i, digi) in fields.iter().enumerate() {
+        let off = desc::DIGIS + i * callsign::CALL_LEN;
+        d[off..off + callsign::CALL_LEN].copy_from_slice(&callsign::encode_bytes(digi));
     }
-    d[desc::DIGI_COUNT] = count;
+    d[desc::DIGI_COUNT] = fields.len() as u8;
+    d[desc::DIGI_INDEX] = 0;
+    d[desc::MODE] = 1;
     d
 }
 
@@ -518,39 +623,43 @@ mod tests {
     }
 
     #[test]
-    fn init_qso_assigns_qso_locally_and_emits_connect_with_port() {
+    fn init_qso_assigns_qso_locally_and_emits_connect_with_own_call() {
         let (mut core, actions, _) = setup();
-        let desc = build_descriptor("DB0ABC"); // port 0
+        let desc = build_descriptor(b"N0PAX-3", b"DB0ABC"); // port 0, +0x11 = 1
         assert_eq!(core.init_qso(&desc, 1), 1);
         assert_eq!(core.init_qso(&desc, 1), 2, "sidecar assigns QSO numbers");
         let sent = actions.0.lock().unwrap();
-        // CONNECT = {qso:u16 LE, port:u8, path}
+        // CONNECT = {qso u16 LE, port, mode, desc+0x11, own NUL, path}
         assert_eq!(
             sent[0],
-            [&[action::CONNECT, 1, 0, 0], b"DB0ABC".as_ref()].concat()
+            [
+                &[action::CONNECT, 1, 0, 0, 1, 1],
+                b"N0PAX-3\0DB0ABC".as_ref()
+            ]
+            .concat()
         );
     }
 
     #[test]
     fn init_qso_carries_the_frame_descriptor_port() {
         let (mut core, actions, _) = setup();
-        let mut desc = build_descriptor("DB0ABC");
-        desc[desc::PORT] = 2; // app selected port 2
+        let mut desc = build_descriptor(b"N0PAX", b"DB0ABC");
+        desc[desc::PORT] = 2; // app selected port 2 (Paxon sets desc[0x10] itself)
         core.init_qso(&desc, 1);
         let sent = actions.0.lock().unwrap();
         assert_eq!(
             sent[0],
-            [&[action::CONNECT, 1, 0, 2], b"DB0ABC".as_ref()].concat()
+            [&[action::CONNECT, 1, 0, 2, 1, 1], b"N0PAX\0DB0ABC".as_ref()].concat()
         );
     }
 
     #[test]
     fn descriptor_round_trips_target_ssid_and_digis() {
-        let d = build_descriptor("DB0PR-5 DIGI1 DIGI2");
+        let d = build_descriptor(b"N0PAX", b"DB0PR-5 DIGI1 DIGI2");
         assert_eq!(
             &d[0x00..0x07],
             &callsign::encode("DB0PR-5"),
-            "target at +0x00"
+            "peer at +0x00"
         );
         assert_eq!(d[0x0e], 2, "digi count at +0x0e");
         assert_eq!(
@@ -559,6 +668,123 @@ mod tests {
             "first digi at +0x28"
         );
         assert_eq!(decode_path(&d), "DB0PR-5 DIGI1 DIGI2");
+    }
+
+    // ---- build_frame (0x14): Spock's vectors, analysis repo
+    // api-flxapi32-structs.md "Connect path" §4 (fef45d3). They are DERIVED from
+    // the disassembled FLEXCTL token rules (§2), not captured from a live
+    // FLEXCTL; they are the spec until a capture exists.
+
+    /// The expected descriptor: all zero except the given (offset, bytes).
+    fn expect(fields: &[(usize, &[u8])]) -> [u8; FRAME_DESC_LEN] {
+        let mut d = [0u8; FRAME_DESC_LEN];
+        for (off, b) in fields {
+            d[*off..*off + b.len()].copy_from_slice(b);
+        }
+        d
+    }
+
+    #[test]
+    fn build_frame_vector_1_own_call_and_peer() {
+        // "N0PAX-3\0N0NOD\0" — Paxon's request for SSID 3 toward N0NOD.
+        let want = expect(&[
+            (0x00, b"N0NOD \x30"), // peer, SSID 0
+            (0x07, b"N0PAX \x33"), // own, SSID 3
+            (0x11, &[1]),
+        ]);
+        assert_eq!(build_descriptor(b"N0PAX-3", b"N0NOD"), want);
+    }
+
+    #[test]
+    fn build_frame_vector_2_via_keyword_and_digi() {
+        // "N0PAX\0N0NOD via DB0ABC-1\0"
+        let want = expect(&[
+            (0x00, b"N0NOD \x30"),
+            (0x07, b"N0PAX \x30"),
+            (0x0e, &[1]),
+            (0x11, &[1]),
+            (0x28, b"DB0ABC\x31"),
+        ]);
+        assert_eq!(build_descriptor(b"N0PAX", b"N0NOD via DB0ABC-1"), want);
+    }
+
+    #[test]
+    fn build_frame_vector_3_port_from_first_via_element() {
+        // "N0PAX\0N0NOD 2\0" — FLEXCTL leaves the consumed "2     0" at +0x28
+        // (dead, count 0); we zero it, per the spec's "rest 0".
+        let want = expect(&[
+            (0x00, b"N0NOD \x30"),
+            (0x07, b"N0PAX \x30"),
+            (0x10, &[2]),
+            (0x11, &[1]),
+        ]);
+        assert_eq!(build_descriptor(b"N0PAX", b"N0NOD 2"), want);
+    }
+
+    #[test]
+    fn build_frame_token_edge_cases() {
+        // empty s2: peer stays 7 x 0x20
+        assert_eq!(&build_descriptor(b"N0PAX", b"")[0x00..0x07], b"       ");
+        // "V" keyword, comma separators, a number >= 16 is a digi, max 8 digis
+        let d = build_descriptor(b"N0PAX", b"N0NOD V A1,A2 A3 A4 A5 A6 A7 A8 A9");
+        assert_eq!(d[0x0e], 8, "at most 8 digis");
+        assert_eq!(&d[0x28..0x2f], b"A1    \x30");
+        let d = build_descriptor(b"N0PAX", b"N0NOD 16");
+        assert_eq!((d[0x10], d[0x0e]), (0, 1), "16 is not a port");
+        let d = build_descriptor(b"N0PAX", b"N0NOD VIAX");
+        assert_eq!(d[0x0e], 1, "VIAX is a callsign, not the via keyword");
+    }
+
+    #[test]
+    fn dispatch_build_frame_reads_both_request_strings() {
+        // The whole path through the dispatcher: the mailbox request bytes.
+        let (mut core, _, _) = setup();
+        let r = crate::dispatch::dispatch(
+            crate::protocol::cmd::BUILD_FRAME,
+            b"N0PAX-3\0N0NOD\0",
+            &mut core,
+        );
+        assert_eq!(r.status, crate::protocol::STATUS_OK);
+        assert_eq!(r.data, build_descriptor(b"N0PAX-3", b"N0NOD").to_vec());
+        // Paxon's own-call check compares strcall(desc+0x00) with MyCall.
+        assert_ne!(&r.data[0x00..0x07], &r.data[0x07..0x0e], "peer != own");
+    }
+
+    // ---- l2_stat / l2_get_qnum / l2_get_f after l2_init_qso (M3, M4)
+
+    #[test]
+    fn init_qso_reads_connecting_until_the_core_says_otherwise() {
+        let (mut core, _, state) = setup();
+        let q = core.init_qso(&build_descriptor(b"N0PAX-3", b"N0NOD"), 1);
+        assert_eq!(core.stat(0, q), link::CONNECTING as u16, "2 = SABM out");
+        state.lock().unwrap().set_link_state(q, link::CONNECTED);
+        assert_eq!(core.stat(0, q), 5);
+        state.lock().unwrap().push_rx(q, b"x");
+        assert_eq!(core.stat(0, q), 5 | 0x40, "data queued");
+    }
+
+    #[test]
+    fn get_qnum_finds_a_live_qso_by_peer_and_own_call() {
+        let (mut core, _, state) = setup();
+        let d3 = build_descriptor(b"N0PAX-3", b"N0NOD");
+        assert_eq!(core.get_qnum(&d3), 0, "no QSO yet");
+        let q = core.init_qso(&d3, 1);
+        assert_eq!(core.get_qnum(&d3), q);
+        // another own SSID or another peer is a different QSO
+        assert_eq!(core.get_qnum(&build_descriptor(b"N0PAX-4", b"N0NOD")), 0);
+        assert_eq!(core.get_qnum(&build_descriptor(b"N0PAX-3", b"N0XYZ")), 0);
+        // torn down -> gone
+        state.lock().unwrap().set_link_state(q, link::DISCONNECTED);
+        assert_eq!(core.get_qnum(&d3), 0);
+    }
+
+    #[test]
+    fn get_f_returns_the_descriptor_the_qso_was_opened_with() {
+        let (mut core, _, _) = setup();
+        let d = build_descriptor(b"N0PAX-3", b"N0NOD via DB0ABC-1");
+        let q = core.init_qso(&d, 1);
+        assert_eq!(core.get_f(q), d);
+        assert_eq!(core.get_f(99), [0u8; FRAME_DESC_LEN], "unknown QSO");
     }
 
     #[test]

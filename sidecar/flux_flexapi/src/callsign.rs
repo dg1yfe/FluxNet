@@ -11,18 +11,43 @@
 
 pub const CALL_LEN: usize = 7;
 
-/// Encode `"CALL"` or `"CALL-SSID"` into the 7-byte internal form.
+/// Encode `"CALL"` or `"CALL-SSID"` into the 7-byte internal form, following
+/// FLEXCTL's `FUN_401860` (analysis repo, `api-flxapi32-structs.md`, "Connect
+/// path" §2 token rules; derived from disassembly):
+/// * copy up to 6 bytes while each is `0x20 < c < 0x7F` and not `-` or `,`,
+///   upper-cased; pad with `0x20` from the first other byte on;
+/// * byte 6 = `0x30`, or `0x30 | (atoi(p+1) & 0x0F)` if the byte after the copied
+///   part is `-` followed by a digit.
 pub fn encode(call: &str) -> [u8; CALL_LEN] {
-    let (base, ssid) = split_ssid(call);
+    encode_bytes(call.as_bytes())
+}
+
+/// [`encode`] on raw bytes (a token from a request buffer).
+pub fn encode_bytes(tok: &[u8]) -> [u8; CALL_LEN] {
     let mut out = [b' '; CALL_LEN];
-    for (i, ch) in base.chars().take(6).enumerate() {
-        if ch == ',' || (ch as u32) < 0x20 {
+    out[6] = 0x30;
+    let mut i = 0;
+    while i < 6 && i < tok.len() {
+        let c = tok[i];
+        if !(c > 0x20 && c < 0x7F) || c == b'-' || c == b',' {
             break;
         }
-        out[i] = (ch as u8).to_ascii_uppercase();
+        out[i] = c.to_ascii_uppercase();
+        i += 1;
     }
-    out[6] = 0x30 | (ssid & 0x0F);
+    if tok.get(i) == Some(&b'-') && tok.get(i + 1).is_some_and(|c| c.is_ascii_digit()) {
+        out[6] = 0x30 | (atoi(&tok[i + 1..]) & 0x0F) as u8;
+    }
     out
+}
+
+/// C `atoi` on the leading decimal digits (no sign handling needed here).
+fn atoi(b: &[u8]) -> u32 {
+    b.iter()
+        .take_while(|c| c.is_ascii_digit())
+        .fold(0u32, |n, c| {
+            n.wrapping_mul(10).wrapping_add((c - b'0') as u32)
+        })
 }
 
 /// Decode the 7-byte internal form back to `"CALL"` / `"CALL-SSID"`.
@@ -32,13 +57,6 @@ pub fn decode(b: &[u8]) -> String {
     match b.get(6).copied().unwrap_or(0x30) & 0x0F {
         0 => base,
         ssid => format!("{base}-{ssid}"),
-    }
-}
-
-fn split_ssid(call: &str) -> (&str, u8) {
-    match call.split_once('-') {
-        Some((base, ssid)) => (base, ssid.trim().parse().unwrap_or(0)),
-        None => (call, 0),
     }
 }
 
@@ -59,6 +77,20 @@ mod tests {
         assert_eq!(decode(b"DB0ABC\x30"), "DB0ABC");
         assert_eq!(decode(b"DB0ABC\x31"), "DB0ABC-1");
         assert_eq!(decode(b"DL1X  \x30"), "DL1X");
+    }
+
+    #[test]
+    fn encode_follows_flexctl_token_rules() {
+        assert_eq!(&encode("N0PAX-3"), b"N0PAX \x33");
+        assert_eq!(&encode(""), b"      \x30", "empty -> spaces, SSID 0");
+        assert_eq!(&encode("ABCDEFG-1"), b"ABCDEF\x30", "7th char is not '-'");
+        assert_eq!(&encode("DB0ABC-15"), b"DB0ABC\x3f");
+        assert_eq!(
+            &encode("DB0ABC-x"),
+            b"DB0ABC\x30",
+            "'-' not followed by a digit"
+        );
+        assert_eq!(&encode("AB,CD"), b"AB    \x30", "',' ends the call");
     }
 
     #[test]

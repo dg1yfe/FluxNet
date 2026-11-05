@@ -215,6 +215,8 @@ defmodule FluxStation do
             # selected in the FRAME descriptor's port byte — like the original kernel.
             channels: node_channels(c),
             local: c.mycall,
+            # Further own calls a FlexNet app may connect as (any SSID).
+            calls: Enum.reject([c.node_call], &is_nil/1),
             router: router
           ],
           route_refresh_ms: if(router, do: 5_000, else: nil),

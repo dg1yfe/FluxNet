@@ -14,21 +14,39 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     * `:channels` — the ports to serve: `[%{port_id, mod, channel}]`. (`:channel` —
       `{mod, server}` — is still accepted as the single-port form = port 0.)
     * `:local` — this station's callsign (SSID) the shim answers as
+    * `:calls` — further callsigns of this station (e.g. the node call), optional
     * `:link_opts` — extra `L2.Link` opts (`:t1`/`:t3`/`:n2`), optional
 
-  QSO numbers are assigned by the sidecar and arrive in each action. The
-  link-state byte is `1` = connected, `0` = disconnected (the exact FlexNet
-  state codes are a documented RE gap). `send_ui` and monitor are minimal for
-  now; connected mode is the priority path.
+  QSO numbers are assigned by the sidecar and arrive in each action. A connect
+  leaves from the app's own call/SSID (the FRAME descriptor's `+0x07`, e.g.
+  Paxon's `N0PAX-3`), but only if its base callsign is one of this station's
+  (`:local` or `:calls`, any SSID). Otherwise it is refused (logged, QSO reported
+  disconnected), so the station never transmits as a call it isn't configured
+  for. An empty `+0x07` (a client that fills the descriptor itself) falls back to
+  `:local`.
+
+  Link-state pushes carry FlexNet's `QSO[6]` codes, what `l2_stat(0)` returns
+  (analysis repo `api-flxapi32-structs.md` §4, verified in `flexnet.dll`): `2` =
+  connecting (SABM sent), `5` = connected, `1` = disconnected after teardown.
+  Paxon treats `< 2` as not connected. `send_ui` and monitor are minimal for now;
+  connected mode is the priority path.
   """
   @behaviour FluxChannel.FlexApi.Backend
 
   alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.L2.Link
   alias FluxCore.L3.Router
+  require Logger
 
-  @connected 1
-  @disconnected 0
+  # l2_stat(0) / QSO[6] link states.
+  @connecting 2
+  @connected 5
+  @disconnected 1
+
+  # ch_state "port up" for ax_init. The original's ch_state is per-driver L1
+  # status & 0x78 (api-flxapi32-structs.md §4), so 1 is not an original value;
+  # unchanged here, outside the connect-path fix.
+  @ch_up 1
 
   @impl true
   def init(opts) do
@@ -36,6 +54,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
      %{
        ports: ports_from_opts(opts),
        local: Keyword.fetch!(opts, :local),
+       calls: Keyword.get(opts, :calls, []),
        link_opts: Keyword.get(opts, :link_opts, []),
        router: Keyword.get(opts, :router),
        qsos: %{},
@@ -65,28 +84,22 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   @impl true
   # ax_init: report every port up so the client's ch_state(N) reads "operational".
   def handle_action(:init, state),
-    do: {for({id, _} <- state.ports, do: {:ch_state, id, @connected}), state}
+    do: {for({id, _} <- state.ports, do: {:ch_state, id, @ch_up}), state}
 
-  def handle_action({:connect, qso, port, path}, state) do
-    {mod, ch} = channel_for(state, port)
-    [dest | digis] = String.split(path)
-    tx = fn bytes -> mod.send_frame(ch, bytes) end
+  def handle_action({:connect, qso, port, path, meta}, state) do
+    own = source_call(meta, state)
 
-    opts =
-      [local: state.local, remote: dest, tx: tx, owner: self(), path: digis] ++ state.link_opts
+    if own_call?(own, state) do
+      note_modes(qso, meta)
+      start_link(qso, port, path, own, state)
+    else
+      Logger.warning(
+        "[flexapi] connect from #{inspect(own)} refused: not a callsign of this station " <>
+          "(#{Enum.join([state.local | state.calls], ", ")})"
+      )
 
-    {:ok, link} = Link.start_link(opts)
-    :ok = mod.attach(ch, state.local, dest, link)
-    Link.connect(link)
-
-    state = %{
-      state
-      | qsos: Map.put(state.qsos, qso, link),
-        links: Map.put(state.links, link, qso)
-    }
-
-    # The :connected push follows from the link's :connected owner-event.
-    {[], state}
+      {[{:link_state, qso, @disconnected}], state}
+    end
   end
 
   def handle_action({:send, qso, data}, state) do
@@ -122,6 +135,51 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   end
 
   def handle_action({:unknown, _tag, _body}, state), do: {[], state}
+
+  defp start_link(qso, port, path, own, state) do
+    {mod, ch} = channel_for(state, port)
+    [dest | digis] = String.split(path)
+    tx = fn bytes -> mod.send_frame(ch, bytes) end
+
+    opts = [local: own, remote: dest, tx: tx, owner: self(), path: digis] ++ state.link_opts
+
+    {:ok, link} = Link.start_link(opts)
+    :ok = mod.attach(ch, own, dest, link)
+    Link.connect(link)
+
+    state = %{
+      state
+      | qsos: Map.put(state.qsos, qso, link),
+        links: Map.put(state.links, link, qso)
+    }
+
+    # Connecting now (SABM out); :connected follows from the link's owner-event.
+    {[{:link_state, qso, @connecting}], state}
+  end
+
+  # The descriptor's own call, or the station call if the client left it empty.
+  defp source_call(%{own: own}, state) when own in [nil, ""], do: state.local
+  defp source_call(%{own: own}, _state), do: own
+
+  defp own_call?(call, state) do
+    base = base_call(call)
+    Enum.any?([state.local | state.calls], &(base_call(&1) == base))
+  end
+
+  defp base_call(call), do: call |> String.split("-") |> hd() |> String.trim() |> String.upcase()
+
+  # l2_init_qso's `mode` (1 = connect, from l2_fconnect) and the descriptor's
+  # +0x11 (1 = default; 0 = "immediate teardown") are carried through, but what
+  # the original does for other values is _TODO: verify_ (not in the RE yet).
+  # Connect normally and say so, rather than guess.
+  defp note_modes(_qso, %{mode: 1, desc_mode: 1}), do: :ok
+
+  defp note_modes(qso, %{mode: mode, desc_mode: dm}) do
+    Logger.info(
+      "[flexapi] QSO #{qso}: l2_init_qso mode #{mode}, descriptor +0x11 = #{dm}; " <>
+        "semantics not verified, connecting normally"
+    )
+  end
 
   defp subscribe_monitor(%{monitor_subscribed: true} = state, _on?), do: state
   defp subscribe_monitor(state, false), do: state

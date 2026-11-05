@@ -56,8 +56,16 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // l2_version: () -> NUL-terminated kernel version string.
         cmd::L2_VERSION => Reply::ok(core.l2_version()),
 
-        // build_frame: char path[≤256] -> FRAME desc[96]
-        cmd::BUILD_FRAME => Reply::ok(core.build_frame(&cstr(req)).to_vec()),
+        // build_frame: TWO NUL-terminated strings, own call then
+        // "PEER [V|VIA] [port] digis" -> FRAME desc[96], status 1 (FLEXCTL reads
+        // s2 at s1 + strlen(s1) + 1; "Connect path" §2). Reading only the first
+        // string put the own call at +0x00, and Paxon then skipped every SSID
+        // as "my own call": "Keine freie SSID verfügbar" (test report F2).
+        cmd::BUILD_FRAME => {
+            let (own, rest) = split_cstr(req);
+            let (path, _) = split_cstr(rest);
+            Reply::ok(core.build_frame(own, path).to_vec())
+        }
 
         // l2_init_qso: {u8 desc[96]; u8 mode} -> u16 qso
         cmd::L2_INIT_QSO => {
@@ -189,6 +197,14 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             Reply::ok_empty()
         }
 
+        // check_node: status 0, no data = "no node module" (FLEXCTL: status =
+        // node_flag). Explicit on purpose: status 1 would put every client into
+        // node mode, where l2_fconnect refuses unless desc[0x10] == 0x10.
+        cmd::CHECK_NODE => Reply {
+            status: STATUS_FAIL,
+            data: Vec::new(),
+        },
+
         // Any other verified-but-unimplemented command: report failure (status 0)
         // rather than a bogus success.
         _ => Reply::fail(),
@@ -218,6 +234,14 @@ pub(crate) fn i_record(info: Option<Vec<u8>>) -> Vec<u8> {
         rec[4..4 + n].copy_from_slice(&info[..n]);
     }
     rec
+}
+
+/// Split a request at its first NUL: (the string, the bytes after the NUL).
+fn split_cstr(b: &[u8]) -> (&[u8], &[u8]) {
+    match b.iter().position(|&c| c == 0) {
+        Some(i) => (&b[..i], &b[i + 1..]),
+        None => (b, &[]),
+    }
 }
 
 /// Extract a C string (up to the first NUL, else the whole slice) as UTF-8-lossy.
@@ -312,8 +336,17 @@ mod tests {
     #[test]
     fn unsupported_command_fails() {
         let mut core = MockCore::default();
-        let r = dispatch(0x27 /* check_node, not implemented */, &[], &mut core);
+        let r = dispatch(0x2A /* an unimplemented command */, &[], &mut core);
         assert_eq!(r.status, STATUS_FAIL);
+    }
+
+    #[test]
+    fn check_node_reports_no_node_explicitly() {
+        // status 0 and no data, as FLEXCTL with node_flag == 0. Status 1 would
+        // put every client into node mode.
+        let mut core = MockCore::default();
+        let r = dispatch(cmd::CHECK_NODE, &[], &mut core);
+        assert_eq!((r.status, r.data.len()), (STATUS_FAIL, 0));
     }
 
     #[test]

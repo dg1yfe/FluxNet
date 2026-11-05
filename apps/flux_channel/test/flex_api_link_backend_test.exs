@@ -35,11 +35,13 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
 
   test "connect / send / receive over real AX.25 on the bus", %{bstate: bstate, peer: peer} do
     # Connect QSO 1 to DB0PR — starts an L2.Link, SABM goes out, peer accepts.
-    {[], bstate} = LinkBackend.handle_action({:connect, 1, 0, "DB0PR"}, bstate)
+    # The connect itself reports "connecting" (QSO[6] = 2, SABM out).
+    assert {[{:link_state, 1, 2}], bstate} =
+             LinkBackend.handle_action({:connect, 1, 0, "DB0PR", meta("DB0ME")}, bstate)
 
-    # The shim link reaches :connected → a link_state push for the QSO.
+    # The shim link reaches :connected → link_state 5 for the QSO.
     {pushes, bstate} = feed_backend(bstate, peer)
-    assert pushes == [{:link_state, 1, 1}]
+    assert pushes == [{:link_state, 1, 5}]
 
     # Sending on the QSO really delivers an I-frame to the peer over AX.25.
     {[], bstate} = LinkBackend.handle_action({:send, 1, "hello"}, bstate)
@@ -51,13 +53,15 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     assert pushes == [{:rx, 1, "world"}]
   end
 
-  test "disconnect tears the QSO down and pushes link_state 0", %{bstate: bstate, peer: peer} do
-    {[], bstate} = LinkBackend.handle_action({:connect, 1, 0, "DB0PR"}, bstate)
-    {[{:link_state, 1, 1}], bstate} = feed_backend(bstate, peer)
+  test "disconnect tears the QSO down and pushes link_state 1", %{bstate: bstate, peer: peer} do
+    {[{:link_state, 1, 2}], bstate} =
+      LinkBackend.handle_action({:connect, 1, 0, "DB0PR", meta("DB0ME")}, bstate)
+
+    {[{:link_state, 1, 5}], bstate} = feed_backend(bstate, peer)
 
     {[], bstate} = LinkBackend.handle_action({:disconnect, 1}, bstate)
     {pushes, _bstate} = feed_backend(bstate, peer)
-    assert pushes == [{:link_state, 1, 0}]
+    assert pushes == [{:link_state, 1, 1}], "QSO[6] = 1: disconnected after teardown"
   end
 
   test "monitoring turns received frames into trace pushes", %{bstate: bstate, chb: chb} do
@@ -117,10 +121,64 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
 
     # Connect on PORT 1 — the SABM must egress cha1 to reach DB0PR (on bus1). Were
     # it sent on port 0 — which shares no medium with DB0PR — it would never connect.
-    {[], bstate} = LinkBackend.handle_action({:connect, 1, 1, "DB0PR"}, bstate)
+    {[{:link_state, 1, 2}], bstate} =
+      LinkBackend.handle_action({:connect, 1, 1, "DB0PR", meta("DB0ME")}, bstate)
+
     {pushes, _bstate} = feed_backend(bstate, peer)
-    assert pushes == [{:link_state, 1, 1}]
+    assert pushes == [{:link_state, 1, 5}]
   end
+
+  describe "the connect's own call (FRAME +0x07, M2)" do
+    import ExUnit.CaptureLog
+
+    test "the SABM leaves from the app's own SSID (Paxon picks one)", %{bstate: bstate} do
+      # A peer that only accepts DB0ME-3 — so connecting proves the source SSID.
+      {:ok, bus} = SharedBus.start_link()
+      {:ok, cha} = BusChannel.start_link(bus: bus)
+      {:ok, chb} = BusChannel.start_link(bus: bus)
+      :ok = SharedBus.link(bus, BusChannel.ref(cha), BusChannel.ref(chb))
+      peer_tx = fn bytes -> BusChannel.send_frame(chb, bytes) end
+
+      {:ok, peer} =
+        Link.start_link(local: "DB0PR", remote: "DB0ME-3", tx: peer_tx, owner: self())
+
+      :ok = BusChannel.attach(chb, "DB0PR", "DB0ME-3", peer)
+      bstate = %{bstate | ports: %{0 => {BusChannel, cha}}}
+
+      assert {[{:link_state, 7, 2}], bstate} =
+               LinkBackend.handle_action({:connect, 7, 0, "DB0PR", meta("DB0ME-3")}, bstate)
+
+      assert {[{:link_state, 7, 5}], _} = feed_backend(bstate, peer)
+    end
+
+    test "a call that is not this station's is refused, nothing is sent", %{bstate: bstate} do
+      log =
+        capture_log(fn ->
+          assert {[{:link_state, 1, 1}], b} =
+                   LinkBackend.handle_action({:connect, 1, 0, "DB0PR", meta("N0PAX-3")}, bstate)
+
+          assert b.qsos == %{}, "no link started"
+        end)
+
+      assert log =~ ~s(connect from "N0PAX-3" refused)
+    end
+
+    test "an empty own call falls back to the station call", %{bstate: bstate, peer: peer} do
+      assert {[{:link_state, 1, 2}], bstate} =
+               LinkBackend.handle_action({:connect, 1, 0, "DB0PR", meta("")}, bstate)
+
+      assert {[{:link_state, 1, 5}], _} = feed_backend(bstate, peer)
+    end
+
+    test "further station calls (:calls, e.g. the node call) are accepted", %{bstate: bstate} do
+      bstate = %{bstate | calls: ["DB0NOD"]}
+
+      assert {[{:link_state, 1, 2}], _} =
+               LinkBackend.handle_action({:connect, 1, 0, "DB0PR", meta("DB0NOD-2")}, bstate)
+    end
+  end
+
+  defp meta(own), do: %{own: own, mode: 1, desc_mode: 1}
 
   # Receive the next owner-event from the shim's own link (not the peer), fold it
   # into the backend, and return {pushes, new_state}.

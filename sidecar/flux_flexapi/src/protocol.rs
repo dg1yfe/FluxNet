@@ -26,6 +26,7 @@ pub mod cmd {
     pub const L2_INIT_QSO: u8 = 0x16;
     pub const L2_SEND_FRAME: u8 = 0x17;
     pub const L2_GET_QNUM: u8 = 0x18;
+    pub const CHECK_NODE: u8 = 0x27;
     pub const L2_BEF: u8 = 0x19;
     pub const L2_STAT: u8 = 0x1A;
     pub const SET_CHMODE: u8 = 0x1F;

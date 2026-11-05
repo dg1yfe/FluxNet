@@ -21,7 +21,8 @@ pub trait CoreClient {
         b"FluxNet 0.1.0\0".to_vec()
     }
     /// Build a 96-byte FRAME descriptor from a `"<call> <digis…>"` path string.
-    fn build_frame(&mut self, path: &str) -> [u8; FRAME_DESC_LEN];
+    /// `build_frame`: own call `s1` and path `s2` (the two request strings).
+    fn build_frame(&mut self, own: &[u8], path: &[u8]) -> [u8; FRAME_DESC_LEN];
     /// Open a connected-mode QSO for `desc`; returns the QSO number (0 = fail).
     fn init_qso(&mut self, desc: &[u8], mode: u8) -> u16;
     /// "Begin/execute frame" — the connect trigger (`func` 1 from `l2_fconnect`).
@@ -73,7 +74,7 @@ impl CoreClient for MockCore {
     fn ax_exit(&mut self) {
         self.initialized = false;
     }
-    fn build_frame(&mut self, _path: &str) -> [u8; FRAME_DESC_LEN] {
+    fn build_frame(&mut self, _own: &[u8], _path: &[u8]) -> [u8; FRAME_DESC_LEN] {
         [0u8; FRAME_DESC_LEN]
     }
     fn init_qso(&mut self, _desc: &[u8], _mode: u8) -> u16 {

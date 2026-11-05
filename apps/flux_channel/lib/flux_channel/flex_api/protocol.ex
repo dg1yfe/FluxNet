@@ -31,7 +31,8 @@ defmodule FluxChannel.FlexApi.Protocol do
   @typedoc "A decoded action from the sidecar."
   @type action ::
           :init
-          | {:connect, qso :: non_neg_integer(), port :: byte(), path :: binary()}
+          | {:connect, qso :: non_neg_integer(), port :: byte(), path :: binary(),
+             %{own: binary(), mode: byte(), desc_mode: byte()}}
           | {:send, qso :: non_neg_integer(), data :: binary()}
           | {:send_ui, port :: byte(), path :: binary(), pid :: byte(), data :: binary()}
           | {:disconnect, qso :: non_neg_integer()}
@@ -51,8 +52,13 @@ defmodule FluxChannel.FlexApi.Protocol do
   @spec decode_action(binary()) :: action()
   def decode_action(<<@a_init, _::binary>>), do: :init
 
-  def decode_action(<<@a_connect, qso::little-16, port, path::binary>>),
-    do: {:connect, qso, port, path}
+  # CONNECT = {u16 qso; u8 port; u8 mode; u8 desc_mode; own NUL; path}. `own` is
+  # the FRAME descriptor's +0x07 (the app's own call/SSID), `mode` the
+  # l2_init_qso request byte (1 = connect), `desc_mode` the descriptor's +0x11.
+  def decode_action(<<@a_connect, qso::little-16, port, mode, desc_mode, rest::binary>>) do
+    {own, path} = split_cstr(rest)
+    {:connect, qso, port, path, %{own: own, mode: mode, desc_mode: desc_mode}}
+  end
 
   def decode_action(<<@a_send, qso::little-16, data::binary>>), do: {:send, qso, data}
 
