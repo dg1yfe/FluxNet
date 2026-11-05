@@ -71,11 +71,15 @@
   {
    "id": "mailbox.no_case",
    "kind": "rule",
-   "opcode": "04 06 0e 13 28 2d 30 31 32 33 34 3f (+2000: 2e 2f)",
+   "opcode": "04 06 0e 13 28 2d 30 31 32 33 34 3f (> 0x40 too); 2000 only: 2e 2f 37-40",
    "builds": [
     "2000",
     "2002"
    ],
+   "no_case_by_build": {
+    "both": "04 06 0e 13 28 2d 30 31 32 33 34 3f and anything > 0x40",
+    "2000_only": "2e 2f 37 38 39 3a 3b 3c 3d 3e 40 (2000 jump table ends at 0x36; the 2002 kernel has cases)"
+   },
    "description": "Opcodes without a server case: the server echoes ack_pid/cmd_echo, clears cmd, signals Reply, and leaves status and the reply area untouched. A test may only assert the echo fields and cmd==0.",
    "provenance": {
     "grade": "disasm",
@@ -87,7 +91,6 @@
    "doc": "api-conformance.md#55-no-case-opcodes-return-stale-status-d-both-kernels",
    "confirmed_by": [
     "measured.l2_ack_monitor_no_case",
-    "measured.chused_0",
     "measured.opcode_0x50_out_of_range",
     "measured.opcode_0xff_out_of_range"
    ]
@@ -5518,7 +5521,11 @@
      "captures/api-calls-2000-kernel.txt @13:03:14.009"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "no_case_in": [
+    "2000"
+   ],
+   "note": "no case in the 2000 kernel only (its table ends at 0x36); the 2002 kernel HAS a case for 0x3c, so a 2002-faithful server answers it"
   },
   {
    "id": "measured.get_stat_0_0",
@@ -5600,7 +5607,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:14.166"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.check_node_status_0_before",
@@ -5654,7 +5662,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:14.277"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_version_status_0_before.2",
@@ -5733,7 +5742,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:17.420"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.opcode_0xff_out_of_range",
@@ -5759,7 +5769,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:17.467"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_set_monitor_paxon_cfg",
@@ -5857,7 +5868,7 @@
    "reply": {
     "status": 1,
     "written_bytes": 47,
-    "hex": "4e 30 4e 4f 44 20 30 4e 30 50 41 58 20 33 00 00 00 01 cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc 30 20 20 20 20 20 30",
+    "hex": "4e 30 4e 4f 44 20 30 4e 30 50 41 58 20 33 00 00 00 01",
     "compare": "status+hex_cc"
    },
    "provenance": {
@@ -5867,8 +5878,7 @@
      "captures/api-calls-2000-kernel.txt @13:03:18.031"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
-   "note": "reply bytes 0x12..: 0xCC = NOT written by the kernel (harness prefill); a test must treat them as don't-care"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
   },
   {
    "id": "measured.build_frame_n0pax_cq_0",
@@ -5885,7 +5895,7 @@
    "reply": {
     "status": 1,
     "written_bytes": 47,
-    "hex": "43 51 20 20 20 20 30 4e 30 50 41 58 20 30 00 00 00 01 cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc 30 20 20 20 20 20 30",
+    "hex": "43 51 20 20 20 20 30 4e 30 50 41 58 20 30 00 00 00 01",
     "compare": "status+hex_cc"
    },
    "provenance": {
@@ -5895,8 +5905,7 @@
      "captures/api-calls-2000-kernel.txt @13:03:18.093"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
-   "note": "reply bytes 0x12..: 0xCC = NOT written by the kernel (harness prefill); a test must treat them as don't-care"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
   },
   {
    "id": "measured.build_frame_n0pax_n0nod_n0dig_2",
@@ -6060,7 +6069,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:18.352"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "void handler: status untouched in both builds (the handler writes no status)"
   },
   {
    "id": "measured.l2_stat_0_3_poll",
@@ -6169,7 +6179,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:18.565"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_connect.2",
@@ -6224,7 +6235,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:18.565"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_connect.3",
@@ -6279,7 +6291,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:18.565"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_connect.4",
@@ -6334,7 +6347,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:18.565"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_connect.5",
@@ -6389,7 +6403,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:19.684"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_connect.6",
@@ -6444,7 +6459,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:19.684"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_i_prompt",
@@ -7013,7 +7029,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:22.293"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "void handler: status untouched in both builds (the handler writes no status)"
   },
   {
    "id": "measured.l2_send_char_3_0x20",
@@ -7041,7 +7058,7 @@
     ]
    },
    "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
-   "note": "repeated 2 more times identically"
+   "note": "repeated 2 more times identically; void handler: status untouched in both builds (the handler writes no status)"
   },
   {
    "id": "measured.l2_send_char_3_0x0d",
@@ -7068,7 +7085,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:22.560"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "void handler: status untouched in both builds (the handler writes no status)"
   },
   {
    "id": "measured.l2_bef_7_3_commit",
@@ -7095,7 +7113,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:23.867"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "void handler: status untouched in both builds (the handler writes no status)"
   },
   {
    "id": "measured.l2_get_monitor_after_bef7",
@@ -7150,7 +7169,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:23.914"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_after_bef7.2",
@@ -7205,7 +7225,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:23.914"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_after_bef7.3",
@@ -7260,7 +7281,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:23.914"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_after_bef7.4",
@@ -7315,7 +7337,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:23.914"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_after_bef7.5",
@@ -7370,7 +7393,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:24.944"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_after_bef7.6",
@@ -7425,7 +7449,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:24.944"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_i_reply1",
@@ -7507,7 +7532,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:27.311"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "void handler: status untouched in both builds (the handler writes no status)"
   },
   {
    "id": "measured.l2_bef_7_3_commit.2",
@@ -7534,7 +7560,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:28.592"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "void handler: status untouched in both builds (the handler writes no status)"
   },
   {
    "id": "measured.l2_get_monitor_after_puts_bef7",
@@ -7589,7 +7616,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:28.639"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_after_puts_bef7.2",
@@ -7644,7 +7672,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:28.639"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_after_puts_bef7.3",
@@ -7699,7 +7728,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:28.639"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_after_puts_bef7.4",
@@ -7754,7 +7784,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:28.639"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_i_reply2",
@@ -7809,7 +7840,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:31.949"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "void handler: status untouched in both builds (the handler writes no status)"
   },
   {
    "id": "measured.l2_get_i_reply3",
@@ -7864,7 +7896,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:35.851"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "void handler: status untouched in both builds (the handler writes no status)"
   },
   {
    "id": "measured.l2_get_monitor_disc",
@@ -7919,7 +7952,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:35.905"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_disc.2",
@@ -7974,7 +8008,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:35.905"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_disc.3",
@@ -8029,7 +8064,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:35.978"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_disc.4",
@@ -8084,7 +8120,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:35.978"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_stat_0_3_after_disc",
@@ -8128,7 +8165,7 @@
    "reply": {
     "status": 1,
     "written_bytes": 47,
-    "hex": "43 51 20 20 20 20 30 4e 30 50 41 58 20 35 00 00 00 01 cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc 30 20 20 20 20 20 30",
+    "hex": "43 51 20 20 20 20 30 4e 30 50 41 58 20 35 00 00 00 01",
     "compare": "status+hex_cc"
    },
    "provenance": {
@@ -8138,8 +8175,7 @@
      "captures/api-calls-2000-kernel.txt @13:03:39.021"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
-   "note": "reply bytes 0x12..: 0xCC = NOT written by the kernel (harness prefill); a test must treat them as don't-care"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
   },
   {
    "id": "measured.l2_tx_frame_ui_cq",
@@ -8221,7 +8257,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:39.087"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_clr_monitor",
@@ -8248,7 +8285,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:49.175"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "void handler: status untouched in both builds (the handler writes no status)"
   },
   {
    "id": "measured.ax_exit",
@@ -8275,7 +8313,8 @@
      "captures/api-calls-2000-kernel.txt @13:03:49.222"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "void handler: status untouched in both builds (the handler writes no status)"
   },
   {
    "id": "measured.ax_init.2",
@@ -8384,7 +8423,8 @@
      "captures/api-calls-digi-ui.txt @13:07:18.527"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_get_monitor_rx_digi_window.2",
@@ -8439,7 +8479,8 @@
      "captures/api-calls-digi-ui.txt @13:07:18.986"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "no case in BOTH builds (2002 dispatch stub / table bound 0x40)"
   },
   {
    "id": "measured.l2_clr_monitor.2",
@@ -8466,7 +8507,8 @@
      "captures/api-calls-digi-ui.txt @13:07:37.153"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "void handler: status untouched in both builds (the handler writes no status)"
   },
   {
    "id": "measured.ax_exit.2",
@@ -8493,7 +8535,8 @@
      "captures/api-calls-digi-ui.txt @13:07:37.200"
     ]
    },
-   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md"
+   "doc": "../qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md",
+   "note": "void handler: status untouched in both builds (the handler writes no status)"
   }
  ]
 }

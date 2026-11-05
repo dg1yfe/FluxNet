@@ -331,11 +331,10 @@ fn run(v: &Value) -> Res {
     // Measured vectors come from one oracle session (its QSO numbers, link
     // states, traffic, driver). Only what does not depend on that is replayed.
     if grade == "measured" && id.starts_with("measured.") {
-        // The oracle ran the 2000 kernel, whose table ends at 0x36 and has no
-        // 0x2e/0x2f; FluxNet serves the 2002 cases there (no 2000 client
-        // calls them: the 2000 Flxapi32 has no such exports).
-        if op > 0x36 || op == 0x2e || op == 0x2f {
-            return Res::Skip("2000-build 'no case' for a 2002-only opcode FluxNet serves");
+        // "No case" in the measured build only (schema: no_case_in): FluxNet
+        // serves the other build's case, so the stale status does not apply.
+        if v["no_case_in"].as_array().is_some_and(|b| !b.is_empty()) {
+            return Res::Skip("no case in the measured build; FluxNet serves the other build's");
         }
         let r = rig.call(op, &req);
         if !r.echo_ok {
@@ -356,19 +355,9 @@ fn run(v: &Value) -> Res {
                     ))
                 }
             }
-            // build_frame: the live fields only. The 2000 FLEXCTL leaves dead
-            // bytes behind (a consumed port token at +0x28 with digi count 0,
-            // +0x12, and stray bytes past the digis); a descriptor's bytes beyond
-            // +0x11 and the counted digis are don't-care (schema conventions).
+            // build_frame: the generator masks the dead bytes as cc (0583487)
             _ if op == cmd::BUILD_FRAME => {
-                let mut want = hex(reply["hex"].as_str().unwrap_or(""), true);
-                let live = 0x28 + 7 * want.get(0x0e).copied().flatten().unwrap_or(0) as usize;
-                for (i, w) in want.iter_mut().enumerate() {
-                    if (0x12..0x28).contains(&i) || i >= live {
-                        *w = None;
-                    }
-                }
-                match match_hex(&r.reply, &want) {
+                match match_hex(&r.reply, &hex(reply["hex"].as_str().unwrap_or(""), true)) {
                     Ok(()) => Res::Pass,
                     Err(e) => Res::Fail(e),
                 }
