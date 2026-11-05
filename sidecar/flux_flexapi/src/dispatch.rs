@@ -159,12 +159,9 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             };
             let info = req.get(5..).unwrap_or(&[]);
             let info = &info[..(len as usize).min(info.len())];
-            let digis = core
-                .get_f(qso)
-                .map_or(0, |d| d[crate::bridge::desc::DIGI_COUNT]);
-            if fits_on_air(digis, info.len()) {
-                core.send_frame(qso, pid, info);
-            }
+            // into the allocated buffer, dropped without one (bridge send_frame);
+            // buffers are <= 300 bytes, so the 375-byte on-air limit holds
+            core.send_frame(qso, pid, info);
             Reply::keep()
         }
 
@@ -186,7 +183,7 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // l2_puts: {u16 qso; char str[]}
         cmd::L2_PUTS => {
             let qso = u16_at(req, 0).unwrap_or(0);
-            core.puts(qso, req.get(2..).unwrap_or(&[]));
+            core.puts(qso, cstr_bytes(req.get(2..).unwrap_or(&[])));
             Reply::keep()
         }
 
@@ -302,7 +299,7 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // l2_send_char: {u16 qso; u8 ch} -> one byte on the link (link PID)
         cmd::L2_SEND_CHAR => match (u16_at(req, 0), req.get(2)) {
             (Some(qso), Some(&ch)) => {
-                core.send_frame(qso, 0, &[ch]);
+                core.send_char(qso, ch);
                 Reply::keep()
             }
             _ => Reply::keep(),
@@ -457,16 +454,6 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // them, and so does the shim (see Reply).
         _ => Reply::keep(),
     }
-}
-
-/// The on-air builder's size limit (flexnet.dll `FUN_10007250`; analysis repo
-/// `api-flxapi32-structs.md`, `0x15 l2_tx_frame` "Kernel limit"): a frame is
-/// refused if `15 + 7·digis (+1 PID for I/UI) + len > 375`. Both callers here
-/// send I or UI frames, so the PID byte counts. `digis` is capped at 8.
-pub const MAX_ON_AIR: usize = 375;
-
-fn fits_on_air(digis: u8, len: usize) -> bool {
-    15 + 7 * (digis.min(8) as usize) + 1 + len <= MAX_ON_AIR
 }
 
 /// Pad a trace record (`bridge::trace_record`: FRAME descriptor + payload) to the
@@ -719,22 +706,6 @@ mod tests {
         // a status-0 result, then a void command: still 0
         assert_eq!(call(&mut buf, cmd::CHECK_NODE, &[]).0, 0);
         assert_eq!(call(&mut buf, cmd::L2_PUTS, &[1, 0, b'x', 0]).0, 0);
-    }
-
-    #[test]
-    fn frames_over_the_kernel_size_limit_are_refused() {
-        // (l2_tx_frame's limit is the builder's: bridge on_air_frame tests)
-        // l2_send_frame (I, the QSO's digis: none in the mock): 359 sent, 360 dropped
-        let mut core = MockCore::default();
-        for len in [359u16, 360] {
-            let mut r = vec![1, 0];
-            r.extend_from_slice(&len.to_le_bytes());
-            r.push(0xF0);
-            r.extend(std::iter::repeat_n(b'y', len as usize));
-            assert!(dispatch(cmd::L2_SEND_FRAME, &r, &mut core).keep_status);
-        }
-        assert_eq!(core.sent.len(), 1);
-        assert_eq!(core.sent[0].1.len(), 1 + 359);
     }
 
     #[test]

@@ -61,6 +61,22 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     assert pushes == [{:rx, 1, 0xF0, "world"}], "PID from the I-frame"
   end
 
+  test "the link's TX backlog and peer-busy state reach the sidecar (TX_STATUS)", %{
+    bstate: bstate,
+    peer: peer
+  } do
+    {[{:link_state, 1, 2}], bstate} =
+      LinkBackend.handle_action({:connect, 1, 0, "DB0PR", meta("DB0ME")}, bstate)
+
+    {[{:link_state, 1, 5}], bstate} = feed_backend(bstate, peer)
+    {[], bstate} = LinkBackend.handle_action({:send, 1, 0xF0, "x"}, bstate)
+    assert_receive {:l2, link, {:tx_status, 1, 0}} = m, 2000
+    assert {[{:tx_status, 1, 1, 0}], _} = LinkBackend.handle_info(m, bstate)
+    # the peer's RR acknowledges it: backlog 0
+    assert_receive {:l2, ^link, {:tx_status, 0, 0}} = m, 2000
+    assert {[{:tx_status, 1, 0, 0}], _} = LinkBackend.handle_info(m, bstate)
+  end
+
   test "disconnect tears the QSO down and pushes link_state 1", %{bstate: bstate, peer: peer} do
     {[{:link_state, 1, 2}], bstate} =
       LinkBackend.handle_action({:connect, 1, 0, "DB0PR", meta("DB0ME")}, bstate)
@@ -535,6 +551,9 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     # The next owner-event of one of the shim's own links (not the test's peers).
     defp feed_shim(bstate, peers) do
       receive do
+        {:l2, _link, {:tx_status, _, _}} ->
+          feed_shim(bstate, peers)
+
         {:l2, link, _ev} = m ->
           if link in peers, do: feed_shim(bstate, peers), else: LinkBackend.handle_info(m, bstate)
       after
@@ -616,6 +635,9 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
 
   defp dispatch_next(bstate, peer) do
     receive do
+      {:l2, _link, {:tx_status, _, _}} ->
+        dispatch_next(bstate, peer)
+
       {:l2, link, _ev} = m when link != peer ->
         FluxChannel.FlexApi.Dispatch.on_info(m, LinkBackend, bstate)
 
@@ -632,6 +654,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
   # into the backend, and return {pushes, new_state}.
   defp feed_backend(bstate, peer) do
     receive do
+      {:l2, _link, {:tx_status, _, _}} -> feed_backend(bstate, peer)
       {:l2, link, _ev} = m when link != peer -> LinkBackend.handle_info(m, bstate)
       {:l2, ^peer, _ev} -> feed_backend(bstate, peer)
     after

@@ -87,6 +87,9 @@ pub mod push {
     pub const INCOMING: u8 = 0x87;
     /// `{}`: the port states and idents (CH_STATE, IDENT) before it are complete.
     pub const READY: u8 = 0x88;
+    /// `{u16 qso; u8 backlog; u8 flags}`: the QSO's I-frames queued or
+    /// unacknowledged, and `0x08` (REJ outstanding) | `0x10` (peer busy).
+    pub const TX_STATUS: u8 = 0x89;
 }
 
 /// Field offsets in the 96-byte FRAME descriptor (analysis repo,
@@ -142,6 +145,16 @@ pub struct State {
     pending_connect: HashMap<u16, u8>,
     /// Each QSO's `l2_init_qso` mode byte (the kernel's `QSO+4`).
     qso_mode: HashMap<u16, u8>,
+    /// Each QSO's PID for new TX buffers (`l2_set_pid`; `QSO+0x25`, 0xF0 after
+    /// `l2_init_qso`).
+    qso_pid: HashMap<u16, u8>,
+    /// The kernel's TX buffers per QSO ([`TxBufs`]).
+    tx: HashMap<u16, TxBufs>,
+    /// Per QSO: (I-frames queued or unacknowledged, `QSO[7] & 0x18` flags), from
+    /// the core's TX_STATUS pushes plus our own commits since.
+    tx_status: HashMap<u16, (u8, u8)>,
+    /// QSOs with a disconnect requested (`l2_bef` 4/5: `QSO+7 |= 4`).
+    disc_req: std::collections::HashSet<u16>,
     /// Released QSOs (`l2_bef(6)`, descriptor mode 0): the kernel's "torn
     /// down" `QSO+8`; `l2_get_qnum` and `l2_stat` skip them.
     torn_down: std::collections::HashSet<u16>,
@@ -150,6 +163,32 @@ pub struct State {
     qso_seq: HashMap<u16, u64>,
     seq: u64,
 }
+
+/// The kernel's TX buffers of one QSO (2002 `FUN_10005320`, `FUN_10005210`,
+/// `FUN_100050e0`, `FUN_10005150`, `l2_bef` case 7; analysis repo
+/// `api-conformance.md` §5.1). `l2_ialloc` allocates buffers (the chain at
+/// `QSO+0x3c`); `l2_send_char`/`l2_puts` fill the first one, which moves to the
+/// TX queue once full and another char comes; `l2_bef(7)` queues the partly
+/// filled first buffer and drops the rest; `l2_send_frame` fills one buffer
+/// with its record. Each queued buffer is one I-frame. Nothing reaches the
+/// core before a buffer is queued.
+#[derive(Default)]
+struct TxBufs {
+    /// The allocated buffers, the first being filled.
+    bufs: VecDeque<TxBuf>,
+    /// Output column (`QSO+0x2e`), for `l2_puts`' tab expansion; reset by `\r`.
+    col: u8,
+}
+
+struct TxBuf {
+    cap: usize,
+    /// The QSO's PID when the buffer was allocated (node `+6`).
+    pid: u8,
+    data: Vec<u8>,
+}
+
+/// A buffer moved to the TX queue: one I-frame `(PID, info)`.
+type Commit = (u8, Vec<u8>);
 
 /// Monitor slots: up to 20 in flexnet.dll 2002 (29 bytes each at `0x1000ac80`).
 pub const MAX_MONITOR_SLOTS: usize = 20;
@@ -315,6 +354,169 @@ impl State {
             q.pop_front();
         }
     }
+
+    // ---- the TX buffer model (l2_ialloc / send_char / puts / bef 7 / send_frame)
+
+    fn qso_live(&self, qso: u16) -> bool {
+        self.qso_desc.contains_key(&qso) && !self.torn_down.contains(&qso)
+    }
+
+    /// `FUN_100052b0`: may the QSO take `need` more bytes now? Not if it is torn
+    /// down or a disconnect is requested; else if its backlog `n` is 0, or its
+    /// mode is 3, or (`need < 51` and `n < 2`), or (`n < 14` and the peer is not
+    /// busy).
+    fn tx_flow_ok(&self, qso: u16, need: i32) -> bool {
+        if !self.qso_live(qso) || self.disc_req.contains(&qso) {
+            return false;
+        }
+        let (n, flags) = self.tx_status.get(&qso).copied().unwrap_or((0, 0));
+        n == 0
+            || self.qso_mode.get(&qso) == Some(&3)
+            || (need < 0x33 && n < 2)
+            || (n < 0x0e && flags & 0x10 == 0)
+    }
+
+    /// `l2_ialloc(qso, len)` (`FUN_10005320`): make room for `len` more bytes.
+    /// What the allocated buffers still hold counts first; if more is needed,
+    /// QSOs of mode < 2 get `ceil(need / 256)` buffers of 256 bytes, others one
+    /// buffer of `need` bytes; more than 10 buffers or more than 300 bytes per
+    /// buffer, or a failed flow check, is refused (0). The numbers are read
+    /// from the 2002 decompile; the oracle confirms `ialloc(q, 5)` = 1
+    /// (_TODO: verify_ the limits against captures).
+    fn ialloc(&mut self, qso: u16, len: u16) -> bool {
+        if !self.qso_live(qso) {
+            return false;
+        }
+        let mut need = len as i16 as i32;
+        if let Some(t) = self.tx.get(&qso) {
+            if let Some(first) = t.bufs.front() {
+                need += first.data.len() as i32 - first.cap as i32;
+                need -= t.bufs.iter().skip(1).map(|b| b.cap as i32).sum::<i32>();
+            }
+        }
+        if need < 1 {
+            return true;
+        }
+        let (count, size) = if self.qso_mode.get(&qso).copied().unwrap_or(1) < 2 {
+            (((need - 1) >> 8) + 1, 256)
+        } else {
+            (1, need)
+        };
+        if count >= 11 || size >= 0x12d || !self.tx_flow_ok(qso, need) {
+            return false;
+        }
+        let pid = self.qso_pid.get(&qso).copied().unwrap_or(0xF0);
+        let t = self.tx.entry(qso).or_default();
+        for _ in 0..count {
+            t.bufs.push_back(TxBuf {
+                cap: size as usize,
+                pid,
+                data: Vec::new(),
+            });
+        }
+        true
+    }
+
+    /// Queue a buffer: one I-frame; the backlog grows by one.
+    fn committed(&mut self, qso: u16, b: TxBuf) -> Commit {
+        let e = self.tx_status.entry(qso).or_insert((0, 0));
+        e.0 = e.0.saturating_add(1);
+        (b.pid, b.data)
+    }
+
+    /// `l2_send_char(qso, ch)` (`FUN_10005210`): append to the first buffer. A
+    /// full first buffer is queued first; with no buffer (left) the char is
+    /// dropped. Returns (whether it was written, a buffer queued on the way).
+    fn send_char(&mut self, qso: u16, ch: u8) -> (bool, Option<Commit>) {
+        if !self.qso_live(qso) {
+            return (false, None);
+        }
+        let full = match self.tx.get(&qso).and_then(|t| t.bufs.front()) {
+            None => return (false, None),
+            Some(f) => f.data.len() >= f.cap,
+        };
+        let mut done = None;
+        if full {
+            let t = self.tx.get_mut(&qso).expect("present");
+            let b = t.bufs.pop_front().expect("front");
+            let more = !t.bufs.is_empty();
+            done = Some(self.committed(qso, b));
+            if !more {
+                return (false, done);
+            }
+        }
+        let t = self.tx.get_mut(&qso).expect("present");
+        t.bufs.front_mut().expect("front").data.push(ch);
+        t.col = if ch == b'\r' {
+            0
+        } else {
+            t.col.wrapping_add(1)
+        };
+        (true, done)
+    }
+
+    /// `l2_puts(qso, s)` (`FUN_100050e0`): `send_char` per byte, `\t` as blanks
+    /// up to the next multiple of 8 columns (at least one), `\n` as `\r`. (The
+    /// kernel's tab loop would spin forever once the buffers run out; here it
+    /// stops.)
+    fn puts(&mut self, qso: u16, s: &[u8]) -> Vec<Commit> {
+        let mut out = Vec::new();
+        for &c in s {
+            if c == b'\t' {
+                loop {
+                    let (ok, done) = self.send_char(qso, b' ');
+                    out.extend(done);
+                    let col = self.tx.get(&qso).map_or(0, |t| t.col);
+                    if !ok || col & 7 == 0 {
+                        break;
+                    }
+                }
+            } else {
+                let (_, done) = self.send_char(qso, if c == b'\n' { b'\r' } else { c });
+                out.extend(done);
+            }
+        }
+        out
+    }
+
+    /// Take the QSO's first allocated buffer and drop the others (the kernel
+    /// clears the chain head `QSO+0x3c`), keeping the column.
+    fn take_first_buffer(&mut self, qso: u16) -> Option<TxBuf> {
+        let t = self.tx.get_mut(&qso)?;
+        let first = t.bufs.pop_front();
+        t.bufs.clear();
+        first
+    }
+
+    /// `l2_bef(7)`: queue the partly filled first buffer (cut to what it holds;
+    /// an empty one is just freed) and drop the other allocated buffers.
+    fn commit_partial(&mut self, qso: u16) -> Option<Commit> {
+        let first = self.take_first_buffer(qso)?;
+        if first.data.is_empty() {
+            return None;
+        }
+        Some(self.committed(qso, first))
+    }
+
+    /// `l2_send_frame(qso, {len; PID; info})` (`FUN_10005150`): take the first
+    /// allocated buffer (the others are dropped with it); if it holds at least
+    /// `len` bytes, it carries this record (its own PID) as one I-frame; else
+    /// the record is dropped. No buffer: dropped.
+    fn send_frame(&mut self, qso: u16, pid: u8, info: &[u8]) -> Option<Commit> {
+        if !self.qso_live(qso) {
+            return None;
+        }
+        let first = self.take_first_buffer(qso)?;
+        if first.cap < info.len() {
+            return None;
+        }
+        let rec = TxBuf {
+            cap: first.cap,
+            pid,
+            data: info.to_vec(),
+        };
+        Some(self.committed(qso, rec))
+    }
     fn set_link_state(&mut self, qso: u16, st: u8) {
         self.link_state.insert(qso, st);
     }
@@ -351,6 +553,8 @@ impl State {
             q
         };
         self.link_state.insert(qso, 0);
+        self.qso_pid.insert(qso, 0xF0);
+        self.disc_req.remove(&qso);
         if d[desc::MODE] == 0 {
             self.torn_down.insert(qso);
             return 0;
@@ -397,7 +601,8 @@ impl State {
     /// FLEXCTL.EXE). The `QSO[7] & 0x18` bits (REJ pending, peer busy) are not
     /// modelled and read 0.
     fn link_stat(&self, qso: u16) -> u16 {
-        let base = *self.link_state.get(&qso).unwrap_or(&0) as u16;
+        let flags = self.tx_status.get(&qso).map_or(0, |s| s.1 & 0x18) as u16;
+        let base = *self.link_state.get(&qso).unwrap_or(&0) as u16 + flags;
         let has_rx = self.rx.get(&qso).is_some_and(|q| !q.is_empty());
         if has_rx {
             base | 0x40
@@ -885,6 +1090,10 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
             }
             None => PushKind::Other, // not a decodable AX.25 frame, or too long
         },
+        push::TX_STATUS if rest.len() >= 4 => {
+            st.tx_status.insert(u16_le(rest), (rest[2], rest[3]));
+            PushKind::Other
+        }
         push::READY => {
             st.ready = true;
             PushKind::Other
@@ -998,6 +1207,16 @@ impl BridgedCore {
         self.emit(action::CONNECT, &rest);
     }
 
+    /// SEND = `{u16 qso; u8 pid; data}`, one per queued TX buffer (one I-frame).
+    fn send_commits(&self, qso: u16, commits: impl IntoIterator<Item = Commit>) {
+        for (pid, data) in commits {
+            let mut r = qso.to_le_bytes().to_vec();
+            r.push(pid);
+            r.extend_from_slice(&data);
+            self.emit(action::SEND, &r);
+        }
+    }
+
     /// ACCEPT / REFUSE = `{u16 qso; u16 ref}`.
     fn emit_pending(&self, tag: u8, qso: u16, r: u16) {
         let mut b = qso.to_le_bytes().to_vec();
@@ -1097,6 +1316,22 @@ impl CoreClient for BridgedCore {
             self.lock().consume_rx(val, func);
             return;
         }
+        if func == 7 {
+            let done = self.lock().commit_partial(val);
+            self.send_commits(val, done);
+            return;
+        }
+        {
+            // 4 and 5 set the disconnect request (QSO+7 |= 4), which stops
+            // l2_ialloc; 5 (FUN_10007120) and 6 free the TX buffers.
+            let mut st = self.lock();
+            if matches!(func, 4 | 5) {
+                st.disc_req.insert(val);
+            }
+            if matches!(func, 5 | 6) {
+                st.tx.remove(&val);
+            }
+        }
         if func == 6 {
             self.lock().torn_down.insert(val);
         }
@@ -1112,16 +1347,23 @@ impl CoreClient for BridgedCore {
         self.emit(action::DISCONNECT, &r);
     }
 
-    fn ialloc(&mut self, _qso: u16, _len: u16) -> bool {
-        true
+    /// `l2_ialloc` (0x08): the kernel's buffer allocation ([`State::ialloc`]),
+    /// served from the mirror.
+    fn ialloc(&mut self, qso: u16, len: u16) -> bool {
+        self.lock().ialloc(qso, len)
     }
 
-    /// SEND = `{u16 qso; u8 pid; data}`; pid 0 = the link's own PID.
+    /// `l2_send_frame` (0x17): the record goes into an allocated buffer
+    /// ([`State::send_frame`]) and out as one I-frame; without one it is dropped.
     fn send_frame(&mut self, qso: u16, pid: u8, info: &[u8]) {
-        let mut r = qso.to_le_bytes().to_vec();
-        r.push(pid);
-        r.extend_from_slice(info);
-        self.emit(action::SEND, &r);
+        let done = self.lock().send_frame(qso, pid, info);
+        self.send_commits(qso, done);
+    }
+
+    /// `l2_send_char` (0x0A): into the allocated buffer ([`State::send_char`]).
+    fn send_char(&mut self, qso: u16, ch: u8) {
+        let (_, done) = self.lock().send_char(qso, ch);
+        self.send_commits(qso, done);
     }
 
     /// `l2_tx_frame` (0x15): build the on-air frame from the descriptor as the
@@ -1141,9 +1383,10 @@ impl CoreClient for BridgedCore {
         }
     }
 
-    /// `l2_puts`: a text string, sent with the link's PID (pid 0 in SEND).
+    /// `l2_puts` (0x09): into the allocated buffers ([`State::puts`]).
     fn puts(&mut self, qso: u16, s: &[u8]) {
-        self.send_frame(qso, 0, s);
+        let done = self.lock().puts(qso, s);
+        self.send_commits(qso, done);
     }
 
     fn get_i(&mut self, qso: u16) -> Option<(u8, Vec<u8>)> {
@@ -1204,7 +1447,7 @@ impl CoreClient for BridgedCore {
     /// `l2_stat_impl`). Status = the value.
     /// * `func < 0x20`: QSO `val`; 0 if it does not exist or is torn down.
     ///   - 0: `QSO[6] + (QSO[7] & 0x18)`, `| 0x40` with RX data queued (the
-    ///     `& 0x18` bits, REJ pending / peer busy, are not mirrored: 0);
+    ///     `& 0x18` bits, REJ pending / peer busy, from TX_STATUS);
     ///   - 2: the byte `l2_init_qso` sets to 2 (meaning undetermined; 2 here);
     ///   - 6: length of the first queued RX I-frame (what `l2_get_i` returns);
     ///   - 9: number of queued RX I-frames;
@@ -1212,9 +1455,10 @@ impl CoreClient for BridgedCore {
     ///     **0 = may send** (measured 0 on an idle, connected link; vector
     ///     `measured.l2_stat_10_3`). FluxNet's channels queue frames at any time:
     ///     0;
-    ///   - 1 (TX backlog), 3 (retransmits), 4/7 (SRTT), 5 (activity timer), 8
-    ///     (retries): link internals the mirror does not have yet: 0 (_TODO_; 1
-    ///     comes with the TX buffer model).
+    ///   - 1: the TX backlog, I-frames queued or not yet acknowledged (the
+    ///     core's TX_STATUS pushes plus the buffers queued since);
+    ///   - 3 (retransmits), 4/7 (SRTT), 5 (activity timer), 8 (retries): link
+    ///     internals the mirror does not have: 0 (_TODO_).
     /// * `func >= 0x20`: channel `val`. 0x21 = entries in the heard list, 0x28 =
     ///   `ch_state & 0x70`, 0x22-0x26 = the 10-minute statistics (not kept: 0),
     ///   any other = the number of QSOs on the channel.
@@ -1228,6 +1472,7 @@ impl CoreClient for BridgedCore {
             let rx = st.rx.get(&val);
             return match func {
                 0 => st.link_stat(val),
+                1 => st.tx_status.get(&val).map_or(0, |t| t.0 as u16),
                 2 => 2,
                 6 => rx
                     .and_then(|q| q.front())
@@ -1254,6 +1499,7 @@ impl CoreClient for BridgedCore {
     }
 
     fn set_pid(&mut self, qso: u16, pid: u8) {
+        self.lock().qso_pid.insert(qso, pid);
         let mut r = qso.to_le_bytes().to_vec();
         r.push(pid);
         self.emit(action::SET_PID, &r);
@@ -2151,7 +2397,7 @@ mod tests {
             "0 = may send (measured; ipax polls it)"
         );
         assert_eq!((core.stat(0, 99), core.stat(10, 99)), (0, 0), "no such QSO");
-        assert_eq!(core.stat(1, q), 0, "TX queue count: not mirrored yet");
+        assert_eq!(core.stat(1, q), 0, "no TX backlog");
         assert_eq!(core.stat(2, q), 2);
         state.lock().unwrap().push_rx(q, 0xF0, b"abc");
         state.lock().unwrap().push_rx(q, 0xF0, b"de");
@@ -3111,20 +3357,144 @@ mod tests {
     }
 
     #[test]
-    fn send_frame_emits_action_with_qso() {
+    fn send_frame_needs_an_allocated_buffer() {
+        // analysis vector l2_send_frame.help: l2_ialloc(1,5) then the record
         let (mut core, actions, _) = setup();
-        core.send_frame(9, 0xCC, b"data");
-        core.puts(9, b"text");
-        let sent = actions.0.lock().unwrap();
+        let q = core.init_qso(&build_descriptor(b"DB0ME", b"DB0PR"), 1);
+        core.send_frame(q, 0xF0, b"HELP\r");
+        assert!(
+            actions.0.lock().unwrap().is_empty(),
+            "no l2_ialloc: dropped"
+        );
+        assert!(core.ialloc(q, 5));
+        core.send_frame(q, 0xCC, b"HELP\r");
         assert_eq!(
-            sent[0],
-            [&[action::SEND, 9, 0, 0xCC], b"data".as_ref()].concat()
+            *actions.0.lock().unwrap(),
+            vec![[&[action::SEND, 1, 0, 0xCC], b"HELP\r".as_ref()].concat()],
+            "one I-frame with the record's PID"
+        );
+        core.send_frame(q, 0xF0, b"again");
+        assert_eq!(actions.0.lock().unwrap().len(), 1, "the buffer is used up");
+    }
+
+    // ---- the TX buffer model: analysis vectors tx_model.* (sequences of
+    // mailbox requests through the dispatcher)
+
+    fn run(core: &mut BridgedCore, seq: &[(u8, &[u8])]) {
+        for (c, req) in seq {
+            crate::dispatch::dispatch(*c, req, core);
+        }
+    }
+
+    #[test]
+    fn tx_model_send_char_batch_is_one_i_frame() {
+        use crate::protocol::cmd;
+        let (mut core, actions, _) = setup();
+        assert_eq!(core.init_qso(&build_descriptor(b"DB0ME", b"DB0PR"), 1), 1);
+        let mut seq: Vec<(u8, &[u8])> = vec![(cmd::L2_IALLOC, &[1, 0, 5, 0])];
+        for ch in [
+            b"\x01\x00h",
+            b"\x01\x00e",
+            b"\x01\x00l",
+            b"\x01\x00l",
+            b"\x01\x00o",
+        ] {
+            seq.push((cmd::L2_SEND_CHAR, ch));
+        }
+        run(&mut core, &seq);
+        assert!(
+            actions.0.lock().unwrap().is_empty(),
+            "nothing before l2_bef(7)"
+        );
+        run(&mut core, &[(cmd::L2_BEF, &[7, 1, 0])]);
+        assert_eq!(
+            *actions.0.lock().unwrap(),
+            vec![[&[action::SEND, 1, 0, 0xF0], b"hello".as_ref()].concat()],
+            "exactly one I-frame 'hello', not five 1-byte frames"
+        );
+        assert_eq!(core.stat(1, 1), 1, "backlog: one I-frame queued");
+    }
+
+    #[test]
+    fn tx_model_puts_rules_and_no_ialloc() {
+        use crate::protocol::cmd;
+        let (mut core, actions, _) = setup();
+        core.init_qso(&build_descriptor(b"DB0ME", b"DB0PR"), 1);
+        // no buffer: the char (and a puts) is dropped
+        run(
+            &mut core,
+            &[
+                (cmd::L2_SEND_CHAR, b"\x01\x00x"),
+                (cmd::L2_PUTS, b"\x01\x00U\r\x00"),
+                (cmd::L2_BEF, &[7, 1, 0]),
+            ],
+        );
+        assert!(
+            actions.0.lock().unwrap().is_empty(),
+            "silent without l2_ialloc"
+        );
+        // tab -> blanks to the next multiple of 8, \n -> \r; the string ends at NUL
+        run(
+            &mut core,
+            &[
+                (cmd::L2_IALLOC, &[1, 0, 16, 0]),
+                (cmd::L2_PUTS, b"\x01\x00a\tb\n\x00junk"),
+                (cmd::L2_BEF, &[7, 1, 0]),
+            ],
         );
         assert_eq!(
-            sent[1],
-            [&[action::SEND, 9, 0, 0], b"text".as_ref()].concat(),
-            "puts: pid 0 = the link's PID"
+            *actions.0.lock().unwrap(),
+            vec![[&[action::SEND, 1, 0, 0xF0], b"a       b\r".as_ref()].concat()]
         );
+    }
+
+    #[test]
+    fn tx_model_buffers_fill_commit_and_refuse() {
+        let (mut core, actions, state) = setup();
+        let q = core.init_qso(&build_descriptor(b"DB0ME", b"DB0PR"), 1);
+        // 300 bytes on a mode-1 QSO: two 256-byte buffers; a full one is queued
+        // when the next char comes
+        assert!(core.ialloc(q, 300));
+        core.set_pid(q, 0xCC); // later: the allocated buffers keep their PID
+        for _ in 0..257 {
+            core.send_char(q, b'x');
+        }
+        {
+            let sent = actions.0.lock().unwrap();
+            let sends: Vec<_> = sent.iter().filter(|a| a[0] == action::SEND).collect();
+            assert_eq!(sends.len(), 1);
+            assert_eq!((sends[0][3], sends[0].len() - 4), (0xF0, 256));
+        }
+        assert!(core.ialloc(q, 100), "the second buffer still has 255 bytes");
+        // limits: more than 10 buffers, more than 300 bytes per buffer (mode 2)
+        assert!(!core.ialloc(q, 255 + 10 * 256 + 1));
+        let mut d2 = build_descriptor(b"DB0ME", b"DB0XY");
+        d2[desc::PORT] = 1;
+        let q2 = core.init_qso(&d2, 2);
+        assert!(!core.ialloc(q2, 301) && core.ialloc(q2, 300));
+        // flow control: 14 I-frames outstanding, or a busy peer with 2
+        state.lock().unwrap().tx_status.insert(q2, (14, 0));
+        assert!(!core.ialloc(q2, 400 - 300 + 300), "backlog 14");
+        state.lock().unwrap().tx_status.insert(q2, (2, 0x10));
+        assert!(!core.ialloc(q2, 301 + 50));
+        state.lock().unwrap().tx_status.insert(q2, (1, 0x10));
+        assert!(core.ialloc(q2, 300 + 50), "small, backlog < 2");
+        // a disconnect request stops l2_ialloc
+        core.bef(4, q2);
+        assert!(!core.ialloc(q2, 1000));
+        assert_eq!(
+            core.stat(0, q2) & 0x18,
+            0x10,
+            "peer busy shows in l2_stat(0)"
+        );
+    }
+
+    #[test]
+    fn tx_status_pushes_set_the_backlog_and_flags() {
+        let (mut core, _, state) = setup();
+        let q = core.init_qso(&build_descriptor(b"DB0ME", b"DB0PR"), 1);
+        apply_push(&[push::TX_STATUS, q as u8, 0, 3, 0x08], &state);
+        assert_eq!((core.stat(1, q), core.stat(0, q)), (3, 0x08));
     }
 
     #[test]

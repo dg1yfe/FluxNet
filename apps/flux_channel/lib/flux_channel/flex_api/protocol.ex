@@ -39,6 +39,7 @@ defmodule FluxChannel.FlexApi.Protocol do
   @p_rx_frame 0x86
   @p_incoming 0x87
   @p_ready 0x88
+  @p_tx_status 0x89
 
   @typedoc "A decoded action from the sidecar."
   @type action ::
@@ -68,6 +69,7 @@ defmodule FluxChannel.FlexApi.Protocol do
           | {:rx_frame, port :: byte(), ax25 :: binary()}
           | {:incoming, ref :: non_neg_integer(), port :: byte(), ax25 :: binary()}
           | :ready
+          | {:tx_status, qso :: non_neg_integer(), backlog :: non_neg_integer(), flags :: byte()}
           | {:routes,
              [{dest :: String.t(), neighbour :: String.t(), metric :: byte(), type :: byte()}]}
 
@@ -168,6 +170,12 @@ defmodule FluxChannel.FlexApi.Protocol do
   # READY = {}: the port states and idents pushed before it are complete; the
   # sidecar's ax_init waits for it (Dispatch appends it to every INIT's pushes).
   def encode_push(:ready), do: <<@p_ready>>
+
+  # TX_STATUS = {u16 qso; u8 backlog; u8 flags}: the QSO's I-frames queued or
+  # unacknowledged (capped at 255) and 0x08 REJ outstanding | 0x10 peer busy;
+  # the sidecar's l2_stat(1)/(0) and l2_ialloc flow check read them.
+  def encode_push({:tx_status, qso, n, flags}),
+    do: <<@p_tx_status, qso::little-16, min(n, 255), flags>>
 
   # Routes: repeated [dest\0][neighbour\0][metric][type]; a neighbour "#N" = port N.
   def encode_push({:routes, routes}) do

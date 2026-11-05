@@ -35,6 +35,10 @@ pub trait CoreClient {
     /// Transmit a FRAME descriptor + payload (the `l2_tx_frame` path).
     fn tx_frame(&mut self, desc: &[u8], payload: &[u8]) -> bool;
     fn puts(&mut self, qso: u16, s: &[u8]);
+    /// `l2_send_char`: one byte into the QSO's TX buffer.
+    fn send_char(&mut self, qso: u16, ch: u8) {
+        self.send_frame(qso, 0, &[ch]);
+    }
     /// Poll one received I-frame record for a QSO (320-byte record, or None).
     /// The next received I-frame of `qso`: `(PID, info)`.
     fn get_i(&mut self, qso: u16) -> Option<(u8, Vec<u8>)>;

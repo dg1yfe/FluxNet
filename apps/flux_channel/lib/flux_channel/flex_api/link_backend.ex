@@ -249,7 +249,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
         tx = fn bytes -> mod.send_frame(ch, bytes) end
 
         opts =
-          [local: p.own, remote: p.peer, tx: tx, owner: self(), data_pid: true] ++
+          [local: p.own, remote: p.peer, tx: tx, owner: self(), data_pid: true, notify_tx: true] ++
             port_link_opts(state, p.port)
 
         {:ok, link} = Link.start_link(opts)
@@ -498,7 +498,15 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     tx = fn bytes -> mod.send_frame(ch, bytes) end
 
     opts =
-      [local: own, remote: dest, tx: tx, owner: self(), path: digis, data_pid: true] ++
+      [
+        local: own,
+        remote: dest,
+        tx: tx,
+        owner: self(),
+        path: digis,
+        data_pid: true,
+        notify_tx: true
+      ] ++
         port_link_opts(state, port)
 
     {:ok, link} = Link.start_link(opts)
@@ -606,6 +614,11 @@ defmodule FluxChannel.FlexApi.LinkBackend do
 
   # Our links run with data_pid: true, so the I-frame's PID comes along.
   def handle_info({:l2, link, {:data, info, pid}}, state), do: deliver(link, pid, info, state)
+
+  # The link's send backlog / REJ / peer-busy changed (L2.Link notify_tx).
+  def handle_info({:l2, link, {:tx_status, n, flags}}, state) do
+    push_for(link, state, fn qso -> {:tx_status, qso, n, flags} end)
+  end
 
   def handle_info({:l2, link, {:disconnected, _reason}}, state) do
     case forget_link(state, link) do

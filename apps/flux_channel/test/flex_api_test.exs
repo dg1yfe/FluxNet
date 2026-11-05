@@ -53,6 +53,8 @@ defmodule FluxChannel.FlexApiTest do
       assert <<0x86, 3, "ax25">> = Protocol.encode_push({:rx_frame, 3, "ax25"})
       assert <<0x87, 2, 1, 4, "sabm">> = Protocol.encode_push({:incoming, 0x0102, 4, "sabm"})
       assert <<0x88>> = Protocol.encode_push(:ready)
+      assert <<0x89, 3, 0, 2, 0x10>> = Protocol.encode_push({:tx_status, 3, 2, 0x10})
+      assert <<0x89, 3, 0, 255, 0>> = Protocol.encode_push({:tx_status, 3, 999, 0})
 
       assert <<0x84, "DB0FBB\0#0\0", 5, 2>> =
                Protocol.encode_push({:routes, [{"DB0FBB", "#0", 5, 2}]})

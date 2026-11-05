@@ -215,6 +215,35 @@ Not yet:
 - **Live validation** on real Windows against an unmodified FlexNet client, and a
   Windows-CI job that builds this crate.
 
+## Sending data: the kernel's TX buffers
+
+The shim sends connected-mode data the way both original kernels do (analysis
+repo `api-conformance.md` §5.1; the 2002 code and the oracle's captures of the
+2000 kernel). Nothing goes on air per call:
+
+- `l2_ialloc(qso, len)` allocates TX buffers: 256-byte buffers for QSOs of mode
+  < 2 (`l2_fconnect`, incoming connects), one buffer of `len` bytes otherwise;
+  refused (0) for more than 10 buffers, more than 300 bytes per buffer, or when
+  the link is congested (14 I-frames outstanding, or a busy peer) or a disconnect
+  is pending. The exact limits are from the 2002 decompile (_TODO: verify_
+  against the oracle captures).
+- `l2_send_char` and `l2_puts` fill the first buffer. `l2_puts` expands `\t` to
+  the next multiple of 8 columns and turns `\n` into `\r`. A full buffer is
+  queued when the next character comes.
+- `l2_bef(qso, 7)` queues the partly filled buffer, and `l2_send_frame` fills one
+  buffer with its record. Each queued buffer is **one I-frame**, on air no larger
+  than the port's `paclen`.
+
+> **Silent without `l2_ialloc`.** `l2_send_char`, `l2_puts` and `l2_send_frame`
+> drop their data when no buffer is allocated, exactly as the original kernels
+> do. An app that writes without calling `l2_ialloc` first sends nothing, with no
+> error. The known apps allocate first: Paxon (`l2_ialloc` + `l2_send_frame`),
+> TNC32 (`l2_ialloc(handle, 300)` before sending), flxnod32 (`l2_ialloc`-gated
+> output), flextalk (`l2_ialloc` + `l2_send_char`, _inferred_).
+
+`l2_get_i` returns the oldest received I-frame until `l2_bef(qso, 0x0f)` (or
+`0x11`) consumes it.
+
 ## Opcode coverage
 
 Against the 2002 kernel's `api_server_thread` switch (flexnet.dll) and the
