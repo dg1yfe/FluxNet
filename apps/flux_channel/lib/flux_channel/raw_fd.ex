@@ -16,6 +16,9 @@ defmodule FluxChannel.RawFd do
   The helper exits immediately after handing over the fd; the wrapped socket keeps
   working in the core (using an already-open raw socket needs no privilege).
 
+  Known issue: the received fd itself is never closed (one leaked fd per `open/1`;
+  `:socket.open/2` dups it). See `docs/known-issues.md`.
+
   ## Options
     * `:mode` — `:raw` (default; AX.25 raw IP, proto 93) or `:udp` (an ordinary
       UDP socket — needs no privilege, used to test this path)
