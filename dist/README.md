@@ -191,6 +191,33 @@ VirtualStores. Each of them runs, once, in a normal (non-admin) command prompt:
 > reg delete "HKCU\Software\Classes\VirtualStore\MACHINE\SOFTWARE\WOW6432Node\FlexNet" /v Home /f
 ```
 
+#### FlexNet apps that bring their own `flxapi32.dll` (flextalk, maybe TNC32)
+
+`Home` only reaches apps that load `<Home>\flxapi32.dll` themselves, as Paxon
+does. An app **linked against** `FLXAPI32.dll` (it is in its import table)
+gets it from the normal Windows DLL search order, which tries the **app's own
+directory first**. A flextalk sitting in an old FlexNet directory therefore
+keeps loading the original `FLXAPI32.dll` next to it, whatever `Home` says
+(measured on Windows 11 with flextalk 2000). TNC32 is probably the same
+(not verified). The original DLL then looks for the original kernel and
+reports it as not loaded.
+
+To point such an app at FluxNet, do **one** of these in the app's directory
+(close the app first):
+
+- **Rename the old DLL** there, e.g. `FLXAPI32.dll` → `FLXAPI32.dll.orig`, and
+  make sure the app finds FluxNet's copy some other way: copy
+  `C:\Program Files\FluxNet\flxapi32.dll` into the directory (see below), or
+  put `C:\Program Files\FluxNet` on the `PATH`. Renaming alone is not enough,
+  because `Home` is not part of the DLL search order.
+- **Copy FluxNet's `flxapi32.dll` next to the app**, replacing the old one
+  (keep the original as `FLXAPI32.dll.orig`). This is the simplest fix. Repeat
+  the copy after a FluxNet upgrade.
+
+To go back, delete the copied DLL and rename `FLXAPI32.dll.orig` back.
+Windows file names are case-insensitive, so `FLXAPI32.dll` and `flxapi32.dll`
+are the same file.
+
 #### Command-line options
 
 | option | effect |
