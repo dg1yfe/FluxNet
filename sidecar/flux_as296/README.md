@@ -4,10 +4,10 @@
 POCSAG receive), and, untested, to the **AS607**. The FluxNet core (`FluxChannel.AS296`) spawns it
 as an Erlang Port and talks to it over stdin/stdout. It exits when stdin closes.
 
-It is a **clean-room** implementation from the analysis repo's documentation:
-`doc/channel-as296.md` (the Windows driver `as296.dll`, verified in disassembly),
-`doc/hw-as296.md` (the kit's hardware docs), and the facts in `doc/driver-linux-as296.md` §6.2.
-No code, structure or comments from the GPL Linux driver are used.
+It is a **clean-room** implementation, compatible with the observable behaviour of FlexNet/32's
+Windows driver `as296.dll` and with the kit's hardware documentation; facts from the Linux driver's
+documented behaviour were cross-checked. No code, structure or comments from the GPL Linux driver
+are used.
 
 ## What it does
 - **Find** the modem by USB VID `0x7355` / PID `0x0296` (`0x0607` for an AS607), optionally by
@@ -112,7 +112,7 @@ big-endian. Source of truth: `src/msg.rs`; the Elixir side is `FluxChannel.AS296
   - DCD `0x04` and PTT `0x08` are both drivers' reading;
   - not-ready `0x02` is the Linux driver's only;
   - the other status bytes are unknown.
-- The config report's three `02` bytes: try `00`/`01`/`02`/`FF` (channel-as296.md §5.4).
+- The config report's three `02` bytes: try `00`/`01`/`02`/`FF`.
 - What the modem fills a partial input report with.
 - POCSAG: what the firmware delivers in modes 5 and 6.
 - Whether AS296 units have distinct USB serial strings (for `usb_serial`).

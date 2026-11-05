@@ -28,9 +28,9 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   for. An empty `+0x07` (a client that fills the descriptor itself) falls back to
   `:local`.
 
-  Link-state pushes carry FlexNet's `QSO[6]` codes, what `l2_stat(0)` returns
-  (analysis repo `api-flxapi32-structs.md` §4, verified in `flexnet.dll`): `2` =
-  connecting (SABM sent), `5` = connected, `1` = disconnected after teardown.
+  Link-state pushes carry FlexNet's link-state codes, what `l2_stat(0)` returns
+  to an application (as the original kernel reports them): `2` = connecting
+  (SABM sent), `5` = connected, `1` = disconnected after teardown.
   Paxon treats `< 2` as not connected. `send_ui` and monitor are minimal for now;
   connected mode is the priority path.
 
@@ -53,13 +53,13 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   alias FluxCore.L3.Router
   require Logger
 
-  # l2_stat(0) / QSO[6] link states.
+  # l2_stat(0) link states.
   @connecting 2
   @connected 5
   @disconnected 1
 
   # ch_state "port up" for ax_init. The original's ch_state is per-driver L1
-  # status & 0x78 (api-flxapi32-structs.md §4), so 1 is not an original value;
+  # status & 0x78, so 1 is not an original value;
   # unchanged here, outside the connect-path fix.
   @ch_up 1
 
@@ -219,13 +219,12 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     {[], state}
   end
 
-  # l2_bef teardown (analysis repo api-flxapi32-structs.md, "l2_bef funcs 1-6",
-  # verified in both kernels): func 4 -> :flush (DISC once the queued data is
-  # acked), 5 -> :discard (drop it, DISC at once), 3 -> :abort (DM), 6 ->
-  # :release (nothing sent, QSO[6] = 0). The link-state push follows from the
-  # link's :disconnected owner-event, except where the original ends in state 0
-  # at once: a release, and any teardown of a connect still in progress (event
-  # 0x58 in state 2 -> 0 without a frame; event 0x80 in state 2 -> DM, 0).
+  # l2_bef teardown, as both original kernels behave: func 4 -> :flush (DISC
+  # once the queued data is acked), 5 -> :discard (drop it, DISC at once), 3 ->
+  # :abort (DM), 6 -> :release (nothing sent, link state 0). The link-state push
+  # follows from the link's :disconnected owner-event, except where the original
+  # ends in state 0 at once: a release, and any teardown of a connect still in
+  # progress (funcs 4/5 send nothing then; func 3 sends a DM).
   def handle_action({:disconnect, qso, kind}, state) do
     case state.qsos do
       %{^qso => link} -> teardown(state, qso, link, kind, Link.state(link))
@@ -301,13 +300,11 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     {[], state}
   end
 
-  # l2_set_link(a, b) (2002 kernel FUN_10005020): QSO a's partner := b and QSO
-  # b's := a, each only if it is a valid QSO number (1..1000); 0 unlinks. With a
+  # l2_set_link(a, b) (2002 kernel behaviour): QSO a's partner := b and QSO b's
+  # := a, each only if it is a valid QSO number (1..1000); 0 unlinks. With a
   # partner, the kernel hands a QSO's received data to the partner's TX queue
-  # instead of to the app (gateway-ipc.md, "QSO Data": LCB+0x13 = peer qsonum ->
-  # FUN_100062c0 -> l2_send_frame_core). FluxNet forwards each received I-frame
-  # with its PID; that the original first assembles lines (FUN_100062c0) is
-  # _TODO: verify_.
+  # instead of to the app. FluxNet forwards each received I-frame with its PID;
+  # whether the original first assembles lines is _TODO: verify_.
   def handle_action({:set_link, a, b}, state) do
     splice = state.splice |> set_partner(a, b) |> set_partner(b, a)
     {[], %{state | splice: splice}}
@@ -376,7 +373,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     drop_link(state, qso, link)
   end
 
-  # Forget a QSO's link at once and report QSO[6] = 0. Stopping the link (after
+  # Forget a QSO's link at once and report link state 0. Stopping the link (after
   # anything already cast to it) keeps it from answering for the address later.
   defp drop_link(state, qso, link) do
     {_, state} = forget_link(state, link)
@@ -607,7 +604,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
 
   @impl true
   # The station stops: DISC every connected QSO and wait briefly for the UAs
-  # (Sulu's x64 test, X2: a stopped station left its peer polling).
+  # (a stopped station used to leave its peer polling).
   def shutdown(state) do
     state.links |> Map.keys() |> Link.disconnect_all(2_000)
     :ok

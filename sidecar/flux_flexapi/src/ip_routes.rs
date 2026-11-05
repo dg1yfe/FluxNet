@@ -1,6 +1,5 @@
 //! The `Global\FlexNet IP Routes` shared region that FlexNet's **iprmgr** plugin
-//! maps directly (verified in the analysis project's `ip-over-ax.md` §9 /
-//! `gui-iprmgr.md`). iprmgr's `ipr(1)` probe **unloads** the plugin unless the
+//! maps directly. iprmgr's `ipr(1)` probe **unloads** the plugin unless the
 //! region exists *and* its version token (dword `[5]`, at `+0x14`) is `8` — so an
 //! all-zero mapping is not enough; the header must be written.
 //!

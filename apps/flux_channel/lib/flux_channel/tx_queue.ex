@@ -1,8 +1,7 @@
 defmodule FluxChannel.TxQueue do
   @moduledoc """
-  A port's TX queue, released through `FluxChannel.ChannelAccess`: FlexNet's
-  per-port queue (`ca_send_or_queue` `0x10008080`) drained by `ca_tick`
-  (`0x10007de0`) **only while the gate is open**. A functional value kept in a
+  A port's TX queue, released through `FluxChannel.ChannelAccess`: like
+  FlexNet's per-port queue, drained **only while the gate is open**. A functional value kept in a
   transport's state; the transport
 
     * calls `push/3` for each frame from L2,

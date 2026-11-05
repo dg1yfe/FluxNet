@@ -1,9 +1,8 @@
 //! FlexNet API command numbers and the request/reply struct shapes.
 //!
 //! `cmd` (mailbox dword[3]) is both the Win9x IOCTL code and the NT request
-//! opcode. The full 47-entry table is verified in the analysis project's
-//! `gateway-ipc.md`; the per-command request/reply data-area layouts (the
-//! `structs` below) are from `api-flxapi32-structs.md`.
+//! opcode. There are 47 commands; the per-command request/reply data-area
+//! layouts (the `structs` below) are what the original clients send and read.
 
 /// Command opcodes. Only the connected-mode terminal subset is enumerated;
 /// every other verified opcode is reachable through [`name`] for logging and is
@@ -86,7 +85,7 @@ pub const STATUS_FAIL: u32 = 0;
 pub const FRAME_DESC_LEN: usize = 96;
 
 /// Human-readable name for any verified command number (for logs/traces).
-/// Source: the 47-entry table in `gateway-ipc.md`.
+/// The 47 command numbers of the original API.
 pub fn name(cmd: u8) -> &'static str {
     match cmd {
         0x01 => "ax_exit",

@@ -47,8 +47,7 @@ defmodule FluxCore.FlexNetImport do
   `HKCU\\Software\\Classes\\VirtualStore\\MACHINE\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32`,
   and a non-elevated kernel reads it back from there. Run elevated, it writes
   `HKLM\\SOFTWARE\\WOW6432Node\\FlexNet` and does not see the VirtualStore copy
-  (oracle stage 1, analysis repo
-  `qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md`, Windows 11 ARM64).
+  (measured with the original FlexNet/32 on Windows 11 ARM64).
   The VirtualStore is per user: the importer finds it for the user it runs as
   (the installer elevates the same user in admin-approval mode; another admin
   account has its own `HKCU`).
@@ -274,9 +273,9 @@ defmodule FluxCore.FlexNetImport do
   defp map_channel(%{channel: n, values: v}) do
     case dll_name(v) do
       d when d in ["6pack.dll", "6pack"] ->
-        # The channel's HF rate (Baudrates, u16 / 100) is 6PACK.DLL's only
-        # source for it; missing or 0 disables the channel (channel-6pack.md
-        # "HF bit rate"). So such a channel is not imported as a port.
+        # The channel's HF rate (Baudrates, u16 / 100) is FlexNet's only source
+        # for it; missing or 0 disables the channel there. So such a channel is
+        # not imported as a port.
         case u16_0(v, "Baudrates") do
           b when is_integer(b) and b > 0 ->
             {:port, sixpack_port(n, v)}
@@ -322,7 +321,7 @@ defmodule FluxCore.FlexNetImport do
       speed: int(v, "COM Baudrate"),
       channel: 0,
       txd: txdelay(v),
-      # REG_BINARY u16 per channel (channel-6pack.md): Baudrates = HF baud / 100,
+      # REG_BINARY u16 per channel: Baudrates = HF baud / 100,
       # Modes bit 7 = duplex. Little-endian is _inferred_ (x86).
       baud: with(b when is_integer(b) and b > 0 <- u16_0(v, "Baudrates"), do: b * 100),
       duplex: with(m when is_integer(m) <- u16_0(v, "Modes"), do: Bitwise.band(m, 0x80) != 0),
@@ -331,7 +330,7 @@ defmodule FluxCore.FlexNetImport do
     }
   end
 
-  # as296.dll (channel-as296.md §3): REG_DWORD Mode/TxD9600/TxD4800/TxD1200,
+  # as296.dll's configuration: REG_DWORD Mode/TxD9600/TxD4800/TxD1200,
   # read with the DLL's own defaults and clamps, including its bug: an
   # out-of-range TxD4800 falls back to 12 (the 9600 default), not 16.
   defp as296_port(n, v) do

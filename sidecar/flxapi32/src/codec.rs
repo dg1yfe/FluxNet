@@ -1,7 +1,7 @@
 //! Pure, host-testable pieces of the client DLL: the local helpers the original
 //! `Flxapi32.dll` (2000 build) computes without the kernel, and the request
-//! encoders whose byte layout matters. Each function cites the original's code
-//! (`work/unpacked/Flxapi32.dll`, image base `0x10000000`, capstone disassembly).
+//! encoders whose byte layout matters, each behaving like the original export of
+//! the same name.
 
 /// FRAME descriptor size and the fields the client touches.
 pub const FRAME_LEN: usize = 0x60;
@@ -21,7 +21,7 @@ pub mod desc {
     pub const DIGIS: usize = 0x28; // 7 bytes each
 }
 
-/// `build_call(out7, ascii)` @ `0x10003ea0`: up to 6 chars, each `0x20 < c < 0x7F`
+/// `build_call(out7, ascii)`: up to 6 chars, each `0x20 < c < 0x7F`
 /// and not `-`/`,`, upper-cased; from the first other char on, pad with spaces
 /// (the source pointer stops there). Byte 6 = `'0'`, or `'0' | (atoi & 0x0F)` when
 /// that char is `-` followed by a digit. Returns the SSID byte in that case, else 0.
@@ -52,7 +52,7 @@ pub fn build_call(ascii: &[u8]) -> ([u8; 7], u8) {
     (out, 0)
 }
 
-/// `strcall(out, in7)` @ `0x10003e40`: render a 7-byte internal call. For each of
+/// `strcall(out, in7)`: render a 7-byte internal call. For each of
 /// the 6 chars: `< 0x20` → `'^'` + (c + 0x40); space and `,` are skipped; others
 /// copied (no case change). Then `-N` if `in7[6] & 0x0F` is nonzero.
 pub fn strcall(in7: &[u8]) -> Vec<u8> {
@@ -73,10 +73,10 @@ pub fn strcall(in7: &[u8]) -> Vec<u8> {
     s
 }
 
-/// `strpath(out, FRAME*)` @ `0x10003f50`: the port number (decimal) when node mode
+/// `strpath(out, FRAME*)`: the port number (decimal) when node mode
 /// is off and `desc[0x10] != 0`, then each digipeater rendered with [`strcall`],
 /// separated by a single space. (The peer is **not** part of it.) `node` is the
-/// `check_node()` result the original queries at `0x10003f69`.
+/// `check_node()` result the original queries.
 pub fn strpath(d: &[u8], node: bool) -> Vec<u8> {
     let mut s = Vec::new();
     if d.len() < FRAME_LEN {
@@ -101,8 +101,8 @@ pub fn strpath(d: &[u8], node: bool) -> Vec<u8> {
     s
 }
 
-/// Two strings in one buffer, as `build_frame` (`0x10002ff0`) and `l2_check_path`
-/// (`0x10002a70`) send them: `wsprintfA(buf, "%s %s", a, b)` with the separating
+/// Two strings in one buffer, as `build_frame` and `l2_check_path`
+/// send them: `wsprintfA(buf, "%s %s", a, b)` with the separating
 /// space then overwritten by NUL → `a \0 b \0`, zero-padded to `size`.
 pub fn two_strings(a: &[u8], b: &[u8], size: usize) -> Vec<u8> {
     let mut v = Vec::with_capacity(size);
@@ -115,7 +115,7 @@ pub fn two_strings(a: &[u8], b: &[u8], size: usize) -> Vec<u8> {
     v
 }
 
-/// The UI fields `l2_send_ui` (`0x10002b60`) sets on the `build_frame` descriptor
+/// The UI fields `l2_send_ui` sets on the `build_frame` descriptor
 /// before `l2_send_f`: +0x11=1, +0x12=pid, +0x13=0x0A, +0x14=1, +0x15=flag, +0x19=1,
 /// +0x1e=len, +0x20=payload pointer.
 pub fn set_ui_fields(d: &mut [u8], pid: u8, flag: u8, len: u16, ptr: u32) {
@@ -129,7 +129,7 @@ pub fn set_ui_fields(d: &mut [u8], pid: u8, flag: u8, len: u16, ptr: u32) {
     d[desc::PTR..desc::PTR + 4].copy_from_slice(&ptr.to_le_bytes());
 }
 
-/// `l2_tx_frame` (`0x100030b0`) request: the 96-byte descriptor, then the payload
+/// `l2_tx_frame` request: the 96-byte descriptor, then the payload
 /// at +0x60 (`len` from +0x1e; a length > 600 is sent as 0, as the original does).
 pub fn tx_frame_request(d: &[u8], payload: &[u8]) -> Vec<u8> {
     let mut v = d[..FRAME_LEN].to_vec();
@@ -144,7 +144,7 @@ pub fn tx_frame_request(d: &[u8], payload: &[u8]) -> Vec<u8> {
 }
 
 /// CRC-16/X.25 table step (poly 0x1021 reflected = 0x8408), as `calc_crc_ccitt`
-/// (`0x10001050`) / `check_crc_ccitt` (`0x10001000`).
+/// / `check_crc_ccitt`.
 fn crc_update(mut crc: u16, data: &[u8]) -> u16 {
     for &b in data {
         crc ^= b as u16;
@@ -169,7 +169,7 @@ pub fn check_crc(data: &[u8]) -> bool {
     crc_update(0xFFFF, data) == 0xF0B8
 }
 
-/// `dtexp(short)` @ `0x100020f0` (an expiry gate): `arg == 2 ? 0x4AC4A0 : -1`.
+/// `dtexp(short)` (an expiry gate): `arg == 2 ? 0x4AC4A0 : -1`.
 pub fn dtexp(arg: i16) -> i32 {
     if arg.wrapping_sub(2) == 0 {
         0x004A_C4A0
@@ -178,7 +178,7 @@ pub fn dtexp(arg: i16) -> i32 {
     }
 }
 
-/// `to_flat(segoff)` @ `0x10002750` on NT (no VxD base): `seg * 16 + off`.
+/// `to_flat(segoff)` on NT (no VxD base): `seg * 16 + off`.
 pub fn to_flat(segoff: u32) -> u32 {
     ((segoff >> 16) << 4).wrapping_add(segoff & 0xFFFF)
 }

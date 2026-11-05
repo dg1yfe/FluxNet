@@ -524,8 +524,9 @@ is running (and this station runs no FlexNet-API shim of its own), FluxNet logs 
 
 **macOS:** the modem is opened exclusively; no setup is needed.
 
-> **Honest scope.** No real AS296 has driven this yet. The protocol comes from the reversed
-> `as296.dll` and the hardware docs, cross-checked with the Linux driver's documented behaviour. The
+> **Honest scope.** No real AS296 has driven this yet. The protocol follows the observable
+> behaviour of `as296.dll` and the kit's hardware docs, cross-checked with the Linux driver's
+> documented behaviour. The
 > tests run a full QSO through the real sidecar against a loopback fake, which is not a model of the
 > firmware. Still unverified on hardware: how often the status reports come and what their bits
 > mean, the USB throughput at 9600 Bd, POCSAG reception, and the AS607 as a whole.

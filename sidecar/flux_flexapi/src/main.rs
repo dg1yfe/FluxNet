@@ -65,8 +65,8 @@ fn main() {
 
 /// The NT-family named-object server. Only compiled on Windows.
 ///
-/// Written to the verified contract (`gateway-ipc.md`, `api-flxapi32-structs.md`)
-/// and type-checked for Windows via `cargo check --target x86_64-pc-windows-gnu`;
+/// Written to the interface contract the original clients use (the object
+/// names, the mailbox layout, the event protocol) and type-checked for Windows via `cargo check --target x86_64-pc-windows-gnu`;
 /// a live-Windows run + a Windows-CI build step are the remaining validation.
 #[cfg(windows)]
 mod windows_server {
@@ -112,7 +112,7 @@ mod windows_server {
 
     /// A cross-thread signaler for the `…Trace Data` event. The 2002 kernel
     /// creates it manual-reset and `PulseEvent`s it after each monitored frame
-    /// (analysis repo `api-conformance.md` §4 row 16). Its only known waiter is
+    /// (as observed). Its only known waiter is
     /// Paxon (bare name, 200 ms timeout, it polls either way); flxtrace polls
     /// `l2_chk_monitor`/`l2_get_monitor` and opens no event. Thread-safe.
     pub struct TraceNotify(HANDLE);
@@ -127,7 +127,7 @@ mod windows_server {
     /// rewrite it from the mirror's routes when a `ROUTES` push arrives. The
     /// `FlexNet Route Change` event set after a rewrite is FluxNet's own: in the
     /// original that name is a *registered window message* that `axr_chk`
-    /// broadcasts (analysis repo `api-conformance.md` §4 row 10); no client waits
+    /// broadcasts; no client waits
     /// on an event of that name, so the event is harmless and unused.
     pub struct RouteRegion {
         region: *mut u8,
@@ -236,7 +236,7 @@ mod windows_server {
         // (lock) + `FlexNet Route Change` (event).
         // The route section: `flexnet_routes` in the 2000 build, `Global\FlexNet
         // AX25 routes` in the 2002 build, whose DllMain creates-or-opens it and
-        // fails to load if that fails (api-conformance.md §5.2).
+        // fails to load if that fails.
         let name_routes = cs(names::route_section(legacy));
         let name_route_mutex = mk("FlexNet AX.25 Routes");
         let name_route_change = mk("FlexNet Route Change");
@@ -355,8 +355,8 @@ mod windows_server {
                 .iter_mut()
                 .zip(flux_flexapi::bridge::events::ALL)
             {
-                // `FlexNet Node Frame` keeps its bare name in the 2002 kernel too
-                // (api-conformance.md §4 row 19); the others get the prefix.
+                // `FlexNet Node Frame` keeps its bare name in the 2002 kernel
+                // too; the others get the prefix.
                 let n = cs(names::kernel_event(legacy, name));
                 *slot = CreateEventA(psa, 1 /* manual reset */, 0, n.as_ptr() as PCSTR);
                 if slot.is_null() {
@@ -401,11 +401,10 @@ mod windows_server {
         }
     }
 
-    /// The `FlexNet Control` window. The 2002 client's `ax_init` (Flxapi32.dll
-    /// `FUN_10002840`) calls `FindWindowA("FlexNet Control", NULL)` first; with
-    /// no such window it launches `flexctl.exe` from `%FLEXNET%` or its own
-    /// directory, polls 30 s for the window, and fails (analysis repo
-    /// `api-conformance.md` §5.3). So the shim owns a hidden top-level window of
+    /// The `FlexNet Control` window. The 2002 client's `ax_init` calls
+    /// `FindWindowA("FlexNet Control", NULL)` first; with no such window it
+    /// launches `flexctl.exe` from `%FLEXNET%` or its own directory, polls 30 s
+    /// for the window, and fails. So the shim owns a hidden top-level window of
     /// that class (FLEXCTL's main window in the original). It needs a message
     /// loop: `axr_chk` broadcasts `FlexNet Route Change` with
     /// `SendMessageA(HWND_BROADCAST)`, which waits for every top-level window.

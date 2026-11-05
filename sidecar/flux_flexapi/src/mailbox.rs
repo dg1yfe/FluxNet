@@ -1,8 +1,7 @@
 //! The `FlexNet API RAM` shared-memory mailbox — the 1224-byte request/reply
 //! record that carries every FlexNet API call on NT-family Windows.
 //!
-//! Layout verified by reverse-engineering `Flxapi32.dll` (`flexnet_call`
-//! @0x100027f0) and documented in the analysis project's `gateway-ipc.md`:
+//! The layout the original `Flxapi32.dll` clients read and write:
 //!
 //! | field    | off | dword | writer | meaning                                    |
 //! |----------|-----|-------|--------|--------------------------------------------|

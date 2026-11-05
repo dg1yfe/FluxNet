@@ -1,7 +1,7 @@
 {
   "primitive": "callsign",
   "title": "FlexNet internal 7-byte callsign codec",
-  "source": "emulated:Flxapi32.dll:build_call@0x10003ea0,strcall@0x10003e40",
+  "source": "behaviour of the original Flxapi32.dll exports build_call and strcall (run under emulation)",
   "authoritative": true,
   "format": "[0..5]=6 UC ASCII space-padded, [6]=0x30|(ssid&0x0F)",
   "notes": "func=build_call: text->internal_hex. func=strcall: internal_hex->text. The axrfpr:* vectors decode real callsigns from the shipped AXR.FPR.",

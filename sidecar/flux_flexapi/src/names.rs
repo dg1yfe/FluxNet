@@ -5,8 +5,7 @@
 //! * **legacy**: the bare names of the 2000 build (`Flxapi32.dll` 2000 and
 //!   its FLEXCTL), for a station in the user's session.
 //! * **NT**: the `Global\` names of the 2002 build (`Flxapi32.dll` 2002 and
-//!   `flexnet.dll`), with the exceptions the 2002 kernel and client make
-//!   (analysis repo `api-conformance.md` §4).
+//!   `flexnet.dll`), with the exceptions the 2002 kernel and client make.
 
 use crate::bridge::events;
 
@@ -29,7 +28,7 @@ pub fn presence(legacy: bool) -> String {
     }
 }
 
-/// The route section: `flexnet_routes` (2000 client, `0x10001175`) or
+/// The route section: `flexnet_routes` (2000 client) or
 /// `Global\FlexNet AX25 routes` (2002 client `DllMain`, which fails to load if
 /// it cannot create or open it).
 pub fn route_section(legacy: bool) -> String {
@@ -66,7 +65,7 @@ pub fn kernel_event(legacy: bool, name: &str) -> String {
 }
 
 /// The window class the 2002 client's `ax_init` looks for
-/// (`FindWindowA("FlexNet Control", NULL)`, Flxapi32.dll `FUN_10002840`).
+/// (`FindWindowA("FlexNet Control", NULL)`).
 pub const CONTROL_WINDOW_CLASS: &str = "FlexNet Control";
 
 #[cfg(test)]

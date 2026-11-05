@@ -136,8 +136,8 @@ defmodule FluxNode.IntegrationTest do
     await_data(user, "72 de DEST")
   end
 
-  # Oracle stage 1, D2 (analysis qemu/test-reports/2026-11-05-win11-arm64-oracle-
-  # stage1.md): a station that connects again after a disconnect got TWO UAs. The
+  # Measured against the original FlexNet/32: a station that connects again after
+  # a disconnect got TWO UAs. The
   # first session's link outlived the session, stayed attached in the channel
   # and answered the new SABM itself; a zombie link was left that polled after
   # T3 and never saw the peer's DM.
@@ -232,7 +232,7 @@ defmodule FluxNode.IntegrationTest do
     assert Enum.sum(sizes) > 256, "the reply is longer than one frame"
   end
 
-  # Sulu's x64 test, X2: a stopped station sent no DISC, the peer kept polling.
+  # Regression: a stopped station sent no DISC, the peer kept polling.
   test "stopping the node disconnects its users with DISC", %{dir: dir} do
     {:ok, bus} = SharedBus.start_link()
     {:ok, node_ch} = BusChannel.start_link(bus: bus)

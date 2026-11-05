@@ -83,7 +83,7 @@ defmodule FluxCore.FlexNetImportTest do
     {:ok, map} = Toml.decode(FlexNetImport.to_toml(chans))
     [a, b] = Config.from_map(map).ports
     assert a.transport == :as296
-    # TxD4800 > 255 falls back to 12, as296.dll's clamp bug (channel-as296.md §3)
+    # TxD4800 > 255 falls back to 12, as as296.dll does (its clamp uses the 9600 default)
     assert %{mode: 4, txd9600: 10, txd4800: 12, txd1200: 30} = a.as296
     assert %{mode: 0, txd9600: 12, txd4800: 16, txd1200: 25} = b.as296
   end
@@ -196,8 +196,7 @@ defmodule FluxCore.FlexNetImportTest do
       refute_received {:read, _}
     end
 
-    # Oracle stage 1 (analysis qemu/test-reports/2026-11-05-win11-arm64-oracle-
-    # stage1/captures/registry-nonelevated.txt): a non-elevated FLEXCTL wrote its
+    # Measured with the original FlexNet/32: a non-elevated FLEXCTL wrote its
     # AXIP channel only to the VirtualStore. These are the measured values.
     test "the measured non-elevated config in the VirtualStore is imported (axip)" do
       measured = %{
@@ -224,7 +223,7 @@ defmodule FluxCore.FlexNetImportTest do
                cfg["port"]
     end
 
-    test "keys only under WOW6432Node are imported (the Chekov case)" do
+    test "keys only under WOW6432Node are imported (an elevated 32-bit FLEXCTL)" do
       r = reader(%{@wow => {:ok, [kiss(0)]}})
 
       assert {:ok, %{channels: [%{channel: 0}], source: @wow, also_found: []}} =

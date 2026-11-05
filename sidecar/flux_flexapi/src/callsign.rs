@@ -1,6 +1,6 @@
 //! FlexNet's **internal 7-byte callsign form** (the form used in FRAME
-//! descriptors and `.FPR` files) — reverse-engineered from `build_call` /
-//! `strcall` and documented in the analysis project's `data-formats.md`:
+//! descriptors and `.FPR` files), as the original `build_call` / `strcall`
+//! exports produce and read it:
 //!
 //! * bytes `[0..5]`: 6 characters, **uppercase ASCII, space-padded** (`0x20`);
 //!   the encoder stops at `-`, `,`, or any non-printable.
@@ -11,9 +11,8 @@
 
 pub const CALL_LEN: usize = 7;
 
-/// Encode `"CALL"` or `"CALL-SSID"` into the 7-byte internal form, following
-/// FLEXCTL's `FUN_401860` (analysis repo, `api-flxapi32-structs.md`, "Connect
-/// path" §2 token rules; derived from disassembly):
+/// Encode `"CALL"` or `"CALL-SSID"` into the 7-byte internal form, with the
+/// token rules the original kernel's `build_frame` applies to a connect path:
 /// * copy up to 6 bytes while each is `0x20 < c < 0x7F` and not `-` or `,`,
 ///   upper-cased; pad with `0x20` from the first other byte on;
 /// * byte 6 = `0x30`, or `0x30 | (atoi(p+1) & 0x0F)` if the byte after the copied

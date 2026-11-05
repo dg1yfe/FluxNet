@@ -1,7 +1,7 @@
 {
   "primitive": "crc16_x25",
   "title": "AX.25 frame-check sequence (CRC-16/X-25)",
-  "source": "emulated:Flxapi32.dll:calc_crc_ccitt@0x10001050,append_crc_ccitt@0x10001090,check_crc_ccitt@0x10001000",
+  "source": "behaviour of the original Flxapi32.dll exports calc_crc_ccitt, append_crc_ccitt and check_crc_ccitt (run under emulation)",
   "authoritative": true,
   "params": {
     "width": 16,

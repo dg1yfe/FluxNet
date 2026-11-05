@@ -1,33 +1,30 @@
 //! The `axr_*` AX.25 route table, client side: pure logic on the shared route
 //! region, host-testable.
 //!
-//! The original `Flxapi32.dll` (2000 build, image base `0x10000000`) works on the
-//! region directly, under the route mutex, without the mailbox. This module is a
-//! **control-flow-faithful translation** of its helpers, from the disassembly of
-//! `work/unpacked/Flxapi32.dll` in the analysis repo (addresses cited per function).
-//! Layout: analysis repo `router-axr.md` §3:
+//! The original `Flxapi32.dll` (2000 build) works on the region directly, under
+//! the route mutex, without the mailbox. This module behaves like its helpers, edge
+//! cases included, so that applications sharing the region see the same results.
+//! The region layout (shared with the applications, so part of the interface):
 //! - region header: `+4` change counter, `+8` record count;
 //! - records from `+0x0C`, 49 bytes each, sorted by destination;
 //! - record: `[0..7]` destination, `[7..14]` neighbour, or a port when `[7] < 0x10`;
 //!   `[0x0e]` volatile change counter, `[0x0f]` hop metric, `[0x24]` u32 time,
 //!   `[0x2c]` UI handle, `[0x30]` type (2 learned, 3 manual, 4 permanent).
 //!
-//! Where the binary differs from the doc's summary, the binary wins. Each case is
-//! marked **(binary)**:
+//! Behaviour details that matter for compatibility:
 //! - `store_entry(dest, nb, type, hop)`: argument 3 is the **type**, argument 4
-//!   the **hop**. The original's own call sites prove it: `l2_get_ui` calls
-//!   `axr_store_route(rec, 1, 2, 0)`, with 2 = learned. The doc names them the
-//!   other way round.
-//! - The "SSID-fallback" search mode (`0x10001f90`, mode 1 of `0x10002010`) only
-//!   ever finds an **exact** match. With equal names it returns "found" only when
+//!   the **hop**; `l2_get_ui` stores a sender's path as
+//!   `axr_store_route(rec, 1, 2, 0)`, with 2 = learned.
+//! - The "SSID-fallback" search mode (mode 1 of the binary search) only ever
+//!   finds an **exact** match. With equal names it returns "found" only when
 //!   both SSID bytes are equal, exactly like mode 0.
-//! - `insert` and `kill` truncate their `memmove` length to **16 bits**
-//!   (`add ax, 0xc; movzx`), so a move of more than 65535 bytes (about 1337
-//!   records after the position) is cut short. This is reproduced.
+//! - `insert` and `kill` move records with a length truncated to **16 bits**, so
+//!   a move of more than 65535 bytes (about 1337 records after the position) is
+//!   cut short, as in the original. This is reproduced.
 //!
 //! Deliberately **not** reproduced, because FluxNet's server owns the table and its
-//! persistence: loading `AXR.FPR` when the region is first created (`DllMain`
-//! `0x100011ed`), and `axr_chk`'s save to `AXR.FPR` every 300 calls.
+//! persistence: loading `AXR.FPR` when the region is first created (at DLL load),
+//! and `axr_chk`'s save to `AXR.FPR` every 300 calls.
 
 /// Region size: 12-byte header + 50 000 × 49-byte records (`0x25625C`).
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -48,10 +45,10 @@ pub const R_TYPE: usize = 0x30;
 pub const LEARNED: u8 = 2;
 pub const MANUAL: u8 = 3;
 pub const PERMANENT: u8 = 4;
-/// `axr_ver` (`0x100019f0`).
+/// `axr_ver`.
 pub const VERSION: u32 = 4;
 
-/// FRAME descriptor fields used here (analysis repo `api-flxapi32-structs.md`).
+/// FRAME descriptor fields used here.
 mod f {
     pub const PEER: usize = 0x00;
     pub const OWN: usize = 0x07;
@@ -69,7 +66,7 @@ fn wr32(b: &mut [u8], o: usize, v: u32) {
     b[o..o + 4].copy_from_slice(&v.to_le_bytes());
 }
 
-/// The record count (`axr_cnt`, `0x10001620`).
+/// The record count (`axr_cnt`).
 pub fn count(region: &[u8]) -> u32 {
     rd32(region, OFF_COUNT)
 }
@@ -82,8 +79,7 @@ fn bump_change(region: &mut [u8]) {
     wr32(region, OFF_CHANGE, v);
 }
 
-/// Offset of record `i`, or `None` if `i >= count` (`0x10001fe0`; the comparison
-/// is signed).
+/// Offset of record `i`, or `None` if `i >= count` (the comparison is signed).
 pub fn rec_at(region: &[u8], i: i32) -> Option<usize> {
     if (count(region) as i32) > i {
         Some(HEADER_LEN + (i as usize) * REC_LEN)
@@ -92,7 +88,7 @@ pub fn rec_at(region: &[u8], i: i32) -> Option<usize> {
     }
 }
 
-/// Binary search by destination (`0x10002010`). Returns `(result, pos)`: `result`
+/// Binary search by destination. Returns `(result, pos)`: `result`
 /// is 0 for found, else the last comparison (negative: the key sorts before
 /// `pos`'s record, positive: after it; -1 for an empty table). `pos` is the last probed record (the
 /// record start for an empty table). `mode` is the search mode; see the module docs.
@@ -136,7 +132,7 @@ pub fn bsearch(region: &[u8], key: &[u8], mode: u32) -> (i32, usize) {
     }
 }
 
-/// Exact lookup (`0x10001f60`).
+/// Exact lookup.
 pub fn find_exact(region: &[u8], key: &[u8]) -> Option<usize> {
     match bsearch(region, key, 0) {
         (0, pos) => Some(pos),
@@ -144,7 +140,7 @@ pub fn find_exact(region: &[u8], key: &[u8]) -> Option<usize> {
     }
 }
 
-/// The "fuzzy" lookup (`0x10001f90`): mode 0, then mode 1, which in this build
+/// The "fuzzy" lookup: mode 0, then mode 1, which in this build
 /// finds the same records (see the module docs).
 pub fn find_fuzzy(region: &[u8], key: &[u8]) -> Option<usize> {
     if let (0, pos) = bsearch(region, key, 0) {
@@ -162,7 +158,7 @@ fn shift(region: &mut [u8], dst: usize, src: usize, len32: usize) {
     region.copy_within(src..src + len, dst);
 }
 
-/// Insert or overwrite a 49-byte record (`0x10001de0`).
+/// Insert or overwrite a 49-byte record.
 pub fn insert(region: &mut [u8], rec: &[u8; REC_LEN]) {
     let (r, mut pos) = bsearch(region, &rec[..7], 0);
     if r != 0 {
@@ -183,7 +179,7 @@ pub fn insert(region: &mut [u8], rec: &[u8; REC_LEN]) {
     bump_change(region);
 }
 
-/// Add or update the edge `dest` → `nb` (`0x10001a00`, behind `axr_store_entry`).
+/// Add or update the edge `dest` → `nb` (behind `axr_store_entry`).
 /// `now` is `time()` (u32 Unix seconds).
 pub fn store_entry(region: &mut [u8], dest: &[u8], nb: &[u8], typ: u8, hop: u8, now: u32) {
     if let Some(r) = find_exact(region, dest) {
@@ -213,14 +209,14 @@ pub fn store_entry(region: &mut [u8], dest: &[u8], nb: &[u8], typ: u8, hop: u8, 
         rec[R_NB..R_NB + 7].copy_from_slice(&nb[..7]);
         rec[R_TYPE] = typ;
         if hop == 2 {
-            rec[R_HOP] = 1; // (binary) only hop 2 sets a metric on a new record
+            rec[R_HOP] = 1; // as the original: only hop 2 sets a metric on a new record
         }
         wr32(&mut rec, R_TIME, now);
         insert(region, &rec);
     }
 }
 
-/// Delete `dest` and repair every record that routed via it (`0x10001e80`).
+/// Delete `dest` and repair every record that routed via it.
 pub fn kill(region: &mut [u8], dest: &[u8]) {
     let (r, pos) = bsearch(region, dest, 0);
     if r != 0 {
@@ -245,7 +241,7 @@ pub fn kill(region: &mut [u8], dest: &[u8]) {
     bump_change(region);
 }
 
-/// Learn a path from a FRAME descriptor (`0x10001b40`, behind `axr_store_route`).
+/// Learn a path from a FRAME descriptor (behind `axr_store_route`).
 /// `dir` 1 = from the own call (`+0x07`) forward through the repeated digis;
 /// otherwise (0, or 2, which the original maps to 0) = from the peer (`+0x00`)
 /// back from the last digi down to index `+0x0f`. Each listed station is stored as
@@ -306,7 +302,7 @@ pub fn store_route(
     store_entry(region, &last, &local, typ, hop, now);
 }
 
-/// Resolve the full path to the destination of record `rec` (`0x10001c60`, behind
+/// Resolve the full path to the destination of record `rec` (behind
 /// `axr_build_route`): `out` (96-byte FRAME) gets own = `from`, peer = `rec[0..7]`,
 /// and the digis = the neighbour chain toward the port, nearest first. Returns 0
 /// if the chain has more than 8 digis, else 1.
@@ -345,7 +341,7 @@ pub fn build_route(region: &[u8], out: &mut [u8], from: &[u8], rec: &[u8], node:
     1
 }
 
-/// Apply the table to an outgoing FRAME (`0x10001d50`, `frame_update_route`, run
+/// Apply the table to an outgoing FRAME (`frame_update_route`, run
 /// by `build_frame`): while fewer than 8 digis, look up the first hop (the peer if
 /// there are no digis, else digi 0). Unknown: done (1). A port: set `+0x10` (1).
 /// Otherwise prepend that neighbour as a new first digi. Returns 0 on reaching 8.
@@ -377,7 +373,7 @@ pub fn frame_update(region: &[u8], frame: &mut [u8]) -> u32 {
     }
 }
 
-/// `axr_chk`'s per-record reset after a change broadcast (`0x100012d0`).
+/// `axr_chk`'s per-record reset after a change broadcast.
 pub fn clear_changed(region: &mut [u8]) {
     let mut i = 0;
     while let Some(o) = rec_at(region, i) {
@@ -386,7 +382,7 @@ pub fn clear_changed(region: &mut [u8]) {
     }
 }
 
-/// Set a record's UI handle (`axr_set_thnd`, `0x10001630`).
+/// Set a record's UI handle (`axr_set_thnd`).
 pub fn set_thnd(region: &mut [u8], call: &[u8], handle: u32) {
     if let Some(r) = find_exact(region, call) {
         wr32(region, r + R_THND, handle);
@@ -417,7 +413,7 @@ pub fn with_locked<R>(_f: impl FnOnce(&mut [u8]) -> R) -> Option<R> {
 }
 
 /// As [`with_locked`], but run `before` once the route mutex has been **opened**
-/// and before waiting on it. `axr_chk` (`0x100012b0`) broadcasts its window message
+/// and before waiting on it. `axr_chk` broadcasts its window message
 /// there. Broadcasting while holding the mutex deadlocks: a window that handles the
 /// message, such as FLEXCTL's, takes the mutex itself. Measured on 2026-11-05, when
 /// an earlier shim build did exactly that.
@@ -446,7 +442,7 @@ pub fn with_unlocked<R>(_f: impl FnOnce(&mut [u8]) -> R) -> Option<R> {
 /// Deviation, for robustness: the original uses `SendMessageA(HWND_BROADCAST, …)`,
 /// which blocks for as long as **any** top-level window on the desktop does not
 /// process messages. Measured 2026-11-05: the original DLL's `axr_chk` and FLEXCTL
-/// hung behind a non-pumping `.NET-BroadcastEventWindow` (the qemu lab's UI driver).
+/// hung behind a non-pumping `.NET-BroadcastEventWindow` (a UI-automation tool).
 /// Here each window gets at most 500 ms, and windows the system considers hung are
 /// skipped (`SMTO_ABORTIFHUNG`). Responsive windows see the same message.
 #[cfg(windows)]
@@ -589,7 +585,7 @@ mod tests {
             .collect()
     }
 
-    /// The chain from the `AXR.FPR` sample (analysis repo `router-axr.md` §2.2):
+    /// A sample route chain (as stored in an `AXR.FPR` file):
     /// OE6PKF-2 → OE6XSR-9 → DB0ANP → DB0TTM → port 1.
     fn sample() -> Vec<u8> {
         let mut r = region(16);
@@ -621,7 +617,7 @@ mod tests {
         let r = sample();
         assert!(find_exact(&r, &c("OE6XSR-9")).is_some());
         assert!(find_exact(&r, &c("OE6XSR-3")).is_none());
-        // (binary) mode 1 does not fall back to another SSID.
+        // as the original: mode 1 does not fall back to another SSID.
         assert!(find_fuzzy(&r, &c("OE6XSR-3")).is_none());
         assert!(find_fuzzy(&r, &c("OE6XSR-9")).is_some());
     }
@@ -757,7 +753,7 @@ mod tests {
         assert_eq!(
             &r[last..last + 6],
             &[0u8; 6],
-            "(binary) original loses the tail"
+            "as the original: the tail is lost"
         );
     }
 }

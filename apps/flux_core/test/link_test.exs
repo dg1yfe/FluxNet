@@ -329,7 +329,7 @@ defmodule FluxCore.L2.LinkTest do
     end
   end
 
-  describe "notify_tx: true (FlexNet l2_stat func 1, QSO[7] & 0x18)" do
+  describe "notify_tx: true (FlexNet l2_stat func 1, func 0 bits 0x18)" do
     test "reports the backlog and the peer-busy flag when they change" do
       {:ok, a} = start(t1: 5_000, t3: 60_000, n2: 5, notify_tx: true)
       a = bring_up(a)

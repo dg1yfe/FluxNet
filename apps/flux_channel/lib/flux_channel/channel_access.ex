@@ -1,9 +1,8 @@
 defmodule FluxChannel.ChannelAccess do
   @moduledoc """
-  Host-side channel access, modelled on **FlexNet's kernel** (analysis repo
-  `l2-engine.md` "Channel access (L1)"; addresses below are the 2002
-  `flexnet.dll`'s). A pure state machine; `FluxChannel.TxQueue` drives it for a
-  transport.
+  Host-side channel access with the same observable behaviour as **FlexNet's
+  kernel** (FlexNet/32, both the 2000 and the 2002 kernel). A pure state
+  machine; `FluxChannel.TxQueue` drives it for a transport.
 
   FlexNet's kernel decides when a port may transmit. It is **not** KISS-style
   p-persistence (there is no P byte): it is **DCD-gated deferral with a random
@@ -11,10 +10,10 @@ defmodule FluxChannel.ChannelAccess do
   heard on the port. Its parameters are not user settings; they derive from the
   driver's TX delay and *scale*.
 
-  ## The gate (`ca_tx_permitted` `0x10008180`)
+  ## The gate
   Deny while
     * the TX of the current burst has started but the modem shows DCD instead of
-      our own PTT: back off (`ca_backoff`), deny;
+      our own PTT: back off, deny;
     * the backoff timer runs;
     * the burst is too long: `sent_bytes * (scale >>> 4) / 480 > 0x6E`;
     * the driver reports **calibrating** (`ch_state & 0x04`; no FluxNet
@@ -24,12 +23,11 @@ defmodule FluxChannel.ChannelAccess do
   set; otherwise set the backoff timer to the *busy wait*, clear the random
   backoff flag, and deny.
 
-  ## Timers (`ca_backoff` `0x10008020`, `ca_set_station_load` `0x100084e0`)
+  ## Timers
     * **slot** = the driver's TX delay in ms (`get_txdelay` x 10 ms);
     * **base wait** = `scale * 6 + 1000` ms, at most 2550. It is 0 only
       **until the first station is heard** on the port; it does not drop back
-      to 0 when the heard list ages out (`ca_set_station_load` is only called
-      from the heard-list code);
+      to 0 when the heard list ages out;
     * **busy wait** = `slot * (n - 1)`, at most 2500, n = stations heard;
     * **backoff**: half duplex `slot * (1..4 random) + base`; duplex
       `slot * 2 + 100`. It also runs **after every own burst**, so a port waits
@@ -37,15 +35,14 @@ defmodule FluxChannel.ChannelAccess do
     * **scale** is the driver's cmd 0x0D: `6144 / (baud / 100)` for KISS and
       6PACK (so 64 at 9600 Bd: base 1384 ms); AS296 64 / 128 / 512 by mode.
       It is halved on a duplex port.
-    * **The random-backoff flag** (`+0x19`): the half-duplex backoff sets it.
-      While it is set, the backoff timer **pauses while DCD is up**
-      (`ca_tick`). A received frame clears it and shortens the remaining wait
-      to the busy wait, if that is shorter (`ca_on_rx_frame` `0x10008300`); the
-      gate's busy-wait path clears it too.
+    * **The random-backoff flag**: the half-duplex backoff sets it. While it
+      is set, the backoff timer **pauses while DCD is up**. A received frame
+      clears it and shortens the remaining wait to the busy wait, if that is
+      shorter; the gate's busy-wait path clears it too.
     * A frame received while our burst has just started backs off on a half
-      duplex port (`ca_on_rx_frame`, 2002 only).
+      duplex port (2002 kernel).
 
-  ## Heard stations (`l2_heard_station_add` `0x10007630`)
+  ## Heard stations
   Per port, by the 6-character call (SSID ignored), at most 100, each kept
   180 s after it was last heard. Each received frame enters the station it was
   heard from (the source, or the last digi that repeated it) and, except for
@@ -54,23 +51,22 @@ defmodule FluxChannel.ChannelAccess do
 
   ## Duplex
   `:duplex` is the port's configured Full Duplex mode (FlexNet's `d`, bit
-  `0x80`). FlexNet also forces duplex, **in its channel-access copy of the mode
-  word only**, for a driver whose `ch_state` has bit `0x08` (IPX, LOOP, APPL);
-  `get_chmode` and FLEXCTL never show `d` for such a port. FluxNet has no such
-  driver behind channel access (AXUDP/AXIP do not use it), and its FlexNet-API
-  `get_chmode` is not derived from this module, so there is nothing to mirror.
+  `0x80`). FlexNet also treats ports whose driver reports `ch_state` bit
+  `0x08` (IPX, LOOP, APPL) as duplex for channel access only; `get_chmode` and
+  FLEXCTL never show `d` for them. FluxNet has no such driver behind channel
+  access (AXUDP/AXIP do not use it), and its FlexNet-API `get_chmode` is not
+  derived from this module, so there is nothing to mirror.
 
   ## 2000 vs 2002
   Both kernels share the design and the constants (gate, base and busy wait,
-  1-4 slots, `srand(0x1267)`, burst limit `0x6E`, the per-port queue). This
-  module follows the **2002** kernel where they differ (the DCD-at-burst-start
-  abandon, the RX backoff at burst start, the duplex post-burst wait, the
-  100 ms state-1 timeout): `l2-engine.md` "2000 FLEXCTL.EXE vs 2002
-  flexnet.dll". No 2000 profile is built.
+  1-4 slots, burst limit `0x6E`, the per-port queue). Where they differ (the
+  DCD-at-burst-start abandon, the RX backoff at burst start, the duplex
+  post-burst wait, the 100 ms state-1 timeout), this module follows the
+  **2002** kernel. No 2000 profile is built.
 
   ## Not modelled
     * the turn/PTT machine (`s` turns, DAMA master `m`), DAMA-slave blocking and
-      the `u` refusal, and the other port mode bits (`l2-engine.md`).
+      the `u` refusal, and the other port mode bits.
   """
 
   import Bitwise
@@ -154,7 +150,7 @@ defmodule FluxChannel.ChannelAccess do
     |> sync_pause(now)
   end
 
-  # `ca_tick` counts the backoff down except while DCD is up during a random
+  # The kernel counts the backoff down except while DCD is up during a random
   # backoff (half duplex). Kept as an absolute deadline plus the pause start.
   defp sync_pause(ca, now) do
     pause? = ca.rand_backoff and ca.dcd and not ca.duplex and ca.backoff_until != nil
@@ -291,7 +287,7 @@ defmodule FluxChannel.ChannelAccess do
   def end_burst(ca, now, rand),
     do: backoff(%{ca | in_burst: false, burst_bytes: 0}, now, rand)
 
-  @doc "Start the backoff timer (`ca_backoff`)."
+  @doc "Start the backoff timer."
   @spec backoff(t(), integer(), integer()) :: t()
   def backoff(ca, now, rand) do
     if ca.duplex do

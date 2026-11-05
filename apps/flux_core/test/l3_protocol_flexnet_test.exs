@@ -2,8 +2,8 @@ defmodule FluxCore.L3.Protocol.FlexNetTest do
   @moduledoc """
   Bit-exact golden assertions for the legacy FlexNet inter-node wire format
   (PID 0xCE messages + route entries), the acceptance gate for on-air interop.
-  The expected byte strings are the documented on-air format (see
-  `doc/node-router.md` in the analysis project) — protocol facts, not internals.
+  The expected byte strings are the on-air format — protocol facts, not
+  internals.
   """
   use ExUnit.Case, async: true
   alias FluxCore.AX25.{Address, Frame}

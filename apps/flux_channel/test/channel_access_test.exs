@@ -1,7 +1,7 @@
 defmodule FluxChannel.ChannelAccessTest do
   @moduledoc """
-  `FluxChannel.ChannelAccess` against the 2002 kernel's model (analysis repo
-  `l2-engine.md` "Channel access (L1)"), and `FluxChannel.TxQueue` draining
+  `FluxChannel.ChannelAccess` against the original kernel's channel-access
+  behaviour, and `FluxChannel.TxQueue` draining
   through it.
   """
   use ExUnit.Case, async: true

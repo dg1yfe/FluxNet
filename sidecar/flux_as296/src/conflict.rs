@@ -1,8 +1,8 @@
 //! Is an original FlexNet/32 kernel running? (Windows only.)
 //!
 //! `as296.dll` and this sidecar both reach the modem through the Windows HID
-//! class driver, and both open it shared (channel-as296.md §4: `FILE_SHARE_READ
-//! | FILE_SHARE_WRITE`; hidapi's windows-native backend does the same). So both
+//! class driver, and both open it shared (`as296.dll` with `FILE_SHARE_READ |
+//! FILE_SHARE_WRITE`; hidapi's windows-native backend does the same). So both
 //! can open it at once. The HID class driver then gives each handle its own copy
 //! of the input reports, and the two programs' output reports and feature
 //! reports interleave on the same modem. That this corrupts both streams is

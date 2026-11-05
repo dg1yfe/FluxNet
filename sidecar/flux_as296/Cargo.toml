@@ -6,8 +6,8 @@ description = """
 FluxNet transport sidecar for the AATiS AS296 (and, untested, AS607) USB packet \
 modem. Talks to the modem through the operating system's HID API (no kernel \
 driver, no libusb detach) and to the FluxNet core over stdin/stdout \
-(`packet: 4`). Clean-room from the analysis repo's docs (channel-as296.md, \
-hw-as296.md, driver-linux-as296.md section 6.2); no GPL code.
+(`packet: 4`). Clean-room, compatible with the behaviour of FlexNet/32's \
+as296.dll; no GPL code.
 """
 license = "BSD-3-Clause"
 publish = false

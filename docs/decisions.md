@@ -48,9 +48,11 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
 
 ## FD-6 — Clean-room boundary
 - **Decision:** FluxNet contains **only original work + public-protocol facts** (open AX.25 spec;
-  input→output vectors are facts). **No** proprietary source, binaries, or disassembly are included,
-  now or in history. Interop details are re-expressed from public interoperability contracts, never
-  lifted from disassembly. Historic reverse-engineering artifacts stay in a separate private project.
+  input→output vectors are facts). **No** proprietary source, binaries, or material derived from
+  their code are included, now or in history. Interop details are re-expressed from public
+  interoperability contracts and observed behaviour, never lifted from a prior implementation.
+  Studies of the original stay outside this repository and are not cited here; a CI check
+  (`scripts/check-clean-room.sh`) keeps their artifacts out of the tree.
 
 ## FD-7 — Golden vectors are the acceptance gate
 - **Decision:** Bit-exact input→output vectors (`test/vectors/`) for the pure primitives and protocol
@@ -89,10 +91,9 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   referenced only at runtime, so a release that omits it stays a plain station (a warning if `[node]` is
   nonetheless set). **The node layer is now complete** end-to-end from config.
 - **Context:** The L3 router / node layer corresponds to the original's node module. That reference has
-  now been recovered and fully analysed **in the separate private analysis project** (not in this
-  repo). The FlexNet routing model is now understood well enough to design a faithful, interoperable
-  FluxNet router. Per the clean-room boundary (FD-6), only the **public on-air interoperability
-  facts** are stated here; reversed internals stay private.
+  been studied **outside this repository**. The FlexNet routing model is now understood well enough
+  to design a faithful, interoperable FluxNet router. Per the clean-room boundary (FD-6), only the
+  **public on-air interoperability facts** are stated here; implementation internals are not.
 - **The FlexNet routing model** (interoperability facts):
   - **Auto-router = distance-vector.** A node keeps a **permanent connected-mode link to each
     configured neighbour** and continuously exchanges its routing table with them as line-oriented

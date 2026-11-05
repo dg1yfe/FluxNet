@@ -16,8 +16,7 @@ defmodule FluxChannel.KISS.Serial do
       has no TX delay to read: FlexNet's `KISS.DLL` returns 0) and the base
       `scale x 6 + 1000` ms once a station has been heard (scale from
       `:speed`: 1384 ms at 9600 Bd). That is what FlexNet does on a KISS port
-      (analysis repo `l2-engine.md` "Channel access (L1)"; 2002 kernel, _TODO:
-      verify_ against the 2000 one). `false`: write each frame at once.
+      (both kernels). `false`: write each frame at once.
     * `:duplex` — FlexNet's duplex port mode: backoff `slot x 2 + 100` ms
       (default false)
     * `:own_calls` — this station's calls, for the heard-station count

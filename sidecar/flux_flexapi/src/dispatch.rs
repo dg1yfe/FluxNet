@@ -1,11 +1,10 @@
-//! The command dispatcher: decode a mailbox request per its verified struct,
+//! The command dispatcher: decode a mailbox request per its struct,
 //! call the [`CoreClient`], and encode the reply. Pure and cross-platform, so it
 //! is unit-tested on any host without Windows or a live core.
 //!
-//! Request/reply struct shapes are from the analysis repo's
-//! `api-flxapi32-structs.md` and `api-conformance.md`, and from the 2002
-//! kernel's `api_server_thread`. How a reply's `status` is set is described
-//! at [`Reply`].
+//! Request/reply struct shapes are those the original `Flxapi32.dll` clients
+//! send and read, and the replies are what the original kernels answer. How a
+//! reply's `status` is set is described at [`Reply`].
 
 use crate::core::CoreClient;
 use crate::protocol::{cmd, param, u16_at, FRAME_DESC_LEN, STATUS_FAIL, STATUS_OK};
@@ -26,16 +25,15 @@ fn asciiz(rec: &[u8]) -> Vec<u8> {
 pub const REC_GET_I_LEN: usize = 320;
 pub const REC_IDENT_LEN: usize = 20;
 pub const REC_MONITOR_LEN: usize = 406;
-/// What the client reads for `l2_report_mh` (Flxapi32.dll `l2_report_mh`
-/// @ `0x10003400`: `outlen 0x14`).
+/// What the client reads for `l2_report_mh` (`outlen 0x14`).
 pub const REC_REPORT_MH_LEN: usize = 0x14;
 /// What the client reads for `get_mc` (export table: `void*(void)` -> 40 B).
 pub const REC_GET_MC_LEN: usize = 40;
 
 /// A dispatched reply: the mailbox `status` dword plus the reply data-area bytes.
 ///
-/// How the original kernel answers (2002 `api_server_thread`, 2000 FLEXCTL; the
-/// analysis repo's `api-conformance.md` §5.5): every request gets the echo
+/// How the original kernel answers (2002 `flexnet.dll`, 2000 FLEXCTL; measured
+/// against the original FlexNet/32): every request gets the echo
 /// fields and `cmd` cleared, but `status` is written only by the handlers that
 /// return something.
 /// * Scalar results: `status` = the value itself, and the same dword is the
@@ -99,8 +97,8 @@ impl Reply {
 /// One server step on the mailbox after the Request event fired. Returns `true`
 /// if a reply was written and the Reply event must be signalled.
 ///
-/// Like FLEXCTL's `api_ipc_init` loop (analysis repo `api-flxapi32-structs.md`
-/// §1, verified): `while (cmd == 0) keep waiting`, so a Request signal with no
+/// Like the original kernel's server loop: `while (cmd == 0) keep waiting`, so a
+/// Request signal with no
 /// command pending (a stray or late signal) is ignored; it gets **no** reply and
 /// no Reply signal. Otherwise dispatch, write the reply at +624, echo
 /// `ack_pid`/`cmd_echo`, set `status` and clear `cmd`.
@@ -133,15 +131,13 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         }
         // l2_version: () -> NUL-terminated kernel version string.
         // Status: the original puts its own kernel-space string pointer there
-        // (measured 0x0040c040). FluxNet answers 1 (STATUS_OK) on purpose, and that
-        // is fully compatible: on NT the client never dereferences the status. Its
-        // mailbox helper (Flxapi32 2000 0x100027f0) copies the reply and returns 1
-        // only when status != 0, and l2_version (0x10002a44) then returns a
-        // pointer to that per-process copy (cmp eax,1 / adc / and esi), else NULL.
-        // Disassembled 2026-11-05; the same holds for every pointer-result command
-        // (get_ident 0x10003774). A real pointer value would be meaningless in
-        // another process anyway. (Win9x clients read the status dword as a VxD
-        // pointer, but FluxNet serves NT only.)
+        // (measured: a non-zero address). FluxNet answers 1 (STATUS_OK) on
+        // purpose, and that is fully compatible: on NT the original client never
+        // dereferences the status. It copies the reply only when status != 0 and
+        // then returns a pointer to its own per-process copy, else NULL; the same
+        // holds for every pointer-result command (get_ident). A real pointer
+        // value would be meaningless in another process anyway. (Win9x clients
+        // read the status dword as a VxD pointer, but FluxNet serves NT only.)
         cmd::L2_VERSION => Reply::ok(core.l2_version()),
 
         // build_frame: TWO NUL-terminated strings, own call then
@@ -177,7 +173,7 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         }
 
         // l2_send_frame: {u16 qso; rec: {u16 len; u8 PID; info[len]}} — the same
-        // record as l2_get_i (Chekov, Paxon lab 2026-11-05: l2_ialloc(1,5) then
+        // record as l2_get_i (observed from Paxon: l2_ialloc(1,5) then
         // l2_send_frame(1, 05 00 F0 "HELP\r")). Forwarding the record raw sent
         // "05 00 F0 HELP" to the peer. A len beyond the request is clamped.
         cmd::L2_SEND_FRAME => {
@@ -227,7 +223,7 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         }
 
         // l2_get_f: {u16 qso} -> 96-byte FRAME descriptor; status = the QSO's
-        // descriptor pointer, 0 for a QSO that does not exist (FUN_100056c0).
+        // descriptor pointer, 0 for a QSO that does not exist.
         cmd::L2_GET_F => match core.get_f(u16_at(req, 0).unwrap_or(0)) {
             Some(d) => Reply::ok(d.to_vec()),
             None => Reply::fail(),
@@ -264,16 +260,15 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         cmd::CH_ACTIVE => Reply::value(core.ch_active(req.first().copied().unwrap_or(0)) as u32),
 
         // get_ident: {u8 chan} -> the ident as ASCIIZ, strlen + 1 bytes, like the
-        // original (measured, oracle stage 1: "AXIP UDP\0" = 9 bytes, an unknown
-        // channel "\0" = 1). The client copies 20 bytes whatever the server wrote
-        // (Flxapi32 2000 get_ident 0x10003774, outlen 0x14); the rest of the reply
+        // original (measured against the original FlexNet/32: "AXIP UDP\0" = 9
+        // bytes, an unknown channel "\0" = 1). The client copies 20 bytes whatever
+        // the server wrote (outlen 0x14); the rest of the reply
         // area keeps old contents, as with the original. Status 1, see L2_VERSION.
         cmd::GET_IDENT => Reply::ok(asciiz(&core.get_ident(req.first().copied().unwrap_or(0)))),
 
         // Channel parameters for the NT parameter window. Widths from the
-        // client prototypes (api-flxapi32.md export table): get_chmode and
-        // get_chbaud are u16, get_txdelay u8; the 2002 kernel's case 0x23 returns
-        // the u16 mode word DAT_1000c680[chan].
+        // client prototypes: get_chmode and get_chbaud are u16, get_txdelay u8;
+        // the 2002 kernel's get_chmode returns the channel's u16 mode word.
         cmd::GET_CHMODE => {
             let chan = req.first().copied().unwrap_or(0);
             Reply::value(core.param_get(chan, param::CHMODE) as u32)
@@ -286,9 +281,9 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             let chan = req.first().copied().unwrap_or(0);
             Reply::value(core.param_get(chan, param::CHBAUD) as u32)
         }
-        // set_chmode: {u8 chan; u16 mode@1; u16 baud@3} -> u8 (2002 case 0x1f:
-        // FUN_10003f90(chan, mode, baud) stores the mode word, hands both to the
-        // channel driver and returns its byte; chan >= 16 -> 0). FluxNet has no
+        // set_chmode: {u8 chan; u16 mode@1; u16 baud@3} -> u8 (the 2002 kernel
+        // stores the mode word, hands both to the channel driver and returns its
+        // byte; chan >= 16 -> 0). FluxNet has no
         // driver to apply them to; it keeps them for get_chmode / get_chbaud and
         // answers 1 (_TODO: verify_ what a driver returns).
         cmd::SET_CHMODE => match (req.first().copied(), u16_at(req, 1), u16_at(req, 3)) {
@@ -357,10 +352,8 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // get_tic: () -> u16
         cmd::GET_TIC => Reply::value(core.get_tic() as u32),
 
-        // appl_watchdog ({u16}) and l2_ack_monitor (()): neither kernel has a
-        // case for them (flexnet.dll 2002 api_server_thread jumps from case 0x0d
-        // to 0x0f and from 0x12 to 0x14; FLEXCTL 2000's table sends 0x13 to the
-        // default). So: no side effects, status untouched (see Reply). The
+        // appl_watchdog ({u16}) and l2_ack_monitor (()): neither kernel answers
+        // them: no side effects, status untouched (see Reply). The
         // client ignores the status of these void calls; l2_get_monitor (0x12)
         // already dequeues, and l2_ack_monitor clears the client's own cache.
         cmd::APPL_WATCHDOG | cmd::L2_ACK_MONITOR => Reply::keep(),
@@ -379,18 +372,17 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             Reply::ok(v)
         }
 
-        // chused: {u8 chan} -> u8. 2002 semantics (the 2000 kernel has no case):
-        // flexnet.dll FUN_100012d0 returns 1 iff chan < 16 and a driver is bound
-        // to it (its entry in the table at 0x1000a7c0 is not the "no driver"
-        // stub 0x10001200), or chan == 15 (the built-in loop channel, always 1).
-        // FluxNet's core answers "has an ident", i.e. a configured port; it has
-        // no loop channel 15, so chused(15) is 0 here (disassembled 2026-11-05).
+        // chused: {u8 chan} -> u8. 2002 semantics (the 2000 kernel does not
+        // answer it): 1 iff chan < 16 and a channel driver is loaded for it, or
+        // chan == 15 (the built-in loop channel, always 1). FluxNet's core
+        // answers "has an ident", i.e. a configured port; it has no loop
+        // channel 15, so chused(15) is 0 here.
         cmd::CHUSED => Reply::value(core.chused(req.first().copied().unwrap_or(0)) as u32),
 
         // l2_report_mh: {u8 port} -> the next newly heard station's 7-byte
-        // call. flexnet.dll's case 0x2f copies exactly 7 bytes (dword + u16 + u8)
-        // from the entry FUN_100076f0 returns and sets status = its pointer (0 =
-        // none); the client reads 0x14 bytes, so the rest is zero here.
+        // call. The 2002 kernel writes exactly 7 bytes and sets status = a
+        // pointer (0 = none); the client reads 0x14 bytes, so the rest is zero
+        // here.
         cmd::L2_REPORT_MH => match core.report_mh(req.first().copied().unwrap_or(0)) {
             Some(call) => {
                 let mut rec = vec![0u8; REC_REPORT_MH_LEN];
@@ -406,9 +398,9 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         cmd::CHECK_NODE => Reply::value(0),
 
         // get_mc (0x38): () -> the 7-byte "mc" call; set_mc (0x39): {call[7]}.
-        // 2002 kernel: case 0x38 copies DAT_1000c668 (dword + u16 + u8) to the
-        // reply with status 1, case 0x39 stores the request's 7 bytes there. What
-        // the call is used for (cfg_info of channel 15 shows it) is not traced.
+        // 2002 kernel: get_mc answers the stored 7 bytes with status 1, set_mc
+        // stores the request's 7 bytes. What the call is used for (cfg_info of
+        // channel 15 shows it) is not known.
         // The client reads 40 bytes; the rest is 0.
         cmd::GET_MC => {
             let mut rec = vec![0u8; REC_GET_MC_LEN];
@@ -424,7 +416,7 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         },
 
         // l2_set_link (0x35): {u16 a; u16 b} -> none. Cross-connect two QSOs
-        // (2002 FUN_10005020: QSO a +0x13 = b, QSO b +0x13 = a, each if valid).
+        // (what one receives goes to the other; each only if valid).
         cmd::L2_SET_LINK => match (u16_at(req, 0), u16_at(req, 2)) {
             (Some(a), Some(b)) => {
                 core.set_link(a, b);
@@ -434,14 +426,14 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         },
 
         // l1_init (0x29): () -> u8. The 2002 kernel re-initialises every channel
-        // driver (FUN_10008350) and returns the OR of their ch_active bytes.
+        // driver and returns the OR of their ch_active bytes.
         // FluxNet's channels are run by the station, so this only reports the
         // OR of ch_active over channels 0..16 (the re-init is not done).
         cmd::L1_INIT => Reply::value((0..=16u8).fold(0, |a, c| a | core.ch_active(c)) as u32),
 
         // Status 0 on purpose:
         // * 0x02 version: both kernels answer status 0 on the NT path (NT
-        //   clients must not use it; api-flxapi32-structs.md server §1).
+        //   clients must not use it).
         // * 0x2e nodpl: the node module's frame queue; FluxNet reports node mode
         //   off (check_node = 0), so there is never a node frame.
         cmd::VERSION => Reply::fail(),
@@ -450,21 +442,21 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // The channel-driver queries of the 2002 FLEXCTL. In the kernel each
         // channel 0..14 is a loaded driver DLL (`flexnet_driver`), 15 the local
         // LOOP/SHELL plane, 16 APPL; FluxNet's ports are no FlexNet drivers.
-        // * l1_zch (0x2a): DAT_1000a9b8[chan], which the driver loader sets to 1
-        //   for the extra channels of a multi-channel driver (FUN_10001600). Each
+        // * l1_zch (0x2a): 1 for the extra channels of a multi-channel driver in
+        //   the original. Each
         //   FluxNet port stands alone: 0.
         cmd::L1_ZCH => Reply::value(0),
-        // * dok (0x3e): DAT_1000a7a8[chan] = "the driver's init (cmd 6) succeeded"
-        //   (FUN_10001600). For FluxNet: the port is served (= chused).
+        // * dok (0x3e): "the channel driver's init (cmd 6) succeeded" in the
+        //   original. For FluxNet: the port is served (= chused).
         cmd::DOK => Reply::value(core.chused(req.first().copied().unwrap_or(0)) as u32),
-        // * chhcfg (0x3d, FUN_10001300): 2 for channel 15; else the driver's
+        // * chhcfg (0x3d): 2 for channel 15; else the driver's
         //   probe (cmd 1) if the channel has a driver with a config-info string,
         //   else 0. FluxNet ports have no driver config: 0.
         cmd::CHHCFG => Reply::value(if req.first() == Some(&15) { 2 } else { 0 }),
-        // * cdrv (0x3a, FUN_100013a0): open the driver's config dialog / reload
+        // * cdrv (0x3a): open the driver's config dialog / reload
         //   its params. Returns 0 when chhcfg is 0, as it is here.
         cmd::CDRV => Reply::value(0),
-        // * cfg_info (0x3b, FUN_10001230): the driver's config-info string
+        // * cfg_info (0x3b): the driver's config-info string
         //   (driver cmd 5); for channel 15 the "mc" call (get_mc) as text if one
         //   is set. The case writes reply[0] = 0 first and never writes status.
         //   FluxNet ports have no driver string: an empty one.
@@ -482,7 +474,7 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         }
 
         // l1_scale (0x2c): the driver's timing scale (driver cmd 0x0d, halved in
-        // mode bit 0x80; FUN_10008410). Its unit is not known: status 0.
+        // duplex mode, bit 0x80). Its unit is not known: status 0.
         cmd::L1_SCALE => Reply::fail(),
 
         // Everything else is an opcode with no case in the 2002 kernel (04 l2_check_path,

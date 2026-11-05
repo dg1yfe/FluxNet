@@ -331,8 +331,8 @@ Section /o "Support FlexNet apps (Paxon, flextalk, ...)" SEC_FLEXAPPS
 
   ; FlexNet apps load exactly "<Home>\flxapi32.dll", with Home from
   ; HKLM\Software\FlexNet. They are 32-bit, so they read the 32-bit view
-  ; (WOW6432Node), which is this 32-bit installer's default view (verified by
-  ; Chekov: Paxon loads the DLL named there, and a Home in the 64-bit view only
+  ; (WOW6432Node), which is this 32-bit installer's default view (measured:
+  ; Paxon loads the DLL named there, and a Home in the 64-bit view only
   ; gives "DLL nicht gefunden"). Point it at our clean-room flxapi32.dll. A
   ; leftover FlexNet Home would otherwise win and load the old DLL. The value
   ; found at the first takeover is kept in Software\FluxNet\PrevFlexNetHome, and
@@ -352,7 +352,7 @@ Section /o "Support FlexNet apps (Paxon, flextalk, ...)" SEC_FLEXAPPS
 
   ; A per-user UAC VirtualStore copy of Home, left by an earlier NON-elevated
   ; FLEXCTL, overrides HKLM for that user's non-elevated programs: Paxon then
-  ; loads the old <VirtualStore Home>\flxapi32.dll (measured by Chekov,
+  ; loads the old <VirtualStore Home>\flxapi32.dll (measured,
   ; Windows 11). This installer runs elevated; in admin-approval mode that is the
   ; installing user's HKCU (with another admin's credentials it is that admin's).
   ; Elevated processes are not virtualized, and HKCU\Software\Classes\VirtualStore
@@ -408,7 +408,7 @@ Function .onInit
   ; 64-bit view. SetRegView 64 is ignored on 32-bit Windows.
   ; A FlexNet that was only ever configured by a NON-elevated FLEXCTL has no HKLM
   ; key at all: its writes went to the installing user's UAC VirtualStore
-  ; (measured by Chekov, Windows 11). The importer reads that copy first, so
+  ; (measured on Windows 11). The importer reads that copy first, so
   ; detection checks it too, in the importer's order (FluxCore.FlexNetImport):
   ; VirtualStore of the 32-bit view, 32-bit view, 64-bit view, and the
   ; VirtualStore of a 32-bit Windows (_inferred_ path, not measured). As in
@@ -446,7 +446,7 @@ Function .onInit
 
   ; An earlier install already enabled the shim ([flexapi] in its station.toml;
   ; $INSTDIR comes from InstallDirRegKey here): keep "Support FlexNet apps" on,
-  ; so an upgrade shows what is configured (Sulu, N2).
+  ; so an upgrade shows what is configured.
   Call FindFlexapi
   ${If} $4 == "found"
     !insertmacro SelectSection ${SEC_FLEXAPPS}

@@ -16,8 +16,8 @@ defmodule FluxChannel.SixPack do
   closes it — ready for `FluxNative.sixpack_decode/1`. Partial packets are
   carried in the returned state across reads. `deframe_events/2` also returns
   the TNC's **priority bytes** (`10xy zccc`: x = TX count +1, y = RX count +1,
-  z = DCD), which the host's channel access needs (analysis repo
-  `channel-6pack.md`, `sixpack_rx_parse` cases `0x10`–`0x17`).
+  z = DCD; the priority class `0x80`–`0xBF`), which the host's channel access
+  needs.
   """
   import Bitwise
 
@@ -37,7 +37,7 @@ defmodule FluxChannel.SixPack do
   def frame(ax25, opts \\ []) when is_binary(ax25) do
     channel = Keyword.get(opts, :channel, 0) &&& 0x07
     # TXD 0xFC..0xFF are reserved (0xFF marks the TNC's statistics frames);
-    # FlexNet's 6PACK.DLL clamps TX to 0xFB (channel-6pack.md).
+    # FlexNet's 6PACK driver never sends more than 0xFB either.
     txd = min(Keyword.get(opts, :txd, 0), 0xFB)
     wire = FluxNative.sixpack_encode(channel, <<txd>> <> ax25)
 

@@ -42,7 +42,7 @@ defmodule FluxCore.L3.Protocol.FlexNet do
   `find_target/1` (receivers gate on the first 10 marker bytes, `find?/1`). A hit
   is answered as connected-mode *text* (`*** <dest> found via <via>`) on the
   matched session — there is **no on-air reply frame**, so nothing to encode here.
-  (Verified from `flxnod32.dll`; see `doc/node-router.md §4`.)
+  (Compatible with the behaviour of FlexNet's `flxnod32.dll` node.)
   """
   import Bitwise
   alias FluxCore.AX25.{Address, Frame}

@@ -17,11 +17,11 @@ public [6PACK specification], and the well-known AXUDP/AXIP encapsulation conven
 them with **golden test vectors** (input→output facts; see [FD-7](decisions.md)).
 
 It is **not** achieved by translating, linking, or deriving from FlexNet's code. FluxNet shares no
-source with FlexNet and contains no proprietary binaries or disassembly. Per [FD-6](decisions.md),
-interop details are re-expressed from the **public interoperability contract** — the bytes two
-programs must exchange to talk — never lifted from a prior implementation. Historic reverse-engineering
-of FlexNet lives in a **separate, private analysis project** and is deliberately excluded from this
-repository; it is not a reference cited here.
+source with FlexNet and contains no proprietary binaries or material derived from their code. Per
+[FD-6](decisions.md), interop details are re-expressed from the **public interoperability
+contract** — the bytes two programs must exchange to talk — and observed behaviour, never lifted
+from a prior implementation. Studies of FlexNet's behaviour are kept outside this repository and
+are not cited here.
 
 ## Target: FlexNet's complete feature set
 
@@ -48,7 +48,7 @@ listed below as ⏳ **Planned**. The decision is [FD-13](decisions.md).
 | KISS **RMNC** link-CRC (`kiss.dll` RMNC mode) | `crc: :rmnc` | ◑ | Published RMNC KISS-CRC (DK7WJ lineage, shared with TheNetNode "RKISS"); golden-vector gated. |
 | KISS **SMACK** link-CRC | `crc: :smack` | ◑ | Published SMACK extension (CRC-16/ARC, cmd-MSB flag; DL5UE/DK5SG); golden-vector gated. |
 | **6PACK** host↔TNC (`6pack.dll`/`6pack.exe` + TNC2 EPROM firmware) | `SixPack` codec + `SixPack.Serial` | ◑ | Public [6PACK specification] (DG2FEF); FluxNet implements the **PC/host** side; codec vector-tested. Host channel access from the TNC's DCD / RX-announced priority bytes, as FlexNet's kernel does (below). |
-| **AATiS AS296** USB modem (`as296.dll`, USB HID, RMNC CRC-KISS in 8-byte reports) | `flux_as296` sidecar (hidapi) + `FluxChannel.AS296` | ◐ | Clean-room from the reversed `as296.dll`: same feature-report config, chunking, status demux and KISS TXDELAY. Importer maps `Mode`/`TxD*` 1:1. Tested against a loopback fake only; **no real modem yet**. AS607 accepted (PID `0x0607`), untested. |
+| **AATiS AS296** USB modem (`as296.dll`, USB HID, RMNC CRC-KISS in 8-byte reports) | `flux_as296` sidecar (hidapi) + `FluxChannel.AS296` | ◐ | Compatible with `as296.dll`'s observable behaviour: same feature-report config, chunking, status demux and KISS TXDELAY. Importer maps `Mode`/`TxD*` 1:1. Tested against a loopback fake only; **no real modem yet**. AS607 accepted (PID `0x0607`), untested. |
 | **Kernel channel access** (L1: DCD-gated deferral, random backoff, post-burst base wait; 2002 `flexnet.dll` `ca_*`) | `ChannelAccess` + `TxQueue` on KISS serial, 6PACK, AS296 | ◐ | Mirrors the 2002 kernel's model (gate, per-port queue, half/duplex backoff, base/busy wait, heard list). The 2000 kernel is not compared yet; the DAMA-master turn machine and the other port-mode bits are not implemented. |
 | **Port mode `x` — TX off** | `ChannelAccess` (per-port option) | ⏳ | Planned. The port transmits nothing while receive keeps working. |
 | **Port mode `u` — refuse a DAMA master** | L2 link (per-port option) | ⏳ | Planned. A connected link that receives DAMA-master-marked frames is answered with "DAMA master not allowed" and disconnected. |

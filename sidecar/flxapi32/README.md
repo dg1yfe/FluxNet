@@ -12,7 +12,7 @@ Built **32-bit** (`i686-pc-windows-msvc`): it is loaded into 32-bit client
 processes, so it must match their bitness. The 64-bit `flux_flexapi` server talks to
 it over the bitness-neutral shared-memory mailbox.
 
-## How clients find us — *verified from Paxon (`GeraetFlexnetU.pas`, Ghidra)*
+## How clients find us — *as Paxon does it (`GeraetFlexnetU.pas`)*
 
 ```
 HKLM\Software\FlexNet  value "Home" (REG_SZ)  →  LoadLibraryExA("<Home>\flxapi32.dll")

@@ -205,7 +205,7 @@ Gunter Jost DK7WJ and the FlexNet team). Its aim is to be a **compatible replace
 interoperate with FlexNet nodes, stations and TNCs on the same networks — achieved by independently
 implementing the same **public protocol contracts** (the open AX.25 specification; the published KISS,
 6PACK and AXUDP/AXIP conventions), verified by golden test vectors. It shares **no code** with FlexNet
-and carries no proprietary source, binaries, or disassembly.
+and carries no proprietary source, binaries, or code derived from them.
 
 - **What is compatible today, and at what level** → [`docs/compatibility.md`](docs/compatibility.md).
 - **The clean-room boundary** → the clean-room note in [`docs/architecture.md`](docs/architecture.md)

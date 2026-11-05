@@ -70,7 +70,8 @@ defmodule FluxNode.Session do
 
   @impl true
   # The session ends (BYE, the user's disconnect, or a station stop): DISC every
-  # link that is still up and wait briefly for the UAs (Sulu's x64 test, X2).
+  # link that is still up and wait briefly for the UAs (a stopped station used to
+  # leave its peers polling).
   def terminate(_reason, s) do
     Link.disconnect_all([s.user, s.out], 2_000)
     :ok
@@ -187,6 +188,6 @@ defmodule FluxNode.Session do
 
   # Packet terminals end lines with CR (the original kernel's l2_puts maps \n to
   # \r too). Text built with LF (heredocs, e.g. HELP) ran together in Paxon
-  # (Sulu's x64 test, X3). Only the node's own text: relayed data is untouched.
+  # (seen in an x64 test). Only the node's own text: relayed data is untouched.
   defp to_cr(text), do: text |> String.replace("\r\n", "\r") |> String.replace("\n", "\r")
 end

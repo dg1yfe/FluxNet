@@ -28,7 +28,7 @@ FunctionEnd
 ; The service runs in session 0, where the shim needs the "nt" profile (the
 ; Global\ names). A fresh service install writes profile = "nt"; an upgrade of a
 ; tray/desktop install keeps the user's [flexapi], usually profile = "legacy"
-; (Sulu, release 42033047135, N2: it still works through the client's
+; (an upgrade test found it: it still works through the client's
 ; global-legacy fallback, but is inconsistent). So on a service install, set the
 ; [flexapi] table's profile key to "nt": replace a profile line that is not
 ; already "nt", or add one if the table has none, and log the old line.

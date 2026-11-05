@@ -2,8 +2,8 @@ defmodule FluxCore.L2.Link do
   @moduledoc """
   An AX.25 (v2.x, modulo-8) connected-mode Layer-2 link as an OTP `gen_statem` —
   one process per link (the isolated, supervised replacement for the original's
-  fixed QSO/LCB table). This is the modern expression of the reversed `l2_event`
-  FSM.
+  fixed link table), with the connected-mode state machine of the AX.25
+  specification and FlexNet's observable link behaviour.
 
   ## States
   `:disconnected` → `:awaiting_connection` → `:connected` ⇄ `:timer_recovery`,
@@ -163,7 +163,7 @@ defmodule FluxCore.L2.Link do
     if data.owner != self(), do: Process.monitor(data.owner)
     # Trap exits so terminate/3 runs when the owner (the start_link parent)
     # shuts down: a link that is up then sends DISC instead of vanishing
-    # silently (Sulu's x64 test, X2: a stopped station left its peer polling).
+    # silently (a stopped station used to leave its peer polling).
     Process.flag(:trap_exit, true)
 
     {:ok, :disconnected, data}
@@ -573,7 +573,7 @@ defmodule FluxCore.L2.Link do
   # With notify_tx: true, tell the owner {:tx_status, backlog, flags} whenever
   # it changes: backlog = I-frames queued or sent and not yet acknowledged,
   # flags = 0x08 (a REJ of ours is outstanding) | 0x10 (the peer is busy, RNR).
-  # These are FlexNet's QSO+5 and QSO[7] & 0x18 (l2_stat funcs 1 and 0).
+  # These are what FlexNet's l2_stat funcs 1 and 0 (bits 0x18) report.
   defp report_tx(result) do
     d = state_data(result)
 

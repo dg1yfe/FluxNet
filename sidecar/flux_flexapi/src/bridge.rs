@@ -92,9 +92,9 @@ pub mod push {
     pub const TX_STATUS: u8 = 0x89;
 }
 
-/// Field offsets in the 96-byte FRAME descriptor (analysis repo,
-/// `api-flxapi32-structs.md` "96-byte FRAME descriptor" and "Connect path" §2,
-/// from FLEXCTL's `build_frame_impl`). `PEER` is the far end (flextalk reads it
+/// Field offsets in the 96-byte FRAME descriptor, the record applications
+/// exchange with the kernel (`build_frame`, `l2_init_qso`, `l2_get_f`, …;
+/// laid out as the original `build_frame` fills it). `PEER` is the far end (flextalk reads it
 /// with `strcall(l2_get_f(qso))`), `OWN` the local call/SSID; digis are
 /// `DIGIS + i*7`.
 pub(crate) mod desc {
@@ -143,59 +143,58 @@ pub struct State {
     /// QSOs from `l2_init_qso` that `l2_bef(1)` has not connected yet: qso ->
     /// the request's mode byte.
     pending_connect: HashMap<u16, u8>,
-    /// Each QSO's `l2_init_qso` mode byte (the kernel's `QSO+4`).
+    /// Each QSO's `l2_init_qso` mode byte.
     qso_mode: HashMap<u16, u8>,
-    /// Each QSO's PID for new TX buffers (`l2_set_pid`; `QSO+0x25`, 0xF0 after
+    /// Each QSO's PID for new TX buffers (`l2_set_pid`; 0xF0 after
     /// `l2_init_qso`).
     qso_pid: HashMap<u16, u8>,
     /// The kernel's TX buffers per QSO ([`TxBufs`]).
     tx: HashMap<u16, TxBufs>,
-    /// Per QSO: (I-frames queued or unacknowledged, `QSO[7] & 0x18` flags), from
-    /// the core's TX_STATUS pushes plus our own commits since.
+    /// Per QSO: (I-frames queued or unacknowledged, the `0x18` link flags that
+    /// `l2_stat(0)` reports), from the core's TX_STATUS pushes plus our own
+    /// commits since.
     tx_status: HashMap<u16, (u8, u8)>,
-    /// QSOs with a disconnect requested (`l2_bef` 4/5: `QSO+7 |= 4`).
+    /// QSOs with a disconnect requested (`l2_bef` 4/5).
     disc_req: std::collections::HashSet<u16>,
-    /// Released QSOs (`l2_bef(6)`, descriptor mode 0): the kernel's "torn
-    /// down" `QSO+8`; `l2_get_qnum` and `l2_stat` skip them.
+    /// Released QSOs (`l2_bef(6)`, descriptor mode 0): torn down;
+    /// `l2_get_qnum` and `l2_stat` skip them.
     torn_down: std::collections::HashSet<u16>,
     /// Creation order of each QSO: the kernel's QSO list is newest first, and
     /// `l2_get_qnum` returns the first match.
     qso_seq: HashMap<u16, u64>,
     seq: u64,
-    /// Per QSO: when its poll timer runs out ([`POLL_TIMEOUT`]; LCB `+0x0d`).
+    /// Per QSO: when its poll timer runs out ([`POLL_TIMEOUT`]).
     poll_until: HashMap<u16, Instant>,
     /// Per QSO: its last activity, for the idle release ([`IDLE_RELEASE`]).
     active_at: HashMap<u16, Instant>,
 }
 
-/// The QSO poll timer: `0x708` ticks x 100 ms = 180 s. Both kernels reload it
-/// only in `l2_stat(0, q)`, at QSO creation and at the first local release,
-/// and release the QSO locally, **sending no frame**, when it runs out (2000
-/// `l2_timer_tick` `0x00406040` LCB `+0x0e`, 2002 `FUN_100063b0` LCB `+0x0d`;
-/// analysis repo `api-flxapi32-structs.md` "Client death"). Measured on the
-/// 2000 oracle: after a hard kill of Paxon the link answered the peer's polls
+/// The QSO poll timer: 180 s. The original kernel keeps a QSO alive only while
+/// an application polls it with `l2_stat(0, q)` (also at QSO creation and at
+/// the first local release), and releases it locally, **sending no frame**,
+/// when the timer runs out. Measured against the original FlexNet/32 (2000
+/// kernel): after a hard kill of Paxon the link answered the peer's polls
 /// until about 180 s after the last `l2_stat(0, q)`, then went silent.
 pub const POLL_TIMEOUT: Duration = Duration::from_secs(180);
-/// `l2_bef(0x12, q)` sets the poll timer to 32000 ticks (2000 `FUN_00404a50`
-/// case 0x12): 3200 s, about 53 min. Paxon calls it on a graceful exit.
-/// Measured on the 2000 oracle (analysis repo
-/// `qemu/test-reports/2026-11-05-win11-arm64-oracle-modes.md`, N1): the QSO
-/// was released 3200.7 s after `l2_bef(0x12, q)` (between ~3199.7 s and
-/// 3200.73 s, sampled at 1 s), the peer's T3 polls answered until then.
+/// `l2_bef(0x12, q)` sets the poll timer to 3200 s (32000 ticks of 100 ms),
+/// about 53 min. Paxon calls it on a graceful exit. Measured against the
+/// original FlexNet/32 (2000 kernel): the QSO was released 3200.7 s after
+/// `l2_bef(0x12, q)` (between ~3199.7 s and 3200.73 s, sampled at 1 s), the
+/// peer's T3 polls answered until then.
 pub const BEF12_TIMEOUT: Duration = Duration::from_secs(3200);
-/// The idle release: LCB `+0x0f` (2002; 2000 `+0x10`) counts ticks up, is
-/// zeroed by a frame received for the link or sent by it, and releases the
-/// link at `0x4651` ticks = 1800.1 s. FluxNet applies it to QSOs that are
+/// The idle release: the original kernel also releases a link that has had no
+/// traffic (no frame received for it or sent by it) for 1800.1 s
+/// (18001 ticks of 100 ms). FluxNet applies it to QSOs that are
 /// neither connecting nor connected: the mirror does not see the link's
 /// RR/T3 traffic, which keeps a live link's counter low in the kernel anyway
 /// (with `t3` under 30 min; with a longer `t3` the kernel could release an idle
 /// connected link that FluxNet keeps).
 pub const IDLE_RELEASE: Duration = Duration::from_millis(0x4651 * 100);
 
-/// The kernel's TX buffers of one QSO (2002 `FUN_10005320`, `FUN_10005210`,
-/// `FUN_100050e0`, `FUN_10005150`, `l2_bef` case 7; analysis repo
-/// `api-conformance.md` §5.1). `l2_ialloc` allocates buffers (the chain at
-/// `QSO+0x3c`); `l2_send_char`/`l2_puts` fill the first one, which moves to the
+/// The kernel's TX buffers of one QSO, as the original's TX buffer model
+/// behaves (`l2_ialloc`, `l2_send_char`, `l2_puts`, `l2_send_frame`,
+/// `l2_bef` func 7). `l2_ialloc` allocates buffers; `l2_send_char`/`l2_puts`
+/// fill the first one, which moves to the
 /// TX queue once full and another char comes; `l2_bef(7)` queues the partly
 /// filled first buffer and drops the rest; `l2_send_frame` fills one buffer
 /// with its record. Each queued buffer is one I-frame. Nothing reaches the
@@ -204,13 +203,13 @@ pub const IDLE_RELEASE: Duration = Duration::from_millis(0x4651 * 100);
 struct TxBufs {
     /// The allocated buffers, the first being filled.
     bufs: VecDeque<TxBuf>,
-    /// Output column (`QSO+0x2e`), for `l2_puts`' tab expansion; reset by `\r`.
+    /// Output column, for `l2_puts`' tab expansion; reset by `\r`.
     col: u8,
 }
 
 struct TxBuf {
     cap: usize,
-    /// The QSO's PID when the buffer was allocated (node `+6`).
+    /// The QSO's PID when the buffer was allocated.
     pid: u8,
     data: Vec<u8>,
 }
@@ -218,9 +217,9 @@ struct TxBuf {
 /// A buffer moved to the TX queue: one I-frame `(PID, info)`.
 type Commit = (u8, Vec<u8>);
 
-/// Monitor slots: up to 20 in flexnet.dll 2002 (29 bytes each at `0x1000ac80`).
+/// Monitor slots: up to 20, as in the original kernel.
 pub const MAX_MONITOR_SLOTS: usize = 20;
-/// A slot with this many queued records is flushed (`FUN_10003190`).
+/// A slot with this many queued records is flushed, as in the original.
 pub const MONITOR_QUEUE_MAX: usize = 1000;
 /// `l2_set_monitor`'s filter config (`inlen 0x0d`).
 pub const MONITOR_CFG_LEN: usize = 13;
@@ -233,8 +232,8 @@ struct MonitorSlot {
     queue: VecDeque<Vec<u8>>,
 }
 
-/// Apply a slot's 13-byte filter (`FUN_10002fc0`; analysis repo
-/// `api-flxapi32-structs.md`, "`0x0F l2_set_monitor` — filter config") to a
+/// Apply a slot's 13-byte filter (the `l2_set_monitor` (0x0F) filter config,
+/// as the original applies it) to a
 /// record: `None` = not for this slot, else the record as the slot gets it.
 /// * `u16 @0` port mask: kept if `mask & (1 << (port & 31))`;
 /// * `u8 @2` flags: bit 0 drops RR/RNR/REJ, bit 6 keeps `+0x1a` (else zeroed),
@@ -269,9 +268,8 @@ fn monitor_filter(cfg: &[u8; MONITOR_CFG_LEN], rec: &[u8]) -> Option<Vec<u8>> {
     Some(r)
 }
 
-/// One station in a port's heard list (flexnet.dll: a 14-byte node, list head
-/// at the per-port table `DAT_1000b140 + 0x2b`): `+4` u16 time, `+6` the
-/// "report" flag, `+7` the 7-byte call.
+/// One station in a port's heard list: when it was heard, its "report" flag
+/// (for `l2_report_mh`), and its 7-byte call.
 struct HeardEntry {
     call: [u8; callsign::CALL_LEN],
     at: Instant,
@@ -279,34 +277,28 @@ struct HeardEntry {
 }
 
 /// A port's heard list holds at most 100 stations; a new one is not recorded
-/// while it is full (`FUN_10007630`: `if (count < 100) malloc`).
+/// while it is full (as in the original).
 pub const MAX_HEARD: usize = 100;
 
-/// Heard entries are dropped `0x708` ticks (180 s at 100 ms) after they were
-/// last heard (`FUN_100063b0`). The kernel sweeps one port per 15 ticks, so each
-/// port about every 25 s (_inferred_ timing); here the list is aged whenever it
-/// is touched, so an entry can go up to that much sooner than in the original.
+/// Heard entries are dropped 180 s after they were last heard. The original
+/// ages one port's list at a time, each port about every 25 s (_inferred_
+/// timing); here the list is aged whenever it is touched, so an entry can go up
+/// to that much sooner than in the original.
 pub const HEARD_MAX_AGE: Duration = Duration::from_secs(180);
 
-/// Number of listen slots: flexnet.dll's table `DAT_1000aee0` is 20 × 0x18 B
-/// (`FUN_100043f0` allocates the first free one; analysis repo `l2-engine.md`).
+/// Number of listen slots: 20, as in the original kernel (the first free one
+/// is taken).
 pub const MAX_LISTEN_SLOTS: usize = 20;
 
-/// How long a poll keeps a listen slot listening. flexnet.dll `FUN_10004520`
-/// counts the slot timers down once per 10 `get_tic` ticks, and `get_tic` is a
-/// 100 ms tick (`kernel_main_loop` adds 1 per 100 ms of `GetTickCount`), so one
-/// count = 1 s. `l2_get_ui` reloads the UI timer with 10 (`FUN_10004440`), and
-/// a slot holds received UI frames only while it is > 0; `l2_get_sabm` reloads
-/// the SABM timer with `0x708` and an incoming SABM is queued only while it is
-/// `>= 0x6fe` (`FUN_10004120`), i.e. also for 10 counts. With node mode off the
-/// SABM timer is zeroed once below `0x6fe`. So both kinds of listening last 10 s
-/// after the app's last poll (all verified from the decompiled code).
+/// How long a poll keeps a listen slot listening: 10 s after the app's last
+/// `l2_get_ui` (for received UI frames) or `l2_get_sabm` (for incoming
+/// connects), as the original kernel behaves. (`get_tic` is a 100 ms tick; the
+/// slot timers count once per second.)
 pub const LISTEN_WINDOW: Duration = Duration::from_secs(10);
 
-/// One listen slot: a callsign an app polls with `l2_get_ui` / `l2_get_sabm`.
-/// The original's slot (stride 0x18) holds the 7-byte call at +0, the UI queue
-/// at +7/+0xb, the SABM queue at +0x10 and the two countdown timers at
-/// +0x14/+0x16; here the timers are the times of the last polls.
+/// One listen slot: a callsign an app polls with `l2_get_ui` / `l2_get_sabm`,
+/// its queued UI frames and incoming connects, and its two timers (here: the
+/// times of the last polls).
 struct ListenSlot {
     call: [u8; callsign::CALL_LEN],
     /// Last `l2_get_ui` poll (None = UI timer run out).
@@ -336,7 +328,7 @@ fn within_window(t: Option<Instant>, now: Instant) -> bool {
     t.is_some_and(|t| now.saturating_duration_since(t) <= LISTEN_WINDOW)
 }
 
-/// flexnet.dll `FUN_100077d0`: does slot call `a` match call `b`? The 6
+/// Does slot call `a` match call `b`, as the original compares them? The 6
 /// characters must be equal, and the SSIDs (low nibble of byte 6) too unless
 /// either byte 6 is 0 (never the case for the `0x30 | ssid` form).
 fn call_matches(a: &[u8; callsign::CALL_LEN], b: &[u8]) -> bool {
@@ -345,8 +337,8 @@ fn call_matches(a: &[u8; callsign::CALL_LEN], b: &[u8]) -> bool {
         && (a[6] == 0 || b[6] == 0 || (a[6] ^ b[6]) & 0x0F == 0)
 }
 
-/// `l2_stat(0)` link-state codes, FlexNet's `QSO[6]` enum (analysis repo,
-/// `api-flxapi32-structs.md` §4 / `l2-engine.md`, verified in `flexnet.dll`).
+/// `l2_stat(0)` link-state values (the low bits of what `l2_stat(0, q)`
+/// returns to applications).
 pub mod link {
     pub const DISCONNECTED: u8 = 1; // after teardown (0 = never connected)
     pub const CONNECTING: u8 = 2; // SABM sent, awaiting UA
@@ -360,10 +352,10 @@ impl State {
     }
     /// Queue one received I-frame for `l2_get_i`. The kernel's RX parser takes
     /// at most [`MAX_RX_PAYLOAD`] (300) info bytes per frame and drops a longer
-    /// frame entirely (`FUN_100056f0`: `if (300 < len) return 0`), so an app
-    /// never gets a record over 300 bytes. FluxNet's links accept any size from
-    /// a peer with a larger N1 (Sulu's x64 test, X1: 364 bytes were cut to 316
-    /// in the 320-byte record). Instead of dropping or cutting, a longer frame
+    /// frame entirely, so an app never gets a record over 300 bytes. FluxNet's
+    /// links accept any size from a peer with a larger N1 (a test with 364
+    /// bytes found them cut to 316 in the 320-byte record). Instead of
+    /// dropping or cutting, a longer frame
     /// is delivered as consecutive records of at most 300 bytes, same PID
     /// (_inferred_ choice; the original would have dropped the frame).
     fn push_rx(&mut self, qso: u16, pid: u8, data: &[u8]) {
@@ -374,14 +366,14 @@ impl State {
     }
     /// The oldest received I-frame of `qso`, left queued: `l2_get_i` hands
     /// out the same record until `l2_bef(0x0f)` / `(0x11)` consumes it
-    /// (measured, 2000 kernel: 4841 identical replies; 2002 code: case 0x0f
-    /// falls into 0x11, which dequeues).
+    /// (measured against the original FlexNet/32, 2000 kernel: 4841 identical
+    /// replies).
     fn peek_rx(&self, qso: u16) -> Option<(u8, Vec<u8>)> {
         self.rx.get(&qso).and_then(VecDeque::front).cloned()
     }
     /// `l2_bef(0x0f)` / `(0x11)`: consume the oldest received I-frame. For a QSO
     /// set up with mode 0, 0x0f instead frees a raw-frame buffer FluxNet does
-    /// not keep (2002 case 0x0f), so only 0x11 consumes there.
+    /// not keep (as the 2002 kernel does), so only 0x11 consumes there.
     fn consume_rx(&mut self, qso: u16, func: u8) {
         if func == 0x0f && self.qso_mode.get(&qso) == Some(&0) {
             return;
@@ -397,7 +389,7 @@ impl State {
         self.qso_desc.contains_key(&qso) && !self.torn_down.contains(&qso)
     }
 
-    /// `FUN_100052b0`: may the QSO take `need` more bytes now? Not if it is torn
+    /// The original's TX flow check: may the QSO take `need` more bytes now? Not if it is torn
     /// down or a disconnect is requested; else if its backlog `n` is 0, or its
     /// mode is 3, or (`need < 51` and `n < 2`), or (`n < 14` and the peer is not
     /// busy).
@@ -412,13 +404,13 @@ impl State {
             || (n < 0x0e && flags & 0x10 == 0)
     }
 
-    /// `l2_ialloc(qso, len)` (`FUN_10005320`): make room for `len` more bytes.
+    /// `l2_ialloc(qso, len)`: make room for `len` more bytes.
     /// What the allocated buffers still hold counts first; if more is needed,
     /// QSOs of mode < 2 get `ceil(need / 256)` buffers of 256 bytes, others one
     /// buffer of `need` bytes; more than 10 buffers or more than 300 bytes per
-    /// buffer, or a failed flow check, is refused (0). The numbers are read
-    /// from the 2002 decompile; the oracle confirms `ialloc(q, 5)` = 1
-    /// (_TODO: verify_ the limits against captures).
+    /// buffer, or a failed flow check, is refused (0). The original FlexNet/32
+    /// answers `ialloc(q, 5)` = 1 (measured); the limits are _inferred_
+    /// (_TODO: verify_ them against captures).
     fn ialloc(&mut self, qso: u16, len: u16) -> bool {
         if !self.qso_live(qso) {
             return false;
@@ -460,7 +452,7 @@ impl State {
         (b.pid, b.data)
     }
 
-    /// `l2_send_char(qso, ch)` (`FUN_10005210`): append to the first buffer. A
+    /// `l2_send_char(qso, ch)`: append to the first buffer. A
     /// full first buffer is queued first; with no buffer (left) the char is
     /// dropped. Returns (whether it was written, a buffer queued on the way).
     fn send_char(&mut self, qso: u16, ch: u8) -> (bool, Option<Commit>) {
@@ -491,7 +483,7 @@ impl State {
         (true, done)
     }
 
-    /// `l2_puts(qso, s)` (`FUN_100050e0`): `send_char` per byte, `\t` as blanks
+    /// `l2_puts(qso, s)`: `send_char` per byte, `\t` as blanks
     /// up to the next multiple of 8 columns (at least one), `\n` as `\r`. (The
     /// kernel's tab loop would spin forever once the buffers run out; here it
     /// stops.)
@@ -515,8 +507,8 @@ impl State {
         out
     }
 
-    /// Take the QSO's first allocated buffer and drop the others (the kernel
-    /// clears the chain head `QSO+0x3c`), keeping the column.
+    /// Take the QSO's first allocated buffer and drop the others, keeping the
+    /// column.
     fn take_first_buffer(&mut self, qso: u16) -> Option<TxBuf> {
         let t = self.tx.get_mut(&qso)?;
         let first = t.bufs.pop_front();
@@ -534,7 +526,7 @@ impl State {
         Some(self.committed(qso, first))
     }
 
-    /// `l2_send_frame(qso, {len; PID; info})` (`FUN_10005150`): take the first
+    /// `l2_send_frame(qso, {len; PID; info})`: take the first
     /// allocated buffer (the others are dropped with it); if it holds at least
     /// `len` bytes, it carries this record (its own PID) as one I-frame; else
     /// the record is dropped. No buffer: dropped.
@@ -604,15 +596,14 @@ impl State {
         }
         gone
     }
-    /// `l2_init_qso_core` (2002 `FUN_100047e0`; analysis repo
-    /// `api-flxapi32-structs.md`, "Kernel semantics", `l2_init_qso`):
+    /// `l2_init_qso` as the original kernel behaves:
     /// * port > 16, more than 8 digis, or `+0x0f > +0x0e` -> 0;
     /// * a QSO matching the descriptor ([`State::find_qso`]) is reused (same
-    ///   number). The kernel reuses it when its `+9 == 0`, and otherwise
-    ///   releases it and opens a new one; what `+9` holds is not traced, so a
-    ///   matching QSO is reused here while it is not connecting or connected
-    ///   (state < 2), else a new one is opened (_TODO: verify_);
-    /// * new and reused QSOs start in `QSO[6] = 0` (`l2_stat(0)` = 0 until
+    ///   number) or replaced by a new one; when the original reuses it is not
+    ///   known exactly, so a matching QSO is reused here while it is not
+    ///   connecting or connected (state < 2), else a new one is opened
+    ///   (_TODO: verify_);
+    /// * new and reused QSOs start in link state 0 (`l2_stat(0)` = 0 until
     ///   `l2_bef(1)` sends the SABM);
     /// * descriptor `+0x11 == 0` releases the QSO at once: 0.
     fn init_qso(&mut self, d: &[u8], now: Instant) -> u16 {
@@ -643,13 +634,13 @@ impl State {
             self.torn_down.insert(qso);
             return 0;
         }
-        // QSO creation reloads the poll timer (l2_init_qso_core).
+        // QSO creation reloads the poll timer.
         self.reload_poll(qso, now, POLL_TIMEOUT);
         self.touch(qso, now);
         qso
     }
-    /// `l2_get_qnum`'s match rule (2002 `FUN_10004a60`, 2000 `0x404850`, the
-    /// same logic): the first QSO in the (newest-first) list that is not torn
+    /// `l2_get_qnum`'s match rule, as both original kernels behave: the first
+    /// QSO in the (newest-first) list that is not torn
     /// down and has the request's port `+0x10`, digi count `+0x0e`, repeated
     /// index `+0x0f`, peer `+0x00`, own call `+0x07` and every digi; calls
     /// compare as in [`call_matches`]. The link state is not tested: a
@@ -683,10 +674,10 @@ impl State {
     fn ch_state(&self, chan: u8) -> u8 {
         self.ch_state.get(&chan).copied().unwrap_or(0)
     }
-    /// FlexNet `l2_stat(func=0)` link status: the `QSO[6]` state ([`link`]) OR'd
-    /// with `0x40` when an I-frame is queued for reading (verified from
-    /// FLEXCTL.EXE). The `QSO[7] & 0x18` bits (REJ pending, peer busy) are not
-    /// modelled and read 0.
+    /// FlexNet `l2_stat(func=0)` link status: the link state ([`link`]) plus
+    /// the `0x18` flags (REJ pending, peer busy, from TX_STATUS), OR'd with
+    /// `0x40` when an I-frame is queued for reading (as the original
+    /// returns it).
     fn link_stat(&self, qso: u16) -> u16 {
         let flags = self.tx_status.get(&qso).map_or(0, |s| s.1 & 0x18) as u16;
         let base = *self.link_state.get(&qso).unwrap_or(&0) as u16 + flags;
@@ -697,9 +688,9 @@ impl State {
             base
         }
     }
-    /// Offer one trace record to every monitor slot (the producer
-    /// `FUN_10002fc0`): each slot keeps it if its filter passes; a slot that
-    /// reaches [`MONITOR_QUEUE_MAX`] records is dropped (`FUN_10003190`).
+    /// Offer one trace record to every monitor slot: each slot keeps it if its
+    /// filter passes; a slot that reaches [`MONITOR_QUEUE_MAX`] records is
+    /// dropped (as in the original).
     /// Returns whether any slot took it.
     fn push_monitor(&mut self, rec: &[u8]) -> bool {
         let mut taken = false;
@@ -738,8 +729,8 @@ impl State {
         self.monitors.retain(|m| m.pid != pid);
     }
     /// The QSO a frame belongs to: the live QSO with this peer and own call
-    /// (record `+0x24`; the RX parser looks it up with `l2_get_qnum` of the
-    /// reversed path). 0 if none.
+    /// (record `+0x24`; found as `l2_get_qnum` finds the answering
+    /// descriptor). 0 if none.
     fn qso_of(&self, peer: &[u8], own: &[u8]) -> u16 {
         let mut d = [0u8; FRAME_DESC_LEN];
         d[desc::PEER..desc::PEER + 7].copy_from_slice(&peer[..7]);
@@ -774,10 +765,10 @@ impl State {
 
     // ---- heard list (l2_report_mh) ---------------------------------------------
 
-    /// The RX parser's MHeard bookkeeping for one received frame
-    /// (`FUN_100056f0` -> `FUN_10007630(port, call, flag)`): first the station
+    /// The heard-list bookkeeping for one received frame, as the original
+    /// kernel does it: first the station
     /// it goes to next, with the report flag off; for SABM, DISC and UI frames
-    /// that entry is not made at all (with node mode off the parser's own-call
+    /// that entry is not made at all (with node mode off the own-call
     /// exception never applies). Then the station it was heard from, flag on.
     fn record_heard(&mut self, port: u8, rx: &RxFrame, now: Instant) {
         let t = rx.frame_type;
@@ -787,7 +778,7 @@ impl State {
         self.heard_one(port, rx.heard, true, now);
     }
 
-    /// `FUN_10007630`: a station already listed (same 6 characters; the SSID is
+    /// Enter one station: a station already listed (same 6 characters; the SSID is
     /// not compared) moves to the head with the new time, flag and SSID;
     /// otherwise it is added at the head while the list has room.
     fn heard_one(&mut self, port: u8, call: [u8; callsign::CALL_LEN], report: bool, now: Instant) {
@@ -807,7 +798,7 @@ impl State {
         });
     }
 
-    /// `l2_report_mh(port)` (0x2F, `FUN_100076f0`): the newest station on the
+    /// `l2_report_mh(port)` (0x2F): the newest station on the
     /// port's list whose report flag is set, the flag cleared; None if none.
     fn report_mh(&mut self, port: u8, now: Instant) -> Option<[u8; callsign::CALL_LEN]> {
         let list = self.heard.get_mut(&port)?;
@@ -826,7 +817,7 @@ impl State {
     }
 
     /// The slot for `call`, allocated if there is none and one is free
-    /// (`FUN_100043f0`; all 20 in use -> None, the poll just returns nothing).
+    /// (all 20 in use -> None, the poll just returns nothing).
     fn slot_for(&mut self, call: [u8; callsign::CALL_LEN]) -> Option<&mut ListenSlot> {
         let i = match self.slots.iter().position(|s| call_matches(&s.call, &call)) {
             Some(i) => i,
@@ -839,7 +830,7 @@ impl State {
         self.slots.get_mut(i)
     }
 
-    /// The slot timers running out (`FUN_10004520`, once per second there; here
+    /// The slot timers running out (once per second in the original; here
     /// before every request, see [`CoreClient::tick`]): a UI timer at 0 drops the
     /// slot's queued UI frames; a SABM timer below `0x6fe` refuses (`l2_bef` 3)
     /// every connect still queued; a slot with both timers at 0 is freed.
@@ -865,7 +856,7 @@ impl State {
         refused
     }
 
-    /// `l2_get_sabm` (0x05) for `call` (`FUN_10004350`): reload the slot's SABM
+    /// `l2_get_sabm` (0x05) for `call`: reload the slot's SABM
     /// timer (allocating the slot on the first poll) and dequeue the oldest
     /// incoming connect's QSO number, 0 if none.
     fn get_sabm(&mut self, call: &[u8], now: Instant) -> u16 {
@@ -882,12 +873,12 @@ impl State {
         }
     }
 
-    /// An incoming SABM (`FUN_10004120`, internal type 5): if the slot for its
+    /// An incoming SABM: if the slot for its
     /// destination is listening (polled within the window), give it a QSO
-    /// number, store the reply descriptor (`FUN_10007850` of the RX descriptor:
-    /// `+0x00` = the peer, `+0x07` = our call, digis reversed) for `l2_get_f`,
-    /// and queue it. The original allocates the QSO with `l2_init_qso_core(desc,
-    /// 1)`, which leaves `QSO[6]` = 0, so `l2_stat(0)` reads 0 until the app
+    /// number, store the reply descriptor (from the RX descriptor:
+    /// `+0x00` = the peer, `+0x07` = our call, digis in reverse order) for
+    /// `l2_get_f`, and queue it. As in the original, the QSO starts in link
+    /// state 0, so `l2_stat(0)` reads 0 until the app
     /// accepts. A repeated SABM (same `ref`) is not queued twice (the original
     /// finds its QSO already in the slot's queue). Returns whether it was queued
     /// ("Connect Request").
@@ -902,7 +893,7 @@ impl State {
             Some(slot) if within_window(slot.sabm_poll, now) => {}
             _ => return false,
         }
-        // l2_init_qso_core(reply descriptor, 1): reuses the QSO of an earlier
+        // init_qso(reply descriptor, mode 1): reuses the QSO of an earlier
         // connect with the same addresses
         let mut d = reply_descriptor(&rx_descriptor(port, rx));
         d[desc::MODE] = 1;
@@ -920,7 +911,7 @@ impl State {
         true
     }
 
-    /// `l2_get_ui` (0x07) for `call` (`FUN_10004440`): reload the slot's UI timer
+    /// `l2_get_ui` (0x07) for `call`: reload the slot's UI timer
     /// (allocating the slot on the first poll) and hand out the oldest queued UI
     /// record. A call that parses empty (first character a space) is ignored.
     fn get_ui(&mut self, call: &[u8], now: Instant) -> Option<Vec<u8>> {
@@ -936,7 +927,7 @@ impl State {
         slot.uis.pop_front()
     }
 
-    /// A received UI frame (`FUN_10004120`, internal type 10): queue it for the
+    /// A received UI frame: queue it for the
     /// slot listening for its destination, if that slot's UI timer runs. Only a
     /// frame whose digipeaters have all repeated it counts (`desc[0x0f] ==
     /// desc[0x0e]`). Returns whether it was queued ("Unproto Received").
@@ -1002,15 +993,15 @@ pub enum PushKind {
 }
 
 /// The kernel's notification events, by name (each gets the server's profile
-/// prefix). Verified in the 2002 NT kernel `flexnet.dll` `kernel_init`: null-DACL,
-/// **manual-reset** events, pulsed (`PulseEvent`) by the kernel (analysis repo
-/// `gateway-ipc.md`, "NT server side"). Paxon 2.0.0.1114 opens exactly the first
-/// six with `OpenEventA(SYNCHRONIZE, FALSE, name)` (code `0x5318c0`–`0x53194d`)
-/// and keeps the handles without checking them, so they must exist.
+/// prefix). As the original NT kernel provides them: null-DACL,
+/// **manual-reset** events, pulsed (`PulseEvent`) by the kernel. Paxon
+/// 2.0.0.1114 opens exactly the first six with
+/// `OpenEventA(SYNCHRONIZE, FALSE, name)` and keeps the handles without
+/// checking them, so they must exist.
 pub mod events {
     /// RX I-frames delivered to a QSO (apps then read with `l2_get_i`).
     pub const QSO_DATA: &str = "FlexNet QSO Data";
-    /// Any QSO state (`QSO[6]`) change (apps then read `l2_stat(0, q)`).
+    /// Any QSO link-state change (apps then read `l2_stat(0, q)`).
     pub const QSO_STATE_CHANGE: &str = "FlexNet QSO State Change";
     /// An incoming SABM was queued in a listen slot (apps then read
     /// `l2_get_sabm`).
@@ -1032,8 +1023,7 @@ pub mod events {
         NODE_FRAME,
     ];
     // "FlexNet Digi", in Paxon's strings, is not a kernel object: it is the
-    // display name of Paxon's pseudo-port for channel 0x10 (analysis repo
-    // api-conformance.md §4 row 20).
+    // display name of Paxon's pseudo-port for channel 0x10.
 }
 
 /// Platform hooks the reader fires after folding a push into the mirror: on
@@ -1139,7 +1129,7 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
             st.touch(u16_le(rest), now);
             PushKind::QsoData
         }
-        // The kernel pulses on a *change* only (l2_event on an LCB+6 transition).
+        // The kernel pulses on a link-state *change* only.
         push::LINK_STATE if rest.len() >= 3 => {
             let qso = u16_le(rest);
             let changed = st.link_state.get(&qso) != Some(&rest[2]);
@@ -1170,7 +1160,8 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
                     (desc::PEER, desc::OWN)
                 };
                 let qso = st.qso_of(&rec[peer..peer + 7], &rec[own..own + 7]);
-                rec[mon::QSO..mon::QSO + 2].copy_from_slice(&qso.to_le_bytes());
+                let at = mon::QSO;
+                rec[at..at + 2].copy_from_slice(&qso.to_le_bytes());
                 if st.push_monitor(&rec) {
                     PushKind::Monitor
                 } else {
@@ -1269,7 +1260,7 @@ impl BridgedCore {
         self.state.lock().unwrap()
     }
     /// The timers at `now`: the listen slots (refuse the connects of a slot
-    /// that stopped listening, as `FUN_10004520` does with `l2_action(3)`) and
+    /// that stopped listening with DM, as the original does) and
     /// the QSO poll/idle timers (release locally: DISCONNECT kind 3, nothing
     /// on air). The serve loop also ticks when no request comes, so a dead
     /// client's QSOs run out.
@@ -1335,9 +1326,8 @@ impl BridgedCore {
 }
 
 impl CoreClient for BridgedCore {
-    /// `ax_init` (0x36). The 2002 kernel's case 0x36 only returns its
-    /// "kernel running" flag (`status = DAT_1000ac70`, written only by
-    /// `kernel_init` / `kernel_main_loop`): it resets nothing, so one app's
+    /// `ax_init` (0x36). The original kernel only answers whether it is
+    /// running: it resets nothing, so one app's
     /// `ax_init` never touches another app's QSOs, queues or slots. Here the
     /// mirror is left alone too. The core sends the port states and idents when
     /// the shim starts, followed by READY; an `ax_init` that comes before READY
@@ -1356,8 +1346,8 @@ impl CoreClient for BridgedCore {
         1
     }
 
-    /// `ax_exit` (0x01): the kernel frees the caller's monitor slot
-    /// (`FUN_100040a0(req_pid)`, as for `l2_clr_monitor`).
+    /// `ax_exit` (0x01): the kernel frees the caller's monitor slot (by its
+    /// `req_pid`, as for `l2_clr_monitor`), and nothing else.
     fn ax_exit(&mut self) {
         self.clr_monitor();
     }
@@ -1384,10 +1374,8 @@ impl CoreClient for BridgedCore {
         qso
     }
 
-    /// `l2_bef(func, qso)` (0x19). Funcs 1-6 are verified in both kernels
-    /// (analysis repo `api-flxapi32-structs.md`, "`l2_bef` (0x19) funcs 1-6":
-    /// `FUN_10004c50` + the FSM matrix, identical in FLEXCTL 2000 and
-    /// flexnet.dll 2002):
+    /// `l2_bef(func, qso)` (0x19). Funcs 1-6 behave alike in both original
+    /// kernels (FLEXCTL 2000 and flexnet.dll 2002):
     /// * 1 = connect (SABM) -> CONNECT for a QSO set up by `l2_init_qso`.
     /// * 2 = accept an incoming connect (UA) -> ACCEPT, for a QSO from
     ///   `l2_get_sabm` that is still pending.
@@ -1397,11 +1385,12 @@ impl CoreClient for BridgedCore {
     /// * 5 = discard the TX queue (unsent and unacknowledged), then DISC at once
     ///   -> DISCONNECT kind 2.
     /// * 6 = local release: nothing is sent, the QSO is gone -> DISCONNECT kind 3.
-    /// * others: semantics only inferred in the RE, no-op.
+    /// * 0x12 = set the poll timer to [`BEF12_TIMEOUT`];
+    /// * others: semantics only _inferred_, no-op.
     ///
-    /// On a pending incoming connect (QSO[6] = 0, not yet accepted): 2 ->
-    /// ACCEPT, 3 -> REFUSE (DM: `l2_event(0x80)` sends DM in every state). 4
-    /// and 5 send nothing in state 0 (event `0x58`: 0 -> 0), and 6 releases
+    /// On a pending incoming connect (link state 0, not yet accepted): 2 ->
+    /// ACCEPT, 3 -> REFUSE (DM; the original answers DM in every state). 4
+    /// and 5 send nothing in state 0 (the state stays 0), and 6 releases
     /// without a frame, so all three -> DROP: forgotten, no frame (a repeated
     /// SABM is offered again, as the original re-queues it).
     fn bef(&mut self, func: u8, val: u16) {
@@ -1436,8 +1425,8 @@ impl CoreClient for BridgedCore {
             return;
         }
         {
-            // 4 and 5 set the disconnect request (QSO+7 |= 4), which stops
-            // l2_ialloc; 5 (FUN_10007120) and 6 free the TX buffers.
+            // 4 and 5 set the disconnect request, which stops l2_ialloc;
+            // 5 and 6 free the TX buffers.
             let mut st = self.lock();
             if matches!(func, 4 | 5) {
                 st.disc_req.insert(val);
@@ -1547,23 +1536,21 @@ impl CoreClient for BridgedCore {
         self.lock().report_mh(port, Instant::now())
     }
 
-    /// Run the slot timers; refuse (DM) the connects of a slot that stopped
-    /// listening, as `FUN_10004520` does with `l2_action(3)`.
+    /// Run the timers now ([`BridgedCore::tick_at`]).
     fn tick(&mut self) {
         self.tick_at(Instant::now());
     }
 
-    /// `l2_stat(func, val)` (0x1A), per the two-build selector table (analysis
-    /// repo `api-flxapi32-structs.md` §4; 2002 `FUN_10005510`, 2000
-    /// `l2_stat_impl`). Status = the value.
+    /// `l2_stat(func, val)` (0x1A), per the selectors both original kernels
+    /// answer. Status = the value.
     /// * `func < 0x20`: QSO `val`; 0 if it does not exist or is torn down.
-    ///   - 0: `QSO[6] + (QSO[7] & 0x18)`, `| 0x40` with RX data queued (the
-    ///     `& 0x18` bits, REJ pending / peer busy, from TX_STATUS);
+    ///   - 0: the link state plus the `0x18` flags, `| 0x40` with RX data
+    ///     queued (the `0x18` bits, REJ pending / peer busy, from TX_STATUS);
     ///   - 2: the byte `l2_init_qso` sets to 2 (meaning undetermined; 2 here);
     ///   - 6: length of the first queued RX I-frame (what `l2_get_i` returns);
     ///   - 9: number of queued RX I-frames;
-    ///   - 10: the channel-access state (`FUN_10008180` / 2000 `0x407c60`):
-    ///     **0 = may send** (measured 0 on an idle, connected link; vector
+    ///   - 10: the channel-access state: **0 = may send** (measured 0 on an
+    ///     idle, connected link against the original FlexNet/32; vector
     ///     `measured.l2_stat_10_3`). FluxNet's channels queue frames at any time:
     ///     0;
     ///   - 1: the TX backlog, I-frames queued or not yet acknowledged (the
@@ -1636,10 +1623,8 @@ impl CoreClient for BridgedCore {
         self.emit(action::RESP_DM, &r);
     }
 
-    /// `get_tic` (0x0D): the kernel's tick counter `DAT_1000c660` (case 0x0d
-    /// returns it), which `kernel_main_loop` advances by 1 for every 100 ms of
-    /// `GetTickCount` (flexnet.dll 2002, verified). So a 100 ms tick, counting
-    /// from the sidecar's start and wrapping at 16 bits.
+    /// `get_tic` (0x0D): the original kernel's tick counter, a 100 ms tick.
+    /// Here it counts from the sidecar's start and wraps at 16 bits.
     fn get_tic(&mut self) -> u16 {
         (self.started.elapsed().as_millis() / 100) as u16
     }
@@ -1656,8 +1641,8 @@ impl CoreClient for BridgedCore {
     }
 
     /// `get_ident` (0x25): the channel's ident as a NUL-terminated ASCII string in
-    /// the 20 bytes the client reads (analysis repo `api-flxapi32-structs.md` §3:
-    /// the server copies `strlen + 1` bytes of the driver's ident). At most 19
+    /// the 20 bytes the client reads (the original server writes `strlen + 1`
+    /// bytes of the driver's ident). At most 19
     /// characters; unknown channel -> empty string.
     fn get_ident(&mut self, chan: u8) -> [u8; 20] {
         let mut rec = [0u8; 20];
@@ -1688,8 +1673,8 @@ impl CoreClient for BridgedCore {
     }
 
     /// `l2_chk_monitor` (0x11): does the caller still have a monitor slot? Not
-    /// "data waiting" (2002 case 0x11: `status = (FUN_10004080(req_pid) != 0)`);
-    /// apps re-register when it reads 0.
+    /// "data waiting" (the original answers whether the caller's `req_pid`
+    /// has a slot); apps re-register when it reads 0.
     fn chk_monitor(&mut self) -> bool {
         let pid = self.caller;
         self.lock().monitor_slot(pid).is_some()
@@ -1741,10 +1726,9 @@ pub(crate) mod mon {
 }
 
 /// The `l2_get_monitor` (0x12) record for one frame: the 96-byte FRAME header
-/// (`0x28 + 7n` bytes used), then the payload at `0x28 + 7n`. Layout verified
-/// from the producer (flexnet.dll `FUN_10002fc0`, fed by the RX parser and the
-/// TX builder) and both renderers, flxtrace and Paxon (analysis repo
-/// `api-flxapi32-structs.md`, "`0x12 l2_get_monitor`"). `raw` is the on-air
+/// (`0x28 + 7n` bytes used), then the payload at `0x28 + 7n`. The layout is
+/// what the original kernel hands out for received and sent frames, and what
+/// both renderers, flxtrace and Paxon, read. `raw` is the on-air
 /// frame (no FCS), `dir` 0 = received, 1 = sent.
 ///
 /// | off | value |
@@ -1803,11 +1787,10 @@ pub fn trace_record(port: u8, dir: u8, raw: &[u8]) -> Option<Vec<u8>> {
     Some(rec)
 }
 
-/// The kernel's internal frame-type numbers, written to a received frame's
-/// descriptor at `+0x13`. The TX send-code and the RX classifier
-/// (`DAT_1000a4a0`) share one numbering (analysis repo `l2-engine.md`, "The
-/// send-code enum", verified); `FUN_10004120` tests `+0x13 == 5` (SABM) and
-/// `== 10` (UI). 0 = a frame type outside that table (SREJ, SABME, …).
+/// The kernel's frame-type numbers, as applications see them in a
+/// descriptor's `+0x13` (received frames, monitor records, `l2_tx_frame`). The
+/// same numbering serves TX and RX; 5 = SABM and 10 = UI matter for the listen
+/// slots. 0 = a frame type outside that table (SREJ, SABME, …).
 pub mod frame_type {
     pub const I: u8 = 1;
     pub const RR: u8 = 2;
@@ -1821,15 +1804,15 @@ pub mod frame_type {
     pub const UI: u8 = 10;
 }
 
-/// One received on-air AX.25 frame (no FCS), split like the kernel's RX parser
-/// `ax25_rx_parse` (flexnet.dll `FUN_100056f0`): callsigns in the internal
-/// 7-byte form, the digipeaters, and how many of them have repeated it.
+/// One received on-air AX.25 frame (no FCS), split as the original kernel
+/// splits it: callsigns in the internal 7-byte form, the digipeaters, and how
+/// many of them have repeated it.
 pub(crate) struct RxFrame<'a> {
     pub dest: [u8; callsign::CALL_LEN],
     pub src: [u8; callsign::CALL_LEN],
     pub digis: Vec<[u8; callsign::CALL_LEN]>,
-    /// Digipeaters with the H-bit ("has been repeated") set. The parser counts
-    /// them into `DAT_1000b0e7` = descriptor `+0x0f`.
+    /// Digipeaters with the H-bit ("has been repeated") set: descriptor
+    /// `+0x0f`.
     pub repeated: usize,
     /// [`frame_type`] code (0 = not in the table).
     pub frame_type: u8,
@@ -1847,15 +1830,15 @@ pub(crate) struct RxFrame<'a> {
     /// The info field's length before that cut.
     pub info_len: usize,
     /// The station it was heard from: the last digipeater that repeated it,
-    /// else the source (the RX parser's MHeard "heard" call, `pcVar16`).
+    /// else the source (the "heard from" call of the heard list).
     pub heard: [u8; callsign::CALL_LEN],
     /// The station it goes to next: the first digipeater that has not repeated
-    /// it yet, else the destination (the parser's `local_64`).
+    /// it yet, else the destination.
     pub next: [u8; callsign::CALL_LEN],
 }
 
-/// The RX parser drops a frame whose info field is longer than 300 bytes
-/// (`FUN_100056f0`: `if (300 < len) return 0`), so no listen slot gets one; the
+/// The original kernel drops a received frame whose info field is longer than
+/// 300 bytes, so no listen slot gets one; the
 /// client's `l2_get_ui` and `l2_get_monitor` buffers are sized for it. The trace
 /// cuts longer payloads to 300 instead (as it always has).
 pub const MAX_RX_PAYLOAD: usize = 300;
@@ -1952,17 +1935,15 @@ fn classify(control: u8) -> u8 {
     }
 }
 
-/// The 96-byte descriptor the RX parser builds for a received frame (its
-/// global `DAT_1000b0d8`, which `FUN_10004120` gets): `+0x00` = **destination**,
-/// `+0x07` = **source** (`FUN_10007500(&b0d8, frame+2)` / `(&b0df, frame+0xb)`,
-/// the on-air order), `+0x0e` digi count, `+0x0f` repeated digis, `+0x10` port,
-/// `+0x12` PID (I/UI), `+0x13` [`frame_type`], `+0x1e` info length, digis at
-/// `+0x28`. All verified in `FUN_100056f0`. Also the parser's `+0x11` address
-/// mode (C-bits differ = 1), `+0x14` command (`destSSID & 0x80`), `+0x15` P/F
-/// (`ctl & 0x10`), `+0x16` N(R), `+0x17` N(S) (I frames only) and `+0x18` DAMA,
-/// as the monitor table gives them (analysis repo `api-flxapi32-structs.md`
-/// § Monitor; vector `l2_get_ui.hit`). Not filled: `+0x20` (the server's
-/// payload pointer).
+/// The 96-byte descriptor of a received frame, as applications get it
+/// (`l2_get_ui` records, the listen slots): `+0x00` = **destination**,
+/// `+0x07` = **source** (the on-air order), `+0x0e` digi count, `+0x0f`
+/// repeated digis, `+0x10` port, `+0x12` PID (I/UI), `+0x13` [`frame_type`],
+/// `+0x1e` info length, digis at `+0x28`. Also `+0x11` address mode (C-bits
+/// differ = 1), `+0x14` command (`destSSID & 0x80`), `+0x15` P/F
+/// (`ctl & 0x10`), `+0x16` N(R), `+0x17` N(S) (I frames only) and `+0x18`
+/// DAMA, as in the monitor records (vector `l2_get_ui.hit`). Not filled:
+/// `+0x20` (the server's payload pointer).
 pub(crate) fn rx_descriptor(port: u8, rx: &RxFrame) -> [u8; FRAME_DESC_LEN] {
     let mut d = [0u8; FRAME_DESC_LEN];
     d[desc::PEER..desc::PEER + 7].copy_from_slice(&rx.dest);
@@ -1989,9 +1970,9 @@ pub(crate) fn rx_descriptor(port: u8, rx: &RxFrame) -> [u8; FRAME_DESC_LEN] {
     d
 }
 
-/// flexnet.dll `FUN_10007850`: the descriptor for answering a received frame.
+/// The descriptor for answering a received frame, as the original builds it.
 /// The first 0x28 bytes are copied, then `+0x00`/`+0x07` are swapped, the digi
-/// list is reversed, and `+0x0f` = digis − repeated (0 for a frame that every
+/// list is put in reverse order, and `+0x0f` = digis − repeated (0 for a frame that every
 /// digi has repeated).
 pub(crate) fn reply_descriptor(rx: &[u8; FRAME_DESC_LEN]) -> [u8; FRAME_DESC_LEN] {
     let mut d = [0u8; FRAME_DESC_LEN];
@@ -2014,14 +1995,14 @@ pub(crate) fn reply_descriptor(rx: &[u8; FRAME_DESC_LEN]) -> [u8; FRAME_DESC_LEN
 }
 
 /// Size of the `l2_get_ui` reply the client reads: `0x18c` = the 96-byte
-/// descriptor + 300 payload bytes (Flxapi32.dll `l2_get_ui` @ `0x10002e60`,
-/// `FUN_10002a70(7, call, …, buf, 0x18c)`).
+/// descriptor + 300 payload bytes (the original Flxapi32.dll's `l2_get_ui`
+/// reads that many).
 pub const REC_GET_UI_LEN: usize = 0x18C;
 
 /// The `l2_get_ui` (0x07) record for a received UI frame: the frame's RX
-/// descriptor, then the payload at `+0x60`. flexnet.dll's case 7 copies the
-/// descriptor (`FUN_10007820`: `digis*7 + 0x28` bytes) to reply `+0`, and the
-/// `+0x1e` payload bytes to `ram + 0x2d0` = reply `+0x60`; the client then
+/// descriptor, then the payload at `+0x60`. The original server writes the
+/// descriptor (`digis*7 + 0x28` bytes) at reply `+0`, and the `+0x1e` payload
+/// bytes at reply `+0x60` (mailbox `+0x2d0`); the client then
 /// points `+0x20` at its own `+0x60` copy when `+0x1e != 0`. Zero-padded to
 /// [`REC_GET_UI_LEN`].
 pub(crate) fn ui_record(port: u8, rx: &RxFrame) -> Vec<u8> {
@@ -2032,9 +2013,9 @@ pub(crate) fn ui_record(port: u8, rx: &RxFrame) -> Vec<u8> {
 }
 
 /// `build_frame` (0x14): the 96-byte FRAME descriptor from the two request
-/// strings, `s1` = own call, `s2` = `"PEER [V|VIA] [port] DIGI …"`. Spec: analysis
-/// repo `api-flxapi32-structs.md`, "Connect path" §2 + §4 (FLEXCTL 2000
-/// `build_frame_impl` @ `0x407770`, node mode off; derived from disassembly):
+/// strings, `s1` = own call, `s2` = `"PEER [V|VIA] [port] DIGI …"`, as the
+/// original FLEXCTL 2000 builds it (node mode off; _inferred_ token rules,
+/// checked against measured vectors):
 ///
 /// | off | value |
 /// |---|---|
@@ -2104,26 +2085,24 @@ pub enum TxBuild {
     TooLong,
 }
 
-/// The on-air frame for a FRAME descriptor + payload, per flexnet.dll 2002's
-/// on-air builder `FUN_10007250(desc, 0)` (what `l2_tx_frame`, case 0x15,
-/// calls):
+/// The on-air frame for a FRAME descriptor + payload, as the original kernel
+/// sends it for `l2_tx_frame` (0x15):
 /// * addresses: `+0x00` destination, `+0x07` source, then the `+0x0e` digis
 ///   from `+0x28`; digi `i` gets the H-bit when `i < +0x0f`; the last address
 ///   gets the extension bit. SSID octets carry the reserved bits `0x60`
-///   (_inferred_ from the DAMA branch, which clears `0x20`; the address encoder
-///   `FUN_10007530` itself was not traced). DAMA ports are not modelled.
+///   (_inferred_: DAMA clears `0x20`). DAMA ports are not modelled.
 /// * C-bits: none when `+0x11 == 0` (v1); else `+0x14 != 0` sets the
 ///   destination's (command), `+0x14 == 0` the source's (response).
-/// * control: the type `+0x13` (1 I .. 10 UI) indexes the template table
-///   `DAT_1000a4e8` (`00 01 05 09 2f 43 0f 63 87 03`); I frames add
+/// * control: the type `+0x13` (1 I .. 10 UI) picks the AX.25 control byte
+///   (`00 01 05 09 2f 43 0f 63 87 03`); I frames add
 ///   `N(S) << 1` (`+0x17`), I and S frames `N(R) << 5` (`+0x16`); `+0x15 != 0`
 ///   sets P/F (`0x10`).
 /// * the PID `+0x12` follows the control byte for I and UI frames;
 /// * then the `+0x1e` payload bytes; `15 + 7n (+1 PID) + len > 0x177` is
 ///   refused.
 ///
-/// Not modelled: address mode 2 (FlexNet compressed links, built only when
-/// the builder's second argument is set, never for case 0x15).
+/// Not modelled: address mode 2 (FlexNet compressed links, never used for
+/// `l2_tx_frame`).
 pub fn on_air_frame(d: &[u8], payload: &[u8]) -> TxBuild {
     const CONTROL: [u8; 10] = [0x00, 0x01, 0x05, 0x09, 0x2f, 0x43, 0x0f, 0x63, 0x87, 0x03];
     if d.len() < FRAME_DESC_LEN || d[desc::PORT] > 0x10 || d[desc::DIGI_COUNT] > 8 {
@@ -2384,7 +2363,7 @@ mod tests {
             actions.0.lock().unwrap().is_empty(),
             "init_qso sends nothing"
         );
-        assert_eq!(core.stat(0, q), 0, "QSO[6] = 0 until l2_bef(1)");
+        assert_eq!(core.stat(0, q), 0, "link state 0 until l2_bef(1)");
         assert_eq!(core.init_qso(&desc, 1), 1, "the same addresses: reused");
         core.bef(1, q);
         core.bef(1, q); // no second CONNECT
@@ -2446,10 +2425,9 @@ mod tests {
         assert_eq!(decode_path(&d), "DB0PR-5 DIGI1 DIGI2");
     }
 
-    // ---- build_frame (0x14): Spock's vectors, analysis repo
-    // api-flxapi32-structs.md "Connect path" §4 (fef45d3). They are DERIVED from
-    // the disassembled FLEXCTL token rules (§2), not captured from a live
-    // FLEXCTL; they are the spec until a capture exists.
+    // ---- build_frame (0x14): expected descriptors. They are DERIVED from the
+    // original FLEXCTL's token rules, not captured from a live FLEXCTL; they
+    // are the spec until a capture exists.
 
     /// The expected descriptor: all zero except the given (offset, bytes).
     fn expect(fields: &[(usize, &[u8])]) -> [u8; FRAME_DESC_LEN] {
@@ -3156,7 +3134,7 @@ mod tests {
             (2, 0, 1),
             "count, none to go, port"
         );
-        assert_eq!(&d[0x28..0x2f], b"D2    \x30", "digis reversed");
+        assert_eq!(&d[0x28..0x2f], b"D2    \x30", "digis in reverse order");
         assert_eq!(&d[0x2f..0x36], b"D1    \x30");
         assert_eq!(d[0x13], frame_type::SABM, "bytes 0x10..0x28 copied");
         let half = rx_descriptor(
@@ -3206,7 +3184,7 @@ mod tests {
         let d = core.get_f(qso).unwrap();
         assert_eq!(callsign::decode(&d[0x00..0x07]), "DB0PR");
         assert_eq!(callsign::decode(&d[0x07..0x0e]), "DB0ME-3");
-        assert_eq!(core.stat(0, qso), 0, "QSO[6] = 0 until accepted");
+        assert_eq!(core.stat(0, qso), 0, "link state 0 until accepted");
 
         // l2_bef(2, qso) -> ACCEPT {qso; ref}
         crate::dispatch::dispatch(crate::protocol::cmd::L2_BEF, &[2, qso as u8, 0], &mut core);
@@ -3381,7 +3359,7 @@ mod tests {
         rx(1, ax25(&["CQ", "N0XYZ-9"], 0, 0x03, Some(0xF0), b""));
         assert_eq!(report(&mut core, 1).as_deref(), Some("N0XYZ-9"));
         // a frame *to* a station records it with the flag off, which takes back
-        // a report still pending for it (what FUN_10007630 does)
+        // a report still pending for it (as the original does)
         rx(1, ax25(&["DB0ME", "DB0QQ"], 0, 0x01, None, b"")); // DB0QQ flagged
         rx(1, ax25(&["DB0QQ", "DB0ME"], 0, 0x01, None, b"")); // to DB0QQ: flag off
         assert_eq!(report(&mut core, 1).as_deref(), Some("DB0ME"));

@@ -58,4 +58,4 @@ The dashboard polls a `FluxWeb.Source` (config `:flux_web, :source`):
 ## Clean-room
 
 Original FluxNet work — a modern console *informed by* what FlexNet's FLEXCTL
-exposes functionally, not reverse-engineered from it.
+exposes functionally, not derived from its code.

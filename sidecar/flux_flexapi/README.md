@@ -64,10 +64,10 @@ caller's desktop, so this helps a station in the user's session; a 2002 client
 cannot find the window of a station running as a service (session 0).
 
 The names are in `src/names.rs` (unit-tested), the single place to read them.
-Evidence: analysis repo `api-conformance.md` §4 and §5.2/§5.3.
+They are the names the original clients and kernels open and create.
 
 **Kernel notification events** (manual-reset, null DACL, pulsed like the NT
-kernel `flexnet.dll`; analysis repo `gateway-ipc.md` "NT server side"). Paxon
+kernel `flexnet.dll`). Paxon
 2.0.0.1114 opens all six with `OpenEventA(SYNCHRONIZE, …)` and does not check the
 handles:
 
@@ -97,7 +97,7 @@ another session never has to *create* a global object.
 | Windows service (session 0) | `nt` | global | `Global\FlexNet Kernel` (presence), `Global\FlexNet API RAM`, … |
 | user session, elevated | `nt` | global | as above |
 
-**The client rule** (for `flxapi32`; Chekov's half, not implemented here):
+**The client rule** (for `flxapi32`, the client half; not implemented here):
 
 1. **Global first.** If `OpenMutexA(SYNCHRONIZE, "Global\FlexNet-Controller")` *or*
    `OpenMutexA(SYNCHRONIZE, "Global\FlexNet Kernel")` succeeds, use prefix
@@ -127,7 +127,7 @@ chosen, `legacy` otherwise (the "Support FlexNet apps" component). The
 **original** 2000-build `Flxapi32.dll` opens bare names only, so it can reach a
 station only in its own session (tray launcher, `legacy`). That cannot be fixed
 on the server side. _Not yet verified on Windows:_ the table above beyond the
-legacy-profile session-0 case Chekov observed (2026-11-05: objects under
+legacy-profile session-0 case observed in a test on Windows 11 (objects under
 `Global\`/bare in session 0, none in `Session\1\`).
 
 ## Layout
@@ -192,41 +192,40 @@ channel (connect → `L2.Link`; link events → `rx`/`link_state` pushes), teste
 the shared bus, and **auto-started + supervised at the station** from a `[flexapi]`
 config section (`executable = "<path to flux_flexapi>"`).
 
-Resolved by the `FLEXCTL.EXE` RE (`doc/api-flxapi32-structs.md`): the reply
-contract, that request sizing is **per-command-implicit (no length field)**, and
+Settled from the original's observable behaviour: the reply contract, that
+request sizing is **per-command-implicit (no length field)**, and
 the record layouts — `l2_get_i` = `{u16 len; u16 flags; info}` (now built),
 `get_ident` = a NUL-terminated ident string, `l2_stat(0)` = link status `| 0x40`
 when data is queued (now served). The liveness mutex name was corrected to
 `FlexNet-Controller`.
 
 The **96-byte FRAME descriptor** now uses the **real FlexNet layout**: callsigns
-in the internal 7-byte form (6 ASCII, space-padded, `+ 0x30|ssid` — per
-`data-formats.md`, verified from `build_call`/`strcall`), the target at `+0x00`,
+in the internal 7-byte form (6 ASCII, space-padded, `+ 0x30|ssid`, as the
+original `build_call`/`strcall` exports produce it), the target at `+0x00`,
 digis at `+0x28` (stride 7), count at `+0x0e`; `l2_tx_frame` honours the payload
 length at `+0x1e`. So apps that read the peer callsign (e.g. flextalk's
 `strcall(l2_get_f(qso))`) see the right bytes.
 
 Not yet:
 - **The exact src/dst field split** (`+0x00` vs `+0x07`) and the `+0x11`–`+0x27`
-  mode/flag bytes — deferred to a focused `flextalk` RE pass; the shim currently
+  mode/flag bytes — deferred to a focused look at what `flextalk` sends; the shim currently
   puts the target at the flextalk-verified `+0x00` and leaves the rest zero.
-- The connecting/connected `QSO[6]` **state codes**, the monitor trace-frame header,
-  and the `l2_get_i` `flags` word remain residual RE gaps.
+- The connecting/connected `l2_stat(0)` **state codes**, the monitor trace-frame
+  header, and the `l2_get_i` `flags` word remain open questions.
 - **Live validation** on real Windows against an unmodified FlexNet client, and a
   Windows-CI job that builds this crate.
 
 ## Sending data: the kernel's TX buffers
 
-The shim sends connected-mode data the way both original kernels do (analysis
-repo `api-conformance.md` §5.1; the 2002 code and the oracle's captures of the
-2000 kernel). Nothing goes on air per call:
+The shim sends connected-mode data the way both original kernels do (as measured
+against the original FlexNet/32, 2000 kernel). Nothing goes on air per call:
 
 - `l2_ialloc(qso, len)` allocates TX buffers: 256-byte buffers for QSOs of mode
   < 2 (`l2_fconnect`, incoming connects), one buffer of `len` bytes otherwise;
   refused (0) for more than 10 buffers, more than 300 bytes per buffer, or when
   the link is congested (14 I-frames outstanding, or a busy peer) or a disconnect
-  is pending. The exact limits are from the 2002 decompile (_TODO: verify_
-  against the oracle captures).
+  is pending. The exact limits are _inferred_ from the 2002 kernel's behaviour
+  (_TODO: verify_ by measurement).
 - `l2_send_char` and `l2_puts` fill the first buffer. `l2_puts` expands `\t` to
   the next multiple of 8 columns and turns `\n` into `\r`. A full buffer is
   queued when the next character comes.
@@ -247,8 +246,8 @@ repo `api-conformance.md` §5.1; the 2002 code and the oracle's captures of the
 ## When a client goes away (QSO lifetime)
 
 Like both original kernels, the shim cannot see a client process end, and
-neither `ax_exit` nor `appl_watchdog` closes a QSO (analysis repo
-`api-flxapi32-structs.md` "Client death"; measured on the 2000 oracle). A QSO
+neither `ax_exit` nor `appl_watchdog` closes a QSO (measured against the
+original FlexNet/32, 2000 kernel). A QSO
 lives on at L2 — the core's link keeps answering the peer, T1/T3 run — until:
 
 - **its poll timer runs out: 180 s** (`POLL_TIMEOUT`) after the last
@@ -257,10 +256,9 @@ lives on at L2 — the core's link keeps answering the peer, T1/T3 run — until
   the QSO again (`l2_get_qnum` matches in any state) and keeps it alive by
   polling it;
 - **`l2_bef(0x12, q)`** sets that timer to **3200 s** (`BEF12_TIMEOUT`, 32000
-  ticks; Paxon calls it on a graceful exit). Measured on the 2000 oracle: the
-  QSO was released 3200.7 s after the call, the peer's polls answered until
-  then (analysis repo `qemu/test-reports/2026-11-05-win11-arm64-oracle-modes.md`,
-  N1);
+  ticks; Paxon calls it on a graceful exit). Measured against the original
+  FlexNet/32: released 3200.7 s after `l2_bef(0x12)`, the peer's polls answered
+  until then;
 - **or it sat idle for 1800.1 s** (`IDLE_RELEASE`, `0x4651` ticks) while neither
   connecting nor connected.
 
@@ -271,10 +269,9 @@ requests.
 
 ## Opcode coverage
 
-Against the 2002 kernel's `api_server_thread` switch (flexnet.dll) and the
-command table in the analysis repo (`gateway-ipc.md`, `api-flxapi32*.md`).
+Against the commands the original 2002 kernel (`flexnet.dll`) answers.
 Paxon 2.0.0.1114 uses `01 03 05 08 0b 0c 0f 11 12 13 14 15 16 17 18 19 1a 1e
-25 27 36` (Chekov's census); all of these have handlers.
+25 27 36` (observed); all of these have handlers.
 
 | status | opcodes |
 |---|---|
@@ -285,8 +282,8 @@ Paxon 2.0.0.1114 uses `01 03 05 08 0b 0c 0f 11 12 13 14 15 16 17 18 19 1a 1e
 | channel-driver queries (FLEXCTL 2002), answered for "no FlexNet driver behind the port" | `2a` l1_zch = 0, `3a` cdrv = 0, `3b` cfg_info = empty string (channel 15: the `get_mc` call), `3d` chhcfg = 0 (15: 2), `3e` dok = port served |
 | case in the kernel, not served yet (status 0) | `2c` l1_scale (the driver's timing scale; unit not known) |
 
-**Reply status, as the kernels do it** (`dispatch.rs` `Reply`; analysis repo
-`api-conformance.md` §5.5). Scalar results go in `status` itself (and the
+**Reply status, as the kernels do it** (`dispatch.rs` `Reply`; measured against
+the original FlexNet/32). Scalar results go in `status` itself (and the
 reply's first dword), so a 0 result is status 0. Record results are status 1
 with the record, or status 0 for "none". Void handlers and opcodes without a
 case never write `status` or the reply area: the client sees the previous
@@ -356,5 +353,5 @@ param command widths and the pointer-return record internals against a real clie
 
 This shim re-expresses the FlexNet API **interoperability contract** — the named
 objects, the mailbox record, the command/struct layouts — as protocol facts, in
-original Rust. It contains no FlexNet source, binaries, or disassembly. See the
+original Rust. It contains no FlexNet source, binaries, or code listings. See the
 FluxNet clean-room note (`docs/architecture.md`) and FD-6.

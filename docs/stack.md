@@ -167,7 +167,7 @@ stateDiagram-v2
 
 ### The L3 router (`FluxCore.L3.*`)
 
-A **distance-vector** router modelled on the reversed FlexNet auto-router (FD-10). `RouteTable` (pure)
+A **distance-vector** router modelled on the FlexNet auto-router's observable behaviour (FD-10). `RouteTable` (pure)
 learns destinations from neighbours' advertisements, adding the per-hop link cost, keeps the lowest-cost
 next hop (refreshing from the current next hop even if its cost rose), applies **split-horizon** when
 advertising, ages out stale learned routes, and never overrides a locally-owned destination. `Router`

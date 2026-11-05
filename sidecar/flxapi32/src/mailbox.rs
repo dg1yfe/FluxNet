@@ -2,7 +2,7 @@
 //!
 //! Mirror of `flux_flexapi`'s server: a 1224-byte shared region with a header
 //! (`ready/req_id/ack_id/cmd/cmd_echo/status`), a request area at +24 and a reply
-//! area at +624 (`gateway-ipc.md`, `api-flxapi32-structs.md`).
+//! area at +624.
 //!
 //! ## One call ([`transact`])
 //! Under the client-owned API mutex: check the server is alive, **`ResetEvent(Reply)`**

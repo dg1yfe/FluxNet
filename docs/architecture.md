@@ -17,11 +17,11 @@ public-protocol facts**:
 - **Golden test vectors** (input → output pairs, e.g. a CRC of a known byte string) are **facts about
   a protocol**, not copyrightable expression.
 
-No proprietary source code, binaries, or disassembly of any prior implementation is included here or
-in this repo's history. Where FluxNet interoperates with a legacy system (the Windows
-compatibility sidecar, §7), it re-expresses only the **public interoperability contract** required for
-two programs to talk — never lifted from disassembly. Historic reverse-engineering artifacts live in a
-**separate private analysis project** and are deliberately excluded.
+No proprietary source code, binaries, or material derived from the code of any prior implementation
+is included here or in this repo's history. Where FluxNet interoperates with a legacy system (the
+Windows compatibility sidecar, §7), it re-expresses only the **public interoperability contract**
+required for two programs to talk, and observed behaviour — never lifted from a prior
+implementation. Studies of the original are kept outside this repository.
 
 FluxNet reimplements **FlexNet** (PC/FlexNet / FlexNet/32) and aims to be a compatible replacement for
 it; exactly what is compatible, and at what level, is tracked in
@@ -131,7 +131,7 @@ connectionless traffic (beacons/APRS-style), also over a digipeater path.
 
 **Adaptive timing & half-duplex.** The retransmit timeout is not fixed: the link measures the
 round-trip time of acknowledged I-frames and keeps a smoothed estimate (**SRTT**, α = 7/8 — the same
-adaptive-timing idea as the reversed FlexNet LCB), applying **Karn's algorithm** (a retransmitted
+adaptive-timing idea as FlexNet's links), applying **Karn's algorithm** (a retransmitted
 frame's ack is ambiguous, so it is not measured). The effective timeout is `RTO = SRTT`, **doubled per
 retry** (exponential backoff) and bounded to `[100 ms, t1_max]`. This keeps a fast link responsive
 while backing off gracefully on a slow/contended **half-duplex** channel. On real half-duplex radio

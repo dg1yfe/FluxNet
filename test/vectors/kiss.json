@@ -1,7 +1,7 @@
 {
   "primitive": "kiss",
   "title": "KISS framing + optional link CRC: RMNC and SMACK variants",
-  "source": "RMNC: reverse-engineered KISS.DLL (== TheNetNode rmnc_crc, DK7WJ); SMACK: CRC-16/ARC, doc/external/KISS_SMACK.html + tnn-kiss-driver/kiss.c",
+  "source": "RMNC: compatible with FlexNet's KISS.DLL (== TheNetNode rmnc_crc, DK7WJ); SMACK: CRC-16/ARC per the published SMACK extension (DL5UE/DK5SG) and TheNetNode's kiss.c",
   "authoritative": true,
   "params": {
     "rmnc": {

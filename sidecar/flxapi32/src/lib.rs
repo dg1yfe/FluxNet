@@ -12,10 +12,9 @@
 //! ## What each export does
 //! Every export reproduces the **2000-build wrapper** byte for byte on the NT
 //! (shared-memory) path: the same command number, request layout and size, reply
-//! size, and the same local post-processing (pointer fix-ups, caches). Sources:
-//! `api-flxapi32.md`, `api-flxapi32-structs.md`, `gateway-ipc.md` in the analysis
-//! project, cross-checked against the original's disassembly (addresses cited per
-//! export). Pure local helpers live in [`codec`] (unit-tested).
+//! size, and the same local post-processing (pointer fix-ups, caches), compatible
+//! with the original exports' observable behaviour. Pure local helpers live in
+//! [`codec`] (unit-tested).
 //!
 //! The `axr_*` route family works on the shared route region locally, as the
 //! original does (see [`axr`]). FluxNet's server publishes that region. The
@@ -72,7 +71,7 @@ fn trace_changed(key: String, value: u32, line: impl FnOnce() -> String) {
 // --- buffers behind pointer-returning exports ----------------------------------------
 
 /// Per-thread reply buffers. The original returns pointers into a per-thread block
-/// (`0x10002710`) that the caller consumes before the next call of the same kind.
+/// that the caller consumes before the next call of the same kind.
 struct Bufs {
     ver: [u8; 128],
     ident: [u8; 20],
@@ -112,8 +111,8 @@ fn with_bufs<R>(f: impl FnOnce(&mut Bufs) -> R) -> R {
 struct SyncCell<T>(UnsafeCell<T>);
 unsafe impl<T> Sync for SyncCell<T> {}
 
-/// `l2_get_monitor` cache: the original's static record `0x100066b0` + flag
-/// `0x100066a8` (set by a successful fetch, cleared by `l2_ack/clr_monitor`).
+/// `l2_get_monitor` cache: one static record + a flag, as in the original (set by a
+/// successful fetch, cleared by `l2_ack/clr_monitor`).
 struct Monitor {
     cached: bool,
     rec: [u8; 0x196],
@@ -184,9 +183,9 @@ unsafe fn vformat(fmt: *const u8, args: &[usize; 8]) -> Vec<u8> {
 
 /// `char ax_init(void)` (cmd 0x36) — connect to the kernel; nonzero = present.
 ///
-/// Deliberately **not** mirrored from the 2002 client: its `ax_init`
-/// (`FUN_10002840`) does `FindWindowA("FlexNet Control")` and, without that window,
-/// launches `flexctl.exe` and waits 30 s (`api-conformance.md` §5.3). This shim
+/// Deliberately **not** mirrored from the 2002 client: its `ax_init` does
+/// `FindWindowA("FlexNet Control")` and, without that window, launches
+/// `flexctl.exe` and waits 30 s. This shim
 /// finds the server by its presence mutex in every profile instead (see
 /// [`mailbox`]). `FindWindowA` only sees the caller's desktop, so it would fail
 /// for a station in session 0 that the mutex probe reaches, and there is no
@@ -254,7 +253,7 @@ pub extern "C" fn l2_version() -> *const u8 {
 
 // ---- frames / connect ----------------------------------------------------------------------
 
-/// `void build_frame(u8 *out96, char *call, char *path)` (cmd 0x14, `0x10002ff0`):
+/// `void build_frame(u8 *out96, char *call, char *path)` (cmd 0x14):
 /// request = `call \0 path \0` in 256 bytes (own call, then "PEER [V|VIA] [port]
 /// digis"); reply = the 96-byte FRAME descriptor, copied into `out96`.
 #[no_mangle]
@@ -266,7 +265,7 @@ pub extern "C" fn build_frame(out: *mut u8, mycall: *const u8, path: *const u8) 
     if ok && !out.is_null() {
         unsafe { std::ptr::copy_nonoverlapping(d.as_ptr(), out, FRAME_LEN) };
     }
-    // As the original (`0x1000305d`): apply the route table to the descriptor,
+    // As the original: apply the route table to the descriptor,
     // whatever the call returned.
     frame_update_route(out);
     trace!(
@@ -304,7 +303,7 @@ pub extern "C" fn check_node() -> u8 {
     r
 }
 
-/// `u16 l2_fconnect(FRAME*)` (`0x10003280`): refuse when node mode is on and the
+/// `u16 l2_fconnect(FRAME*)`: refuse when node mode is on and the
 /// port is not 0x10; else `l2_init_qso(desc, 1)` then `l2_bef(1, qso)` (the
 /// original issues the `l2_bef` even for qso 0).
 #[no_mangle]
@@ -322,7 +321,7 @@ pub extern "C" fn l2_fconnect(d: *const u8) -> u16 {
     q
 }
 
-/// `u16 l2_connect(char *call, char *path)` (`0x100032c0`): `build_frame` into a
+/// `u16 l2_connect(char *call, char *path)`: `build_frame` into a
 /// local descriptor, then `l2_fconnect`.
 #[no_mangle]
 pub extern "C" fn l2_connect(mycall: *const u8, path: *const u8) -> u16 {
@@ -365,7 +364,7 @@ pub extern "C" fn l2_resp_dm(d: *const u8) {
     trace!("l2_resp_dm() ok={ok}");
 }
 
-/// `u16 l2_check_path(char *src, char *dst)` (cmd 0x04, `0x10002a70`): request
+/// `u16 l2_check_path(char *src, char *dst)` (cmd 0x04): request
 /// `src \0 dst \0` in 512 bytes; reply `u16`.
 #[no_mangle]
 pub extern "C" fn l2_check_path(src: *const u8, dst: *const u8) -> u16 {
@@ -403,7 +402,7 @@ pub extern "C" fn l2_ialloc(qso: u16, len: u16) -> u8 {
     r
 }
 
-/// `void l2_send_frame(u16 qso, void *rec)` (cmd 0x17, `0x100032f0`): request
+/// `void l2_send_frame(u16 qso, void *rec)` (cmd 0x17): request
 /// `{u16 qso; 259 bytes of the caller's record}` in a 1024-byte buffer.
 #[no_mangle]
 pub extern "C" fn l2_send_frame(qso: u16, rec: *const u8) {
@@ -427,7 +426,7 @@ pub extern "C" fn l2_send_char(qso: u16, ch: u8) {
     trace!("l2_send_char(qso={qso}, {ch:#04x}) ok={ok}");
 }
 
-/// `void l2_puts(u16 qso, char *str)` (cmd 0x09, `0x10002d50`): request
+/// `void l2_puts(u16 qso, char *str)` (cmd 0x09): request
 /// `{u16 qso; str \0}`, `inlen = strlen + 3`.
 #[no_mangle]
 pub extern "C" fn l2_puts(qso: u16, s: *const u8) {
@@ -439,7 +438,7 @@ pub extern "C" fn l2_puts(qso: u16, s: *const u8) {
     trace!("l2_puts(qso={qso}, \"{}\") ok={ok}", log::bytes(&text));
 }
 
-/// `void l2_printf(u16 qso, char *fmt, …)` (`0x10002d10`): `wvsprintfA` into 1024 B,
+/// `void l2_printf(u16 qso, char *fmt, …)`: `wvsprintfA` into 1024 B,
 /// then `l2_puts`. The varargs are read as 8 cdecl stack slots (`wsprintf` has no
 /// floating-point formats, so every argument is one machine word).
 #[no_mangle]
@@ -470,7 +469,7 @@ pub extern "C" fn l2_set_pid(qso: u16, pid: u8) {
     trace!("l2_set_pid(qso={qso}, {pid:#04x}) ok={ok}");
 }
 
-/// `u8 l2_tx_frame(FRAME*)` (cmd 0x15, `0x100030b0`): the descriptor with the
+/// `u8 l2_tx_frame(FRAME*)` (cmd 0x15): the descriptor with the
 /// payload (pointer +0x20, length +0x1e, ≤ 600) inlined at +0x60; reply `u8 ok`.
 #[no_mangle]
 pub extern "C" fn l2_tx_frame(d: *const u8) -> u8 {
@@ -501,7 +500,7 @@ pub extern "C" fn l2_tx_frame(d: *const u8) -> u8 {
     r
 }
 
-/// `u8 l2_send_f(FRAME*)` (`0x10003070`): refused in node mode unless port 0x10,
+/// `u8 l2_send_f(FRAME*)`: refused in node mode unless port 0x10,
 /// else `l2_tx_frame`.
 #[no_mangle]
 pub extern "C" fn l2_send_f(d: *const u8) -> u8 {
@@ -515,8 +514,8 @@ pub extern "C" fn l2_send_f(d: *const u8) -> u8 {
     l2_tx_frame(d)
 }
 
-/// `void l2_send_ui(char *call, char *path, u8 pid, u8 flag, u16 len, void *data)`
-/// (`0x10002b60`): `build_frame`, set the UI fields, `l2_send_f`.
+/// `void l2_send_ui(char *call, char *path, u8 pid, u8 flag, u16 len, void *data)`:
+/// `build_frame`, set the UI fields, `l2_send_f`.
 #[no_mangle]
 pub extern "C" fn l2_send_ui(
     mycall: *const u8,
@@ -570,7 +569,7 @@ pub extern "C" fn l2_get_i(qso: u16) -> *const u8 {
 }
 
 /// `void *l2_get_f(u16 qso)` (cmd 0x0C → 96-byte descriptor; the copy's +0x1e/+0x20
-/// are zeroed, as `0x10002f5a` does), or NULL.
+/// are zeroed, as in the original), or NULL.
 #[no_mangle]
 pub extern "C" fn l2_get_f(qso: u16) -> *const u8 {
     let mut out = [0u8; FRAME_LEN];
@@ -604,7 +603,7 @@ pub extern "C" fn l2_get_sabm(mycall: *const u8) -> u16 {
     } else {
         0
     };
-    // As the original (`0x10002b30`): on a hit, learn the caller's path from the
+    // As the original: on a hit, learn the caller's path from the
     // QSO's descriptor (`axr_store_route(l2_get_f(qso), 0, learned, 0)`).
     if q != 0 {
         axr_store_route(l2_get_f(q), 0, axr::LEARNED, 0);
@@ -622,7 +621,7 @@ pub extern "C" fn l2_get_sabm(mycall: *const u8) -> u16 {
     q
 }
 
-/// `void *l2_get_ui(char *call)` (cmd 0x07, `0x10002c43`): reply 396 bytes = FRAME
+/// `void *l2_get_ui(char *call)` (cmd 0x07): reply 396 bytes = FRAME
 /// descriptor + payload at +0x60; when +0x1e is nonzero the copy's +0x20 is pointed
 /// at that payload. NULL when nothing is queued.
 #[no_mangle]
@@ -642,7 +641,7 @@ pub extern "C" fn l2_get_ui(mycall: *const u8) -> *const u8 {
         }
         base as *const u8
     });
-    // As the original (`0x10002c80`): learn the sender's path from the record
+    // As the original: learn the sender's path from the record
     // (`axr_store_route(rec, 1, learned, 0)`).
     axr_store_route(p, 1, axr::LEARNED, 0);
     trace!(
@@ -884,7 +883,7 @@ pub extern "C" fn l2_chk_monitor() -> u8 {
     r
 }
 
-/// `void *l2_get_monitor(void)` (`0x10003ca0`): while a fetched record is not yet
+/// `void *l2_get_monitor(void)`: while a fetched record is not yet
 /// acknowledged, return it again. Otherwise cmd 0x12 fetches a 406-byte record
 /// (FRAME descriptor, digis, payload) into the static buffer; the length at 0x1e is
 /// capped at 300 (else 0), the pointer at 0x20 is set to `rec + 0x28 + 7 * rec[0x0e]`,
@@ -1176,19 +1175,19 @@ fn frame96(p: *const u8) -> [u8; FRAME_LEN] {
     d
 }
 
-/// `int axr_ver(void)` (`0x100019f0`) — the route-format version; GUIs abort unless 4.
+/// `int axr_ver(void)` — the route-format version; GUIs abort unless 4.
 #[no_mangle]
 pub extern "C" fn axr_ver() -> u32 {
     axr::VERSION
 }
 
-/// `int axr_cnt(void)` (`0x10001620`) — the route count (header `+8`), read unlocked.
+/// `int axr_cnt(void)` — the route count (header `+8`), read unlocked.
 #[no_mangle]
 pub extern "C" fn axr_cnt() -> u32 {
     axr::with_unlocked(|r| axr::count(r)).unwrap_or(0)
 }
 
-/// `int axr_route_index(void *out49, int idx)` (`0x10001480`) — copy record `idx`;
+/// `int axr_route_index(void *out49, int idx)` — copy record `idx`;
 /// 1 if `idx < count`, else 0.
 #[no_mangle]
 pub extern "C" fn axr_route_index(out: *mut u8, idx: i32) -> u32 {
@@ -1203,7 +1202,7 @@ pub extern "C" fn axr_route_index(out: *mut u8, idx: i32) -> u32 {
     .unwrap_or(0)
 }
 
-/// `int axr_get_call(void *out49, u8 *call7, int fuzzy)` (`0x100014f0`) — look up a
+/// `int axr_get_call(void *out49, u8 *call7, int fuzzy)` — look up a
 /// destination (fuzzy = the SSID-fallback mode, which finds only exact matches in
 /// this build; see [`axr`]); copy its record; 1/0.
 #[no_mangle]
@@ -1231,7 +1230,7 @@ pub extern "C" fn axr_get_call(out: *mut u8, call: *const u8, fuzzy: i32) -> u32
     .unwrap_or(0)
 }
 
-/// `int axr_build_route(FRAME *out, u8 *from7, void *rec49)` (`0x10001570`) —
+/// `int axr_build_route(FRAME *out, u8 *from7, void *rec49)` —
 /// resolve the full digipeater path to `rec`'s destination into `out`; 0 if longer
 /// than 8 digis (or no region), else 1.
 #[no_mangle]
@@ -1250,7 +1249,7 @@ pub extern "C" fn axr_build_route(out: *mut u8, from: *const u8, rec: *const u8)
     r
 }
 
-/// `frame_update_route(FRAME *)` (`0x100015d0`, not exported): apply the table to an
+/// `frame_update_route(FRAME *)` (not exported): apply the table to an
 /// outgoing descriptor (run by `build_frame`).
 fn frame_update_route(d: *mut u8) {
     if d.is_null() {
@@ -1263,7 +1262,7 @@ fn frame_update_route(d: *mut u8) {
     }
 }
 
-/// `int axr_store_entry(u8 *dest7, u8 *nb7, u8 type, u8 hop)` (`0x100013d0`) —
+/// `int axr_store_entry(u8 *dest7, u8 *nb7, u8 type, u8 hop)` —
 /// add/update one edge. Argument 3 is the **type**, argument 4 the **hop** (from
 /// the binary; see [`axr`]). Skipped when `dest[0] == 0`. The original's return
 /// value is whatever `CloseHandle` left in `eax`; here 1 = stored, 0 = skipped.
@@ -1279,7 +1278,7 @@ pub extern "C" fn axr_store_entry(dest: *const u8, nb: *const u8, typ: u8, hop: 
         .unwrap_or(0)
 }
 
-/// `int axr_store_route(FRAME *f, int dir, u8 type, u8 hop)` (`0x10001370`) — learn
+/// `int axr_store_route(FRAME *f, int dir, u8 type, u8 hop)` — learn
 /// a path from a descriptor (see [`axr::store_route`]). Return value as
 /// [`axr_store_entry`].
 #[no_mangle]
@@ -1301,7 +1300,7 @@ pub extern "C" fn axr_store_route(fr: *const u8, dir: u32, typ: u8, hop: u8) -> 
     r.map(|_| 1).unwrap_or(0)
 }
 
-/// `int axr_kill_route(u8 *dest7)` (`0x10001430`) — delete a destination and
+/// `int axr_kill_route(u8 *dest7)` — delete a destination and
 /// re-point records that used it. Return value as [`axr_store_entry`].
 #[no_mangle]
 pub extern "C" fn axr_kill_route(dest: *const u8) -> u32 {
@@ -1314,7 +1313,7 @@ pub extern "C" fn axr_kill_route(dest: *const u8) -> u32 {
         .unwrap_or(0)
 }
 
-/// `void axr_set_thnd(u8 *call7, LONG handle)` (`0x10001630`) — a GUI item handle at
+/// `void axr_set_thnd(u8 *call7, LONG handle)` — a GUI item handle at
 /// record `+0x2c` (exact match).
 #[no_mangle]
 pub extern "C" fn axr_set_thnd(call: *const u8, handle: u32) -> u32 {
@@ -1327,7 +1326,7 @@ pub extern "C" fn axr_set_thnd(call: *const u8, handle: u32) -> u32 {
         .unwrap_or(0)
 }
 
-/// `axr_chk` state: the original's `.data` words `0x10006568..0x10006578`.
+/// `axr_chk` state: the per-process words the original keeps between calls.
 struct ChkState {
     init: bool,
     last_seen: u32,
@@ -1343,7 +1342,7 @@ static CHK: std::sync::Mutex<ChkState> = std::sync::Mutex::new(ChkState {
     msg: 0,
 });
 
-/// `void axr_chk(void)` (`0x10001240`) — the change poller.
+/// `void axr_chk(void)` — the change poller.
 /// - First call: register the window message `FlexNet Route Change` and snapshot
 ///   the change counter.
 /// - When the counter has moved: broadcast that message

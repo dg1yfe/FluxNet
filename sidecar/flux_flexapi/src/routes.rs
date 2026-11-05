@@ -1,6 +1,6 @@
 //! The `flexnet_routes` shared region that FlexNet's **axroute** plugin reads
 //! (via Flxapi32's `axr_*` functions, which map the region directly — not the
-//! mailbox). Layout verified in the analysis project's `router-axr.md`:
+//! mailbox). The layout the original clients read:
 //!
 //! * 12-byte header: `[0..4]` reserved, `[4..8]` **change/generation counter**
 //!   (axr_chk polls it), `[8..12]` **route count** (axr_cnt).

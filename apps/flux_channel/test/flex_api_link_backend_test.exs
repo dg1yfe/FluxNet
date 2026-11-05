@@ -39,7 +39,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
 
   test "connect / send / receive over real AX.25 on the bus", %{bstate: bstate, peer: peer} do
     # Connect QSO 1 to DB0PR — starts an L2.Link, SABM goes out, peer accepts.
-    # The connect itself reports "connecting" (QSO[6] = 2, SABM out).
+    # The connect itself reports "connecting" (link state 2, SABM out).
     assert {[{:link_state, 1, 2}], bstate} =
              LinkBackend.handle_action({:connect, 1, 0, "DB0PR", meta("DB0ME")}, bstate)
 
@@ -85,7 +85,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
 
     {[], bstate} = LinkBackend.handle_action({:disconnect, 1, :flush}, bstate)
     {pushes, _bstate} = feed_backend(bstate, peer)
-    assert pushes == [{:link_state, 1, 1}], "QSO[6] = 1: disconnected after teardown"
+    assert pushes == [{:link_state, 1, 1}], "link state 1: disconnected after teardown"
   end
 
   test "monitoring turns received frames into trace pushes tagged with port + dir", %{
@@ -314,7 +314,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
       assert Link.state(peer) == :disconnected
     end
 
-    test "func 6 (:release): nothing is sent, QSO[6] = 0 at once", %{
+    test "func 6 (:release): nothing is sent, link state 0 at once", %{
       bstate: bstate,
       peer: peer,
       chb: chb

@@ -2,15 +2,15 @@ defmodule FluxChannel.AS296 do
   @moduledoc """
   The AATiS **AS296** USB packet modem (and, untested, the AS607) as a FluxNet
   channel. The modem is a USB HID device speaking **RMNC CRC-KISS** in 8-byte
-  reports (analysis repo `channel-as296.md` §5). This module spawns the
+  reports, compatible with the behaviour of FlexNet/32's `as296.dll`. This
+  module spawns the
   `flux_as296` sidecar as an Erlang Port (`packet: 4`, protocol in
   `FluxChannel.AS296.Protocol`); the sidecar does the HID I/O, the
   configuration report, the status demux and the reopen after an unplug. Here:
   KISS framing (`FluxChannel.KISS`, `:rmnc`), routing to links, the monitor
   tap, and **host-side channel access** (`FluxChannel.TxQueue` /
   `FluxChannel.ChannelAccess`) from the modem's DCD/PTT bits, as FlexNet's
-  kernel does for `as296.dll` (the driver itself does none; analysis repo
-  `l2-engine.md` "Channel access (L1)").
+  kernel does for `as296.dll` (the driver itself does none).
 
   The same contract as `FluxChannel.KISS.Serial`: `send_frame/2`, `attach/4`,
   `monitor/2`; plus `info/1` for the web console.
@@ -95,7 +95,7 @@ defmodule FluxChannel.AS296 do
   def mode_name(m), do: Map.get(@mode_names, m, "mode #{m}")
 
   @doc """
-  `as296.dll`'s scale (driver cmd 0x0D, `channel-as296.md` §2) by mode: 0x40
+  `as296.dll`'s scale (driver cmd 0x0D) by mode: 0x40
   for mode 0, 0x80 for mode 4, 0x200 for all others. FlexNet's channel access
   sizes its base wait from it.
   """

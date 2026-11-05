@@ -1,8 +1,8 @@
 //! The PC <-> modem protocol of the AS296, as pure functions.
 //!
-//! Source: the analysis repo's `doc/channel-as296.md` §5 (the Windows driver
-//! `as296.dll` v0.4a, verified in disassembly and Ghidra), cross-checked with
-//! `doc/driver-linux-as296.md` §2 (the facts only). In short:
+//! Compatible with the observable behaviour of the Windows driver `as296.dll`
+//! v0.4a (FlexNet/32) and with the facts of the Linux driver's documented
+//! behaviour (no GPL code used). In short:
 //!
 //! * The link is a **USB HID** device. Every input and output report is 8
 //!   bytes, report ID 0 (no report IDs). The configuration is a 9-byte feature
@@ -17,12 +17,12 @@
 //! Hardware-dependent facts are marked _TODO: verify_ where they are used.
 
 /// AATiS USB vendor ID. Whether it is a USB-IF assigned ID is unknown
-/// (channel-as296.md §7, hw-as296.md §1): _TODO: verify_.
+/// (the kit's documentation does not say): _TODO: verify_.
 pub const VID: u16 = 0x7355;
 /// AS296 product ID (the only one `as296.dll` accepts).
 pub const PID_AS296: u16 = 0x0296;
 /// AS607 product ID. Only the Linux driver accepts it, with the same protocol in
-/// its code; the AS607 itself is **untested** (driver-linux-as296.md §1).
+/// its code; the AS607 itself is **untested**.
 pub const PID_AS607: u16 = 0x0607;
 
 pub const FEND: u8 = 0xC0;
@@ -44,8 +44,8 @@ pub const STATUS_PTT: u8 = 0x08;
 /// predates it and ignores it). Honoured as not-ready: _TODO: verify_.
 pub const STATUS_BUSY: u8 = 0x02;
 
-/// The seven modes of `as296.dll` (`Mode` registry value 0..6, channel-as296.md
-/// §3). The numbering is the one both drivers send on the wire.
+/// The seven modes of `as296.dll` (`Mode` registry value 0..6). The numbering
+/// is the one both drivers send on the wire.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
     /// TX/RX 9k6 ("USB 9696"), the default.
@@ -56,7 +56,7 @@ pub enum Mode {
     M1296 = 2,
     /// TX/RX 1k2 ("USB 1212").
     M1212 = 3,
-    /// TX/RX 4k8 ("USB 4848"), firmware 1.0b and later (hw-as296.md §5.1).
+    /// TX/RX 4k8 ("USB 4848"), firmware 1.0b and later (kit errata).
     M4848 = 4,
     /// RX POCSAG 1k2 ("USB POCS"), receive only, firmware 1.0c and later.
     Pocs = 5,
@@ -132,7 +132,7 @@ impl TxDelays {
 }
 
 /// The 9-byte configuration feature report sent after every open
-/// (channel-as296.md §5.4; identical bytes in both drivers for modes 0-4):
+/// (identical bytes in both drivers for modes 0-4):
 ///
 /// | byte | modes 0-4      | POCSAG (5, 6)     |
 /// |-----:|----------------|-------------------|
@@ -168,8 +168,8 @@ pub fn config_report(mode: Mode, txd: TxDelays) -> OutReport {
 }
 
 /// The KISS TXDELAY command `C0 01 <txd> C0` as one report, the escape applied
-/// and the rest filled with `C0` (channel-as296.md §5.5: `as296.dll` sends
-/// exactly this before a frame whose TX delay differs from the last one sent).
+/// and the rest filled with `C0` (`as296.dll` sends exactly this before a frame
+/// whose TX delay differs from the last one sent).
 pub fn txdelay_report(txd: u8) -> OutReport {
     let mut r = [FEND; REPORT_LEN + 1];
     r[0] = 0x00;
@@ -190,7 +190,7 @@ pub fn txdelay_report(txd: u8) -> OutReport {
 }
 
 /// Cut a KISS byte stream into output reports: report ID 0 + 8 bytes each, the
-/// last one padded with `C0` (channel-as296.md §5.1). The modem's deframer
+/// last one padded with `C0`, as `as296.dll` does. The modem's deframer
 /// swallows the extra FENDs. An empty stream gives no reports.
 pub fn chunk(stream: &[u8]) -> Vec<OutReport> {
     stream

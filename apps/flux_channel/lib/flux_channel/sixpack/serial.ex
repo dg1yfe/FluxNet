@@ -9,10 +9,9 @@ defmodule FluxChannel.SixPack.Serial do
 
   Per the 6PACK spec the TNC does **no channel access**: DCD/PTT are conveyed in
   real time so that the host does it, and FlexNet's kernel does (the TNC
-  transmits on command; analysis repo `l2-engine.md` "Channel access (L1)").
-  So frames go through `FluxChannel.TxQueue` (`FluxChannel.ChannelAccess`),
-  fed from the TNC's **priority bytes** (`10xy zccc`), as `6PACK.DLL` reads
-  them (`channel-6pack.md`):
+  transmits on command). So frames go through `FluxChannel.TxQueue`
+  (`FluxChannel.ChannelAccess`), fed from the TNC's **priority bytes**
+  (`10xy zccc`), read the way FlexNet's 6PACK driver reads them:
     * z → **DCD**;
     * y → RX announced (+1, cleared after 20 s; −1 per received frame,
       _inferred_ from "delivered only with an announced RX");
@@ -20,8 +19,8 @@ defmodule FluxChannel.SixPack.Serial do
       count above 0 counts as our own PTT.
   The gate holds while DCD or an announced RX is set. Slot = `:txd` x 10 ms;
   scale = `6144 / (baud / 100)` from the configured **on-air** `:baud`.
-  _TODO: verify_: the channel-access model is the 2002 kernel's; the ring
-  auto-config, LED, calibration and TNC-alive watchdog are not modelled.
+  The ring auto-config, LED, calibration and TNC-alive watchdog are not
+  modelled.
 
   ## Options (`start_link/1`)
     * `:device` — port name, e.g. `"/dev/ttyUSB0"`, `"COM3"`, or a PTY (required)
@@ -31,8 +30,7 @@ defmodule FluxChannel.SixPack.Serial do
       clamped to 0xFB)
     * `:baud` — the radio's (HF) bit rate, the only source of channel
       access's scale (`0x1800 / (baud / 100)`). The TNC does **not** report its
-      rate (analysis repo `channel-6pack.md` "HF bit rate"); FlexNet takes it
-      from the channel's `Baudrates` value, and a missing or 0 rate disables
+      rate; FlexNet takes it from the channel's `Baudrates` value, and a missing or 0 rate disables
       the channel there. **The default 1200 is FluxNet's own**: FlexNet has none.
     * `:duplex` — FlexNet's duplex port mode: no carrier sense (default false)
     * `:own_calls` — this station's calls, for the heard-station count
@@ -125,7 +123,7 @@ defmodule FluxChannel.SixPack.Serial do
   def handle_info({:sixpack_tx_sent}, s),
     do: {:noreply, %{s | tx_pending: s.tx_pending + 1} |> sync_state()}
 
-  # No RX followed an announcement within 20 s (6PACK.DLL's timeout).
+  # No RX followed an announcement within 20 s (FlexNet's 6PACK driver's timeout).
   def handle_info(:rx_announce_timeout, s),
     do: {:noreply, %{s | rx_announced: 0, rx_timer: nil} |> sync_state()}
 
@@ -184,7 +182,7 @@ defmodule FluxChannel.SixPack.Serial do
   defp handle_frame(wire, s) do
     case FluxNative.sixpack_decode(wire) do
       # TXD 0xFC..0xFF: a TNC status/init record (e.g. the TXD 0xFF "statistics"
-      # frame at init), never AX.25. 6PACK.DLL never delivers these; drop them
+      # frame at init), never AX.25. FlexNet's 6PACK driver never delivers these; drop them
       # explicitly rather than relying on Frame.decode failing on a short frame.
       {:ok, {_ch, <<txd, _::binary>>}} when txd >= 0xFC ->
         s

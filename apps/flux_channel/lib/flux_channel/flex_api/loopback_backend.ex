@@ -18,7 +18,7 @@ defmodule FluxChannel.FlexApi.LoopbackBackend do
   def handle_action(:init, state), do: {[], state}
 
   # Connect: report the sidecar-assigned QSO immediately connected (FlexNet
-  # QSO[6] = 5; see LinkBackend).
+  # link state 5; see LinkBackend).
   def handle_action({:connect, qso, _port, _path, _meta}, state),
     do: {[{:link_state, qso, 5}], state}
 
