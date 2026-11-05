@@ -56,28 +56,34 @@ defmodule FluxNode do
     ]
 
     listeners =
-      for %{port_id: id, mod: mod, channel: ch} <- channels do
+      for %{port_id: id, mod: mod, channel: ch} = c <- channels do
         Supervisor.child_spec(
-          {FluxNode.Listener,
-           mod: mod,
-           channel: ch,
-           port_id: id,
-           router: router,
-           node_call: node_call,
-           ssid_lo: Keyword.get(opts, :ssid_lo, 0),
-           ssid_hi: Keyword.get(opts, :ssid_hi, 15),
-           mheard: @mheard,
-           session_sup: @session_sup,
-           link_opts: Keyword.get(opts, :link_opts, []),
-           search_neighbors: Keyword.get(opts, :search_neighbors, []),
-           egress: egress,
-           name: listener_name(id)},
+          {
+            FluxNode.Listener,
+            # the port's paclen (N1) for every link a session opens on it
+            mod: mod,
+            channel: ch,
+            port_id: id,
+            router: router,
+            node_call: node_call,
+            ssid_lo: Keyword.get(opts, :ssid_lo, 0),
+            ssid_hi: Keyword.get(opts, :ssid_hi, 15),
+            mheard: @mheard,
+            session_sup: @session_sup,
+            link_opts: Keyword.get(opts, :link_opts, []) ++ paclen_opt(c),
+            search_neighbors: Keyword.get(opts, :search_neighbors, []),
+            egress: egress,
+            name: listener_name(id)
+          },
           id: {FluxNode.Listener, id}
         )
       end
 
     Supervisor.init(shared ++ listeners, strategy: :one_for_one)
   end
+
+  defp paclen_opt(%{paclen: n}) when is_integer(n), do: [paclen: n]
+  defp paclen_opt(_), do: []
 
   # A route's `next_hop` (a normalised neighbour call) → the `{tx, attach}` funs of
   # its egress port. `:local`, or an unknown next hop, → nil, so the session relays

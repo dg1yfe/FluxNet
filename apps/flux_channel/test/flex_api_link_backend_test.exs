@@ -209,6 +209,22 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     assert pushes == [{:link_state, 1, 5}]
   end
 
+  test "a port's paclen splits a long send into I-frames (N1, oracle D1)", %{
+    bstate: bstate,
+    peer: peer
+  } do
+    bstate = %{bstate | paclens: %{0 => 10}}
+
+    {[{:link_state, 1, 2}], bstate} =
+      LinkBackend.handle_action({:connect, 1, 0, "DB0PR", meta("DB0ME")}, bstate)
+
+    {[{:link_state, 1, 5}], bstate} = feed_backend(bstate, peer)
+    {[], _} = LinkBackend.handle_action({:send, 1, 0xF0, "0123456789abcdefghijKLMNO"}, bstate)
+
+    for want <- ["0123456789", "abcdefghij", "KLMNO"],
+        do: assert_receive({:l2, ^peer, {:data, ^want}}, 2000)
+  end
+
   test "l2_set_pid applies to sends that name no PID", %{bstate: bstate, peer: peer, chb: chb} do
     :ok = BusChannel.monitor(chb, self())
 

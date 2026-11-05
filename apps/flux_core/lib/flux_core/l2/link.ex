@@ -39,6 +39,8 @@ defmodule FluxCore.L2.Link do
     * `:owner` — pid for notifications (default: caller)
     * `:t1` ms (default 3000), `:t3` ms idle keepalive (default 180000),
       `:n2` max tries (default 4)
+    * `:paclen` — max info bytes per I-frame (N1, default 256); longer sends are
+      split into several I-frames. `:infinity` sends each payload as one frame.
   """
   @behaviour :gen_statem
   alias FluxCore.AX25.{Address, Frame}
@@ -79,7 +81,9 @@ defmodule FluxCore.L2.Link do
             release_pending: false,
             # report {:tx_status, backlog, flags} to the owner (opt-in)
             notify_tx: false,
-            last_tx: nil
+            last_tx: nil,
+            # max info bytes per I-frame (N1); :infinity = no segmentation
+            paclen: 256
 
   # ---- public API --------------------------------------------------------------
   def start_link(opts), do: :gen_statem.start_link(__MODULE__, opts, [])
@@ -140,6 +144,7 @@ defmodule FluxCore.L2.Link do
       pid: Keyword.get(opts, :pid, 0xF0),
       data_pid: Keyword.get(opts, :data_pid, false),
       notify_tx: Keyword.get(opts, :notify_tx, false),
+      paclen: Keyword.get(opts, :paclen, 256),
       # SRTT starts at the configured T1 and adapts to the measured round trip.
       srtt: Keyword.get(opts, :t1, @default_t1)
     }
@@ -253,7 +258,7 @@ defmodule FluxCore.L2.Link do
   # ================================ connected ==================================
   # sendq / unacked entries are {pid | nil, payload}; nil = the link's :pid.
   def connected(:cast, {:send, payload, pid}, data) do
-    d = %{data | sendq: :queue.in({pid, payload}, data.sendq)} |> flush_sendq()
+    d = data |> enqueue(payload, pid) |> flush_sendq()
     report_tx({:keep_state, d, connected_timers(d)})
   end
 
@@ -295,7 +300,7 @@ defmodule FluxCore.L2.Link do
 
   # ============================== timer_recovery ===============================
   def timer_recovery(:cast, {:send, payload, pid}, data),
-    do: report_tx({:keep_state, %{data | sendq: :queue.in({pid, payload}, data.sendq)}})
+    do: report_tx({:keep_state, enqueue(data, payload, pid)})
 
   def timer_recovery(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
@@ -591,6 +596,26 @@ defmodule FluxCore.L2.Link do
   defp owner_gone(data, up?) do
     if up?, do: tx(data, Frame.dm(true))
     {:stop, :normal, data}
+  end
+
+  # Queue a payload as I-frames of at most :paclen info bytes each (N1). The
+  # original FlexNet silently drops a 364-byte I-frame (oracle stage 1, D1:
+  # it answers RR with N(R) unchanged, no REJ, no FRMR, and the link stalls),
+  # so nothing larger than the port's paclen may go out. The original's exact
+  # limit is only bracketed (53 < N1 < 364 bytes, measured); the default 256 is
+  # the AX.25 N1 default (_inferred_, configurable per port).
+  defp enqueue(data, payload, pid) do
+    payload
+    |> segments(data.paclen)
+    |> Enum.reduce(data, fn seg, d -> %{d | sendq: :queue.in({pid, seg}, d.sendq)} end)
+  end
+
+  defp segments(payload, :infinity), do: [payload]
+  defp segments(payload, n) when byte_size(payload) <= n, do: [payload]
+
+  defp segments(payload, n) do
+    <<seg::binary-size(^n), rest::binary>> = payload
+    [seg | segments(rest, n)]
   end
 
   # Drop everything not yet sent or not yet acknowledged.

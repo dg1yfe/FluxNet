@@ -175,6 +175,31 @@ defmodule FluxCore.L2.LinkTest do
     end
   end
 
+  describe ":paclen (N1) segmentation (D1)" do
+    test "a long send goes out as I-frames of at most 256 info bytes" do
+      {:ok, a} = start(t1: 5_000, t3: 60_000, n2: 5)
+      a = bring_up(a)
+      data = :binary.copy("x", 600)
+      Link.send_data(a, data, 0xF0)
+      frames = for _ <- 1..3, do: next_tx()
+      assert Enum.map(frames, &byte_size(&1.info)) == [256, 256, 88]
+      assert Enum.map(frames, & &1.ns) == [0, 1, 2]
+      assert Enum.map_join(frames, & &1.info) == data
+    end
+
+    test "a configured paclen, and :infinity for no segmentation" do
+      {:ok, a} = start(t1: 5_000, t3: 60_000, n2: 5, paclen: 100)
+      a = bring_up(a)
+      Link.send_data(a, :binary.copy("y", 150))
+      assert [100, 50] == for(_ <- 1..2, do: byte_size(next_tx().info))
+
+      {:ok, b} = start(t1: 5_000, t3: 60_000, n2: 5, paclen: :infinity)
+      b = bring_up(b)
+      Link.send_data(b, :binary.copy("z", 300))
+      assert byte_size(next_tx().info) == 300
+    end
+  end
+
   describe "DM is the end in every state (D2)" do
     test "timer recovery: the poll answered with DM F disconnects" do
       {:ok, a} = start(t1: 5_000, t3: 100, n2: 5)

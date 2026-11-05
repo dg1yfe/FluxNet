@@ -172,6 +172,7 @@ defmodule FluxStationTest do
 
       [{_, opts}] = FluxStation.flexapi_specs(c)
       idents = Map.new(opts[:backend_opts][:channels], &{&1.port_id, &1.ident})
+      assert Enum.all?(opts[:backend_opts][:channels], &(&1.paclen == 256)), "paclen per port"
 
       assert idents == %{
                0 => "KISS 127.0.0.1:8001",

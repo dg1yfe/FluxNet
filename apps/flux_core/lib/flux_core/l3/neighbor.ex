@@ -56,7 +56,16 @@ defmodule FluxCore.L3.Neighbor do
 
     {:ok, link} =
       Link.start_link(
-        [local: local, remote: neighbor, owner: self(), tx: tx, pid: @inter_node_pid] ++
+        # No segmentation: splitting an L3 message would cut a routing record.
+        # _TODO_: the FlexNet L3 encoder must size its frames to <= 256 (N1).
+        [
+          local: local,
+          remote: neighbor,
+          owner: self(),
+          tx: tx,
+          pid: @inter_node_pid,
+          paclen: :infinity
+        ] ++
           Keyword.get(opts, :link_opts, [])
       )
 

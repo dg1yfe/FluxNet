@@ -69,6 +69,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
      %{
        ports: ports_from_opts(opts),
        idents: idents_from_opts(opts),
+       paclens: paclens_from_opts(opts),
        local: Keyword.fetch!(opts, :local),
        calls: Keyword.get(opts, :calls, []),
        link_opts: Keyword.get(opts, :link_opts, []),
@@ -113,6 +114,22 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   end
 
   defp mod_ident(mod), do: mod |> Module.split() |> List.last() |> String.upcase()
+
+  # Per-port paclen (N1) from `paclen:` in `channels:`; ports without one use
+  # L2.Link's default (256).
+  defp paclens_from_opts(opts) do
+    for %{port_id: id, paclen: n} <- Keyword.get(opts, :channels) || [],
+        is_integer(n),
+        into: %{},
+        do: {id, n}
+  end
+
+  defp port_link_opts(state, port) do
+    case state.paclens do
+      %{^port => n} -> [paclen: n] ++ state.link_opts
+      _ -> state.link_opts
+    end
+  end
 
   # The {mod, channel} for a port; fall back to port 0 / any port if unknown.
   defp channel_for(state, port),
@@ -233,7 +250,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
 
         opts =
           [local: p.own, remote: p.peer, tx: tx, owner: self(), data_pid: true] ++
-            state.link_opts
+            port_link_opts(state, p.port)
 
         {:ok, link} = Link.start_link(opts)
         :ok = mod.attach(ch, p.own, p.peer, link)
@@ -482,7 +499,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
 
     opts =
       [local: own, remote: dest, tx: tx, owner: self(), path: digis, data_pid: true] ++
-        state.link_opts
+        port_link_opts(state, port)
 
     {:ok, link} = Link.start_link(opts)
     :ok = mod.attach(ch, own, dest, link)

@@ -14,6 +14,23 @@ defmodule FluxCore.ConfigTest do
       assert c.path == []
     end
 
+    test "paclen (N1): 256 by default, per [[port]] or in [transport]" do
+      assert Config.from_map(%{}).ports |> hd() |> Map.fetch!(:paclen) == 256
+
+      c =
+        Config.from_map(%{
+          "port" => [
+            %{"type" => "axudp", "port" => 10_093, "paclen" => 128},
+            %{"type" => "tcp", "paclen" => "lots"}
+          ]
+        })
+
+      assert Enum.map(c.ports, & &1.paclen) == [128, 256], "invalid -> 256"
+      assert c.paclen == 128, "port 0 mirrored"
+      legacy = Config.from_map(%{"transport" => %{"type" => "tcp", "paclen" => 200}})
+      assert hd(legacy.ports).paclen == 200
+    end
+
     test "flattens [transport] and [timing] sections" do
       c =
         Config.from_map(%{

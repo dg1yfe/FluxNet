@@ -17,7 +17,9 @@ defmodule FluxCore.Config.Port do
             sixpack_channel: 0,
             txd: 0,
             digipeat: false,
-            neighbors: []
+            neighbors: [],
+            # max info bytes per I-frame on this port (N1)
+            paclen: 256
 
   @type t :: %__MODULE__{}
 end
@@ -112,6 +114,7 @@ defmodule FluxCore.Config do
             flexapi_executable: nil,
             # "legacy" | "nt" (validated by FluxStation; see sidecar/flux_flexapi README)
             flexapi_profile: "legacy",
+            paclen: 256,
             data_dir: nil
 
   @type t :: %__MODULE__{}
@@ -201,6 +204,7 @@ defmodule FluxCore.Config do
         peers: parse_peers(get(transport, "peers", d.peers)),
         sixpack_channel: get(transport, "channel", d.sixpack_channel),
         txd: get(transport, "txd", d.txd),
+        paclen: parse_paclen(get(transport, "paclen", d.paclen)),
         t1: get(timing, "t1", d.t1),
         t3: get(timing, "t3", d.t3),
         t1_max: get(timing, "t1_max", d.t1_max),
@@ -239,6 +243,7 @@ defmodule FluxCore.Config do
         sixpack_channel: p0.sixpack_channel,
         txd: p0.txd,
         digipeat: p0.digipeat,
+        paclen: p0.paclen,
         node_neighbors: Enum.flat_map(ports, & &1.neighbors)
     }
   end
@@ -268,7 +273,8 @@ defmodule FluxCore.Config do
       sixpack_channel: c.sixpack_channel,
       txd: c.txd,
       digipeat: c.digipeat,
-      neighbors: c.node_neighbors
+      neighbors: c.node_neighbors,
+      paclen: c.paclen
     }
   end
 
@@ -289,9 +295,14 @@ defmodule FluxCore.Config do
       sixpack_channel: get(pm, "channel", d.sixpack_channel),
       txd: get(pm, "txd", d.txd),
       digipeat: get(pm, "digipeat", d.digipeat),
-      neighbors: get(pm, "neighbors", d.neighbors)
+      neighbors: get(pm, "neighbors", d.neighbors),
+      paclen: parse_paclen(get(pm, "paclen", d.paclen))
     }
   end
+
+  # paclen: a positive integer of info bytes (N1); anything else -> 256.
+  defp parse_paclen(n) when is_integer(n) and n > 0, do: n
+  defp parse_paclen(_), do: 256
 
   @doc """
   Apply CLI keyword overrides onto a config (only present, non-nil keys that

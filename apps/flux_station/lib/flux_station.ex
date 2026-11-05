@@ -177,7 +177,9 @@ defmodule FluxStation do
           port_id: p.id,
           mod: transport_mod(p.transport),
           channel: channel_name(p.id),
-          ident: port_ident(p)
+          ident: port_ident(p),
+          # max info bytes per I-frame on this port (N1)
+          paclen: p.paclen
         }
       )
 
