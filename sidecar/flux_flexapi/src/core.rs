@@ -48,6 +48,9 @@ pub trait CoreClient {
     fn get_ui(&mut self, _call: &[u8]) -> Option<Vec<u8>> {
         None
     }
+    /// The `req_pid` of the request about to be dispatched (the kernel keys
+    /// per-client state, like the monitor slots, by it).
+    fn set_caller(&mut self, _pid: u32) {}
     /// Housekeeping before each request (the original kernel's once-a-second
     /// slot timers); a no-op by default.
     fn tick(&mut self) {}

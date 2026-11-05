@@ -220,8 +220,12 @@ beat FLEXCTL's `chkf` CRC self-check on the DLL).
 **Trace stream (flxtrace) — served.** The server creates `Global\FlexNet Trace
 Data` (auto-reset event) and serves `l2_set_monitor`/`l2_chk_monitor`/
 `l2_get_monitor`; when a monitored frame arrives from the core, the reader thread
-**signals the Trace Data event** so flxtrace wakes and drains via `l2_get_monitor`
-(the 406-byte `[4 hdr][u32 len][frame]` record). The core side taps the station
+**signals the Trace Data event** so flxtrace wakes and drains via `l2_get_monitor`.
+Like the kernel, the shim keeps one **monitor slot per client** (keyed by
+`req_pid`) with that client's 13-byte `l2_set_monitor` filter (port mask, flags,
+direction mask, callsign); `l2_chk_monitor` answers "slot still exists". A record
+is the frame's 96-byte FRAME header (dest/src, repeated digis, type, C/PF, N(R)/N(S),
+direction at `+0x19`, QSO at `+0x24`, …) plus the payload (`bridge::trace_record`). The core side taps the station
 channel (`LinkBackend`: `monitor_set` → subscribe → each frame becomes a `MONITOR`
 push).
 

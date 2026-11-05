@@ -113,7 +113,8 @@ pub struct State {
     rx: HashMap<u16, VecDeque<(u8, Vec<u8>)>>,
     link_state: HashMap<u16, u8>,
     ch_state: HashMap<u8, u8>,
-    monitor: VecDeque<Vec<u8>>,
+    /// Per-client monitor slots ([`MonitorSlot`]), keyed by the caller's `req_pid`.
+    monitors: Vec<MonitorSlot>,
     routes: Vec<Route>,
     route_change: u32,
     params: HashMap<u8, [u16; 3]>, // chan → [chmode, txdelay, chbaud]
@@ -126,6 +127,57 @@ pub struct State {
     /// Incoming connects given a QSO number but not yet accepted or refused:
     /// qso -> the core's `ref`.
     pending_in: HashMap<u16, u16>,
+}
+
+/// Monitor slots: up to 20 in flexnet.dll 2002 (29 bytes each at `0x1000ac80`).
+pub const MAX_MONITOR_SLOTS: usize = 20;
+/// A slot with this many queued records is flushed (`FUN_10003190`).
+pub const MONITOR_QUEUE_MAX: usize = 1000;
+/// `l2_set_monitor`'s filter config (`inlen 0x0d`).
+pub const MONITOR_CFG_LEN: usize = 13;
+
+/// One client's monitor slot: its `l2_set_monitor` filter and its record queue.
+/// The kernel keys the slot by the request's `req_pid` (mailbox dword 1).
+struct MonitorSlot {
+    pid: u32,
+    cfg: [u8; MONITOR_CFG_LEN],
+    queue: VecDeque<Vec<u8>>,
+}
+
+/// Apply a slot's 13-byte filter (`FUN_10002fc0`; analysis repo
+/// `api-flxapi32-structs.md`, "`0x0F l2_set_monitor` — filter config") to a
+/// record: `None` = not for this slot, else the record as the slot gets it.
+/// * `u16 @0` port mask: kept if `mask & (1 << (port & 31))`;
+/// * `u8 @2` flags: bit 0 drops RR/RNR/REJ, bit 6 keeps `+0x1a` (else zeroed),
+///   bit 7 = header only (payload dropped, `+0x1e` = 0);
+/// * `u8 @3` direction mask: kept if `mask & (dir + 1)` (bit 0 RX, bit 1 TX);
+/// * `@4` 7-byte call, off if byte 0 is 0: kept only if it matches the
+///   source (`+0x07`) or destination (`+0x00`).
+fn monitor_filter(cfg: &[u8; MONITOR_CFG_LEN], rec: &[u8]) -> Option<Vec<u8>> {
+    let mask = u16::from_le_bytes([cfg[0], cfg[1]]) as u32;
+    let port = (rec[desc::PORT] & 31) as u32;
+    let (flags, dir_mask) = (cfg[2], cfg[3]);
+    let ty = rec[desc::FRAME_TYPE];
+    let call: [u8; callsign::CALL_LEN] = cfg[4..11].try_into().unwrap();
+    if mask & (1 << port) == 0
+        || (flags & 0x01 != 0 && (frame_type::RR..=frame_type::REJ).contains(&ty))
+        || dir_mask & (rec[mon::DIR] + 1) == 0
+        || (call[0] != 0
+            && !call_matches(&call, &rec[desc::OWN..])
+            && !call_matches(&call, &rec[desc::PEER..]))
+    {
+        return None;
+    }
+    let mut r = rec.to_vec();
+    if flags & 0x40 == 0 {
+        r[mon::PORT_BYTE] = 0;
+    }
+    if flags & 0x80 != 0 {
+        let header = desc::DIGIS + rec[desc::DIGI_COUNT] as usize * callsign::CALL_LEN;
+        r.truncate(header);
+        r[desc::PAYLOAD_LEN..desc::PAYLOAD_LEN + 2].copy_from_slice(&[0, 0]);
+    }
+    Some(r)
 }
 
 /// Number of listen slots: flexnet.dll's table `DAT_1000aee0` is 20 × 0x18 B
@@ -267,14 +319,54 @@ impl State {
             base
         }
     }
-    fn push_monitor(&mut self, data: &[u8]) {
-        self.monitor.push_back(data.to_vec());
+    /// Offer one trace record to every monitor slot (the producer
+    /// `FUN_10002fc0`): each slot keeps it if its filter passes; a slot that
+    /// reaches [`MONITOR_QUEUE_MAX`] records is dropped (`FUN_10003190`).
+    /// Returns whether any slot took it.
+    fn push_monitor(&mut self, rec: &[u8]) -> bool {
+        let mut taken = false;
+        for slot in &mut self.monitors {
+            if let Some(r) = monitor_filter(&slot.cfg, rec) {
+                slot.queue.push_back(r);
+                taken = true;
+            }
+        }
+        self.monitors.retain(|m| m.queue.len() < MONITOR_QUEUE_MAX);
+        taken
     }
-    fn drain_monitor(&mut self) -> Vec<u8> {
-        self.monitor.pop_front().unwrap_or_default()
+    fn monitor_slot(&mut self, pid: u32) -> Option<&mut MonitorSlot> {
+        self.monitors.iter_mut().find(|m| m.pid == pid)
     }
-    fn has_monitor(&self) -> bool {
-        !self.monitor.is_empty()
+    /// `l2_set_monitor`: find or allocate the caller's slot and set its filter.
+    fn set_monitor(&mut self, pid: u32, cfg: &[u8]) -> bool {
+        if self.monitor_slot(pid).is_none() {
+            if self.monitors.len() >= MAX_MONITOR_SLOTS {
+                return false;
+            }
+            self.monitors.push(MonitorSlot {
+                pid,
+                cfg: [0; MONITOR_CFG_LEN],
+                queue: VecDeque::new(),
+            });
+        }
+        let slot = self.monitor_slot(pid).expect("just ensured");
+        let n = cfg.len().min(MONITOR_CFG_LEN);
+        slot.cfg = [0; MONITOR_CFG_LEN];
+        slot.cfg[..n].copy_from_slice(&cfg[..n]);
+        true
+    }
+    /// `l2_clr_monitor` / `ax_exit`: free the caller's slot and its queue.
+    fn clr_monitor(&mut self, pid: u32) {
+        self.monitors.retain(|m| m.pid != pid);
+    }
+    /// The QSO a frame belongs to: the live QSO with this peer and own call
+    /// (record `+0x24`; the RX parser looks it up with `l2_get_qnum` of the
+    /// reversed path). 0 if none.
+    fn qso_of(&self, peer: &[u8], own: &[u8]) -> u16 {
+        let mut d = [0u8; FRAME_DESC_LEN];
+        d[desc::PEER..desc::PEER + 7].copy_from_slice(&peer[..7]);
+        d[desc::OWN..desc::OWN + 7].copy_from_slice(&own[..7]);
+        self.find_qso(&d)
     }
     fn set_routes(&mut self, routes: Vec<Route>) {
         self.routes = routes;
@@ -630,11 +722,22 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
         }
         // MONITOR = {u8 port; u8 dir (0 rx, 1 tx); raw AX.25 frame}
         push::MONITOR if rest.len() >= 2 => match trace_record(rest[0], rest[1], &rest[2..]) {
-            Some(rec) => {
-                st.push_monitor(&rec);
-                PushKind::Monitor
+            Some(mut rec) => {
+                // +0x24: the QSO it belongs to (RX: we are the destination)
+                let (peer, own) = if rest[1] == 0 {
+                    (desc::OWN, desc::PEER)
+                } else {
+                    (desc::PEER, desc::OWN)
+                };
+                let qso = st.qso_of(&rec[peer..peer + 7], &rec[own..own + 7]);
+                rec[mon::QSO..mon::QSO + 2].copy_from_slice(&qso.to_le_bytes());
+                if st.push_monitor(&rec) {
+                    PushKind::Monitor
+                } else {
+                    PushKind::Other
+                }
             }
-            None => PushKind::Other, // not a decodable AX.25 frame
+            None => PushKind::Other, // not a decodable AX.25 frame, or too long
         },
         push::IDENT if !rest.is_empty() => {
             let text = rest[1..].split(|&b| b == 0).next().unwrap_or(&[]);
@@ -691,6 +794,8 @@ pub struct BridgedCore {
     actions: Arc<dyn ActionOut>,
     state: SharedState,
     started: std::time::Instant,
+    /// `req_pid` of the request being served (keys the monitor slots).
+    caller: u32,
 }
 
 impl BridgedCore {
@@ -699,6 +804,7 @@ impl BridgedCore {
             actions,
             state,
             started: std::time::Instant::now(),
+            caller: 0,
         }
     }
     fn emit(&self, tag: u8, rest: &[u8]) {
@@ -725,7 +831,11 @@ impl CoreClient for BridgedCore {
         1
     }
 
-    fn ax_exit(&mut self) {}
+    /// `ax_exit` (0x01): the kernel frees the caller's monitor slot
+    /// (`FUN_100040a0(req_pid)`, as for `l2_clr_monitor`).
+    fn ax_exit(&mut self) {
+        self.clr_monitor();
+    }
 
     fn build_frame(&mut self, own: &[u8], path: &[u8]) -> [u8; FRAME_DESC_LEN] {
         build_descriptor(own, path)
@@ -947,21 +1057,49 @@ impl CoreClient for BridgedCore {
         self.lock().param_set(chan, kind, value);
     }
 
-    fn set_monitor(&mut self, _cfg: &[u8]) -> bool {
-        self.emit(action::MONITOR_SET, &[1]);
-        true
+    /// `l2_set_monitor` (0x0F): the caller's monitor slot gets this filter
+    /// (allocated on the first call; 0 if all 20 are taken). The core taps
+    /// frames while any slot exists.
+    fn set_monitor(&mut self, cfg: &[u8]) -> bool {
+        let ok = self.lock().set_monitor(self.caller, cfg);
+        if ok {
+            self.emit(action::MONITOR_SET, &[1]);
+        }
+        ok
     }
 
+    /// `l2_chk_monitor` (0x11): does the caller still have a monitor slot? Not
+    /// "data waiting" (2002 case 0x11: `status = (FUN_10004080(req_pid) != 0)`);
+    /// apps re-register when it reads 0.
     fn chk_monitor(&mut self) -> bool {
-        self.lock().has_monitor()
+        let pid = self.caller;
+        self.lock().monitor_slot(pid).is_some()
     }
 
+    /// `l2_get_monitor` (0x12): dequeue the caller's oldest record.
     fn get_monitor(&mut self) -> Vec<u8> {
-        self.lock().drain_monitor()
+        let pid = self.caller;
+        self.lock()
+            .monitor_slot(pid)
+            .and_then(|m| m.queue.pop_front())
+            .unwrap_or_default()
     }
 
+    /// `l2_clr_monitor` (0x10): free the caller's slot; the core stops tracing
+    /// when no slot is left.
     fn clr_monitor(&mut self) {
-        self.emit(action::MONITOR_SET, &[0]);
+        let left = {
+            let mut st = self.lock();
+            st.clr_monitor(self.caller);
+            st.monitors.len()
+        };
+        if left == 0 {
+            self.emit(action::MONITOR_SET, &[0]);
+        }
+    }
+
+    fn set_caller(&mut self, pid: u32) {
+        self.caller = pid;
     }
 }
 
@@ -970,48 +1108,68 @@ fn u16_le(v: &[u8]) -> u16 {
     u16::from_le_bytes([v[0], v[1]])
 }
 
-/// The `l2_get_monitor` (0x12) trace record for one monitored frame: a FRAME
-/// descriptor followed by the payload (analysis repo `api-flxapi32-structs.md`,
-/// "Monitor" + "Corrections", from the 8193 client reversal; the client
-/// relocates the payload as `base + (u8@+0x0e)*7 + 0x28`). `raw` is the on-air
-/// AX.25 frame (addresses, control, PID, info; no FCS).
+/// Monitor-record offsets beyond the FRAME descriptor's ([`desc`]).
+pub(crate) mod mon {
+    pub const ADDR_MODE: usize = 0x11;
+    pub const COMMAND: usize = 0x14;
+    pub const PF: usize = 0x15;
+    pub const NR: usize = 0x16;
+    pub const NS: usize = 0x17;
+    pub const DAMA: usize = 0x18;
+    pub const DIR: usize = 0x19;
+    pub const PORT_BYTE: usize = 0x1a;
+    pub const QSO: usize = 0x24;
+}
+
+/// The `l2_get_monitor` (0x12) record for one frame: the 96-byte FRAME header
+/// (`0x28 + 7n` bytes used), then the payload at `0x28 + 7n`. Layout verified
+/// from the producer (flexnet.dll `FUN_10002fc0`, fed by the RX parser and the
+/// TX builder) and both renderers, flxtrace and Paxon (analysis repo
+/// `api-flxapi32-structs.md`, "`0x12 l2_get_monitor`"). `raw` is the on-air
+/// frame (no FCS), `dir` 0 = received, 1 = sent.
 ///
-/// | off | value | status |
-/// |---|---|---|
-/// | `+0x0e` | digipeater count | verified |
-/// | `+0x10` | channel/port | verified |
-/// | `+0x1e` | u16 payload length, ≤ 300 | verified |
-/// | `+0x28 + 7i` | digipeaters (internal form) | verified |
-/// | `0x28 + 7n` | payload | verified |
-/// | `+0x12` | PID (I and UI frames) | verified for the descriptor (`l2_send_ui`); in a trace record _inferred_ |
-/// | `+0x13` | `0x0A` for UI | verified for UI only (`l2_send_ui`); other frame-type codes _TODO: verify_ (left 0) |
-/// | `+0x00` / `+0x07` | destination / source | _TODO: verify_ (descriptor semantics: `+0x00` = far end, `+0x07` = own) |
+/// | off | value |
+/// |---|---|
+/// | `+0x00` / `+0x07` | on-air destination / source (RX and TX alike) |
+/// | `+0x0e` / `+0x0f` | digi count / digis that have repeated it |
+/// | `+0x10` | port |
+/// | `+0x11` | address mode: 0 = the C-bits are equal (v1), 1 = they differ (v2) |
+/// | `+0x12` | PID (I and UI) |
+/// | `+0x13` | [`frame_type`] |
+/// | `+0x14` | `0x80` if the destination C-bit is set (command), else 0 |
+/// | `+0x15` | `0x10` if P/F is set, else 0 |
+/// | `+0x16` / `+0x17` | N(R) (`control >> 5`, every type) / N(S) (I frames only) |
+/// | `+0x18` | 1 = DAMA (source SSID bit `0x20` clear) |
+/// | `+0x19` | direction |
+/// | `+0x1e` | u16 payload length (I/UI: the info; else the bytes after the control) |
+/// | `+0x24` | u16 QSO (set by the reader, from the mirror) |
+/// | `+0x28 + 7i` | digis |
 ///
-/// Not represented: the RX/TX direction (`dir`) and the digis' H-bits; how the
-/// original marks them is _TODO: verify_. `None` if `raw` has no complete
-/// address field.
-pub fn trace_record(port: u8, _dir: u8, raw: &[u8]) -> Option<Vec<u8>> {
+/// Not produced: address mode 2 (FlexNet compressed link frames: FluxNet has
+/// none); `+0x1a`, the driver's per-port header byte (0; the filter zeroes it
+/// anyway unless flag `0x40`); `+0x26`; and the original's stale N(S) on non-I
+/// frames (0 here). The core re-encodes tapped frames, so the C-bits come out
+/// AX.25 v2 and the DAMA bit clear-of-DAMA (_TODO: pass the raw bytes through
+/// from the channels for exact v1/DAMA flags_). `None` if `raw` does not parse,
+/// or has more than 8 digis or more than 300 payload bytes (the producer drops
+/// those).
+pub fn trace_record(port: u8, dir: u8, raw: &[u8]) -> Option<Vec<u8>> {
     let rx = parse_rx(raw)?;
-    let digis = &rx.digis;
-    let base = desc::DIGIS + digis.len() * callsign::CALL_LEN;
-    let mut rec = vec![0u8; base + rx.payload.len()];
-    rec[desc::PEER..desc::PEER + 7].copy_from_slice(&rx.dest);
-    rec[desc::OWN..desc::OWN + 7].copy_from_slice(&rx.src);
-    rec[desc::DIGI_COUNT] = digis.len() as u8;
-    rec[desc::PORT] = port;
-    if let Some(p) = rx.pid {
-        rec[desc::PID] = p;
+    if rx.info_len > MAX_RX_PAYLOAD {
+        return None;
     }
-    if rx.frame_type == frame_type::UI {
-        rec[desc::FRAME_TYPE] = frame_type::UI;
+    let base = desc::DIGIS + rx.digis.len() * callsign::CALL_LEN;
+    let mut rec = rx_descriptor(port, &rx)[..base].to_vec();
+    rec[mon::ADDR_MODE] = (rx.dest_c != rx.src_c) as u8;
+    rec[mon::COMMAND] = if rx.dest_c { 0x80 } else { 0 };
+    rec[mon::PF] = rx.control & 0x10;
+    rec[mon::NR] = rx.control >> 5;
+    if rx.frame_type == frame_type::I {
+        rec[mon::NS] = (rx.control & 0x0E) >> 1;
     }
-    rec[desc::PAYLOAD_LEN..desc::PAYLOAD_LEN + 2]
-        .copy_from_slice(&(rx.payload.len() as u16).to_le_bytes());
-    for (k, d) in digis.iter().enumerate() {
-        let off = desc::DIGIS + k * callsign::CALL_LEN;
-        rec[off..off + 7].copy_from_slice(d);
-    }
-    rec[base..].copy_from_slice(rx.payload);
+    rec[mon::DAMA] = rx.dama as u8;
+    rec[mon::DIR] = dir;
+    rec.extend_from_slice(rx.payload);
     Some(rec)
 }
 
@@ -1045,6 +1203,13 @@ pub(crate) struct RxFrame<'a> {
     pub repeated: usize,
     /// [`frame_type`] code (0 = not in the table).
     pub frame_type: u8,
+    /// The control byte.
+    pub control: u8,
+    /// The destination's and the source's C-bit (SSID octet bit 7).
+    pub dest_c: bool,
+    pub src_c: bool,
+    /// DAMA: the source SSID octet's bit `0x20` is clear.
+    pub dama: bool,
     /// PID of an I or UI frame.
     pub pid: Option<u8>,
     /// The info field (I/UI), at most [`MAX_RX_PAYLOAD`] bytes.
@@ -1064,6 +1229,7 @@ pub const MAX_RX_PAYLOAD: usize = 300;
 pub(crate) fn parse_rx(raw: &[u8]) -> Option<RxFrame<'_>> {
     let mut addrs: Vec<[u8; callsign::CALL_LEN]> = Vec::new();
     let mut repeated_flags = Vec::new();
+    let mut ssid_octets = Vec::new();
     let mut i = 0;
     loop {
         let a = raw.get(i..i + 7)?;
@@ -1074,6 +1240,7 @@ pub(crate) fn parse_rx(raw: &[u8]) -> Option<RxFrame<'_>> {
         call[6] = 0x30 | ((a[6] >> 1) & 0x0F);
         addrs.push(call);
         repeated_flags.push(a[6] & 0x80 != 0);
+        ssid_octets.push(a[6]);
         i += 7;
         if a[6] & 0x01 != 0 {
             break;
@@ -1106,6 +1273,10 @@ pub(crate) fn parse_rx(raw: &[u8]) -> Option<RxFrame<'_>> {
         digis,
         repeated,
         frame_type,
+        control,
+        dest_c: ssid_octets[0] & 0x80 != 0,
+        src_c: ssid_octets[1] & 0x80 != 0,
+        dama: ssid_octets[1] & 0x20 == 0,
         pid,
         payload,
         info_len: info.len(),
@@ -1672,6 +1843,8 @@ mod tests {
     fn monitor_push_notifies_and_buffers() {
         let (mut core, _actions, state) = setup();
         let notify = CountNotify::default();
+        core.set_caller(77);
+        assert!(core.set_monitor(&[0xFF, 0xFF, 0, 3, 0]));
         let raw = ax25_ui(&["APRS", "DB0ABC-1"], 0xF0, b"fr");
         let mut body = vec![push::MONITOR, 2, 0];
         body.extend_from_slice(&raw);
@@ -1681,9 +1854,12 @@ mod tests {
         run_reader(Cursor::new(stream), state.clone(), &notify);
 
         assert_eq!(notify.monitor.get(), 1, "notifier fired once for the frame");
-        assert!(core.chk_monitor());
         assert_eq!(core.get_monitor(), trace_record(2, 0, &raw).unwrap());
-        assert!(!core.chk_monitor(), "drained");
+        assert!(core.get_monitor().is_empty(), "dequeued");
+        assert!(
+            core.chk_monitor(),
+            "chk = the slot still exists, not data waiting"
+        );
     }
 
     /// An on-air AX.25 UI frame: addresses (dest, src, digis), 0x03, PID, info.
@@ -2067,20 +2243,127 @@ mod tests {
     }
 
     #[test]
-    fn trace_record_caps_the_payload_and_handles_non_info_frames() {
-        let big = vec![b'x'; 400];
-        let rec = trace_record(0, 1, &ax25_ui(&["A", "B"], 0xF0, &big)).unwrap();
-        assert_eq!(&rec[0x1e..0x20], &300u16.to_le_bytes(), "capped at 300");
-        assert_eq!(rec.len(), 0x28 + 300);
+    fn trace_record_drops_long_payloads_and_handles_non_info_frames() {
+        let rec = trace_record(0, 1, &ax25_ui(&["A", "B"], 0xF0, &[b'x'; 300])).unwrap();
+        assert_eq!(&rec[0x1e..0x20], &300u16.to_le_bytes());
+        assert!(
+            trace_record(0, 1, &ax25_ui(&["A", "B"], 0xF0, &[b'x'; 301])).is_none(),
+            "> 300: the producer drops it"
+        );
         // an RR (control 0x01): no PID, no payload
         let mut rr = ax25_ui(&["A", "B"], 0, b"");
         rr.truncate(14);
         rr.push(0x01);
         let rec = trace_record(0, 0, &rr).unwrap();
-        assert_eq!((rec[0x12], rec[0x13], rec.len()), (0, 0, 0x28));
+        assert_eq!((rec[0x12], rec[0x13], rec.len()), (0, frame_type::RR, 0x28));
         assert!(
             trace_record(0, 0, &[0x82, 0x84]).is_none(),
             "truncated address"
+        );
+    }
+
+    #[test]
+    fn trace_record_fills_the_whole_header() {
+        // I-frame N(S)=3 N(R)=5 P=1, command (dest C=1, src C=0), DB0PR -> DB0ME
+        // via D1* D2, sent (dir 1), port 1
+        let mut raw = ax25(&["DB0ME", "DB0PR", "D1", "D2"], 1, 0xB6, Some(0xF0), b"hi");
+        raw[6] |= 0x80; // dest C-bit
+        raw[13] &= !0x20; // src SSID bit 0x20 clear = DAMA
+        let rec = trace_record(1, 1, &raw).unwrap();
+        assert_eq!(callsign::decode(&rec[0x00..0x07]), "DB0ME", "on-air dest");
+        assert_eq!(callsign::decode(&rec[0x07..0x0e]), "DB0PR", "on-air src");
+        assert_eq!((rec[0x0e], rec[0x0f], rec[0x10]), (2, 1, 1));
+        assert_eq!(rec[0x11], 1, "C-bits differ: v2");
+        assert_eq!((rec[0x12], rec[0x13]), (0xF0, frame_type::I));
+        assert_eq!((rec[0x14], rec[0x15]), (0x80, 0x10), "command, P");
+        assert_eq!((rec[0x16], rec[0x17]), (5, 3), "N(R), N(S)");
+        assert_eq!(
+            (rec[0x18], rec[0x19], rec[0x1a]),
+            (1, 1, 0),
+            "DAMA, TX, port byte"
+        );
+        assert_eq!(&rec[0x1e..0x20], &2u16.to_le_bytes());
+        assert_eq!(&rec[0x28 + 14..], b"hi");
+        // a v1 frame (both C-bits 0) and a response; N(S) only for I frames
+        let ua = trace_record(0, 0, &ax25(&["A", "B"], 0, 0x73, None, b"")).unwrap();
+        assert_eq!(
+            (ua[0x11], ua[0x13], ua[0x14], ua[0x15], ua[0x17]),
+            (0, frame_type::UA, 0, 0x10, 0)
+        );
+    }
+
+    #[test]
+    fn monitor_slots_are_per_client_with_their_own_filter() {
+        let (_core, _actions, state) = setup();
+        let mut st = state.lock().unwrap();
+        let rec = |port, dir, raw: &[u8]| trace_record(port, dir, raw).unwrap();
+        let ui = ax25(&["CQ", "DB0PR"], 0, 0x03, Some(0xF0), b"text");
+        let rr = ax25(&["DB0ME", "DB0PR"], 0, 0x01, None, b"");
+
+        assert!(st.set_monitor(1, &[0xFF, 0xFF, 0, 3, 0])); // everything (flxtrace default)
+        assert!(st.set_monitor(2, &[0x02, 0x00, 0x81, 0x01, 0])); // port 1, no S, header only, RX
+        let mut call = vec![0xFF, 0xFF, 0x40, 0x03];
+        call.extend_from_slice(&callsign::encode("DB0PR"));
+        call.extend_from_slice(&[0, 0]);
+        assert!(st.set_monitor(3, &call)); // only DB0PR, keep +0x1a
+
+        st.push_monitor(&rec(1, 0, &ui));
+        st.push_monitor(&rec(1, 0, &rr)); // slot 2 drops RR
+        st.push_monitor(&rec(0, 0, &ui)); // slot 2: wrong port
+        st.push_monitor(&rec(1, 1, &ui)); // slot 2: TX not wanted
+        st.push_monitor(&rec(
+            1,
+            0,
+            &ax25(&["CQ", "N0XYZ"], 0, 0x03, Some(0xF0), b""),
+        )); // slot 3 drops it, slot 2 keeps it
+
+        let n = |st: &mut State, pid| st.monitor_slot(pid).unwrap().queue.len();
+        assert_eq!((n(&mut st, 1), n(&mut st, 2), n(&mut st, 3)), (5, 2, 4));
+        let r2 = st.monitor_slot(2).unwrap().queue.pop_front().unwrap();
+        assert_eq!(
+            (r2.len(), &r2[0x1e..0x20]),
+            (0x28, &[0u8, 0][..]),
+            "header only"
+        );
+
+        st.clr_monitor(2);
+        assert!(st.monitor_slot(2).is_none());
+        for pid in 10..30 {
+            st.set_monitor(pid, &[0xFF, 0xFF, 0, 3, 0]);
+        }
+        assert_eq!(st.monitors.len(), MAX_MONITOR_SLOTS, "at most 20");
+        // a slot that piles up 1000 records is dropped
+        for _ in 0..MONITOR_QUEUE_MAX {
+            st.push_monitor(&rec(1, 0, &ui));
+        }
+        assert!(st.monitor_slot(1).is_none());
+    }
+
+    #[test]
+    fn monitor_records_carry_the_qso_and_ax_exit_frees_the_slot() {
+        let (mut core, actions, state) = setup();
+        core.set_caller(5);
+        core.set_monitor(&[0xFF, 0xFF, 0, 3, 0]);
+        let q = core.init_qso(&build_descriptor(b"DB0ME", b"DB0PR"), 1);
+        state.lock().unwrap().set_link_state(q, link::CONNECTED);
+        let push = |dir: u8, raw: Vec<u8>| {
+            let mut b = vec![push::MONITOR, 0, dir];
+            b.extend_from_slice(&raw);
+            apply_push(&b, &state);
+        };
+        push(0, ax25(&["DB0ME", "DB0PR"], 0, 0x01, None, b"")); // RX from the peer
+        push(1, ax25(&["DB0PR", "DB0ME"], 0, 0x01, None, b"")); // TX to it
+        push(0, ax25(&["DB0ME", "N0XYZ"], 0, 0x01, None, b"")); // someone else
+        for want in [q, q, 0] {
+            let r = core.get_monitor();
+            assert_eq!(&r[0x24..0x26], &want.to_le_bytes());
+        }
+        core.ax_exit();
+        assert!(!core.chk_monitor());
+        assert_eq!(
+            actions.0.lock().unwrap().last().unwrap(),
+            &vec![action::MONITOR_SET, 0],
+            "no slot left: the core stops tracing"
         );
     }
 

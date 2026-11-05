@@ -60,6 +60,7 @@ pub fn serve_request(mailbox: &mut [u8], core: &mut dyn CoreClient) -> bool {
         return false;
     }
     let request = mb.request_data().to_vec();
+    core.set_caller(mb.req_pid());
     core.tick();
     let reply = dispatch((cmd & 0xFF) as u8, &request, core);
     mb.write_reply(&reply.data);
@@ -232,13 +233,15 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         }
         cmd::CALIBRATE => Reply::ok_empty(),
 
-        // l2_set_monitor: u8 cfg[13] -> u8 ok
+        // l2_set_monitor: u8 cfg[13] (the caller's filter) -> u8 ok (1 = the
+        // caller has a monitor slot)
         cmd::L2_SET_MONITOR => Reply::ok(vec![core.set_monitor(req) as u8]),
-        // l2_chk_monitor: () -> u8 (1 = a trace frame is queued)
+        // l2_chk_monitor: () -> u8, 1 = the caller still has a monitor slot (not
+        // "data waiting")
         cmd::L2_CHK_MONITOR => Reply::ok(vec![core.chk_monitor() as u8]),
-        // l2_get_monitor: () -> 406-byte trace record {[4 hdr][u32 len][frame]}
-        // l2_get_monitor: () -> 406-byte trace record, or status 0 with no data
-        // when nothing is queued (FLEXCTL: no trace buffer -> status 0).
+        // l2_get_monitor: () -> the caller's oldest trace record (FRAME header +
+        // payload, bridge::trace_record) padded to the 406 bytes the client
+        // reads, dequeued; status 0 with no data when nothing is queued.
         cmd::L2_GET_MONITOR => match core.get_monitor() {
             rec if rec.is_empty() => Reply::fail(),
             rec => Reply::ok(monitor_record(rec)),
@@ -278,10 +281,13 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // get_tic: () -> u16
         cmd::GET_TIC => Reply::ok(core.get_tic().to_le_bytes().to_vec()),
 
-        // appl_watchdog ({u16}) and l2_ack_monitor (()): no-op stubs on the NT
-        // kernel (flexnet.dll dispatch table -> 0x10003e18; core-flexnet-dll.md).
-        // Our l2_get_monitor already consumes the entry it returns.
-        cmd::APPL_WATCHDOG | cmd::L2_ACK_MONITOR => Reply::ok_empty(),
+        // appl_watchdog ({u16}) and l2_ack_monitor (()): neither kernel has a
+        // case for them (flexnet.dll 2002 api_server_thread jumps from case 0x0d
+        // to 0x0f and from 0x12 to 0x14; FLEXCTL 2000's table sends 0x13 to the
+        // default). So: no side effects, status 0. The client ignores the status
+        // of these void calls; l2_get_monitor (0x12) already dequeues, and the
+        // client's own record cache is what l2_ack_monitor clears.
+        cmd::APPL_WATCHDOG | cmd::L2_ACK_MONITOR => Reply::fail(),
 
         // get_stat: {u8 chan; u8 del} -> 40 bytes = the channel driver's 10 x u32
         // statistics (driver cmd 0x0B; field meanings are per driver, not known).
@@ -518,11 +524,12 @@ mod tests {
             dispatch(cmd::L2_SEND_CHAR, &[3, 0], &mut core).status,
             STATUS_FAIL
         );
-        // get_tic u16, appl_watchdog / l2_ack_monitor no-ops, get_stat 40 B
+        // get_tic u16; appl_watchdog / l2_ack_monitor: no case in either
+        // kernel -> status 0, nothing done; get_stat 40 B
         assert_eq!(dispatch(cmd::GET_TIC, &[], &mut core).data.len(), 2);
         for c in [cmd::APPL_WATCHDOG, cmd::L2_ACK_MONITOR] {
             let r = dispatch(c, &[0, 0], &mut core);
-            assert_eq!((r.status, r.data.len()), (STATUS_OK, 0));
+            assert_eq!((r.status, r.data.len()), (STATUS_FAIL, 0));
         }
         assert_eq!(
             dispatch(cmd::GET_STAT, &[0, 0], &mut core).data,
