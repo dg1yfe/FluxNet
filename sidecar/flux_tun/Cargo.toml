@@ -1,0 +1,29 @@
+[package]
+name = "flux_tun"
+version = "0.1.0"
+edition = "2021"
+description = """
+FluxNet IP-over-AX.25 TUN sidecar: moves IPv4 datagrams between an OS TUN \
+device and the FluxNet core over stdin/stdout (`packet: 4`). Phase 1: a Linux \
+backend on a persistent TUN device (no root at run time).
+"""
+license = "BSD-3-Clause"
+publish = false
+
+[[bin]]
+name = "flux_tun"
+path = "src/main.rs"
+
+[lib]
+name = "flux_tun"
+path = "src/lib.rs"
+
+# The Linux backend is our own minimal one (open /dev/net/tun + TUNSETIFF via
+# libc); a TUN crate may replace it once the candidates are evaluated.
+[dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
