@@ -55,3 +55,12 @@ Foreground (test): `FLUXNET_CONFIG=/etc/fluxnet/station.toml bin/fluxnet start`
   provides `bin\fluxnet.bat install` which registers a Windows service via `erlsrv`.
 
 Dev shortcut (no release): `mix flux.station --config station.toml`.
+
+**Erlang distribution is loopback-only.** The release runs as the long-named node
+`fluxnet@127.0.0.1` (`rel/env.sh.eex`, `rel/env.bat.eex`). epmd and the node's
+distribution listener bind 127.0.0.1 (`rel/vm.args.eex`: `-env ERL_EPMD_ADDRESS
+127.0.0.1`, `-kernel inet_dist_use_interface {127,0,0,1}`). So `stop`, `remote`
+and `rpc` work only on the same host, and nothing listens on a LAN interface,
+which also avoids the Windows Firewall prompt for "Erlang". An epmd that was
+already running beforehand keeps its old address. Override with
+`RELEASE_DISTRIBUTION`/`RELEASE_NODE` if you really need remote access.

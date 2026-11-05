@@ -1,0 +1,7 @@
+## Customize flags given to the VM: https://www.erlang.org/doc/man/erl.html
+## -mode/-name/-sname/-setcookie are configured via env vars, do not set them here
+
+## FluxNet: the hidden helper nodes of `remote`/`rpc`/`stop` stay on loopback
+## too (see vm.args.eex). They start epmd themselves if none is running.
+-env ERL_EPMD_ADDRESS 127.0.0.1
+-kernel inet_dist_use_interface {127,0,0,1}

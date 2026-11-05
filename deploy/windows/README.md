@@ -28,3 +28,6 @@ Notes:
 - The KISS transport is typically TCP to a soundmodem/Direwolf, or `type = "serial"`
   with `serial = "COM3"` in `station.toml`.
 - The release is native — build it on Windows (or with a matching build host).
+- The service runs the node as `-name fluxnet@127.0.0.1`, with epmd and
+  distribution bound to loopback (`rel/vm.args.eex`, read by `erlsrv` too). See
+  "Erlang distribution is loopback-only" in `deploy/README.md` (source tree).
