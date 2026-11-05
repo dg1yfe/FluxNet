@@ -163,7 +163,9 @@ uninstaller. When it detects an existing FlexNet install it also pre-checks
 (via `eval`) to read `HKLM\SOFTWARE\WOW6432Node\FlexNet\Drv32` (the 32-bit view a
 32-bit FlexNet writes to on 64-bit Windows) or else `HKLM\SOFTWARE\FlexNet\Drv32`, and
 seed `station.toml` from your FlexNet channels (never overwriting an existing config).
-The detection and the importer check both views.
+The detection and the importer check both views, and also the installing user's
+UAC *VirtualStore* copy of the key (where a FlexNet that was only ever configured
+without admin rights keeps its channels and `Home`, see below).
 
 **"Support FlexNet apps (Paxon, flextalk, ...)"** (off by default, pre-checked when
 FlexNet is detected) appends a `[flexapi]` section to `station.toml` so the station

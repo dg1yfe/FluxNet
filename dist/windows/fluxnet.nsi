@@ -41,6 +41,8 @@ Unicode true
 ; The per-user UAC VirtualStore copy of the (32-bit view's) FlexNet key, where a
 ; non-elevated FLEXCTL's HKLM writes land (FluxCore.FlexNetImport moduledoc).
 !define VSTORE_FLEXNET "Software\Classes\VirtualStore\MACHINE\SOFTWARE\WOW6432Node\FlexNet"
+; The same on a 32-bit Windows (no WOW6432Node). _inferred_ path, not measured.
+!define VSTORE_FLEXNET_NATIVE "Software\Classes\VirtualStore\MACHINE\SOFTWARE\FlexNet"
 !define ENVKEY "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 ; The Windows service. `fluxnet.bat install` (Elixir's release script) registers
 ; it with `erlsrv add "<release>_<release>"`, so the erlsrv name is fluxnet_fluxnet.
@@ -397,7 +399,7 @@ SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_CORE} "The station (bundled Erlang runtime + native NIF), the tray launcher, the FlexNet-API shim, and your config."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_IMPORT} "Migrate an existing FlexNet install: read its channels from the registry (HKLM\Software\FlexNet\Drv32) and translate them into your station.toml. Pre-selected when FlexNet is detected. Never overwrites an existing config."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_IMPORT} "Migrate an existing FlexNet install: read its channels from the registry (HKLM\Software\FlexNet\Drv32, or your own UAC VirtualStore copy of it) and translate them into your station.toml. Pre-selected when FlexNet is detected. Never overwrites an existing config."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "Start Menu + Desktop shortcuts: the tray launcher, the web console, and 'edit station.toml'."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "Tier 1: register FluxNet as a Windows service (erlsrv, ${SERVICE}) that starts now and at every boot, and runs headless. Pre-selected when the service already exists."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_STARTUP} "Tier 2: launch the tray app automatically when you log in."
@@ -414,11 +416,25 @@ Function .onInit
   ; 32-bit installer reads the 32-bit view (WOW6432Node) by default, which is where
   ; 32-bit FlexNet/32 writes on 64-bit Windows; a 64-bit regedit import lands in the
   ; 64-bit view. SetRegView 64 is ignored on 32-bit Windows.
-  ReadRegStr $0 HKLM "Software\FlexNet\Drv32\Channel 0" "DLL"
+  ; A FlexNet that was only ever configured by a NON-elevated FLEXCTL has no HKLM
+  ; key at all: its writes went to the installing user's UAC VirtualStore
+  ; (measured by Chekov, Windows 11). The importer reads that copy first, so
+  ; detection checks it too, in the importer's order (FluxCore.FlexNetImport):
+  ; VirtualStore of the 32-bit view, 32-bit view, 64-bit view, and the
+  ; VirtualStore of a 32-bit Windows (_inferred_ path, not measured). As in
+  ; SEC_FLEXAPPS, this elevated installer sees the installing user's HKCU, and
+  ; HKCU\Software\Classes\VirtualStore is not WOW64-redirected.
+  ReadRegStr $0 HKCU "${VSTORE_FLEXNET}\Drv32\Channel 0" "DLL"
+  ${If} $0 == ""
+    ReadRegStr $0 HKLM "Software\FlexNet\Drv32\Channel 0" "DLL"
+  ${EndIf}
   ${If} $0 == ""
     SetRegView 64
     ReadRegStr $0 HKLM "Software\FlexNet\Drv32\Channel 0" "DLL"
     SetRegView default
+  ${EndIf}
+  ${If} $0 == ""
+    ReadRegStr $0 HKCU "${VSTORE_FLEXNET_NATIVE}\Drv32\Channel 0" "DLL"
   ${EndIf}
   ${If} $0 != ""
     !insertmacro SelectSection ${SEC_IMPORT}
@@ -426,8 +442,13 @@ Function .onInit
   ${EndIf}
 
   ; A FlexNet Home pointing somewhere else (a FlexNet install, 32-bit view where
-  ; FlexNet apps read it) also means FlexNet apps are in use.
-  ReadRegStr $1 HKLM "Software\FlexNet" "Home"
+  ; FlexNet apps read it) also means FlexNet apps are in use. Check the user's
+  ; VirtualStore copy too: for that user's non-elevated apps it overrides HKLM
+  ; (SEC_FLEXAPPS removes it for exactly that reason).
+  ReadRegStr $1 HKCU "${VSTORE_FLEXNET}" "Home"
+  ${If} $1 == ""
+    ReadRegStr $1 HKLM "Software\FlexNet" "Home"
+  ${EndIf}
   ${If} $1 != ""
   ${AndIf} $1 != "$INSTDIR"
     !insertmacro SelectSection ${SEC_FLEXAPPS}
