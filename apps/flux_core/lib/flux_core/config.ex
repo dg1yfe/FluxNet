@@ -138,6 +138,43 @@ defmodule FluxCore.Config do
   end
 
   @doc """
+  The station config for this boot, from the OS environment (`config/runtime.exs`
+  calls this). `env` is a map of environment variables (default: the real one).
+
+    * `FLUXNET_CONFIG` unset -> `:none` (dev/test, the interactive client): no station.
+    * the file loads -> `{:ok, config}`.
+    * the file cannot be loaded -> **raises**, so a broken station config stops
+      `start`, the Windows service and `mix` loudly ...
+    * ... **except** for a release `eval` (`RELEASE_COMMAND=eval`, set by
+      `bin/fluxnet[.bat]`): -> `{:skipped, path, reason}`. `eval` runs on a
+      non-booted system and never starts the station, so the station config is
+      irrelevant to it. And `eval` is how the installer runs the FlexNet import,
+      which *creates* that file. Raising there aborted the import on every fresh
+      install (:enoent, erl_crash.dump).
+  """
+  @spec from_env(%{optional(String.t()) => String.t()}) ::
+          :none | {:ok, t()} | {:skipped, Path.t(), term()}
+  def from_env(env \\ System.get_env()) do
+    case Map.get(env, "FLUXNET_CONFIG") do
+      nil ->
+        :none
+
+      path ->
+        case load(path) do
+          {:ok, config} ->
+            {:ok, config}
+
+          {:error, reason} ->
+            if Map.get(env, "RELEASE_COMMAND") == "eval" do
+              {:skipped, path, reason}
+            else
+              raise "FLUXNET_CONFIG (#{path}) could not be loaded: #{inspect(reason)}"
+            end
+        end
+    end
+  end
+
+  @doc """
   Build a `%Config{}` from a decoded (string-keyed) map, flattening the optional
   `[transport]` and `[timing]` sections over the defaults. Unknown keys ignored.
   """

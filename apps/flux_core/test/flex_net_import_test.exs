@@ -188,6 +188,30 @@ defmodule FluxCore.FlexNetImportTest do
       assert again =~ "already exists"
     end
 
+    test "default_path/1: FLUXNET_IMPORT_TARGET, then FLUXNET_CONFIG, then ./station.toml" do
+      assert FlexNetImport.default_path(%{
+               "FLUXNET_IMPORT_TARGET" => "/t/import.toml",
+               "FLUXNET_CONFIG" => "/t/station.toml"
+             }) == "/t/import.toml"
+
+      assert FlexNetImport.default_path(%{"FLUXNET_CONFIG" => "/t/station.toml"}) ==
+               "/t/station.toml"
+
+      assert FlexNetImport.default_path(%{}) == Path.join(File.cwd!(), "station.toml")
+    end
+
+    @tag :tmp_dir
+    test "cli_import/2 writes an explicit target that does not exist yet", %{tmp_dir: dir} do
+      # the installer's case: the target is the not-yet-created station.toml
+      path = Path.join([dir, "FluxNet", "station.toml"])
+      File.mkdir_p!(Path.dirname(path))
+      refute File.exists?(path)
+      r = reader(%{@wow => {:ok, [kiss(0)]}})
+
+      ExUnit.CaptureIO.capture_io(fn -> FlexNetImport.cli_import(path, reader: r) end)
+      assert {:ok, %FluxCore.Config{}} = FluxCore.Config.load(path)
+    end
+
     @tag :tmp_dir
     test "cli_import/2 lists both searched paths when nothing is found", %{tmp_dir: dir} do
       path = Path.join(dir, "station.toml")

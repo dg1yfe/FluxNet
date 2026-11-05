@@ -5,15 +5,21 @@ import Config
 # If FLUXNET_CONFIG points at a TOML station file, load it and hand it to the
 # flux_station daemon; its Application then starts the station automatically. When
 # unset (dev/test, or the interactive client), the daemon starts empty and opens
-# no channel.
-if path = System.get_env("FLUXNET_CONFIG") do
-  case FluxCore.Config.load(path) do
-    {:ok, station} ->
-      config :flux_station, station: station
+# no channel. A file that cannot be loaded aborts the boot, except for a release
+# `eval`, which never starts the station (see FluxCore.Config.from_env/1).
+case FluxCore.Config.from_env() do
+  {:ok, station} ->
+    config :flux_station, station: station
 
-    {:error, reason} ->
-      raise "FLUXNET_CONFIG (#{path}) could not be loaded: #{inspect(reason)}"
-  end
+  {:skipped, path, reason} ->
+    IO.puts(
+      :stderr,
+      "FluxNet: FLUXNET_CONFIG (#{path}) not loaded (#{inspect(reason)}); " <>
+        "ignored for eval, which does not start the station."
+    )
+
+  :none ->
+    :ok
 end
 
 # In the packaged release the console reads the *running* station (config.exs

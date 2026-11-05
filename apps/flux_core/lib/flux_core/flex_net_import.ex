@@ -159,9 +159,13 @@ defmodule FluxCore.FlexNetImport do
 
   @doc """
   Convenience entry point for the installer / release `eval`: import the registry
-  into `path` (default `$FLUXNET_CONFIG` or `./station.toml`), **without**
-  overwriting an existing file. Prints what it did, including the registry path
-  it read. `opts` are passed to `read_registry/1`.
+  into `path`, **without** overwriting an existing file. Prints what it did,
+  including the registry path it read. `opts` are passed to `read_registry/1`.
+
+  `path` defaults to `$FLUXNET_IMPORT_TARGET`, then `$FLUXNET_CONFIG`, then
+  `./station.toml`. The installer uses `FLUXNET_IMPORT_TARGET` with
+  `FLUXNET_CONFIG` cleared, so the import never depends on the station config
+  it is about to create; see `default_path/1`.
   """
   @spec cli_import(Path.t(), keyword()) :: :ok
   def cli_import(path \\ default_path(), opts \\ []) do
@@ -196,8 +200,17 @@ defmodule FluxCore.FlexNetImport do
 
   defp searched, do: Enum.map_join(registry_paths(), ", ", &elem(&1, 0))
 
-  defp default_path,
-    do: System.get_env("FLUXNET_CONFIG") || Path.join(File.cwd!(), "station.toml")
+  defp default_path, do: default_path(System.get_env())
+
+  @doc """
+  The target `cli_import/2` writes to when no path is given, from an environment
+  map: `FLUXNET_IMPORT_TARGET`, else `FLUXNET_CONFIG`, else `./station.toml`.
+  """
+  @spec default_path(%{optional(String.t()) => String.t()}) :: Path.t()
+  def default_path(env) do
+    env["FLUXNET_IMPORT_TARGET"] || env["FLUXNET_CONFIG"] ||
+      Path.join(File.cwd!(), "station.toml")
+  end
 
   # ---- registry (Windows) -----------------------------------------------------
   # Read Channel 0..15 under `base` (a win32reg key). A missing key or channel is

@@ -204,14 +204,28 @@ Section /o "Import my existing FlexNet config" SEC_IMPORT
   ; Read this PC's FlexNet channels from the registry (HKLM\SOFTWARE\WOW6432Node\
   ; FlexNet\Drv32, else HKLM\SOFTWARE\FlexNet\Drv32) and translate them into
   ; station.toml. The release 'eval' runs the pure importer
-  ; (FluxCore.FlexNetImport) WITHOUT starting the station -- :win32reg does the read,
-  ; the mapping is pure. The target path is passed via FLUXNET_CONFIG so nothing has
-  ; to be quote-escaped through cmd -> .bat -> BEAM. cli_import() never overwrites an
-  ; existing station.toml; if no FlexNet config is present it reports so and no-ops,
-  ; and .onInstSuccess then seeds the template instead.
+  ; (FluxCore.FlexNetImport) WITHOUT starting the station -- :win32reg does the
+  ; read, the mapping is pure. cli_import() never overwrites an existing
+  ; station.toml. If no FlexNet config is present it says so and does nothing,
+  ; and .onInstSuccess (or SEC_SERVICE, which runs after this) seeds the template.
+  ;
+  ; The target goes in FLUXNET_IMPORT_TARGET, so nothing has to be quote-escaped
+  ; through cmd -> .bat -> BEAM. FLUXNET_CONFIG is cleared for the eval. It used
+  ; to point here, at a file that does not exist yet, and config/runtime.exs
+  ; aborted the boot on it (:enoent, erl_crash.dump), so every fresh-install
+  ; import silently fell back to the template. runtime.exs now also tolerates an
+  ; unloadable config for `eval` (FluxCore.Config.from_env/1); clearing it here
+  ; also drops a stale machine-wide value from an older installer.
   DetailPrint "Importing FlexNet config from the Windows registry..."
-  System::Call 'Kernel32::SetEnvironmentVariable(t "FLUXNET_CONFIG", t "$INSTDIR\station.toml")i'
+  System::Call 'Kernel32::SetEnvironmentVariable(t "FLUXNET_IMPORT_TARGET", t "$INSTDIR\station.toml")i'
+  System::Call 'Kernel32::SetEnvironmentVariable(t "FLUXNET_CONFIG", p 0)i'
   nsExec::ExecToLog 'cmd.exe /c ""${FLUXBAT}" eval FluxCore.FlexNetImport.cli_import()"'
+  Pop $0
+  System::Call 'Kernel32::SetEnvironmentVariable(t "FLUXNET_IMPORT_TARGET", p 0)i'
+  ${If} $0 != 0
+    DetailPrint "The FlexNet import failed (exit code $0); station.toml will be the starter template."
+    MessageBox MB_OK|MB_ICONEXCLAMATION "Importing your FlexNet configuration failed (exit code $0).$\nstation.toml will be the starter template; see the installer's details log." /SD IDOK
+  ${EndIf}
 SectionEnd
 
 Section "Start Menu & Desktop shortcuts" SEC_SHORTCUTS

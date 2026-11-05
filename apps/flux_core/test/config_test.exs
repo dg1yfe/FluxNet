@@ -148,6 +148,35 @@ defmodule FluxCore.ConfigTest do
     end
   end
 
+  describe "from_env/1 (what config/runtime.exs loads at boot)" do
+    @tag :tmp_dir
+    test "loads FLUXNET_CONFIG when the file is valid", %{tmp_dir: dir} do
+      path = Path.join(dir, "station.toml")
+      File.write!(path, ~s(mycall = "DB0XYZ-1"\n))
+      assert {:ok, %Config{mycall: "DB0XYZ-1"}} = Config.from_env(%{"FLUXNET_CONFIG" => path})
+    end
+
+    test "no FLUXNET_CONFIG -> :none" do
+      assert :none = Config.from_env(%{})
+      assert :none = Config.from_env(%{"RELEASE_COMMAND" => "eval"})
+    end
+
+    test "an unloadable file raises for start, the service and mix" do
+      env = %{"FLUXNET_CONFIG" => "/no/such/station.toml"}
+      assert_raise RuntimeError, ~r/could not be loaded/, fn -> Config.from_env(env) end
+
+      assert_raise RuntimeError, ~r/could not be loaded/, fn ->
+        Config.from_env(Map.put(env, "RELEASE_COMMAND", "start"))
+      end
+    end
+
+    test "an unloadable file is skipped, not raised, for a release eval" do
+      env = %{"FLUXNET_CONFIG" => "/no/such/station.toml", "RELEASE_COMMAND" => "eval"}
+      assert {:skipped, "/no/such/station.toml", reason} = Config.from_env(env)
+      assert inspect(reason) =~ "enoent"
+    end
+  end
+
   describe "ports (multi-port)" do
     test "a [[port]] array parses into per-port structs, id defaults to index" do
       c =
