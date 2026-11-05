@@ -179,6 +179,15 @@ unsafe fn vformat(fmt: *const u8, args: &[usize; 8]) -> Vec<u8> {
 // ---- session -------------------------------------------------------------------------------
 
 /// `char ax_init(void)` (cmd 0x36) — connect to the kernel; nonzero = present.
+///
+/// Deliberately **not** mirrored from the 2002 client: its `ax_init`
+/// (`FUN_10002840`) does `FindWindowA("FlexNet Control")` and, without that window,
+/// launches `flexctl.exe` and waits 30 s (`api-conformance.md` §5.3). This shim
+/// finds the server by its presence mutex in every profile instead (see
+/// [`mailbox`]). `FindWindowA` only sees the caller's desktop, so it would fail
+/// for a station in session 0 that the mutex probe reaches, and there is no
+/// `flexctl.exe` to launch. FluxNet's server owns the window for the *original*
+/// 2002 DLL's sake, not for this one.
 #[no_mangle]
 pub extern "C" fn ax_init() -> u32 {
     let r = if !mailbox::ensure_connected() {
@@ -976,7 +985,8 @@ pub extern "C" fn set_nc(r: *const u8) {
 /// session-local server (the newer build's `glnstr`); else return `name` as is.
 #[no_mangle]
 pub extern "C" fn glnstr(name: *const u8) -> *const u8 {
-    if name.is_null() || mailbox::connected_profile() == Some("global") {
+    // Connected through a `Global\` profile (`nt` or `global-legacy`): keep the name.
+    if name.is_null() || matches!(mailbox::connected_profile(), Some(l) if l != "local") {
         return name;
     }
     let s = unsafe { cbytes(name, 7) };

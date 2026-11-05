@@ -72,13 +72,24 @@ them, all connected-mode: `ax_init/ax_exit`, `build_frame/build_call/strcall`,
 ## Finding the server (namespace contract)
 
 The client follows the rule in [`flux_flexapi/README.md`](../flux_flexapi/README.md)
-("Object names and sessions"): **`Global\` first** (presence `Global\FlexNet-Controller`
-or `Global\FlexNet Kernel`: a station running as a service, or an elevated `nt`
-station), **else session-local** (presence `FlexNet-Controller`: tray launcher /
-`start.bat` in this session), else no server. All objects then use that one prefix
-(`FlexNet API RAM/Request/Reply`, and `CreateMutexA` of `FlexNet API Mutex`). The
-probe re-runs on every reconnect. `FLUX_FLXAPI_NAMESPACES=local,global` overrides the
-order (diagnostics only).
+("Object names and sessions"; the server's names are in `flux_flexapi/src/names.rs`).
+It probes three profiles in this order and uses the first one whose presence mutex opens:
+
+| profile | presence | prefix | mailbox lock (`CreateMutexA`) | typical station |
+|---|---|---|---|---|
+| `nt` | `Global\FlexNet Kernel` | `Global\` | `Global\FlexNet API Lock` (the 2002 client's name) | `[flexapi] profile = "nt"`, as a service or elevated |
+| `global-legacy` | `Global\FlexNet-Controller` | `Global\` | `Global\FlexNet API Mutex` | legacy profile in session 0 (seen from a user session) |
+| `local` | `FlexNet-Controller` | none | `FlexNet API Mutex` (the 2000 client's name) | tray launcher / `start.bat` in this session |
+
+With no match there is no server. `FlexNet API RAM/Request/Reply` take the profile's
+prefix. Every client of one server must take the same lock, so the lock follows the
+profile and is never mixed. The probe re-runs on every reconnect.
+`FLUX_FLXAPI_NAMESPACES` (`nt`, `global-legacy`, `global` = both global ones, `local`)
+overrides the order (diagnostics only).
+
+`ax_init` does not mirror the 2002 client's `FindWindowA("FlexNet Control")` +
+launch-`flexctl.exe` step: the presence mutex finds the server in every profile,
+including a session-0 station whose window `FindWindowA` cannot see.
 
 ## Mailbox robustness
 

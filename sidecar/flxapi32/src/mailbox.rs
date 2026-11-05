@@ -28,17 +28,24 @@
 //! server instance knows nothing about this client.
 //!
 //! ## Name profiles ([`profile_order`]) — the namespace contract
-//! Defined in `sidecar/flux_flexapi/README.md` ("Object names and sessions"):
-//! 1. **Global first:** if `Global\FlexNet-Controller` *or* `Global\FlexNet Kernel`
-//!    opens, use prefix `Global\` (a station running as a service, or an elevated
-//!    `nt` station).
-//! 2. **Else session-local:** if `FlexNet-Controller` opens, use no prefix (tray
-//!    launcher / `start.bat` in this session).
-//! 3. Else there is no server (the app reports "Kernel nicht geladen").
-//! 4. With that one prefix `P`, open `P+FlexNet API RAM/Request/Reply` and
-//!    `CreateMutexA(P+"FlexNet API Mutex")` (create-or-open; the server pre-creates
-//!    it). **Never mix prefixes.**
-//! 5. Re-run the probe on every (re)connect — never cache the first result.
+//! Defined in `sidecar/flux_flexapi/README.md` ("Object names and sessions"); the
+//! server's names are in `sidecar/flux_flexapi/src/names.rs`.
+//! 1. **NT first:** if `Global\FlexNet Kernel` opens (a station with
+//!    `[flexapi] profile = "nt"`, as a service or elevated), use prefix `Global\`
+//!    and the 2002 client's mailbox lock **`Global\FlexNet API Lock`**.
+//! 2. **Then a legacy station in session 0:** if `Global\FlexNet-Controller` opens
+//!    (the legacy profile's bare names, seen from another session), use prefix
+//!    `Global\` and lock `Global\FlexNet API Mutex` (= the bare `FlexNet API
+//!    Mutex` of session 0, which that server pre-creates).
+//! 3. **Else session-local:** if `FlexNet-Controller` opens, use no prefix and lock
+//!    `FlexNet API Mutex` (tray launcher / `start.bat` in this session; the 2000
+//!    client's names).
+//! 4. Else there is no server (the app reports "Kernel nicht geladen").
+//! 5. With that one profile, open `P+FlexNet API RAM/Request/Reply` and
+//!    `CreateMutexA(<the profile's lock>)` (create-or-open; the server pre-creates
+//!    it). **Never mix profiles:** every client of one server must take the same
+//!    lock, or two clients can write the mailbox at once.
+//! 6. Re-run the probe on every (re)connect — never cache the first result.
 //!
 //! The order is [`DEFAULT_ORDER`]; `FLUX_FLXAPI_NAMESPACES` (comma list of
 //! `global`, `local`) overrides it for diagnostics only.
@@ -82,6 +89,9 @@ pub struct Profile {
     pub prefix: &'static str,
     /// Liveness/presence mutexes (full names); the profile is live if **any** opens.
     pub presence: &'static [&'static str],
+    /// The client-owned mailbox lock (full name). Every client of one server must
+    /// use the same one.
+    pub lock: &'static str,
 }
 
 impl Profile {
@@ -91,28 +101,38 @@ impl Profile {
     }
 }
 
-/// `Global\`: a station in session 0 (service; `legacy` or `nt`) or an elevated
-/// `nt` station. Presence `Global\FlexNet-Controller` (legacy profile seen from
-/// another session) or `Global\FlexNet Kernel` (nt profile).
-pub const GLOBAL: Profile = Profile {
-    label: "global",
+/// The NT profile (`[flexapi] profile = "nt"`; the 2002 kernel's names): presence
+/// `Global\FlexNet Kernel`, mailbox lock `Global\FlexNet API Lock` (the 2002
+/// client's name; `names.rs` `api_locks(false)[0]`).
+pub const NT: Profile = Profile {
+    label: "nt",
     prefix: "Global\\",
-    presence: &["Global\\FlexNet-Controller", "Global\\FlexNet Kernel"],
+    presence: &["Global\\FlexNet Kernel"],
+    lock: "Global\\FlexNet API Lock",
 };
 
-/// Session-local bare names (tray launcher / `start.bat` in this session):
-/// presence `FlexNet-Controller` (hyphen, verified).
+/// A legacy-profile station in session 0 (e.g. a service), seen from a user
+/// session: its bare names are global objects, so presence
+/// `Global\FlexNet-Controller` and lock `Global\FlexNet API Mutex`.
+pub const GLOBAL_LEGACY: Profile = Profile {
+    label: "global-legacy",
+    prefix: "Global\\",
+    presence: &["Global\\FlexNet-Controller"],
+    lock: "Global\\FlexNet API Mutex",
+};
+
+/// Session-local bare names (tray launcher / `start.bat` in this session; the 2000
+/// client's names): presence `FlexNet-Controller` (hyphen, verified), lock
+/// `FlexNet API Mutex`.
 pub const LOCAL: Profile = Profile {
     label: "local",
     prefix: "",
     presence: &["FlexNet-Controller"],
+    lock: "FlexNet API Mutex",
 };
 
-/// The client-owned mailbox lock's base name (with the profile prefix).
-pub const LOCK_NAME: &str = "FlexNet API Mutex";
-
 /// Default probe order. Adjust here (or via `FLUX_FLXAPI_NAMESPACES`).
-pub const DEFAULT_ORDER: [Profile; 2] = [GLOBAL, LOCAL];
+pub const DEFAULT_ORDER: [Profile; 3] = [NT, GLOBAL_LEGACY, LOCAL];
 
 /// The profile order to try: `spec` is the `FLUX_FLXAPI_NAMESPACES` value
 /// (`"local,global"`, …); unknown or empty → [`DEFAULT_ORDER`]. Duplicates are dropped.
@@ -120,13 +140,17 @@ pub fn profile_order(spec: Option<&str>) -> Vec<Profile> {
     let mut out: Vec<Profile> = Vec::new();
     if let Some(spec) = spec {
         for item in spec.split(',').map(|s| s.trim().to_ascii_lowercase()) {
-            let p = match item.as_str() {
-                "global" | "nt" => GLOBAL,
-                "local" | "legacy" | "session" => LOCAL,
+            let ps: &[Profile] = match item.as_str() {
+                "nt" => &[NT],
+                "global-legacy" => &[GLOBAL_LEGACY],
+                "global" => &[NT, GLOBAL_LEGACY],
+                "local" | "legacy" | "session" => &[LOCAL],
                 _ => continue,
             };
-            if !out.contains(&p) {
-                out.push(p);
+            for p in ps {
+                if !out.contains(p) {
+                    out.push(*p);
+                }
             }
         }
     }
@@ -348,10 +372,10 @@ mod imp {
         }
     }
 
-    /// The mailbox lock: `CreateMutexA(P + "FlexNet API Mutex")` — create-or-open
-    /// (the server pre-creates it, so a client in another session only opens).
+    /// The mailbox lock: `CreateMutexA(profile.lock)` — create-or-open (the server
+    /// pre-creates it, so a client in another session only opens).
     unsafe fn open_lock(profile: &Profile) -> HANDLE {
-        let n = cstr(&profile.name(LOCK_NAME));
+        let n = cstr(profile.lock);
         CreateMutexA(std::ptr::null(), 0, n.as_ptr() as *const u8)
     }
 
@@ -761,17 +785,32 @@ mod tests {
 
     #[test]
     fn profile_order_default_and_overrides() {
-        assert_eq!(profile_order(None), vec![GLOBAL, LOCAL]);
-        assert_eq!(profile_order(Some("")), vec![GLOBAL, LOCAL]);
-        assert_eq!(profile_order(Some("local,global")), vec![LOCAL, GLOBAL]);
-        assert_eq!(profile_order(Some(" Legacy ")), vec![LOCAL]);
-        assert_eq!(profile_order(Some("nt,nt,bogus")), vec![GLOBAL]);
-        assert_eq!(LOCAL.presence, &["FlexNet-Controller"], "hyphen, verified");
+        let all = vec![NT, GLOBAL_LEGACY, LOCAL];
+        assert_eq!(profile_order(None), all);
+        assert_eq!(profile_order(Some("")), all);
         assert_eq!(
-            GLOBAL.name(LOCK_NAME),
-            "Global\\FlexNet API Mutex",
-            "one prefix"
+            profile_order(Some("local,global")),
+            vec![LOCAL, NT, GLOBAL_LEGACY]
         );
+        assert_eq!(profile_order(Some(" Legacy ")), vec![LOCAL]);
+        assert_eq!(profile_order(Some("nt,nt,bogus")), vec![NT]);
+        assert_eq!(profile_order(Some("global-legacy")), vec![GLOBAL_LEGACY]);
+    }
+
+    /// The names must match the server's `sidecar/flux_flexapi/src/names.rs`.
+    #[test]
+    fn profile_names_match_the_server_contract() {
+        assert_eq!(NT.presence, &["Global\\FlexNet Kernel"]);
+        assert_eq!(NT.lock, "Global\\FlexNet API Lock", "2002 client's lock");
+        assert_eq!(NT.name("FlexNet API RAM"), "Global\\FlexNet API RAM");
+        assert_eq!(GLOBAL_LEGACY.presence, &["Global\\FlexNet-Controller"]);
+        assert_eq!(GLOBAL_LEGACY.lock, "Global\\FlexNet API Mutex");
+        assert_eq!(LOCAL.presence, &["FlexNet-Controller"], "hyphen, verified");
+        assert_eq!(LOCAL.lock, "FlexNet API Mutex");
         assert_eq!(LOCAL.name("FlexNet API RAM"), "FlexNet API RAM");
+        for p in DEFAULT_ORDER {
+            assert!(p.lock.starts_with(p.prefix), "{}: one prefix", p.label);
+            assert!(p.presence.iter().all(|n| n.starts_with(p.prefix)));
+        }
     }
 }
