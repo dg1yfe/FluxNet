@@ -32,7 +32,26 @@ defmodule FluxChannel.AS296 do
       runs (Windows; default false = warn)
     * `:env` — extra environment for the sidecar (tests: `FLUX_AS296_FAKE`)
     * `:rand` — random source for channel access (tests)
+    * `:status_stale_ms` — DCD/PTT/not-ready older than this, with no status
+      report since, are dropped (default 10 000; _TODO: verify_ the modem's
+      status rate)
+    * `:busy_hold_ms` — the longest the not-ready bit holds TX (default 10 000;
+      the device's NAK paces writes after that)
     * `:name`
+
+  ## Status reports
+  The sidecar recognises a status report only as a whole, aligned 8-byte input
+  report (bytes 0, 1, 7 = `C0 21 … C0`), as the original hosts do; the RX byte
+  stream is never scanned for it. DCD with our own PTT is our own carrier, not
+  another station's (see `FluxChannel.ChannelAccess`). Because the modem's
+  status rate is unknown, a DCD or not-ready flag that no status report has
+  confirmed for `:status_stale_ms` is dropped, so a missed "clear" cannot block
+  TX for good; a not-ready bit holds TX at most `:busy_hold_ms`.
+
+  The configuration is sent at every open (and resent by the sidecar if the
+  firmware version byte changes while open). A USB suspend/resume keeps mode
+  and TX delays on the device, so nothing is resent for it, as the original
+  hosts behave.
 
   Needs real hardware to confirm (_TODO: verify_): the status rate and bit
   meanings (DCD `0x04`, PTT `0x08`, not-ready `0x02`), USB throughput at 9600 Bd,
@@ -53,6 +72,7 @@ defmodule FluxChannel.AS296 do
   @status_busy 0x02
   # How long to wait after a "not ready" TX_DONE before trying again.
   @busy_retry_ms 20
+  @status_check_ms 1_000
   # A KISS remainder larger than this is junk (no FEND for a long time).
   @buf_max 4096
   @mode_names %{
@@ -181,6 +201,11 @@ defmodule FluxChannel.AS296 do
        info: "starting",
        fw_version: nil,
        status: 0,
+       status_at: nil,
+       busy_since: nil,
+       status_stale_ms: Keyword.get(opts, :status_stale_ms, 10_000),
+       busy_hold_ms: Keyword.get(opts, :busy_hold_ms, 10_000),
+       check_ms: Keyword.get(opts, :status_check_ms, @status_check_ms),
        warned_rx_only: false
      }}
   end
@@ -237,6 +262,15 @@ defmodule FluxChannel.AS296 do
 
   def handle_info({:tx_queue, :tick}, s), do: {:noreply, kick(%{s | tq: %{s.tq | timer: nil}})}
 
+  # Re-apply the status with its age: drop a stale DCD/not-ready, end a long
+  # not-ready hold. Runs while the device is up.
+  def handle_info(:status_check, %{device: :up} = s) do
+    Process.send_after(self(), :status_check, s.check_ms)
+    {:noreply, kick(apply_status(s, now()))}
+  end
+
+  def handle_info(:status_check, s), do: {:noreply, s}
+
   def handle_info(_other, s), do: {:noreply, s}
 
   # ---- sidecar messages --------------------------------------------------------
@@ -251,19 +285,17 @@ defmodule FluxChannel.AS296 do
     if s.fw_version != version,
       do: Logger.info("[as296] modem firmware version byte #{version}")
 
-    tq =
-      TxQueue.set_state(s.tq,
-        dcd: (st &&& @status_dcd) != 0,
-        ptt: (st &&& @status_ptt) != 0,
-        busy: (st &&& @status_busy) != 0
-      )
-
-    kick(%{s | tq: tq, fw_version: version, status: st})
+    now = now()
+    busy? = (st &&& @status_busy) != 0
+    busy_since = if busy?, do: s.busy_since || now, else: nil
+    s = %{s | fw_version: version, status: st, status_at: now, busy_since: busy_since}
+    kick(apply_status(s, now))
   end
 
   defp on_sidecar({:device, :up, info}, s) do
     Logger.info("[as296] modem up: #{info} (#{mode_name(s.mode)})")
-    kick(%{s | device: :up, info: info})
+    Process.send_after(self(), :status_check, s.check_ms)
+    kick(%{s | device: :up, info: info, status_at: now()})
   end
 
   defp on_sidecar({:device, state, info}, s) do
@@ -296,6 +328,31 @@ defmodule FluxChannel.AS296 do
     Logger.debug("[as296] unknown sidecar message #{inspect(body)}")
     s
   end
+
+  # The channel-access flags from the last status byte, given its age.
+  defp apply_status(s, now) do
+    st = s.status
+    stale? = s.status_at != nil and now - s.status_at > s.status_stale_ms
+    busy_held? = s.busy_since != nil and now - s.busy_since >= s.busy_hold_ms
+    dcd = (st &&& @status_dcd) != 0 and not stale?
+    ptt = (st &&& @status_ptt) != 0 and not stale?
+    busy = (st &&& @status_busy) != 0 and not stale? and not busy_held?
+    ca = s.tq.ca
+
+    if (ca.dcd and not dcd and stale?) or (ca.busy and not busy and (stale? or busy_held?)),
+      do:
+        Logger.warning(
+          "[as296] status #{inspect(st, base: :hex)} " <>
+            if(stale?,
+              do: "unconfirmed for #{s.status_stale_ms} ms",
+              else: "not-ready for #{s.busy_hold_ms} ms"
+            ) <> "; transmitting anyway"
+        )
+
+    %{s | tq: TxQueue.set_state(s.tq, dcd: dcd, ptt: ptt, busy: busy)}
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   # ---- TX ------------------------------------------------------------------------
   # Drain the queue through channel access, but only while the modem is up.

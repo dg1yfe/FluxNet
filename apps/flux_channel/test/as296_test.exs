@@ -158,6 +158,68 @@ defmodule FluxChannel.AS296Test do
       refute_receive {:ax25_monitor_tx, _}, 200
     end
 
+    defp status(ch, st) do
+      %{port: port} = :sys.get_state(ch)
+      raw = <<0xC0, 0x21, 0, 0xFE, st, 0, 0, 0xC0>>
+      send(ch, {port, {:data, <<0x82, 0xFE, st>> <> raw}})
+    end
+
+    defp rx(ch, bytes) do
+      %{port: port} = :sys.get_state(ch)
+      send(ch, {port, {:data, <<0x81>> <> bytes}})
+    end
+
+    test "IN padding other than C0, and junk after a frame, are tolerated" do
+      ch = start()
+      :ok = FluxChannel.Monitor.subscribe(ch)
+      kiss = FluxChannel.KISS.frame(ui_frame(), :rmnc)
+      # Frame 1 padded with 00, frame 2 with FF, then junk before frame 3's
+      # opening C0. Each frame starts with its own C0 20.
+      rx(ch, kiss <> <<0, 0, 0>>)
+      rx(ch, kiss <> <<0xFF, 0xFF>>)
+      rx(ch, <<0x55, 0xAA>> <> kiss <> <<0xC0, 0xC0>>)
+      for _ <- 1..3, do: assert_receive({:ax25_monitor, _}, 1_000)
+      refute_receive {:ax25_monitor, _}, 100
+    end
+
+    test "a DCD that no status report confirms stops holding TX after status_stale_ms" do
+      ch = start(txd9600: 0, status_stale_ms: 300, status_check_ms: 50)
+      :ok = FluxChannel.Monitor.subscribe(ch)
+      status(ch, 0x04)
+      wait_until(fn -> AS296.info(ch).dcd end)
+      AS296.send_frame(ch, ui_frame())
+      refute_receive {:ax25_monitor_tx, _}, 150
+      assert_receive {:ax25_monitor_tx, _}, 1_000
+      refute AS296.info(ch).dcd
+    end
+
+    test "a not-ready bit holds TX at most busy_hold_ms, even with fresh status reports" do
+      ch = start(txd9600: 0, busy_hold_ms: 300, status_check_ms: 50)
+      :ok = FluxChannel.Monitor.subscribe(ch)
+      status(ch, 0x02)
+      wait_until(fn -> AS296.info(ch).busy end)
+      AS296.send_frame(ch, ui_frame())
+      status(ch, 0x02)
+      refute_receive {:ax25_monitor_tx, _}, 150
+      status(ch, 0x02)
+      assert_receive {:ax25_monitor_tx, _}, 1_000
+    end
+
+    test "the status bits reach channel access as DCD and PTT (own carrier)" do
+      ch = start(txd9600: 0)
+      status(ch, 0x0C)
+      wait_until(fn -> AS296.info(ch).ptt end)
+      ca = :sys.get_state(ch).tq.ca
+      # DCD with PTT during our burst is ours: the gate does not abandon it
+      # (FluxChannel.ChannelAccessTest, "foreign carrier during our burst").
+      assert ca.dcd and ca.ptt
+
+      assert {:wait, _, ca2} =
+               FluxChannel.ChannelAccess.permit(FluxChannel.ChannelAccess.sent(ca, 10), 0, 0)
+
+      assert ca2.in_burst
+    end
+
     test "the sidecar exits when the channel stops (stdin EOF)" do
       Process.flag(:trap_exit, true)
       ch = start()

@@ -170,6 +170,18 @@ defmodule FluxChannel.ChannelAccessTest do
       assert ca.in_burst
     end
 
+    test "DCD without PTT right after our TX started: back off, then resume (no stall, no loop)" do
+      ca = CA.new(txd: 10) |> CA.sent(20) |> CA.update([dcd: true], 0)
+      assert {:wait, 10, ca} = CA.permit(ca, 0, 0)
+      # Polled again while DCD stays up: still waiting, burst not re-abandoned.
+      assert {:wait, 10, ca} = CA.permit(ca, 50, 0)
+      refute ca.in_burst
+      # The carrier goes: the remaining 100 ms backoff runs, then TX may go.
+      ca = CA.update(ca, [dcd: false], 500)
+      assert {:wait, 100, ca} = CA.permit(ca, 500, 0)
+      assert {:ok, _} = CA.permit(ca, 600, 0)
+    end
+
     test "a frame heard while our half-duplex burst has started backs off" do
       ca = CA.new(txd: 10) |> CA.sent(20)
       # N0AAA is now heard, so the base wait applies: 100 ms x 2 (rand 1) + 1000.
