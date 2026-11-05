@@ -16,6 +16,9 @@ use crate::protocol::{cmd, param, u16_at, FRAME_DESC_LEN, STATUS_FAIL, STATUS_OK
 pub const REC_GET_I_LEN: usize = 320;
 pub const REC_IDENT_LEN: usize = 20;
 pub const REC_MONITOR_LEN: usize = 406;
+/// What the client reads for `l2_report_mh` (Flxapi32.dll `l2_report_mh`
+/// @ `0x10003400`: `outlen 0x14`).
+pub const REC_REPORT_MH_LEN: usize = 0x14;
 
 /// A dispatched reply: the mailbox `status` dword plus the reply data-area bytes.
 pub struct Reply {
@@ -312,10 +315,18 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // chused: {u8 chan} -> u8
         cmd::CHUSED => Reply::ok(vec![core.chused(req.first().copied().unwrap_or(0))]),
 
-        // l2_report_mh: the 20-byte MHeard record layout is not confirmed
-        // (analysis node-persistence.md TODO). Explicit status 0 = "no entry"
-        // rather than an invented record.
-        cmd::L2_REPORT_MH => Reply::fail(),
+        // l2_report_mh: {u8 port} -> the next newly heard station's 7-byte
+        // call. flexnet.dll's case 0x2f copies exactly 7 bytes (dword + u16 + u8)
+        // from the entry FUN_100076f0 returns and sets status = its pointer (0 =
+        // none); the client reads 0x14 bytes, so the rest is zero here.
+        cmd::L2_REPORT_MH => match core.report_mh(req.first().copied().unwrap_or(0)) {
+            Some(call) => {
+                let mut rec = vec![0u8; REC_REPORT_MH_LEN];
+                rec[..7].copy_from_slice(&call);
+                Reply::ok(rec)
+            }
+            None => Reply::fail(),
+        },
 
         // check_node: status 0, no data = "no node module" (FLEXCTL: status =
         // node_flag). Explicit on purpose: status 1 would put every client into
@@ -554,7 +565,7 @@ mod tests {
         // l1_version: ASCIIZ <= 20
         let v = dispatch(cmd::L1_VERSION, &[0], &mut core).data;
         assert!(v.starts_with(b"FluxNet ") && v.len() <= 20 && v.last() == Some(&0));
-        // l2_report_mh: status 0 (layout unconfirmed)
+        // l2_report_mh: nothing heard -> status 0
         assert_eq!(
             dispatch(cmd::L2_REPORT_MH, &[0], &mut core).status,
             STATUS_FAIL

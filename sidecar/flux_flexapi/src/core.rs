@@ -51,6 +51,11 @@ pub trait CoreClient {
     /// The `req_pid` of the request about to be dispatched (the kernel keys
     /// per-client state, like the monitor slots, by it).
     fn set_caller(&mut self, _pid: u32) {}
+    /// `l2_report_mh` (0x2F): the next newly heard station on `port`, as its
+    /// 7-byte internal call, or None.
+    fn report_mh(&mut self, _port: u8) -> Option<[u8; 7]> {
+        None
+    }
     /// Housekeeping before each request (the original kernel's once-a-second
     /// slot timers); a no-op by default.
     fn tick(&mut self) {}

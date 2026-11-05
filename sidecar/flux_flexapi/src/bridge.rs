@@ -126,6 +126,8 @@ pub struct State {
     idents: HashMap<u8, Vec<u8>>,
     /// The FRAME descriptor each QSO was opened with (`l2_get_f`, `l2_get_qnum`).
     qso_desc: HashMap<u16, [u8; FRAME_DESC_LEN]>,
+    /// The kernel's per-port heard lists (`l2_report_mh`), newest first.
+    heard: HashMap<u8, VecDeque<HeardEntry>>,
     /// The kernel's listen slots ([`ListenSlot`]), at most [`MAX_LISTEN_SLOTS`].
     slots: Vec<ListenSlot>,
     /// Incoming connects given a QSO number but not yet accepted or refused:
@@ -183,6 +185,25 @@ fn monitor_filter(cfg: &[u8; MONITOR_CFG_LEN], rec: &[u8]) -> Option<Vec<u8>> {
     }
     Some(r)
 }
+
+/// One station in a port's heard list (flexnet.dll: a 14-byte node, list head
+/// at the per-port table `DAT_1000b140 + 0x2b`): `+4` u16 time, `+6` the
+/// "report" flag, `+7` the 7-byte call.
+struct HeardEntry {
+    call: [u8; callsign::CALL_LEN],
+    at: Instant,
+    report: bool,
+}
+
+/// A port's heard list holds at most 100 stations; a new one is not recorded
+/// while it is full (`FUN_10007630`: `if (count < 100) malloc`).
+pub const MAX_HEARD: usize = 100;
+
+/// Heard entries older than `0x708` ticks (180 s at 100 ms) are dropped
+/// (`FUN_100063b0`). The kernel runs that sweep once per 6000-tick (10 min)
+/// statistics window; here they are dropped whenever the list is touched, so an
+/// old entry can go sooner than in the original.
+pub const HEARD_MAX_AGE: Duration = Duration::from_secs(180);
 
 /// Number of listen slots: flexnet.dll's table `DAT_1000aee0` is 20 × 0x18 B
 /// (`FUN_100043f0` allocates the first free one; analysis repo `l2-engine.md`).
@@ -393,6 +414,51 @@ impl State {
         if let Some(slot) = entry.get_mut(kind as usize) {
             *slot = value;
         }
+    }
+
+    // ---- heard list (l2_report_mh) ---------------------------------------------
+
+    /// The RX parser's MHeard bookkeeping for one received frame
+    /// (`FUN_100056f0` -> `FUN_10007630(port, call, flag)`): the station it goes
+    /// to next is recorded with the report flag off (not for SABM, DISC or UI
+    /// frames; and with node mode off the parser's own-call exception never
+    /// applies), then the station it was heard from with the flag on.
+    fn record_heard(&mut self, port: u8, rx: &RxFrame, now: Instant) {
+        let t = rx.frame_type;
+        if ![frame_type::SABM, frame_type::DISC, frame_type::UI].contains(&t) {
+            self.heard_one(port, rx.next, false, now);
+        }
+        self.heard_one(port, rx.heard, true, now);
+    }
+
+    /// `FUN_10007630`: a station already listed (same 6 characters; the SSID is
+    /// not compared) moves to the head with the new time, flag and SSID;
+    /// otherwise it is added at the head while the list has room.
+    fn heard_one(&mut self, port: u8, call: [u8; callsign::CALL_LEN], report: bool, now: Instant) {
+        let list = self.heard.entry(port).or_default();
+        list.retain(|e| now.saturating_duration_since(e.at) < HEARD_MAX_AGE);
+        match list.iter().position(|e| e.call[..6] == call[..6]) {
+            Some(i) => {
+                list.remove(i);
+            }
+            None if list.len() >= MAX_HEARD => return,
+            None => {}
+        }
+        list.push_front(HeardEntry {
+            call,
+            at: now,
+            report,
+        });
+    }
+
+    /// `l2_report_mh(port)` (0x2F, `FUN_100076f0`): the newest station on the
+    /// port's list whose report flag is set, the flag cleared; None if none.
+    fn report_mh(&mut self, port: u8, now: Instant) -> Option<[u8; callsign::CALL_LEN]> {
+        let list = self.heard.get_mut(&port)?;
+        list.retain(|e| now.saturating_duration_since(e.at) < HEARD_MAX_AGE);
+        let e = list.iter_mut().find(|e| e.report)?;
+        e.report = false;
+        Some(e.call)
     }
 
     // ---- listen slots ----------------------------------------------------------
@@ -685,8 +751,15 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
     match tag {
         // RX_FRAME = {u8 port; raw AX.25 frame}: every received frame.
         push::RX_FRAME if !rest.is_empty() => match parse_rx(&rest[1..]) {
-            Some(rx) if st.offer_ui(rest[0], &rx, now) => PushKind::Unproto,
-            _ => PushKind::Other,
+            Some(rx) => {
+                st.record_heard(rest[0], &rx, now);
+                if st.offer_ui(rest[0], &rx, now) {
+                    PushKind::Unproto
+                } else {
+                    PushKind::Other
+                }
+            }
+            None => PushKind::Other,
         },
         // INCOMING = {u16 ref; u8 port; raw SABM}
         push::INCOMING if rest.len() >= 3 => match parse_rx(&rest[3..]) {
@@ -999,6 +1072,10 @@ impl CoreClient for BridgedCore {
         self.lock().get_ui(call, Instant::now())
     }
 
+    fn report_mh(&mut self, port: u8) -> Option<[u8; callsign::CALL_LEN]> {
+        self.lock().report_mh(port, Instant::now())
+    }
+
     /// Run the slot timers; refuse (DM) the connects of a slot that stopped
     /// listening, as `FUN_10004520` does with `l2_action(3)`.
     fn tick(&mut self) {
@@ -1240,6 +1317,12 @@ pub(crate) struct RxFrame<'a> {
     pub payload: &'a [u8],
     /// The info field's length before that cut.
     pub info_len: usize,
+    /// The station it was heard from: the last digipeater that repeated it,
+    /// else the source (the RX parser's MHeard "heard" call, `pcVar16`).
+    pub heard: [u8; callsign::CALL_LEN],
+    /// The station it goes to next: the first digipeater that has not repeated
+    /// it yet, else the destination (the parser's `local_64`).
+    pub next: [u8; callsign::CALL_LEN],
 }
 
 /// The RX parser drops a frame whose info field is longer than 300 bytes
@@ -1291,6 +1374,13 @@ pub(crate) fn parse_rx(raw: &[u8]) -> Option<RxFrame<'_>> {
 
     let digis = addrs.split_off(2);
     let repeated = repeated_flags[2..].iter().filter(|&&h| h).count();
+    let heard = digis
+        .iter()
+        .zip(&repeated_flags[2..])
+        .rev()
+        .find(|(_, &h)| h)
+        .map_or(addrs[1], |(d, _)| *d);
+    let next = digis.get(repeated).copied().unwrap_or(addrs[0]);
     Some(RxFrame {
         dest: addrs[0],
         src: addrs[1],
@@ -1304,6 +1394,8 @@ pub(crate) fn parse_rx(raw: &[u8]) -> Option<RxFrame<'_>> {
         pid,
         payload,
         info_len: info.len(),
+        heard,
+        next,
     })
 }
 
@@ -2296,6 +2388,76 @@ mod tests {
         let (mut core, _, _) = setup();
         core.ready_wait = Duration::from_millis(20);
         assert_eq!(core.ax_init(), 1);
+    }
+
+    // ---- l2_report_mh (0x2F): the per-port heard list
+
+    #[test]
+    fn report_mh_reports_each_newly_heard_station_once() {
+        let (mut core, _actions, state) = setup();
+        let rx = |port: u8, raw: Vec<u8>| {
+            run_reader(
+                Cursor::new(frame(&rx_frame_push(port, &raw))),
+                state.clone(),
+                &NoNotify,
+            )
+        };
+        // DB0PR -> DB0ME via D1* D2: heard from D1 (flag), next hop D2 (no flag)
+        rx(1, ax25(&["DB0ME", "DB0PR", "D1", "D2"], 1, 0x01, None, b""));
+        rx(1, ax25(&["CQ", "N0XYZ-7"], 0, 0x03, Some(0xF0), b"ui")); // UI: dest not recorded
+        rx(2, ax25(&["DB0ME", "DB0AB"], 0, 0x22, Some(0xF0), b"x"));
+
+        let report = |core: &mut BridgedCore, port: u8| {
+            let r = crate::dispatch::dispatch(crate::protocol::cmd::L2_REPORT_MH, &[port], core);
+            (r.status == crate::protocol::STATUS_OK).then(|| {
+                assert_eq!(r.data.len(), 0x14);
+                assert!(r.data[7..].iter().all(|&b| b == 0), "7-byte call, rest 0");
+                callsign::decode(&r.data[..7])
+            })
+        };
+        assert_eq!(
+            report(&mut core, 1).as_deref(),
+            Some("N0XYZ-7"),
+            "newest first"
+        );
+        assert_eq!(report(&mut core, 1).as_deref(), Some("D1"));
+        assert_eq!(report(&mut core, 1), None, "D2 and CQ were never 'heard'");
+        assert_eq!(report(&mut core, 2).as_deref(), Some("DB0AB"), "per port");
+        assert_eq!(report(&mut core, 2), None);
+        // heard again: reported again, with its new SSID (calls match on 6 chars)
+        rx(1, ax25(&["CQ", "N0XYZ-9"], 0, 0x03, Some(0xF0), b""));
+        assert_eq!(report(&mut core, 1).as_deref(), Some("N0XYZ-9"));
+        // a frame *to* a station records it with the flag off, which takes back
+        // a report still pending for it (what FUN_10007630 does)
+        rx(1, ax25(&["DB0ME", "DB0QQ"], 0, 0x01, None, b"")); // DB0QQ flagged
+        rx(1, ax25(&["DB0QQ", "DB0ME"], 0, 0x01, None, b"")); // to DB0QQ: flag off
+        assert_eq!(report(&mut core, 1).as_deref(), Some("DB0ME"));
+        assert_eq!(report(&mut core, 1), None);
+    }
+
+    #[test]
+    fn the_heard_list_is_capped_and_ages_out() {
+        let (_core, _actions, state) = setup();
+        let t0 = Instant::now();
+        let mut st = state.lock().unwrap();
+        for n in 0..(MAX_HEARD + 5) {
+            let raw = ax25(&["CQ", &format!("S{n}")], 0, 0x03, Some(0xF0), b"");
+            st.record_heard(0, &parse_rx(&raw).unwrap(), t0);
+        }
+        assert_eq!(
+            st.heard[&0].len(),
+            MAX_HEARD,
+            "new stations dropped while full"
+        );
+        let newest = callsign::decode(&st.heard[&0][0].call);
+        assert_eq!(
+            newest,
+            format!("S{}", MAX_HEARD - 1),
+            "S100.. were not added"
+        );
+        let later = t0 + HEARD_MAX_AGE;
+        assert_eq!(st.report_mh(0, later), None, "all 180 s old: gone");
+        assert!(st.heard[&0].is_empty());
     }
 
     #[test]
