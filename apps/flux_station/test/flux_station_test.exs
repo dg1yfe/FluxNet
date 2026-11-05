@@ -174,12 +174,8 @@ defmodule FluxStationTest do
       idents = Map.new(opts[:backend_opts][:channels], &{&1.port_id, &1.ident})
       assert Enum.all?(opts[:backend_opts][:channels], &(&1.paclen == 256)), "paclen per port"
 
-      assert idents == %{
-               0 => "KISS 127.0.0.1:8001",
-               1 => "6PACK COM1",
-               2 => "KISS /dev/serial/by",
-               3 => "KISS COM?"
-             }
+      # driver-style names without host/port, like the original's "AXIP UDP"
+      assert idents == %{0 => "KISS TCP", 1 => "6PACK", 2 => "KISS", 3 => "KISS"}
 
       assert Enum.all?(Map.values(idents), &(byte_size(&1) <= 19))
     end

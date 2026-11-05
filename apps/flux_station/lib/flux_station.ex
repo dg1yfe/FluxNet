@@ -186,16 +186,17 @@ defmodule FluxStation do
   @doc false
   # The FlexNet get_ident (0x25) text for a port: ASCII, at most 19 chars (the
   # client reads <= 20 bytes incl. NUL). The original's is the channel driver's
-  # own ident string (format driver-specific, not known), so this is FluxNet's:
-  # transport + device. Public for tests.
+  # own ident, a driver name without host or port: measured "AXIP UDP" for
+  # axip.dll (oracle stage 1, analysis vector measured.get_ident_0). FluxNet's
+  # follow that style: the transport's name. Public for tests.
   def port_ident(p) do
     text =
       case p.transport do
-        :serial -> "KISS #{p.serial}"
-        :sixpack -> "6PACK #{p.serial}"
-        :axudp -> "AXUDP :#{p.port}"
+        :serial -> "KISS"
+        :sixpack -> "6PACK"
+        :axudp -> "AXUDP"
         :axip -> "AXIP"
-        _ -> "KISS #{p.host}:#{p.port}"
+        _ -> "KISS TCP"
       end
 
     ascii = String.replace(text, ~r/[^\x20-\x7e]/u, "?")
