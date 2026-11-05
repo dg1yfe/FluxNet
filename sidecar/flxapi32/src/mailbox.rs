@@ -415,15 +415,23 @@ mod imp {
         CONN.get_or_init(|| Mutex::new(None))
     }
 
+    /// Set while "no server" has been logged, so the (frequently polled) probe logs
+    /// the absence once per outage instead of once per API call.
+    static ABSENT_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
     fn open_any() -> Option<Conn> {
+        use std::sync::atomic::Ordering::SeqCst;
         let spec = std::env::var("FLUX_FLXAPI_NAMESPACES").ok();
         for p in profile_order(spec.as_deref()) {
             if let Some(c) = unsafe { open(p) } {
+                ABSENT_LOGGED.store(false, SeqCst);
                 crate::log::line(&format!("mailbox: connected via {} profile", p.label));
                 return Some(c);
             }
         }
-        crate::log::line("mailbox: no FlexNet server found (no profile alive)");
+        if !ABSENT_LOGGED.swap(true, SeqCst) {
+            crate::log::line("mailbox: no FlexNet server found (no profile alive)");
+        }
         None
     }
 

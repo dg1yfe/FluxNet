@@ -52,7 +52,6 @@ fn sink() -> &'static Option<Mutex<File>> {
 }
 
 /// Is logging on? (Cheap after the first call.) Lets callers skip formatting.
-#[allow(dead_code)]
 pub fn enabled() -> bool {
     sink().is_some()
 }

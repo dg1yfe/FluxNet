@@ -23,6 +23,7 @@ features = [
     "Win32_Security",              # SECURITY_ATTRIBUTES that gates CreateMutexA
     "Win32_System_Registry",       # debug-log switch (HKCU\Software\FluxNet\flxapi32)
     "Win32_System_SystemInformation", # GetLocalTime for log timestamps
+    "Win32_UI_WindowsAndMessaging", # wvsprintfA (l2_printf / flxdbg, like the original)
 ]
 
 [profile.release]

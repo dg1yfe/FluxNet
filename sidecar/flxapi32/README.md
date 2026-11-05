@@ -50,11 +50,24 @@ them, all connected-mode: `ax_init/ax_exit`, `build_frame/build_call/strcall`,
   `get_ident`/`get_chbaud`/`get_chmode`/`get_txdelay`/`l2_stat`/`l2_check_path`/
   `l2_bef`) — enough for a client to see the kernel + its channels. (`l2_version`
   needed a matching server handler, added to `flux_flexapi`.)
-- **Milestone 2b — connect/send/receive/monitor.** Real bodies for `build_frame`,
-  `l2_init_qso`/`l2_connect`/`l2_fconnect`, `l2_ialloc`/`l2_send_*`/`l2_puts`,
-  `l2_get_i`/`l2_get_f`, the `l2_*_monitor` set, and the client-side helpers
-  (`build_call`/`strcall`). These remain stubs until then.
-- **Later.** Router/IP/node/config exports for FLEXCTL + its plugins.
+- **Milestone 2b — every export (F1).** All 85 exports have real bodies that
+  reproduce the 2000-build wrapper on the NT path: command number, request layout and
+  size, reply size, local post-processing (`l2_get_ui`/`l2_get_monitor` pointer
+  fix-ups, the monitor cache, `l2_printf` via `wvsprintfA`). Local helpers
+  (`build_call`/`strcall`/`strpath`/`calc_crc`/`check_crc`/`dtexp`) are in
+  [`codec.rs`](src/codec.rs) (unit-tested). Two defensive deviations: `l2_get_i`
+  returns NULL for a zero-length record, and `l2_get_monitor` returns NULL for an
+  all-zero header, so a server that answers "ok" on an empty queue cannot spin a
+  client's drain loop.
+- **Still stubbed.** The `axr_*` route-region family (10 exports, return 0). The
+  original reads the `flexnet_routes` shared region locally, so `build_frame`'s
+  route update and `l2_get_sabm`/`l2_get_ui`'s `axr_store_route` side effects are
+  skipped. The Win9x-only `drvsegs`/`device_vector`/`nodpl` return 0, as the
+  original does on NT.
+- **Paxon lab (ARM64 guest, release 41991936684).** Connect, RX data, UI send, and
+  recovery from a station restart work. TX data, disconnect and monitor RX need
+  server changes: the `l2_send_frame` record decode, `l2_bef` func 4, and the
+  monitor record.
 
 ## Finding the server (namespace contract)
 
