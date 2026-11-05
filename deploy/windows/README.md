@@ -23,8 +23,19 @@ rem 3. Start it (it also starts at every boot):
 "%ERLSRV%" start fluxnet_fluxnet
 ```
 
-The service is named **`fluxnet_fluxnet`** (`<release>_<release>`, as Elixir's
-`bin\fluxnet.bat install` registers it), not `fluxnet`. Manage it with erlsrv:
+erlsrv knows the service as **`fluxnet_fluxnet`** (`<release>_<release>`, as Elixir's
+`bin\fluxnet.bat install` registers it); that is also its **display name** in the
+Services console. Its **Windows service name** (what `sc.exe` and PowerShell's
+`-Name` use) is different: erlsrv generates it when the service is added, from the
+display name without its `_…` suffix plus the creation time in hex, e.g.
+`fluxnet01dd6d7cd4e3e3e0`. It changes with every new registration. To find it:
+
+```bat
+reg query "HKLM\SOFTWARE\Ericsson\Erlang\ErlSrv\1.1\fluxnet_fluxnet" /v InternalServiceName
+```
+
+or address the service by display name, e.g. in PowerShell
+`Get-Service -DisplayName fluxnet_fluxnet | Stop-Service`. Manage it with erlsrv:
 
 ```bat
 "%ERLSRV%" stop fluxnet_fluxnet

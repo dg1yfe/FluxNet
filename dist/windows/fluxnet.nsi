@@ -48,7 +48,13 @@ Unicode true
 !define VSTORE_FLEXNET_NATIVE "Software\Classes\VirtualStore\MACHINE\SOFTWARE\FlexNet"
 !define ENVKEY "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 ; The Windows service. `fluxnet.bat install` (Elixir's release script) registers
-; it with `erlsrv add "<release>_<release>"`, so the erlsrv name is fluxnet_fluxnet.
+; it with `erlsrv add "<release>_<release>"`, so the erlsrv name (= the service's
+; display name) is fluxnet_fluxnet. The Windows (SCM) service name is erlsrv's
+; *internal* name: the display name without its trailing "_..." part plus the
+; creation time as 16 hex digits (e.g. fluxnet01dd6d7cd4e3e3e0), generated at
+; `add` time and stored as InternalServiceName under the key below. So it cannot
+; be computed; everything here goes through erlsrv by the erlsrv name, which
+; maps to it, and the internal name is read from the registry where needed.
 ; erlsrv (64-bit) keeps its options under this key, in the 64-bit registry view.
 !define SERVICE "fluxnet_fluxnet"
 !define ERLSRVKEY "SOFTWARE\Ericsson\Erlang\ErlSrv\1.1\${SERVICE}"
@@ -133,13 +139,31 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
 !macro RemoveService
   !insertmacro ServiceRegistered $R6
   ${If} $R6 == "1"
+    ; The SCM name erlsrv generated for it (see SERVICE above).
+    SetRegView 64
+    ReadRegStr $R5 HKLM "${ERLSRVKEY}" "InternalServiceName"
+    SetRegView default
     !insertmacro FindErlsrv $R9
     ${If} $R9 != ""
-      DetailPrint "Stopping and removing the ${SERVICE} service..."
+      DetailPrint "Stopping and removing the ${SERVICE} service (Windows service name $R5)..."
       nsExec::ExecToLog '"$R9" remove ${SERVICE}'
       Pop $R6
     ${Else}
-      DetailPrint "The ${SERVICE} service is registered, but no erlsrv.exe was found under $INSTDIR; it was not removed."
+      DetailPrint "The ${SERVICE} service is registered, but no erlsrv.exe was found under $INSTDIR."
+    ${EndIf}
+    ; If the Windows service is still there (erlsrv missing or failed), stop and
+    ; delete it by its real name with the system's sc.exe.
+    ${If} $R5 != ""
+      nsExec::Exec 'sc.exe query "$R5"'
+      Pop $R6
+      ${If} $R6 == "0"
+        DetailPrint "Windows service $R5 still present; removing it with sc.exe."
+        nsExec::ExecToLog 'sc.exe stop "$R5"'
+        Pop $R6
+        Sleep 2000
+        nsExec::ExecToLog 'sc.exe delete "$R5"'
+        Pop $R6
+      ${EndIf}
     ${EndIf}
   ${EndIf}
 !macroend
