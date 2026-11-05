@@ -57,7 +57,7 @@ defmodule FluxStation do
   def init(%Config{} = config) do
     children =
       Enum.flat_map(Config.ports(config), &port_children(&1, config)) ++
-        node_specs(config) ++ flexapi_specs(config)
+        node_specs(config) ++ flexapi_specs(config) ++ ip_specs(config)
 
     Supervisor.init(children, strategy: :one_for_one)
   end
@@ -247,6 +247,33 @@ defmodule FluxStation do
   # This station's calls (mycall, the node call): channel access does not count
   # them as heard stations.
   defp own_calls(%Config{} = c), do: Enum.filter([c.mycall, c.node_call], &is_binary/1)
+
+  @doc false
+  # IP over AX.25 ([ip], FluxChannel.IP.Gateway). Public for tests.
+  def ip_specs(%Config{ip: %FluxCore.IP.Config{enabled: true} = ip} = c) do
+    for w <- ip.warnings, do: Logger.warning(w)
+    call = ip.call || c.mycall
+
+    Logger.info(
+      "[ip] IP over AX.25 as #{call}, host #{Enum.map_join(ip.addresses, ", ", &FluxCore.IP.Prefix.to_string/1)}"
+    )
+
+    [
+      {FluxChannel.IP.Gateway,
+       ip: ip,
+       call: call,
+       channels: node_channels(c),
+       tun: {:port, ip.executable || sidecar_path("flux_tun")},
+       name: FluxStation.IP}
+    ]
+  end
+
+  def ip_specs(_c), do: []
+
+  defp sidecar_path(name) do
+    exe = if match?({:win32, _}, :os.type()), do: name <> ".exe", else: name
+    Path.join(Path.dirname(to_string(:code.root_dir())), exe)
+  end
 
   @doc false
   # Where the flux_as296 sidecar is when a port names none: $FLUXNET_AS296, else

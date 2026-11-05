@@ -66,6 +66,22 @@ defmodule FluxStationTest do
                __DIR__
              )
 
+  test "an [ip] section starts the IP gateway on the station's ports" do
+    config =
+      Config.from_map(%{
+        "mycall" => "IP-1",
+        "port" => [%{"type" => "axudp", "port" => 0}],
+        "ip" => %{"address" => "44.0.0.1", "executable" => "/nonexistent/flux_tun"}
+      })
+
+    start_supervised!({FluxStation, config})
+    gw = Process.whereis(FluxStation.IP)
+    assert gw != nil
+    assert %{call: "IP-1", addresses: ["44.0.0.1"], tun: :none} = FluxChannel.IP.Gateway.info(gw)
+    assert FluxStation.ip_specs(Config.from_map(%{})) == []
+    assert FluxStation.ip_specs(Config.from_map(%{"ip" => %{"enabled" => false}})) == []
+  end
+
   test "an as296 port whose sidecar is missing stays down; the station runs" do
     config =
       Config.from_map(%{
