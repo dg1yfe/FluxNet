@@ -178,6 +178,43 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     end
   end
 
+  # The Gateway's codec core (Dispatch: what the Gateway runs per Port message)
+  # over a real AX.25 exchange. The exact push bodies here are what the sidecar's
+  # reader folds in and turns into kernel-event pulses (bridge.rs test
+  # pushes_pulse_the_matching_kernel_events): CH_STATE -> "FlexNet Channel State",
+  # LINK_STATE change -> "FlexNet QSO State Change", RX -> "FlexNet QSO Data".
+  test "Gateway pushes for connect / data / disconnect, byte for byte", %{
+    bstate: bstate,
+    peer: peer
+  } do
+    alias FluxChannel.FlexApi.Dispatch
+
+    {[<<0x82, 0, 1>>], bstate} = Dispatch.on_action(<<0x01>>, LinkBackend, bstate)
+
+    connect = <<0x10, 1::little-16, 0, 1, 1, "DB0ME\0DB0PR">>
+    {[<<0x81, 1::little-16, 2>>], bstate} = Dispatch.on_action(connect, LinkBackend, bstate)
+
+    {[<<0x81, 1::little-16, 5>>], bstate} = dispatch_next(bstate, peer)
+
+    Link.send_data(peer, "hi")
+    {[<<0x80, 1::little-16, "hi">>], bstate} = dispatch_next(bstate, peer)
+
+    {[], bstate} = Dispatch.on_action(<<0x14, 1::little-16>>, LinkBackend, bstate)
+    assert {[<<0x81, 1::little-16, 1>>], _} = dispatch_next(bstate, peer)
+  end
+
+  defp dispatch_next(bstate, peer) do
+    receive do
+      {:l2, link, _ev} = m when link != peer ->
+        FluxChannel.FlexApi.Dispatch.on_info(m, LinkBackend, bstate)
+
+      {:l2, ^peer, _ev} ->
+        dispatch_next(bstate, peer)
+    after
+      2000 -> flunk("no backend L2 event received")
+    end
+  end
+
   defp meta(own), do: %{own: own, mode: 1, desc_mode: 1}
 
   # Receive the next owner-event from the shim's own link (not the peer), fold it

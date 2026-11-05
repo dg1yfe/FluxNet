@@ -54,8 +54,25 @@ by hand without the variable defaults to NT):
 
 | profile | prefix `P` | presence (owned mutex) | also creates (all `P` + name, null DACL) |
 |---|---|---|---|
-| `legacy` | none | `FlexNet-Controller` | `FlexNet API RAM`, `FlexNet API Request`, `FlexNet API Reply`, `FlexNet API Mutex`, `FlexNet Trace Data`, route/IP regions, … |
+| `legacy` | none | `FlexNet-Controller` | `FlexNet API RAM`, `FlexNet API Request`, `FlexNet API Reply`, `FlexNet API Mutex`, `FlexNet Trace Data`, the six kernel events below, route/IP regions, … |
 | `nt` | `Global\` | `Global\FlexNet Kernel` | the same names, each with `Global\` |
+
+**Kernel notification events** (manual-reset, null DACL, pulsed like the NT
+kernel `flexnet.dll`; analysis repo `gateway-ipc.md` "NT server side"). Paxon
+2.0.0.1114 opens all six with `OpenEventA(SYNCHRONIZE, …)` and does not check the
+handles:
+
+| event | pulsed when |
+|---|---|
+| `FlexNet QSO Data` | RX I-frame data reaches a QSO (`RX` push) |
+| `FlexNet QSO State Change` | a QSO's `l2_stat(0)` state changes (`LINK_STATE` push) |
+| `FlexNet Channel State` | a channel's state changes (`CH_STATE` push) |
+| `FlexNet Connect Request` | never yet (no listen slots / `l2_get_sabm`) |
+| `FlexNet Unproto Received` | never yet (no listen slots / `l2_get_ui`) |
+| `FlexNet Node Frame` | never (node mode off) |
+
+`FlexNet Digi`, also in Paxon's strings, is not created: its type and role are
+_TODO: verify_.
 
 `FlexNet API Mutex` is created by the server as well (since this commit). Clients
 still `CreateMutexA` it, which then just opens the server's. So a client in

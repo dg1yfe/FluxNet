@@ -231,14 +231,62 @@ pub enum PushKind {
     Other,
     Monitor,
     Routes,
+    /// Received I-frame data for a QSO.
+    QsoData,
+    /// A QSO's link state changed.
+    QsoState,
+    /// A channel's state changed.
+    ChannelState,
+}
+
+/// The kernel's notification events, by name (each gets the server's profile
+/// prefix). Verified in the 2002 NT kernel `flexnet.dll` `kernel_init`: null-DACL,
+/// **manual-reset** events, pulsed (`PulseEvent`) by the kernel (analysis repo
+/// `gateway-ipc.md`, "NT server side"). Paxon 2.0.0.1114 opens exactly the first
+/// six with `OpenEventA(SYNCHRONIZE, FALSE, name)` (code `0x5318c0`–`0x53194d`)
+/// and keeps the handles without checking them, so they must exist.
+pub mod events {
+    /// RX I-frames delivered to a QSO (apps then read with `l2_get_i`).
+    pub const QSO_DATA: &str = "FlexNet QSO Data";
+    /// Any QSO state (`QSO[6]`) change (apps then read `l2_stat(0, q)`).
+    pub const QSO_STATE_CHANGE: &str = "FlexNet QSO State Change";
+    /// An incoming SABM matched a listen slot (`l2_get_sabm`). Created, never
+    /// pulsed yet: no listen slots.
+    pub const CONNECT_REQUEST: &str = "FlexNet Connect Request";
+    /// An incoming UI matched a listen slot (`l2_get_ui`). Created, never
+    /// pulsed yet: no listen slots.
+    pub const UNPROTO_RECEIVED: &str = "FlexNet Unproto Received";
+    /// A per-channel (L1) state change (apps then read `ch_state`).
+    pub const CHANNEL_STATE: &str = "FlexNet Channel State";
+    /// A frame for the node module (FLXNOD32). Created, never pulsed: FluxNet
+    /// reports node mode off (`check_node` = 0).
+    pub const NODE_FRAME: &str = "FlexNet Node Frame";
+    /// All events the server creates (manual-reset).
+    pub const ALL: [&str; 6] = [
+        QSO_DATA,
+        QSO_STATE_CHANGE,
+        CONNECT_REQUEST,
+        UNPROTO_RECEIVED,
+        CHANNEL_STATE,
+        NODE_FRAME,
+    ];
+    // Not created: "FlexNet Digi" (in Paxon's strings, opened elsewhere; type and
+    // role unknown, _TODO: verify_).
 }
 
 /// Platform hooks the reader fires after folding a push into the mirror: on
-/// Windows, signal `Global\FlexNet Trace Data` (so flxtrace wakes) and rewrite the
-/// axroute region + signal `Route Change`. A no-op elsewhere and in tests.
+/// Windows, signal `FlexNet Trace Data` (so flxtrace wakes), rewrite the axroute
+/// region + signal `Route Change`, and pulse the [`events`]. A no-op elsewhere
+/// and in tests.
 pub trait Notify {
     fn on_monitor(&self) {}
     fn on_routes(&self, _state: &State) {}
+    /// Pulse [`events::QSO_DATA`].
+    fn on_qso_data(&self) {}
+    /// Pulse [`events::QSO_STATE_CHANGE`].
+    fn on_qso_state(&self) {}
+    /// Pulse [`events::CHANNEL_STATE`].
+    fn on_channel_state(&self) {}
 }
 
 /// A do-nothing notifier (tests / non-Windows dry runs).
@@ -258,6 +306,9 @@ pub fn run_reader<R: Read>(mut r: R, state: SharedState, notify: &dyn Notify) {
         match apply_push(&body, &state) {
             PushKind::Monitor => notify.on_monitor(),
             PushKind::Routes => notify.on_routes(&state.lock().unwrap()),
+            PushKind::QsoData => notify.on_qso_data(),
+            PushKind::QsoState => notify.on_qso_state(),
+            PushKind::ChannelState => notify.on_channel_state(),
             PushKind::Other => {}
         }
     }
@@ -290,16 +341,31 @@ fn apply_push(body: &[u8], state: &SharedState) -> PushKind {
     let mut st = state.lock().unwrap();
     match tag {
         push::RX if rest.len() >= 2 => {
+            if rest.len() == 2 {
+                return PushKind::Other; // no data, nothing to announce
+            }
             st.push_rx(u16_le(rest), &rest[2..]);
-            PushKind::Other
+            PushKind::QsoData
         }
+        // The kernel pulses on a *change* only (l2_event on an LCB+6 transition).
         push::LINK_STATE if rest.len() >= 3 => {
-            st.set_link_state(u16_le(rest), rest[2]);
-            PushKind::Other
+            let qso = u16_le(rest);
+            let changed = st.link_state.get(&qso) != Some(&rest[2]);
+            st.set_link_state(qso, rest[2]);
+            if changed {
+                PushKind::QsoState
+            } else {
+                PushKind::Other
+            }
         }
         push::CH_STATE if rest.len() >= 2 => {
+            let changed = st.ch_state.get(&rest[0]) != Some(&rest[1]);
             st.set_ch_state(rest[0], rest[1]);
-            PushKind::Other
+            if changed {
+                PushKind::ChannelState
+            } else {
+                PushKind::Other
+            }
         }
         push::MONITOR => {
             st.push_monitor(rest);
@@ -805,6 +871,9 @@ mod tests {
     struct CountNotify {
         monitor: std::cell::Cell<u32>,
         routes: std::cell::Cell<u32>,
+        qso_data: std::cell::Cell<u32>,
+        qso_state: std::cell::Cell<u32>,
+        channel_state: std::cell::Cell<u32>,
     }
     impl Notify for CountNotify {
         fn on_monitor(&self) {
@@ -813,6 +882,51 @@ mod tests {
         fn on_routes(&self, _state: &State) {
             self.routes.set(self.routes.get() + 1);
         }
+        fn on_qso_data(&self) {
+            self.qso_data.set(self.qso_data.get() + 1);
+        }
+        fn on_qso_state(&self) {
+            self.qso_state.set(self.qso_state.get() + 1);
+        }
+        fn on_channel_state(&self) {
+            self.channel_state.set(self.channel_state.get() + 1);
+        }
+    }
+
+    #[test]
+    fn pushes_pulse_the_matching_kernel_events() {
+        let (mut core, _actions, state) = setup();
+        let notify = CountNotify::default();
+        let mut stream = frame(&[push::CH_STATE, 0, 1]); // port 0 up
+        stream.extend(frame(&[push::CH_STATE, 0, 1])); // unchanged: no pulse
+        stream.extend(frame(&[push::LINK_STATE, 3, 0, link::CONNECTING]));
+        stream.extend(frame(&[push::LINK_STATE, 3, 0, link::CONNECTED]));
+        stream.extend(frame(&[push::LINK_STATE, 3, 0, link::CONNECTED])); // unchanged
+        stream.extend(frame(&[push::RX, 3, 0, b'h', b'i']));
+        stream.extend(frame(&[push::RX, 3, 0])); // empty: nothing to read
+        run_reader(Cursor::new(stream), state, &notify);
+
+        assert_eq!(notify.channel_state.get(), 1, "Channel State: on a change");
+        assert_eq!(notify.qso_state.get(), 2, "QSO State Change: 2 and 5");
+        assert_eq!(notify.qso_data.get(), 1, "QSO Data: per delivered data");
+        assert_eq!(core.stat(0, 3), (link::CONNECTED | 0x40) as u16);
+        assert_eq!(core.get_i(3), Some(b"hi".to_vec()));
+    }
+
+    #[test]
+    fn the_server_creates_the_six_events_paxon_opens() {
+        // Names as Paxon 2.0.0.1114 opens them (strings at 0x5326dc..0x532754).
+        assert_eq!(
+            events::ALL,
+            [
+                "FlexNet QSO Data",
+                "FlexNet QSO State Change",
+                "FlexNet Connect Request",
+                "FlexNet Unproto Received",
+                "FlexNet Channel State",
+                "FlexNet Node Frame",
+            ]
+        );
     }
 
     #[test]

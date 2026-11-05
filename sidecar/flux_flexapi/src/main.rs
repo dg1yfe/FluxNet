@@ -19,7 +19,7 @@ fn main() {
 
     // Create the named objects up front so the reader thread can hold the Trace
     // Data signaler + the axroute region writer.
-    let (server, trace, routes) = match windows_server::setup() {
+    let (server, trace, routes, kernel_events) = match windows_server::setup() {
         Ok(v) => v,
         Err(e) => {
             eprintln!("flux_flexapi: fatal: {e}");
@@ -31,7 +31,11 @@ fn main() {
     let state: SharedState = Arc::new(Mutex::new(Default::default()));
     let reader_state = state.clone();
     std::thread::spawn(move || {
-        let notify = windows_server::WinNotify { trace, routes };
+        let notify = windows_server::WinNotify {
+            trace,
+            routes,
+            events: kernel_events,
+        };
         // stdin EOF = the station closed the Port (or the BEAM died). The main
         // thread is parked in `serve()` and would never notice, so end the
         // process here. Windows closes our handles and releases the named
@@ -79,7 +83,8 @@ mod windows_server {
         CreateFileMappingA, MapViewOfFile, FILE_MAP_ALL_ACCESS, PAGE_READWRITE,
     };
     use windows_sys::Win32::System::Threading::{
-        CreateEventA, CreateMutexA, ReleaseMutex, SetEvent, WaitForSingleObject, INFINITE,
+        CreateEventA, CreateMutexA, PulseEvent, ReleaseMutex, SetEvent, WaitForSingleObject,
+        INFINITE,
     };
 
     const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
@@ -145,11 +150,24 @@ mod windows_server {
         }
     }
 
+    /// The kernel's manual-reset notification events (`bridge::events::ALL`
+    /// order). `PulseEvent` is thread-safe; the handles live for the process.
+    pub struct KernelEvents([HANDLE; 6]);
+    unsafe impl Send for KernelEvents {}
+    impl KernelEvents {
+        /// Pulse event `i` like the original kernel (`PulseEvent` on a
+        /// manual-reset event releases the threads waiting right now).
+        fn pulse(&self, i: usize) {
+            unsafe { PulseEvent(self.0[i]) };
+        }
+    }
+
     /// The reader's platform hooks: signal Trace Data on monitor frames, rewrite
-    /// the axroute region on route changes.
+    /// the axroute region on route changes, pulse the kernel events.
     pub struct WinNotify {
         pub trace: TraceNotify,
         pub routes: RouteRegion,
+        pub events: KernelEvents,
     }
     impl flux_flexapi::Notify for WinNotify {
         fn on_monitor(&self) {
@@ -157,6 +175,15 @@ mod windows_server {
         }
         fn on_routes(&self, state: &flux_flexapi::State) {
             self.routes.write(state);
+        }
+        fn on_qso_data(&self) {
+            self.events.pulse(0);
+        }
+        fn on_qso_state(&self) {
+            self.events.pulse(1);
+        }
+        fn on_channel_state(&self) {
+            self.events.pulse(4);
         }
     }
 
@@ -169,7 +196,7 @@ mod windows_server {
     /// a client instead of self-hosting one (verified: `flexnet.dll` kernel_init
     /// `CreateMutexA` + `ERROR_ALREADY_EXISTS`). **legacy**
     /// (`FLUX_FLEXAPI_PROFILE=legacy`) uses the bare 2000-build names.
-    pub fn setup() -> Result<(Server, TraceNotify, RouteRegion)> {
+    pub fn setup() -> Result<(Server, TraceNotify, RouteRegion, KernelEvents)> {
         let legacy = std::env::var("FLUX_FLEXAPI_PROFILE").as_deref() == Ok("legacy");
         let prefix = if legacy { "" } else { "Global\\" };
         let mk = |name: &str| CString::new(format!("{prefix}{name}")).unwrap();
@@ -299,6 +326,20 @@ mod windows_server {
                 0,
             );
 
+            // The kernel notification events Paxon opens (bridge::events): manual
+            // reset, initially non-signalled, null DACL, under our prefix.
+            let mut kernel_events = [std::ptr::null_mut(); 6];
+            for (slot, name) in kernel_events
+                .iter_mut()
+                .zip(flux_flexapi::bridge::events::ALL)
+            {
+                let n = mk(name);
+                *slot = CreateEventA(psa, 1 /* manual reset */, 0, n.as_ptr() as PCSTR);
+                if slot.is_null() {
+                    return Err(Error::last_os_error());
+                }
+            }
+
             // The NT parameter window's thread OpenEventA's this — create it so the
             // window comes up (its channel params are served over the mailbox).
             let parm_evt = CreateEventA(psa, 0, 0, name_parmwindow.as_ptr() as PCSTR);
@@ -330,6 +371,7 @@ mod windows_server {
                     mutex: route_mutex,
                     change_evt: route_change,
                 },
+                KernelEvents(kernel_events),
             ))
         }
     }
