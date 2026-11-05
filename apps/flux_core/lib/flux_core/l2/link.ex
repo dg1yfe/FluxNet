@@ -66,13 +66,30 @@ defmodule FluxCore.L2.Link do
             unacked: [],
             sendq: :queue.new(),
             peer_busy: false,
-            reject_sent: false
+            reject_sent: false,
+            # disconnect(link, :flush) asked for: DISC once everything is sent+acked
+            release_pending: false
 
   # ---- public API --------------------------------------------------------------
   def start_link(opts), do: :gen_statem.start_link(__MODULE__, opts, [])
   def connect(link), do: :gen_statem.cast(link, :connect)
   def send_data(link, data) when is_binary(data), do: :gen_statem.cast(link, {:send, data})
   def disconnect(link), do: :gen_statem.cast(link, :disconnect)
+
+  @doc """
+  Disconnect after the send queue has drained: queued and unacknowledged
+  I-frames are delivered first, then DISC goes out (FlexNet `l2_bef` func 5:
+  flush TX, DISC when the queue drains). Before the link is up it acts like
+  `disconnect/1`.
+  """
+  def disconnect(link, :flush), do: :gen_statem.cast(link, {:disconnect, :flush})
+
+  @doc """
+  Abort: send DM and drop the link at once, discarding queued data (FlexNet
+  `l2_bef` func 3, "refuse/abort": DM + disconnect). The owner gets
+  `{:disconnected, :abort}`.
+  """
+  def abort(link), do: :gen_statem.cast(link, :abort)
   @doc "Feed a received on-air AX.25 frame (called by the channel)."
   def deliver(link, bytes) when is_binary(bytes), do: :gen_statem.cast(link, {:rx, bytes})
   def state(link), do: :gen_statem.call(link, :state)
@@ -183,6 +200,11 @@ defmodule FluxCore.L2.Link do
   def awaiting_connection(:cast, :disconnect, data),
     do: {:next_state, :disconnected, data, [t1_stop(), t3_stop()]}
 
+  def awaiting_connection(:cast, {:disconnect, :flush}, data),
+    do: awaiting_connection(:cast, :disconnect, data)
+
+  def awaiting_connection(:cast, :abort, data), do: abort_link(data)
+
   def awaiting_connection({:call, from}, :state, data),
     do: {:keep_state, data, [{:reply, from, :awaiting_connection}]}
 
@@ -199,7 +221,7 @@ defmodule FluxCore.L2.Link do
 
   def connected(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
-      {:ok, frame} -> rx_connected(frame, data)
+      {:ok, frame} -> frame |> rx_connected(data) |> maybe_release()
       {:error, _} -> {:keep_state, data}
     end
   end
@@ -208,6 +230,11 @@ defmodule FluxCore.L2.Link do
     tx(data, Frame.disc(true))
     {:next_state, :awaiting_release, %{data | retries: 0}, [t1_start(data), t3_stop()]}
   end
+
+  def connected(:cast, {:disconnect, :flush}, data),
+    do: maybe_release({:keep_state, %{data | release_pending: true}, []})
+
+  def connected(:cast, :abort, data), do: abort_link(data)
 
   # T1 expiry: begin timer-recovery with a polled enquiry.
   def connected({:timeout, :t1}, :t1, data), do: enter_recovery(data, 1)
@@ -228,10 +255,17 @@ defmodule FluxCore.L2.Link do
 
   def timer_recovery(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
-      {:ok, frame} -> rx_recovery(frame, data)
+      {:ok, frame} -> frame |> rx_recovery(data) |> maybe_release()
       {:error, _} -> {:keep_state, data}
     end
   end
+
+  # Still recovering: remember the request; the release happens once recovered
+  # and drained.
+  def timer_recovery(:cast, {:disconnect, :flush}, data),
+    do: {:keep_state, %{data | release_pending: true}}
+
+  def timer_recovery(:cast, :abort, data), do: abort_link(data)
 
   def timer_recovery(:cast, :disconnect, data) do
     tx(data, Frame.disc(true))
@@ -274,6 +308,8 @@ defmodule FluxCore.L2.Link do
         {:keep_state, data}
     end
   end
+
+  def awaiting_release(:cast, :abort, data), do: abort_link(data)
 
   def awaiting_release({:timeout, :t1}, :t1, data) do
     if data.retries + 1 >= data.n2 do
@@ -437,6 +473,39 @@ defmodule FluxCore.L2.Link do
     {:next_state, :timer_recovery, d, [t1_start(d), t3_stop()]}
   end
 
+  # A pending flush-disconnect fires once the send queue is empty and every
+  # I-frame is acknowledged, from the connected state (recovery hands back to
+  # :connected first).
+  defp maybe_release({:keep_state, d, actions}), do: release_if_drained(:connected, d, actions)
+
+  defp maybe_release({:keep_state, d}), do: release_if_drained(:connected, d, [])
+
+  defp maybe_release({:next_state, :connected, d, actions}),
+    do: release_if_drained(:recovered, d, actions)
+
+  defp maybe_release(other), do: other
+
+  defp release_if_drained(how, %{release_pending: true, unacked: []} = d, actions) do
+    if :queue.is_empty(d.sendq) do
+      tx(d, Frame.disc(true))
+      d = %{d | retries: 0, release_pending: false}
+      {:next_state, :awaiting_release, d, [t1_start(d), t3_stop()]}
+    else
+      unchanged(how, d, actions)
+    end
+  end
+
+  defp release_if_drained(how, d, actions), do: unchanged(how, d, actions)
+
+  defp unchanged(:connected, d, actions), do: {:keep_state, d, actions}
+  defp unchanged(:recovered, d, actions), do: {:next_state, :connected, d, actions}
+
+  defp abort_link(data) do
+    tx(data, Frame.dm(true))
+    notify(data, {:disconnected, :abort})
+    {:next_state, :disconnected, reset(data), [t1_stop(), t3_stop()]}
+  end
+
   defp nr_error(data) do
     tx(data, Frame.dm(true))
     notify(data, {:disconnected, :error})
@@ -500,6 +569,7 @@ defmodule FluxCore.L2.Link do
         sendq: :queue.new(),
         peer_busy: false,
         reject_sent: false,
+        release_pending: false,
         sent_at: nil
     }
   end

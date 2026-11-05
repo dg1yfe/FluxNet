@@ -11,8 +11,9 @@
 //! one-way message families — nothing blocks:
 //!
 //! * **Actions** (sidecar → core), first byte a tag: `INIT`, `CONNECT`
-//!   `{qso:u16, port:u8, path}`, `SEND {qso:u16, data}`, `SEND_UI {port:u8, path\0,
-//!   pid, data}`, `DISCONNECT {qso:u16}`, `MONITOR_SET {on:u8}`. The `port` is the
+//!   `{qso:u16, port:u8, mode:u8, desc_mode:u8, own\0, path}`, `SEND {qso:u16,
+//!   data}`, `SEND_UI {port:u8, path\0, pid, data}`, `DISCONNECT {qso:u16,
+//!   kind:u8}` (0 = flush then DISC, 1 = abort with DM), `MONITOR_SET {on:u8}`. The `port` is the
 //!   channel the app selected in the FRAME descriptor (+0x10) — the core routes the
 //!   connect/UI to that port's channel. QSO numbers are assigned by the sidecar, so
 //!   even `connect` needs no reply.
@@ -477,7 +478,25 @@ impl CoreClient for BridgedCore {
         qso
     }
 
-    fn bef(&mut self, _func: u8, _val: u16) {}
+    /// `l2_bef(func, qso)` (0x19), per the 2002 kernel's `FUN_10004c50`
+    /// (analysis repo `api-flxapi32-structs.md`, "Gap resolutions"):
+    /// * 5 = flush TX, then DISC once the queue drains -> DISCONNECT kind 0
+    /// * 3 = refuse/abort: DM + disconnect -> DISCONNECT kind 1
+    /// * 1 = connect (SABM): already sent by our CONNECT on `l2_init_qso`, so a
+    ///   no-op here (`l2_fconnect` = init_qso + bef(1)).
+    /// * 2 = accept an incoming connect (UA): no-op until incoming connects
+    ///   (listen slots, `l2_get_sabm`) exist.
+    /// * others: semantics only inferred in the RE, no-op.
+    fn bef(&mut self, func: u8, val: u16) {
+        let kind = match func {
+            5 => 0,
+            3 => 1,
+            _ => return,
+        };
+        let mut r = val.to_le_bytes().to_vec();
+        r.push(kind);
+        self.emit(action::DISCONNECT, &r);
+    }
 
     fn ialloc(&mut self, _qso: u16, _len: u16) -> bool {
         true
@@ -814,6 +833,32 @@ mod tests {
         assert_eq!(r.data, build_descriptor(b"N0PAX-3", b"N0NOD").to_vec());
         // Paxon's own-call check compares strcall(desc+0x00) with MyCall.
         assert_ne!(&r.data[0x00..0x07], &r.data[0x07..0x0e], "peer != own");
+    }
+
+    // ---- l2_bef (0x19): disconnect / abort ("Gap resolutions" func table)
+
+    #[test]
+    fn bef_5_flush_disconnect_and_3_abort_reach_the_core() {
+        let (mut core, actions, _) = setup();
+        // through the dispatcher: {u8 func@0; u16 val@1} = qso 7
+        let bef = |core: &mut BridgedCore, func: u8| {
+            let mut req = vec![func];
+            req.extend_from_slice(&7u16.to_le_bytes());
+            crate::dispatch::dispatch(crate::protocol::cmd::L2_BEF, &req, core)
+        };
+        bef(&mut core, 5);
+        bef(&mut core, 3);
+        for func in [1u8, 2, 7] {
+            bef(&mut core, func); // connect (sent with CONNECT), accept, enqueue: no action
+        }
+        let sent = actions.0.lock().unwrap();
+        assert_eq!(
+            *sent,
+            vec![
+                vec![action::DISCONNECT, 7, 0, 0], // kind 0: flush, then DISC
+                vec![action::DISCONNECT, 7, 0, 1], // kind 1: abort, DM
+            ]
+        );
     }
 
     // ---- l2_stat / l2_get_qnum / l2_get_f after l2_init_qso (M3, M4)

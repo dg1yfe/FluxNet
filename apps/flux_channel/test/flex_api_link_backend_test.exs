@@ -59,7 +59,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
 
     {[{:link_state, 1, 5}], bstate} = feed_backend(bstate, peer)
 
-    {[], bstate} = LinkBackend.handle_action({:disconnect, 1}, bstate)
+    {[], bstate} = LinkBackend.handle_action({:disconnect, 1, :flush}, bstate)
     {pushes, _bstate} = feed_backend(bstate, peer)
     assert pushes == [{:link_state, 1, 1}], "QSO[6] = 1: disconnected after teardown"
   end
@@ -126,6 +126,20 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
 
     {pushes, _bstate} = feed_backend(bstate, peer)
     assert pushes == [{:link_state, 1, 5}]
+  end
+
+  test "abort (l2_bef func 3) sends DM and reports the QSO disconnected", %{
+    bstate: bstate,
+    peer: peer
+  } do
+    {[{:link_state, 1, 2}], bstate} =
+      LinkBackend.handle_action({:connect, 1, 0, "DB0PR", meta("DB0ME")}, bstate)
+
+    {[{:link_state, 1, 5}], bstate} = feed_backend(bstate, peer)
+    {[], bstate} = LinkBackend.handle_action({:disconnect, 1, :abort}, bstate)
+    assert {[{:link_state, 1, 1}], _} = feed_backend(bstate, peer)
+    # the peer saw the DM and dropped its side too
+    assert_receive {:l2, ^peer, {:disconnected, :remote}}, 2000
   end
 
   describe "the connect's own call (FRAME +0x07, M2)" do
@@ -199,7 +213,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     Link.send_data(peer, "hi")
     {[<<0x80, 1::little-16, "hi">>], bstate} = dispatch_next(bstate, peer)
 
-    {[], bstate} = Dispatch.on_action(<<0x14, 1::little-16>>, LinkBackend, bstate)
+    {[], bstate} = Dispatch.on_action(<<0x14, 1::little-16, 0>>, LinkBackend, bstate)
     assert {[<<0x81, 1::little-16, 1>>], _} = dispatch_next(bstate, peer)
   end
 

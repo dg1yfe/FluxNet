@@ -35,7 +35,7 @@ defmodule FluxChannel.FlexApi.Protocol do
              %{own: binary(), mode: byte(), desc_mode: byte()}}
           | {:send, qso :: non_neg_integer(), data :: binary()}
           | {:send_ui, port :: byte(), path :: binary(), pid :: byte(), data :: binary()}
-          | {:disconnect, qso :: non_neg_integer()}
+          | {:disconnect, qso :: non_neg_integer(), :flush | :abort}
           | {:monitor_set, on? :: boolean()}
           | {:unknown, tag :: byte(), body :: binary()}
 
@@ -67,7 +67,14 @@ defmodule FluxChannel.FlexApi.Protocol do
     {:send_ui, port, path, pid, data}
   end
 
-  def decode_action(<<@a_disconnect, qso::little-16, _::binary>>), do: {:disconnect, qso}
+  # DISCONNECT = {u16 qso; u8 kind}: from l2_bef func 5 (kind 0: flush TX, then
+  # DISC) or func 3 (kind 1: abort, DM). No kind byte = 0.
+  def decode_action(<<@a_disconnect, qso::little-16, 1, _::binary>>),
+    do: {:disconnect, qso, :abort}
+
+  def decode_action(<<@a_disconnect, qso::little-16, _::binary>>),
+    do: {:disconnect, qso, :flush}
+
   def decode_action(<<@a_monitor_set, on, _::binary>>), do: {:monitor_set, on != 0}
   def decode_action(<<tag, body::binary>>), do: {:unknown, tag, body}
 

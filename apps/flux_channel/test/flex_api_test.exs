@@ -22,7 +22,9 @@ defmodule FluxChannel.FlexApiTest do
       assert {:send_ui, 1, "DB0X", 0xF0, "beacon"} =
                Protocol.decode_action(<<0x12, 1, "DB0X\0", 0xF0, "beacon">>)
 
-      assert {:disconnect, 3} = Protocol.decode_action(<<0x14, 3::little-16>>)
+      assert {:disconnect, 3, :flush} = Protocol.decode_action(<<0x14, 3::little-16, 0>>)
+      assert {:disconnect, 3, :abort} = Protocol.decode_action(<<0x14, 3::little-16, 1>>)
+      assert {:disconnect, 3, :flush} = Protocol.decode_action(<<0x14, 3::little-16>>)
       assert {:monitor_set, true} = Protocol.decode_action(<<0x17, 1>>)
       assert {:unknown, 0x7F, ""} = Protocol.decode_action(<<0x7F>>)
     end

@@ -122,8 +122,16 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     {[], state}
   end
 
-  def handle_action({:disconnect, qso}, state) do
-    with %{^qso => link} <- state.qsos, do: Link.disconnect(link)
+  # l2_bef func 5 -> :flush (queued data first, then DISC); func 3 -> :abort (DM).
+  # The link-state push follows from the link's :disconnected owner-event.
+  def handle_action({:disconnect, qso, kind}, state) do
+    with %{^qso => link} <- state.qsos do
+      case kind do
+        :flush -> Link.disconnect(link, :flush)
+        :abort -> Link.abort(link)
+      end
+    end
+
     {[], state}
   end
 

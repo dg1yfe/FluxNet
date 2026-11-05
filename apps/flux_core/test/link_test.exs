@@ -155,4 +155,54 @@ defmodule FluxCore.L2.LinkTest do
       assert Link.state(a) == :disconnected
     end
   end
+
+  describe "disconnect(link, :flush) and abort/1 (FlexNet l2_bef func 5 / func 3)" do
+    setup do
+      {:ok, a} = start(t1: 5_000, t3: 60_000, n2: 5)
+      %{a: bring_up(a)}
+    end
+
+    test "with nothing outstanding, DISC goes out at once", %{a: a} do
+      Link.disconnect(a, :flush)
+      assert %Frame{type: :disc} = next_tx()
+      from_peer(a, Frame.ua(true))
+      assert_receive {:l2, ^a, {:disconnected, :local}}, 500
+    end
+
+    test "waits for unacknowledged data, then DISC", %{a: a} do
+      Link.send_data(a, "bye")
+      assert %Frame{type: :i, ns: 0, info: "bye"} = next_tx()
+      Link.disconnect(a, :flush)
+      # still connected: the I-frame is not acked yet (synchronous state call
+      # = the cast above has been handled)
+      assert Link.state(a) == :connected
+      assert drain_tx() == []
+
+      from_peer(a, Frame.rr(1, false, false))
+      assert %Frame{type: :disc} = next_tx()
+      assert Link.state(a) == :awaiting_release
+    end
+
+    test "queued data held by a busy peer is sent first", %{a: a} do
+      from_peer(a, Frame.rnr(0, false, false))
+      Link.send_data(a, "one")
+      Link.disconnect(a, :flush)
+      assert Link.state(a) == :connected
+      assert drain_tx() == [], "peer busy: nothing sent, no DISC"
+
+      from_peer(a, Frame.rr(0, false, false))
+      assert %Frame{type: :i, info: "one"} = next_tx()
+      from_peer(a, Frame.rr(1, false, false))
+      assert %Frame{type: :disc} = next_tx()
+    end
+
+    test "abort sends DM and drops the link, discarding queued data", %{a: a} do
+      from_peer(a, Frame.rnr(0, false, false))
+      Link.send_data(a, "never")
+      Link.abort(a)
+      assert %Frame{type: :dm} = next_tx()
+      assert_receive {:l2, ^a, {:disconnected, :abort}}, 500
+      assert Link.state(a) == :disconnected
+    end
+  end
 end
