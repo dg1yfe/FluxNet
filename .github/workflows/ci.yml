@@ -114,4 +114,6 @@ jobs:
         run: sudo bash sidecar/flux_tun/tests/linux-tun-selftest.sh sidecar/flux_tun/target/release/flux_tun nobody
 
       - name: Two stations, two network namespaces, ping over AX.25
-        run: sudo bash test/ip/netns-two-stations.sh _build/prod/rel/fluxnet sidecar/flux_tun/target/release/flux_tun "$USER"
+        run: |
+          sudo bash test/ip/netns-two-stations.sh _build/prod/rel/fluxnet sidecar/flux_tun/target/release/flux_tun "$USER" ui
+          sudo bash test/ip/netns-two-stations.sh _build/prod/rel/fluxnet sidecar/flux_tun/target/release/flux_tun "$USER" vc

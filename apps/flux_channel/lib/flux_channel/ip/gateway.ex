@@ -481,6 +481,7 @@ defmodule FluxChannel.IP.Gateway do
   end
 
   defp vc_event(key, v, :connected, s) do
+    Logger.info("[ip] IP link to #{elem(key, 1)} up")
     t = now()
     max_age = s.ip.vc_queue * 1000
     {fresh, old} = Enum.split_with(v.queue, fn {at, _} -> t - at <= max_age end)

@@ -12,12 +12,20 @@
 # <user>, attached to persistent TUNs that user owns — as an install would set
 # them up.
 #
-# Usage (as root): test/ip/netns-two-stations.sh <release dir> <flux_tun binary> <user>
+# Usage (as root): test/ip/netns-two-stations.sh <release dir> <flux_tun binary> <user> [ui|vc]
 #   <release dir> = _build/prod/rel/fluxnet (MIX_ENV=prod mix release)
+#   vc: A's route is connected mode and both carry every protocol over the link
+#       (vc_all), so the ping goes over an AX.25 link; B answers over that link.
 set -euo pipefail
 rel=$(readlink -f "${1:?usage: netns-two-stations.sh <release dir> <flux_tun> <user>}")
 tun=$(readlink -f "${2:?flux_tun binary}")
 user=${3:?user}
+mode=${4:-ui}
+case "$mode" in
+  ui) vc_all=false ;;
+  vc) vc_all=true ;;
+  *) echo "mode must be ui or vc"; exit 2 ;;
+esac
 work=$(mktemp -d)
 chmod 0755 "$work"
 
@@ -65,9 +73,11 @@ address    = "44.0.0.1"
 call       = "N0AAA-10"
 tun        = "fxa"
 executable = "$tun"
+vc_all     = $vc_all
 [[ip.route]]
 dest = "44.0.0.2"
 via  = "N0BBB-10"
+mode = "$mode"
 TOML
 cat > "$work/b.toml" <<TOML
 mycall = "N0BBB"
@@ -80,6 +90,7 @@ address    = "44.0.0.2"
 call       = "N0BBB-10"
 tun        = "fxb"
 executable = "$tun"
+vc_all     = $vc_all
 TOML
 chmod 0644 "$work"/*.toml
 
@@ -101,8 +112,10 @@ if ! (up a && up b); then
   echo "stations did not attach their TUNs"; tail -n 30 "$work"/a.log "$work"/b.log; exit 1
 fi
 
-if ip netns exec nsa ping -c 3 -W 10 44.0.0.2; then
-  echo "IP over AX.25 between two stations: OK"
-else
+if ! ip netns exec nsa ping -c 3 -W 10 44.0.0.2; then
   echo "ping failed"; tail -n 40 "$work"/a.log "$work"/b.log; exit 1
 fi
+if [ "$mode" = vc ] && ! grep -q "IP link to N0BBB-10 up" "$work/a.log"; then
+  echo "vc mode: the ping did not go over an AX.25 link"; tail -n 40 "$work"/a.log; exit 1
+fi
+echo "IP over AX.25 between two stations ($mode mode): OK"
