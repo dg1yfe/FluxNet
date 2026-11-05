@@ -136,6 +136,7 @@ defmodule FluxStation do
            node_call: node_call,
            ssid_lo: c.node_ssid_lo,
            ssid_hi: c.node_ssid_hi,
+           link_opts: link_timing(c),
            search_neighbors: search_list(c)}
         ]
     else
@@ -162,7 +163,8 @@ defmodule FluxStation do
          protocol: Protocol.FlexNet,
          cost: :rtt,
          tx: fn b -> ch_mod.send_frame(ch, b) end,
-         on_link: fn link -> ch_mod.attach(ch, node_call, nb, link) end},
+         on_link: fn link -> ch_mod.attach(ch, node_call, nb, link) end,
+         link_opts: link_timing(c)},
         id: {:node_neighbor, p.id, nb}
       )
     end
@@ -205,6 +207,13 @@ defmodule FluxStation do
 
   defp norm(call), do: call |> Address.parse() |> Address.to_string()
 
+  @doc false
+  # The [timing] section for every L2 link the station opens (node sessions and
+  # their relays, L3 neighbour links, FlexNet-API QSOs). They used to run on
+  # L2.Link's defaults: a configured t3 = 30000 still polled after 180 s
+  # (oracle retest, analysis 4df5d19). Public for tests.
+  def link_timing(%Config{} = c), do: [t1: c.t1, t3: c.t3, t1_max: c.t1_max, n2: c.n2]
+
   defp search_list(%Config{node_search_neighbors: nil} = c), do: c.node_neighbors
   defp search_list(%Config{node_search_neighbors: list}), do: list
 
@@ -246,6 +255,7 @@ defmodule FluxStation do
             calls: Enum.reject([c.node_call], &is_nil/1),
             # The node answers connects to its SSID range itself.
             node: flexapi_node(c),
+            link_opts: link_timing(c),
             router: router
           ],
           route_refresh_ms: if(router, do: 5_000, else: nil),

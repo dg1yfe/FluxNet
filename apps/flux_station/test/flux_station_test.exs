@@ -118,6 +118,33 @@ defmodule FluxStationTest do
     end
   end
 
+  @tag :tmp_dir
+  test "[timing] reaches every link the station opens (node, neighbours, shim)", %{tmp_dir: dir} do
+    exe = Path.join(dir, "flux_flexapi")
+    File.write!(exe, "")
+
+    c =
+      Config.from_map(%{
+        "mycall" => "N0NOD",
+        "timing" => %{"t1" => 2_500, "t3" => 30_000, "n2" => 6},
+        "node" => %{"call" => "N0NOD"},
+        "port" => [%{"type" => "tcp", "port" => 1, "neighbors" => ["DB0XY"]}],
+        "flexapi" => %{"executable" => exe}
+      })
+
+    timing = [t1: 2_500, t3: 30_000, t1_max: c.t1_max, n2: 6]
+    assert FluxStation.link_timing(c) == timing
+    {:ok, {_flags, children}} = FluxStation.init(c)
+    opts = for %{start: {mod, :start_link, [o]}} <- children, do: {mod, o}
+
+    {FluxNode, node} = List.keyfind(opts, FluxNode, 0)
+    assert node[:link_opts] == timing, "node sessions"
+    {FluxCore.L3.Neighbor, nb} = List.keyfind(opts, FluxCore.L3.Neighbor, 0)
+    assert nb[:link_opts] == timing, "L3 neighbour links"
+    {_, gw} = List.keyfind(opts, FluxChannel.FlexApi.Gateway, 0)
+    assert gw[:backend_opts][:link_opts] == timing, "FlexNet-API QSOs"
+  end
+
   describe "flexapi_specs/1 (the FlexNet-API shim child)" do
     import ExUnit.CaptureLog
 

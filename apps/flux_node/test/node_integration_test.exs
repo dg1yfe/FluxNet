@@ -268,6 +268,47 @@ defmodule FluxNode.IntegrationTest do
     assert_receive {:l2, ^user, {:disconnected, :remote}}, 2_000
   end
 
+  # Oracle retest (analysis 4df5d19): t3 = 30000 configured, the node's idle
+  # poll still came after 180 s. FluxNode's link_opts must reach session links.
+  test "a session link polls an idle user after the configured t3", %{dir: dir} do
+    {:ok, bus} = SharedBus.start_link()
+    {:ok, node_ch} = BusChannel.start_link(bus: bus)
+    {:ok, user_ch} = BusChannel.start_link(bus: bus)
+    :ok = SharedBus.link(bus, BusChannel.ref(user_ch), BusChannel.ref(node_ch))
+    {:ok, router} = Router.start_link(advertise_ms: 60_000)
+
+    start_supervised!(
+      {FluxNode,
+       channels: [%{port_id: 0, mod: BusChannel, channel: node_ch}],
+       router: router,
+       node_call: "NODE",
+       ssid_lo: 1,
+       ssid_hi: 1,
+       mheard_opts: [dir: dir],
+       link_opts: [t1: 500, t3: 300, n2: 8]}
+    )
+
+    {:ok, user} =
+      Link.start_link(
+        local: "USR-1",
+        remote: "NODE-1",
+        owner: self(),
+        tx: fn b -> BusChannel.send_frame(user_ch, b) end,
+        t1: 500,
+        t3: 60_000,
+        n2: 8
+      )
+
+    :ok = BusChannel.attach(user_ch, "USR-1", "NODE-1", user)
+    Link.connect(user)
+    assert_receive {:l2, ^user, :connected}, 2_000
+    await_data(user, "FluxNet node NODE-1")
+    :ok = BusChannel.monitor(user_ch, self())
+    # the node's T3 (300 ms) fires: an RR poll from NODE-1 (the user's is 60 s)
+    assert_receive {:ax25_monitor, %Frame{type: :rr, pf: true, command: true} = f}, 2_000
+    assert f.src.call == "NODE"
+  end
+
   # the received I-frames' sizes and their text
   defp i_frames(quiet_ms, acc \\ []) do
     receive do
