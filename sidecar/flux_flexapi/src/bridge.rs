@@ -1041,11 +1041,12 @@ impl CoreClient for BridgedCore {
         self.emit(action::RESP_DM, &r);
     }
 
-    /// `get_tic` (0x0D): the 2002 kernel returns a global (`DAT_1000c660`) and
-    /// runs a 10 ms master loop, so a 10 ms tick is _inferred_ (unit _TODO:
-    /// verify_). Counts from sidecar start, wrapping at 16 bits.
+    /// `get_tic` (0x0D): the kernel's tick counter `DAT_1000c660` (case 0x0d
+    /// returns it), which `kernel_main_loop` advances by 1 for every 100 ms of
+    /// `GetTickCount` (flexnet.dll 2002, verified). So a 100 ms tick, counting
+    /// from the sidecar's start and wrapping at 16 bits.
     fn get_tic(&mut self) -> u16 {
-        (self.started.elapsed().as_millis() / 10) as u16
+        (self.started.elapsed().as_millis() / 100) as u16
     }
 
     /// `chused` (0x3C): 1 if the station serves this channel (it has an ident
@@ -1655,10 +1656,10 @@ mod tests {
     }
 
     #[test]
-    fn get_tic_counts_up_in_10ms_units() {
+    fn get_tic_counts_up_in_100ms_units() {
         let (mut core, _, _) = setup();
         core.started -= std::time::Duration::from_millis(1234);
-        assert!((123..=130).contains(&core.get_tic()));
+        assert!((12..=13).contains(&core.get_tic()));
     }
 
     #[test]
