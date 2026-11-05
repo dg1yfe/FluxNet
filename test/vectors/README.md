@@ -14,6 +14,7 @@ are the bar the implementation must meet: every Rust NIF and Elixir module must 
 | `kiss.json` | KISS framing/escaping (FEND/FESC) + the KISS-link checksum variant | |
 | `sixpack.json` | 6PACK serial-TNC codec: 6-bit packing + additive checksum, `SOF … EOF` | encode + decode |
 | `ax25_frame.json` *(planned)* | AX.25 address/control/PID encode + decode | connected-mode + UI |
+| `flexapi-vectors.json` | the FlexNet-API mailbox (`flux_flexapi`): request/reply bytes per opcode, the connect and TX-buffer sequences, listen slots, monitor records with their on-air frames | **synced, not edited here**: shared with the analysis repo (its `doc/data/flexapi-vectors.json`, schema in its `doc/data/flexapi-vectors.md`). `sync-flexapi-vectors.sh <analysis repo>` copies it and writes `flexapi-vectors.source` (source commit + SHA-256). Grades per vector: `measured` (the original kernel, live) / `disasm` / `inferred`. Run by `sidecar/flux_flexapi/tests/flexapi_vectors.rs` (the mailbox server) and `apps/flux_channel/test/flex_api_vectors_test.exs` (the core's feed) |
 
 ## Format
 

@@ -1,0 +1,7 @@
+# Provenance of flexapi-vectors.json (written by sync-flexapi-vectors.sh; do not edit)
+source_repo: flexnet32 analysis repo
+source_path: doc/data/flexapi-vectors.json
+source_commit: 4a764eefbfbcab05ddbea3e04fdd7ac66f0e48fe
+sha256: 89da773f352a1e6cf44936ce14be6fdac6d285a14da7ec716b0812af25a6202f
+vectors: 237
+schema_doc: doc/data/flexapi-vectors.md (in the analysis repo)
