@@ -177,9 +177,11 @@ pub struct State {
 /// until about 180 s after the last `l2_stat(0, q)`, then went silent.
 pub const POLL_TIMEOUT: Duration = Duration::from_secs(180);
 /// `l2_bef(0x12, q)` sets the poll timer to 32000 ticks (2000 `FUN_00404a50`
-/// case 0x12): 3200 s, about 53 min. Paxon calls it on a graceful exit; the
-/// link was measured alive at +951 s. The release itself was not yet reached
-/// on the oracle: _TODO: verify_ the exact value.
+/// case 0x12): 3200 s, about 53 min. Paxon calls it on a graceful exit.
+/// Measured on the 2000 oracle (analysis repo
+/// `qemu/test-reports/2026-11-05-win11-arm64-oracle-modes.md`, N1): the QSO
+/// was released 3200.7 s after `l2_bef(0x12, q)` (between ~3199.7 s and
+/// 3200.73 s, sampled at 1 s), the peer's T3 polls answered until then.
 pub const BEF12_TIMEOUT: Duration = Duration::from_secs(3200);
 /// The idle release: LCB `+0x0f` (2002; 2000 `+0x10`) counts ticks up, is
 /// zeroed by a frame received for the link or sent by it, and releases the

@@ -257,8 +257,10 @@ lives on at L2 — the core's link keeps answering the peer, T1/T3 run — until
   the QSO again (`l2_get_qnum` matches in any state) and keeps it alive by
   polling it;
 - **`l2_bef(0x12, q)`** sets that timer to **3200 s** (`BEF12_TIMEOUT`, 32000
-  ticks; Paxon calls it on a graceful exit; the exact release time is
-  _TODO: verify_ on the oracle);
+  ticks; Paxon calls it on a graceful exit). Measured on the 2000 oracle: the
+  QSO was released 3200.7 s after the call, the peer's polls answered until
+  then (analysis repo `qemu/test-reports/2026-11-05-win11-arm64-oracle-modes.md`,
+  N1);
 - **or it sat idle for 1800.1 s** (`IDLE_RELEASE`, `0x4651` ticks) while neither
   connecting nor connected.
 
