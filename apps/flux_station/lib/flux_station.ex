@@ -30,7 +30,7 @@ defmodule FluxStation do
   """
   use Supervisor
   require Logger
-  alias FluxChannel.{AXIP, AXUDP, DigipeaterNode, FlexApi, KISS, SixPack}
+  alias FluxChannel.{AS296, AXIP, AXUDP, DigipeaterNode, FlexApi, KISS, SixPack}
   alias FluxCore.AX25.Address
   alias FluxCore.Config
   alias FluxCore.Config.Port
@@ -66,20 +66,52 @@ defmodule FluxStation do
   # so two ports of the same transport don't collide on the module id.
   defp port_children(%Port{} = p, %Config{} = config),
     do: [
-      Supervisor.child_spec(channel_spec(p), id: {:channel, p.id}) | digipeater_spec(p, config)
+      Supervisor.child_spec(channel_spec(p, config), id: {:channel, p.id})
+      | digipeater_spec(p, config)
     ]
 
-  defp channel_spec(%Port{transport: :serial} = p),
+  defp channel_spec(%Port{transport: :serial} = p, c),
     do:
-      {KISS.Serial, [device: p.serial, speed: p.speed, crc: p.kiss_crc, name: channel_name(p.id)]}
+      {KISS.Serial,
+       [
+         device: p.serial,
+         speed: p.speed,
+         crc: p.kiss_crc,
+         channel_access: p.channel_access != false,
+         duplex: p.duplex,
+         own_calls: own_calls(c),
+         name: channel_name(p.id)
+       ]}
 
-  defp channel_spec(%Port{transport: :axudp} = p),
+  defp channel_spec(%Port{transport: :as296} = p, c) do
+    a = p.as296 || Config.parse_as296(%{})
+
+    {AS296,
+     [
+       executable: a.executable || as296_executable(),
+       mode: a.mode,
+       txd9600: a.txd9600,
+       txd4800: a.txd4800,
+       txd1200: a.txd1200,
+       pid: a.pid,
+       usb_serial: a.usb_serial,
+       hid_path: a.hid_path,
+       refuse_on_flexnet: a.refuse_on_flexnet,
+       # The FlexNet presence mutex is ours when this station runs the shim.
+       own_shim: c.flexapi == true,
+       duplex: p.duplex,
+       own_calls: own_calls(c),
+       name: channel_name(p.id)
+     ]}
+  end
+
+  defp channel_spec(%Port{transport: :axudp} = p, _c),
     do: {AXUDP, [port: p.port, peers: p.peers, name: channel_name(p.id)]}
 
-  defp channel_spec(%Port{transport: :axip} = p),
+  defp channel_spec(%Port{transport: :axip} = p, _c),
     do: {AXIP, [peers: p.peers, name: channel_name(p.id)]}
 
-  defp channel_spec(%Port{transport: :sixpack} = p),
+  defp channel_spec(%Port{transport: :sixpack} = p, c),
     do:
       {SixPack.Serial,
        [
@@ -87,10 +119,13 @@ defmodule FluxStation do
          speed: p.speed,
          channel: p.sixpack_channel,
          txd: p.txd,
+         baud: p.baud || 1200,
+         duplex: p.duplex,
+         own_calls: own_calls(c),
          name: channel_name(p.id)
        ]}
 
-  defp channel_spec(%Port{} = p),
+  defp channel_spec(%Port{} = p, _c),
     do:
       {KISS.TCP,
        [host: p.host, port: p.port, crc: p.kiss_crc, reconnect: true, name: channel_name(p.id)]}
@@ -196,6 +231,7 @@ defmodule FluxStation do
       case p.transport do
         :serial -> "KISS"
         :sixpack -> "6PACK"
+        :as296 -> "AS296"
         :axudp -> "AXUDP"
         :axip -> "AXIP"
         _ -> "KISS TCP"
@@ -206,6 +242,21 @@ defmodule FluxStation do
   end
 
   defp norm(call), do: call |> Address.parse() |> Address.to_string()
+
+  # This station's calls (mycall, the node call): channel access does not count
+  # them as heard stations.
+  defp own_calls(%Config{} = c), do: Enum.filter([c.mycall, c.node_call], &is_binary/1)
+
+  @doc false
+  # Where the flux_as296 sidecar is when a port names none: $FLUXNET_AS296, else
+  # next to the release (the bundle and the Windows installer put it in the
+  # folder that holds fluxnet/). Public for tests.
+  def as296_executable do
+    exe = if match?({:win32, _}, :os.type()), do: "flux_as296.exe", else: "flux_as296"
+
+    System.get_env("FLUXNET_AS296") ||
+      Path.join(Path.dirname(to_string(:code.root_dir())), exe)
+  end
 
   @doc false
   # The [timing] section for every L2 link the station opens (node sessions and
@@ -309,5 +360,6 @@ defmodule FluxStation do
   defp transport_mod(:axudp), do: AXUDP
   defp transport_mod(:axip), do: AXIP
   defp transport_mod(:sixpack), do: SixPack.Serial
+  defp transport_mod(:as296), do: AS296
   defp transport_mod(_), do: KISS.TCP
 end

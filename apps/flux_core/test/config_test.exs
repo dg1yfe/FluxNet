@@ -83,6 +83,25 @@ defmodule FluxCore.ConfigTest do
       assert c.peers == [{~c"44.0.0.1", 93}]
     end
 
+    test "parses an AS296 port (mode by number or ident, hex pid, selectors)" do
+      c =
+        Config.from_map(%{
+          "port" => [
+            %{"type" => "as296", "mode" => "USB 1212", "txd1200" => 30, "pid" => "0x0607"},
+            %{"type" => "as296", "mode" => 4, "usb_serial" => "A1", "refuse_on_flexnet" => true},
+            %{"type" => "6pack", "serial" => "COM1", "baud" => 9600, "duplex" => true},
+            %{"type" => "serial", "serial" => "COM2", "channel_access" => "none"}
+          ]
+        })
+
+      [a, b, s, k] = c.ports
+      assert a.transport == :as296
+      assert %{mode: 3, txd9600: 12, txd4800: 16, txd1200: 30, pid: 0x0607} = a.as296
+      assert %{mode: 4, usb_serial: "A1", refuse_on_flexnet: true, pid: 0x0296} = b.as296
+      assert s.baud == 9600 and s.duplex and s.as296 == nil
+      assert k.channel_access == false and s.channel_access == nil
+    end
+
     test "parses a 6PACK transport (both type spellings)" do
       for type <- ["6pack", "sixpack"] do
         c =

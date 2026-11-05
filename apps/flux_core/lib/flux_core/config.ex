@@ -19,7 +19,16 @@ defmodule FluxCore.Config.Port do
             digipeat: false,
             neighbors: [],
             # max info bytes per I-frame on this port (N1)
-            paclen: 256
+            paclen: 256,
+            # Channel access (FluxChannel.ChannelAccess): FlexNet's duplex port
+            # mode, the radio's bit rate (6PACK scale), and on/off (nil = the
+            # transport's default).
+            duplex: false,
+            baud: nil,
+            channel_access: nil,
+            # type = "as296": %{mode, txd9600, txd4800, txd1200, pid, usb_serial,
+            # hid_path, executable, refuse_on_flexnet}
+            as296: nil
 
   @type t :: %__MODULE__{}
 end
@@ -82,6 +91,21 @@ defmodule FluxCore.Config do
       port  = 93        # local bind   serial  = "/dev/ttyUSB0"
       peers = ["44.0.0.1:93"]          channel = 0     # ring address 0..7
                                        txd     = 0     # TX delay, 10 ms units
+                                       baud    = 1200  # radio bit rate
+
+      [[port]]                         # AATiS AS296 USB modem
+      type    = "as296"
+      mode    = 0          # 0 9k6 | 1 TX 9k6/RX 1k2 | 2 TX 1k2/RX 9k6 | 3 1k2 | 4 4k8 | 5/6 POCSAG RX
+      txd9600 = 12         # TX delays, 10 ms units (as296.dll defaults 12/16/25)
+      txd4800 = 16
+      txd1200 = 25
+      # pid = 0x0607       # AS607 (untested); usb_serial / hid_path pick one modem
+      # executable = "/path/to/flux_as296"   # default: next to the release
+      # refuse_on_flexnet = true             # Windows: don't open while FlexNet runs
+
+  Channel access (KISS serial, 6PACK, AS296; FlexNet's host-side model, see
+  `FluxChannel.ChannelAccess`): `duplex = true` skips carrier sense;
+  `channel_access = "none"` turns it off for the port.
   """
 
   alias FluxCore.Config.Port
@@ -296,9 +320,72 @@ defmodule FluxCore.Config do
       txd: get(pm, "txd", d.txd),
       digipeat: get(pm, "digipeat", d.digipeat),
       neighbors: get(pm, "neighbors", d.neighbors),
-      paclen: parse_paclen(get(pm, "paclen", d.paclen))
+      paclen: parse_paclen(get(pm, "paclen", d.paclen)),
+      duplex: get(pm, "duplex", d.duplex) == true,
+      baud: parse_pos_int(get(pm, "baud", d.baud)),
+      channel_access: parse_ca(get(pm, "channel_access", nil)),
+      as296: if(get(pm, "type", nil) == "as296", do: parse_as296(pm), else: nil)
     }
   end
+
+  defp parse_pos_int(n) when is_integer(n) and n > 0, do: n
+  defp parse_pos_int(_), do: nil
+
+  # "flexnet" (or true) = on, "none" (or false) = off, absent = the transport's default.
+  defp parse_ca(v) when v in ["flexnet", true], do: true
+  defp parse_ca(v) when v in ["none", "off", false], do: false
+  defp parse_ca(_), do: nil
+
+  # The as296.dll mode idents ("USB 9696" ...) and numbers 0..6.
+  @as296_modes %{
+    "9696" => 0,
+    "9612" => 1,
+    "1296" => 2,
+    "1212" => 3,
+    "4848" => 4,
+    "pocs" => 5,
+    "poci" => 6
+  }
+
+  @doc false
+  # Public for tests.
+  def parse_as296(pm) do
+    %{
+      mode: as296_mode(Map.get(pm, "mode", 0)),
+      txd9600: byte_or(Map.get(pm, "txd9600"), 12),
+      txd4800: byte_or(Map.get(pm, "txd4800"), 16),
+      txd1200: byte_or(Map.get(pm, "txd1200"), 25),
+      pid: as296_pid(Map.get(pm, "pid", 0x0296)),
+      usb_serial: str_or_nil(Map.get(pm, "usb_serial")),
+      hid_path: str_or_nil(Map.get(pm, "hid_path")),
+      executable: str_or_nil(Map.get(pm, "executable")),
+      refuse_on_flexnet: Map.get(pm, "refuse_on_flexnet", false) == true
+    }
+  end
+
+  defp as296_mode(m) when is_integer(m) and m in 0..6, do: m
+
+  defp as296_mode(m) when is_binary(m),
+    do: Map.get(@as296_modes, m |> String.downcase() |> String.replace_prefix("usb ", ""), 0)
+
+  defp as296_mode(_), do: 0
+
+  defp as296_pid(p) when is_integer(p) and p in 0..0xFFFF, do: p
+
+  defp as296_pid("0x" <> hex) do
+    case Integer.parse(hex, 16) do
+      {n, ""} when n in 0..0xFFFF -> n
+      _ -> 0x0296
+    end
+  end
+
+  defp as296_pid(_), do: 0x0296
+
+  defp byte_or(n, _d) when is_integer(n) and n in 0..255, do: n
+  defp byte_or(_, d), do: d
+
+  defp str_or_nil(s) when is_binary(s) and s != "", do: s
+  defp str_or_nil(_), do: nil
 
   # paclen: a positive integer of info bytes (N1); anything else -> 256.
   defp parse_paclen(n) when is_integer(n) and n > 0, do: n
@@ -331,6 +418,7 @@ defmodule FluxCore.Config do
   defp transport_type("axip", _serial), do: :axip
   defp transport_type("6pack", _serial), do: :sixpack
   defp transport_type("sixpack", _serial), do: :sixpack
+  defp transport_type("as296", _serial), do: :as296
   # No explicit type: infer serial if a device was given, else TCP.
   defp transport_type(_other, serial) when is_binary(serial), do: :serial
   defp transport_type(_other, _serial), do: :tcp

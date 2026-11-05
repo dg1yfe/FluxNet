@@ -60,6 +60,50 @@ defmodule FluxStationTest do
     assert is_integer(FluxChannel.AXUDP.port(channel))
   end
 
+  @as296_exe Path.expand(
+               "../../../sidecar/flux_as296/target/debug/flux_as296" <>
+                 if(match?({:win32, _}, :os.type()), do: ".exe", else: ""),
+               __DIR__
+             )
+
+  test "an as296 port whose sidecar is missing stays down; the station runs" do
+    config =
+      Config.from_map(%{
+        "mycall" => "AS-1",
+        "port" => [
+          %{"type" => "axudp", "port" => 0},
+          %{"type" => "as296", "executable" => "/nonexistent/flux_as296"}
+        ]
+      })
+
+    start_supervised!({FluxStation, config})
+    assert Process.whereis(FluxStation.channel_name(0)) != nil
+    assert Process.whereis(FluxStation.channel_name(1)) == nil
+  end
+
+  test "an as296 port starts the AS296 channel with its config" do
+    if not File.exists?(@as296_exe), do: flunk_skip()
+
+    System.put_env("FLUX_AS296_FAKE", "loopback")
+    on_exit(fn -> System.delete_env("FLUX_AS296_FAKE") end)
+
+    config =
+      Config.from_map(%{
+        "mycall" => "AS-1",
+        "port" => [%{"type" => "as296", "mode" => 3, "executable" => @as296_exe}]
+      })
+
+    start_supervised!({FluxStation, config})
+    ch = Process.whereis(FluxStation.channel_name(0))
+    assert ch != nil
+    Process.sleep(200)
+    assert %{mode: 3} = FluxChannel.AS296.info(ch)
+    assert FluxStation.port_ident(hd(config.ports)) == "AS296"
+  end
+
+  # The sidecar binary is built by CI before mix test; locally it may not be.
+  defp flunk_skip, do: IO.puts("skipped: flux_as296 not built (#{@as296_exe})")
+
   test "starts a channel (and per-port digipeater) for each port of a multi-port config", %{
     port: port
   } do

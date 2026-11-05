@@ -14,7 +14,10 @@ defmodule FluxCore.FlexNetImport do
   on Windows). Drivers with a clean FluxNet equivalent map directly; the rest are
   emitted as review comments (nothing is silently dropped):
 
-    * `6PACK.DLL` → `type = "sixpack"` (Port→serial, COM Baudrate→speed, TxDelays→txd)
+    * `6PACK.DLL` → `type = "sixpack"` (Port→serial, COM Baudrate→speed, TxDelays→txd,
+      Baudrates→baud, Modes bit 7→duplex)
+    * `as296.dll` → `type = "as296"` (Mode, TxD9600/TxD4800/TxD1200 1:1, with the DLL's
+      defaults and clamps)
     * `KISS.DLL`  → `type = "serial"`  (Port→serial, Baudrate→speed, `Mode`&0x2→`crc="rmnc"`)
     * `axip.dll`  → `type = "axudp"`   (bind `Port` + `Destinations[]`/`Destination Ports[]` → `peers`)
     * `PR430.DLL` (soundcard), `ipx.dll` (obsolete), the node (`flxnod32`) → comments
@@ -279,6 +282,9 @@ defmodule FluxCore.FlexNetImport do
       d when d in ["axip.dll", "axip"] ->
         {:port, axip_port(n, v)}
 
+      d when d in ["as296.dll", "as296"] ->
+        {:port, as296_port(n, v)}
+
       "pr430.dll" ->
         {:note,
          "channel #{n}: PR430 soundcard modem — no direct FluxNet transport; add a soundmodem/KISS [[port]] by hand"}
@@ -306,9 +312,46 @@ defmodule FluxCore.FlexNetImport do
       speed: int(v, "COM Baudrate"),
       channel: 0,
       txd: txdelay(v),
+      # REG_BINARY u16 per channel (channel-6pack.md): Baudrates = HF baud / 100,
+      # Modes bit 7 = duplex. Little-endian is _inferred_ (x86).
+      baud: with(b when is_integer(b) and b > 0 <- u16_0(v, "Baudrates"), do: b * 100),
+      duplex: with(m when is_integer(m) <- u16_0(v, "Modes"), do: Bitwise.band(m, 0x80) != 0),
       note:
         "6PACK on #{str(v, "Port") || "COM?"} (ring of #{int(v, "Channels") || 1} TNC[s]); channel/txd may need per-ring tuning"
     }
+  end
+
+  # as296.dll (channel-as296.md §3): REG_DWORD Mode/TxD9600/TxD4800/TxD1200,
+  # read with the DLL's own defaults and clamps, including its bug: an
+  # out-of-range TxD4800 falls back to 12 (the 9600 default), not 16.
+  defp as296_port(n, v) do
+    dword = fn k -> with(x when is_integer(x) <- v[k], do: x) end
+
+    mode = with m when is_integer(m) and m in 0..6 <- dword.("Mode"), do: m, else: (_ -> 0)
+    t = fn k, default, clamp_to -> clamp_txd(dword.(k), default, clamp_to) end
+
+    %{
+      id: n,
+      type: "as296",
+      mode: mode,
+      txd9600: t.("TxD9600", 12, 12),
+      txd4800: t.("TxD4800", 16, 12),
+      txd1200: t.("TxD1200", 25, 25),
+      note:
+        "AATiS AS296 USB modem (mode #{mode}); needs the flux_as296 sidecar. " <>
+          "Do not run FlexNet with as296.dll at the same time"
+    }
+  end
+
+  defp clamp_txd(nil, default, _clamp_to), do: default
+  defp clamp_txd(x, _default, clamp_to) when x > 255, do: clamp_to
+  defp clamp_txd(x, _default, _clamp_to), do: x
+
+  defp u16_0(v, k) do
+    case v[k] do
+      <<lo, hi, _::binary>> -> lo + hi * 256
+      _ -> nil
+    end
   end
 
   defp kiss_port(n, v) do
@@ -423,6 +466,12 @@ defmodule FluxCore.FlexNetImport do
         kv("port", p[:port]),
         kv("channel", p[:channel]),
         kv("txd", p[:txd]),
+        kv("mode", p[:mode]),
+        kv("txd9600", p[:txd9600]),
+        kv("txd4800", p[:txd4800]),
+        kv("txd1200", p[:txd1200]),
+        kv("baud", p[:baud]),
+        kv("duplex", p[:duplex]),
         peers_kv(p[:peers])
       ]
       |> Enum.reject(&is_nil/1)
@@ -441,6 +490,7 @@ defmodule FluxCore.FlexNetImport do
 
   defp kv(_k, nil), do: nil
   defp kv(k, v) when is_integer(v), do: "#{k} = #{v}"
+  defp kv(k, v) when is_boolean(v), do: "#{k} = #{v}"
   defp kv(k, v) when is_binary(v), do: ~s(#{k} = "#{v}")
 
   defp peers_kv(nil), do: nil

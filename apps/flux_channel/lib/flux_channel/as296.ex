@@ -112,6 +112,21 @@ defmodule FluxChannel.AS296 do
   @impl GenServer
   def init(opts) do
     exe = Keyword.fetch!(opts, :executable)
+
+    if is_binary(exe) and File.exists?(exe) do
+      start(exe, opts)
+    else
+      # Not fatal for the station: this port stays down, the others run.
+      Logger.error(
+        "[as296] sidecar #{inspect(exe)} not found; this port is not started " <>
+          "(set `executable` in its [[port]] or FLUXNET_AS296)"
+      )
+
+      :ignore
+    end
+  end
+
+  defp start(exe, opts) do
     mode = Keyword.get(opts, :mode, 0)
 
     unless mode in 0..6 do

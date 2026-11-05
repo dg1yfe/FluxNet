@@ -63,6 +63,48 @@ defmodule FluxCore.FlexNetImportTest do
     assert toml =~ ~s(mycall = "N0CALL-1")
   end
 
+  test "as296.dll maps 1:1, with the DLL's defaults and clamps" do
+    chans = [
+      %{
+        channel: 0,
+        values: %{
+          "DLL" => "AS296.DLL",
+          "Mode" => 4,
+          "TxD9600" => 10,
+          "TxD4800" => 300,
+          "TxD1200" => 30
+        }
+      },
+      # nothing stored: the DLL's defaults; Mode out of range -> 0
+      %{channel: 1, values: %{"DLL" => "as296.dll", "Mode" => 9}}
+    ]
+
+    {:ok, map} = Toml.decode(FlexNetImport.to_toml(chans))
+    [a, b] = Config.from_map(map).ports
+    assert a.transport == :as296
+    # TxD4800 > 255 falls back to 12, as296.dll's clamp bug (channel-as296.md §3)
+    assert %{mode: 4, txd9600: 10, txd4800: 12, txd1200: 30} = a.as296
+    assert %{mode: 0, txd9600: 12, txd4800: 16, txd1200: 25} = b.as296
+  end
+
+  test "6PACK Baudrates and Modes (u16 per channel) become baud and duplex" do
+    chans = [
+      %{
+        channel: 0,
+        values: %{
+          "DLL" => "6PACK.DLL",
+          "Port" => "COM1",
+          "Baudrates" => <<96, 0, 12, 0>>,
+          "Modes" => <<0x80, 0, 0, 0>>
+        }
+      }
+    ]
+
+    {:ok, map} = Toml.decode(FlexNetImport.to_toml(chans))
+    [p] = Config.from_map(map).ports
+    assert p.baud == 9600 and p.duplex == true
+  end
+
   test "the emitted TOML is valid FluxNet config (round-trips through Config)" do
     {:ok, map} = Toml.decode(FlexNetImport.to_toml(sample()))
     config = Config.from_map(map)
