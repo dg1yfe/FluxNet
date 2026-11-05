@@ -26,6 +26,11 @@ defmodule FluxChannel.FlexApiTest do
       assert {:disconnect, 3, :abort} = Protocol.decode_action(<<0x14, 3::little-16, 1>>)
       assert {:disconnect, 3, :flush} = Protocol.decode_action(<<0x14, 3::little-16>>)
       assert {:monitor_set, true} = Protocol.decode_action(<<0x17, 1>>)
+      assert {:set_pid, 4, 0xCC} = Protocol.decode_action(<<0x15, 4::little-16, 0xCC>>)
+
+      assert {:resp_dm, 1, "N0PAX-3", "N0NOD DB0ABC"} =
+               Protocol.decode_action(<<0x16, 1, "N0PAX-3\0N0NOD DB0ABC">>)
+
       assert {:unknown, 0x7F, ""} = Protocol.decode_action(<<0x7F>>)
     end
 

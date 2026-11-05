@@ -19,6 +19,8 @@ defmodule FluxChannel.FlexApi.Protocol do
   @a_send 0x11
   @a_send_ui 0x12
   @a_disconnect 0x14
+  @a_set_pid 0x15
+  @a_resp_dm 0x16
   @a_monitor_set 0x17
 
   # Push tags (core → sidecar).
@@ -38,6 +40,8 @@ defmodule FluxChannel.FlexApi.Protocol do
           | {:send_ui, port :: byte(), path :: binary(), pid :: byte(), data :: binary()}
           | {:disconnect, qso :: non_neg_integer(), :flush | :abort}
           | {:monitor_set, on? :: boolean()}
+          | {:set_pid, qso :: non_neg_integer(), pid :: byte()}
+          | {:resp_dm, port :: byte(), own :: binary(), path :: binary()}
           | {:unknown, tag :: byte(), body :: binary()}
 
   @typedoc "A push the core sends toward the sidecar's mirror."
@@ -80,6 +84,16 @@ defmodule FluxChannel.FlexApi.Protocol do
     do: {:disconnect, qso, :flush}
 
   def decode_action(<<@a_monitor_set, on, _::binary>>), do: {:monitor_set, on != 0}
+
+  # SET_PID = {u16 qso; u8 pid} (l2_set_pid)
+  def decode_action(<<@a_set_pid, qso::little-16, pid, _::binary>>), do: {:set_pid, qso, pid}
+
+  # RESP_DM = {u8 port; own NUL; path} (l2_resp_dm)
+  def decode_action(<<@a_resp_dm, port, rest::binary>>) do
+    {own, path} = split_cstr(rest)
+    {:resp_dm, port, own, path}
+  end
+
   def decode_action(<<tag, body::binary>>), do: {:unknown, tag, body}
 
   @doc "Encode a push descriptor into a body for the sidecar."

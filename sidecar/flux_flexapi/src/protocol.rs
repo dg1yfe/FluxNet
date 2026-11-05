@@ -14,6 +14,16 @@ pub mod cmd {
     pub const L2_CHECK_PATH: u8 = 0x04;
     pub const L2_GET_SABM: u8 = 0x05;
     pub const L2_IALLOC: u8 = 0x08;
+    pub const L2_SEND_CHAR: u8 = 0x0A;
+    pub const GET_TIC: u8 = 0x0D;
+    pub const APPL_WATCHDOG: u8 = 0x0E;
+    pub const L2_ACK_MONITOR: u8 = 0x13;
+    pub const L2_RESP_DM: u8 = 0x1B;
+    pub const L2_SET_PID: u8 = 0x1C;
+    pub const GET_STAT: u8 = 0x26;
+    pub const L1_VERSION: u8 = 0x2B;
+    pub const L2_REPORT_MH: u8 = 0x2F;
+    pub const CHUSED: u8 = 0x3C;
     pub const L2_PUTS: u8 = 0x09;
     pub const L2_GET_I: u8 = 0x0B;
     pub const L2_GET_F: u8 = 0x0C;

@@ -38,6 +38,10 @@ pub mod action {
     pub const SEND_UI: u8 = 0x12;
     pub const DISCONNECT: u8 = 0x14;
     pub const MONITOR_SET: u8 = 0x17;
+    /// `{u16 qso; u8 pid}` (l2_set_pid)
+    pub const SET_PID: u8 = 0x15;
+    /// `{u8 port; own NUL; path}` (l2_resp_dm)
+    pub const RESP_DM: u8 = 0x16;
 }
 
 /// Push tags (core → sidecar).
@@ -439,11 +443,16 @@ fn split_cstr(b: &[u8]) -> (String, &[u8]) {
 pub struct BridgedCore {
     actions: Arc<dyn ActionOut>,
     state: SharedState,
+    started: std::time::Instant,
 }
 
 impl BridgedCore {
     pub fn new(actions: Arc<dyn ActionOut>, state: SharedState) -> Self {
-        Self { actions, state }
+        Self {
+            actions,
+            state,
+            started: std::time::Instant::now(),
+        }
     }
     fn emit(&self, tag: u8, rest: &[u8]) {
         let mut b = Vec::with_capacity(1 + rest.len());
@@ -590,6 +599,40 @@ impl CoreClient for BridgedCore {
 
     fn ch_state(&mut self, chan: u8) -> u8 {
         self.lock().ch_state(chan)
+    }
+
+    fn set_pid(&mut self, qso: u16, pid: u8) {
+        let mut r = qso.to_le_bytes().to_vec();
+        r.push(pid);
+        self.emit(action::SET_PID, &r);
+    }
+
+    /// `l2_resp_dm` (0x1B): DM to `+0x00` from `+0x07` via the digis, on port
+    /// `+0x10` (the descriptor's addressing, as for a connect).
+    fn resp_dm(&mut self, d: &[u8]) {
+        let own = d
+            .get(desc::OWN..desc::OWN + callsign::CALL_LEN)
+            .map(callsign::decode)
+            .unwrap_or_default();
+        let mut r = vec![d.get(desc::PORT).copied().unwrap_or(0)];
+        r.extend_from_slice(own.trim().as_bytes());
+        r.push(0);
+        r.extend_from_slice(decode_path(d).as_bytes());
+        self.emit(action::RESP_DM, &r);
+    }
+
+    /// `get_tic` (0x0D): the 2002 kernel returns a global (`DAT_1000c660`) and
+    /// runs a 10 ms master loop, so a 10 ms tick is _inferred_ (unit _TODO:
+    /// verify_). Counts from sidecar start, wrapping at 16 bits.
+    fn get_tic(&mut self) -> u16 {
+        (self.started.elapsed().as_millis() / 10) as u16
+    }
+
+    /// `chused` (0x3C): 1 if the station serves this channel (it has an ident
+    /// from ax_init), else 0. The original's meaning ("channel in use?", NT) is
+    /// only partly known (_TODO: verify_).
+    fn chused(&mut self, chan: u8) -> u8 {
+        self.lock().idents.contains_key(&chan) as u8
     }
 
     fn ch_active(&mut self, chan: u8) -> u8 {
@@ -951,6 +994,33 @@ mod tests {
         assert_eq!(r.data, build_descriptor(b"N0PAX-3", b"N0NOD").to_vec());
         // Paxon's own-call check compares strcall(desc+0x00) with MyCall.
         assert_ne!(&r.data[0x00..0x07], &r.data[0x07..0x0e], "peer != own");
+    }
+
+    #[test]
+    fn set_pid_resp_dm_and_chused_reach_the_core() {
+        let (mut core, actions, state) = setup();
+        core.set_pid(4, 0xCC);
+        let mut d = build_descriptor(b"N0PAX-3", b"N0NOD via DB0ABC");
+        d[desc::PORT] = 1;
+        core.resp_dm(&d);
+        {
+            let sent = actions.0.lock().unwrap();
+            assert_eq!(sent[0], vec![action::SET_PID, 4, 0, 0xCC]);
+            assert_eq!(
+                sent[1],
+                [&[action::RESP_DM, 1], b"N0PAX-3\0N0NOD DB0ABC".as_ref()].concat()
+            );
+        }
+        assert_eq!(core.chused(0), 0, "unknown channel");
+        apply_push(b"\x85\x00KISS\0", &state);
+        assert_eq!(core.chused(0), 1);
+    }
+
+    #[test]
+    fn get_tic_counts_up_in_10ms_units() {
+        let (mut core, _, _) = setup();
+        core.started -= std::time::Duration::from_millis(1234);
+        assert!((123..=130).contains(&core.get_tic()));
     }
 
     #[test]

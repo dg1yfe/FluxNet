@@ -235,6 +235,63 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             Reply::ok_empty()
         }
 
+        // l2_send_char: {u16 qso; u8 ch} -> one byte on the link (link PID)
+        cmd::L2_SEND_CHAR => match (u16_at(req, 0), req.get(2)) {
+            (Some(qso), Some(&ch)) => {
+                core.send_frame(qso, 0, &[ch]);
+                Reply::ok_empty()
+            }
+            _ => Reply::fail(),
+        },
+
+        // l2_set_pid: {u16 qso; u8 pid}
+        cmd::L2_SET_PID => match (u16_at(req, 0), req.get(2)) {
+            (Some(qso), Some(&pid)) => {
+                core.set_pid(qso, pid);
+                Reply::ok_empty()
+            }
+            _ => Reply::fail(),
+        },
+
+        // l2_resp_dm: FRAME desc[96] (in a 512-byte buffer) -> DM to it
+        cmd::L2_RESP_DM => {
+            if req.len() < FRAME_DESC_LEN {
+                return Reply::fail();
+            }
+            core.resp_dm(&req[..FRAME_DESC_LEN]);
+            Reply::ok_empty()
+        }
+
+        // get_tic: () -> u16
+        cmd::GET_TIC => Reply::ok(core.get_tic().to_le_bytes().to_vec()),
+
+        // appl_watchdog ({u16}) and l2_ack_monitor (()): no-op stubs on the NT
+        // kernel (flexnet.dll dispatch table -> 0x10003e18; core-flexnet-dll.md).
+        // Our l2_get_monitor already consumes the entry it returns.
+        cmd::APPL_WATCHDOG | cmd::L2_ACK_MONITOR => Reply::ok_empty(),
+
+        // get_stat: {u8 chan; u8 del} -> 40 bytes = the channel driver's 10 x u32
+        // statistics (driver cmd 0x0B; field meanings are per driver, not known).
+        // FluxNet keeps no such driver counters yet: all zero (_TODO: real counters).
+        cmd::GET_STAT => Reply::ok(vec![0u8; 40]),
+
+        // l1_version: {u8 chan} -> ASCIIZ (the client reads <= 20 B). The channel
+        // driver's version string in the original; FluxNet's own version here.
+        cmd::L1_VERSION => {
+            let mut v = format!("FluxNet {}", env!("CARGO_PKG_VERSION")).into_bytes();
+            v.truncate(19);
+            v.push(0);
+            Reply::ok(v)
+        }
+
+        // chused: {u8 chan} -> u8
+        cmd::CHUSED => Reply::ok(vec![core.chused(req.first().copied().unwrap_or(0))]),
+
+        // l2_report_mh: the 20-byte MHeard record layout is not confirmed
+        // (analysis node-persistence.md TODO). Explicit status 0 = "no entry"
+        // rather than an invented record.
+        cmd::L2_REPORT_MH => Reply::fail(),
+
         // check_node: status 0, no data = "no node module" (FLEXCTL: status =
         // node_flag). Explicit on purpose: status 1 would put every client into
         // node mode, where l2_fconnect refuses unless desc[0x10] == 0x10.
@@ -424,6 +481,52 @@ mod tests {
             (42, 0x36, 1, 0)
         );
         assert!(core.initialized);
+    }
+
+    #[test]
+    fn simple_opcodes_decode_their_requests() {
+        let mut core = MockCore::default();
+        // l2_send_char {u16 qso; u8 ch}
+        assert_eq!(
+            dispatch(cmd::L2_SEND_CHAR, &[3, 0, b'x'], &mut core).status,
+            STATUS_OK
+        );
+        assert_eq!(
+            core.sent,
+            vec![(3u16, vec![0, b'x'])],
+            "pid 0 = link PID, one byte"
+        );
+        assert_eq!(
+            dispatch(cmd::L2_SEND_CHAR, &[3, 0], &mut core).status,
+            STATUS_FAIL
+        );
+        // get_tic u16, appl_watchdog / l2_ack_monitor no-ops, get_stat 40 B
+        assert_eq!(dispatch(cmd::GET_TIC, &[], &mut core).data.len(), 2);
+        for c in [cmd::APPL_WATCHDOG, cmd::L2_ACK_MONITOR] {
+            let r = dispatch(c, &[0, 0], &mut core);
+            assert_eq!((r.status, r.data.len()), (STATUS_OK, 0));
+        }
+        assert_eq!(
+            dispatch(cmd::GET_STAT, &[0, 0], &mut core).data,
+            vec![0u8; 40]
+        );
+        // l1_version: ASCIIZ <= 20
+        let v = dispatch(cmd::L1_VERSION, &[0], &mut core).data;
+        assert!(v.starts_with(b"FluxNet ") && v.len() <= 20 && v.last() == Some(&0));
+        // l2_report_mh: status 0 (layout unconfirmed)
+        assert_eq!(
+            dispatch(cmd::L2_REPORT_MH, &[0], &mut core).status,
+            STATUS_FAIL
+        );
+        // malformed set_pid / resp_dm
+        assert_eq!(
+            dispatch(cmd::L2_SET_PID, &[1], &mut core).status,
+            STATUS_FAIL
+        );
+        assert_eq!(
+            dispatch(cmd::L2_RESP_DM, &[0; 10], &mut core).status,
+            STATUS_FAIL
+        );
     }
 
     #[test]

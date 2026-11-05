@@ -59,6 +59,8 @@ defmodule FluxChannel.FlexApi.LinkBackend do
        link_opts: Keyword.get(opts, :link_opts, []),
        router: Keyword.get(opts, :router),
        qsos: %{},
+       # l2_set_pid per QSO, for sends that name no PID (l2_puts, send_char)
+       qso_pid: %{},
        links: %{},
        monitoring: false,
        monitor_subscribed: false
@@ -117,10 +119,42 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     end
   end
 
-  # l2_send_frame / l2_puts: pid 0 = the link's own PID.
+  # l2_send_frame / l2_puts: pid 0 = the QSO's PID (l2_set_pid, else the link's).
   def handle_action({:send, qso, pid, data}, state) do
     with %{^qso => link} <- state.qsos do
-      if pid == 0, do: Link.send_data(link, data), else: Link.send_data(link, data, pid)
+      case if(pid == 0, do: state.qso_pid[qso], else: pid) do
+        nil -> Link.send_data(link, data)
+        p -> Link.send_data(link, data, p)
+      end
+    end
+
+    {[], state}
+  end
+
+  def handle_action({:set_pid, qso, pid}, state),
+    do: {[], %{state | qso_pid: Map.put(state.qso_pid, qso, pid)}}
+
+  # l2_resp_dm: a DM response to the descriptor's address (+0x00 peer, +0x07
+  # own, digis, port). A transmission, so the own call is checked like a
+  # connect's. F = 1: a DM usually answers a polled SABM/DISC (_inferred_).
+  def handle_action({:resp_dm, port, own, path}, state) do
+    own = source_call(%{own: own}, state)
+
+    with true <- own_call?(own, state),
+         [dest | digis] <- String.split(path) do
+      {mod, ch} = channel_for(state, port)
+
+      frame = %{
+        Frame.dm(true)
+        | dest: Address.parse(dest),
+          src: Address.parse(own),
+          digis: Enum.map(digis, &Address.parse/1)
+      }
+
+      mod.send_frame(ch, Frame.encode(frame))
+    else
+      _ ->
+        Logger.warning("[flexapi] l2_resp_dm from #{inspect(own)} to #{inspect(path)} not sent")
     end
 
     {[], state}
@@ -273,7 +307,8 @@ defmodule FluxChannel.FlexApi.LinkBackend do
         state = %{
           state
           | qsos: Map.delete(state.qsos, qso),
-            links: Map.delete(state.links, link)
+            links: Map.delete(state.links, link),
+            qso_pid: Map.delete(state.qso_pid, qso)
         }
 
         {[{:link_state, qso, @disconnected}], state}

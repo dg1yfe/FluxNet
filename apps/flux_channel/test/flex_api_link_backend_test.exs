@@ -159,6 +159,32 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     assert pushes == [{:link_state, 1, 5}]
   end
 
+  test "l2_set_pid applies to sends that name no PID", %{bstate: bstate, peer: peer, chb: chb} do
+    :ok = BusChannel.monitor(chb, self())
+
+    {[{:link_state, 1, 2}], bstate} =
+      LinkBackend.handle_action({:connect, 1, 0, "DB0PR", meta("DB0ME")}, bstate)
+
+    {[{:link_state, 1, 5}], bstate} = feed_backend(bstate, peer)
+    {[], bstate} = LinkBackend.handle_action({:set_pid, 1, 0xCC}, bstate)
+    {[], _} = LinkBackend.handle_action({:send, 1, 0, "ip"}, bstate)
+
+    assert_receive {:ax25_monitor, %Frame{type: :i, info: "ip", pid: 0xCC}}, 2000
+  end
+
+  test "l2_resp_dm sends a DM to the descriptor's address, own call checked", %{
+    bstate: bstate,
+    chb: chb
+  } do
+    :ok = BusChannel.monitor(chb, self())
+    {[], bstate} = LinkBackend.handle_action({:resp_dm, 0, "N0PAX", "DB0PR"}, bstate)
+    {[], _} = LinkBackend.handle_action({:resp_dm, 0, "DB0ME-2", "DB0PR"}, bstate)
+
+    # the first DM on the air is the valid one: the foreign-call one was not sent
+    assert_receive {:ax25_monitor, %Frame{type: :dm} = dm}, 2000
+    assert {dm.dest.call, dm.src.call, dm.src.ssid} == {"DB0PR", "DB0ME", 2}
+  end
+
   test "abort (l2_bef func 3) sends DM and reports the QSO disconnected", %{
     bstate: bstate,
     peer: peer

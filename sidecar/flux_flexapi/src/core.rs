@@ -45,6 +45,18 @@ pub trait CoreClient {
     fn get_sabm(&mut self, call: &str) -> u16;
     fn stat(&mut self, func: u8, val: u16) -> u16;
     fn ch_state(&mut self, chan: u8) -> u8;
+    /// `l2_set_pid`: the PID for `qso`'s following I-frames.
+    fn set_pid(&mut self, _qso: u16, _pid: u8) {}
+    /// `l2_resp_dm`: send a DM to the descriptor's address.
+    fn resp_dm(&mut self, _desc: &[u8]) {}
+    /// `get_tic`: a free-running u16 tick.
+    fn get_tic(&mut self) -> u16 {
+        0
+    }
+    /// `chused`: is channel `chan` in use (configured)?
+    fn chused(&mut self, _chan: u8) -> u8 {
+        0
+    }
     fn ch_active(&mut self, chan: u8) -> u8;
     fn get_ident(&mut self, chan: u8) -> [u8; 20];
     /// Read a per-channel parameter (`param::CHMODE`/`TXDELAY`/`CHBAUD`).
