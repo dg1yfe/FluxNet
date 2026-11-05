@@ -21,6 +21,8 @@ features = [
     "Win32_System_Threading",      # OpenEventA / CreateMutexA / Wait / SetEvent / ReleaseMutex
     "Win32_System_WindowsProgramming", # OpenMutexA lives here, not in Threading
     "Win32_Security",              # SECURITY_ATTRIBUTES that gates CreateMutexA
+    "Win32_System_Registry",       # debug-log switch (HKCU\Software\FluxNet\flxapi32)
+    "Win32_System_SystemInformation", # GetLocalTime for log timestamps
 ]
 
 [profile.release]

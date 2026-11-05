@@ -56,6 +56,39 @@ them, all connected-mode: `ax_init/ax_exit`, `build_frame/build_call/strcall`,
   (`build_call`/`strcall`). These remain stubs until then.
 - **Later.** Router/IP/node/config exports for FLEXCTL + its plugins.
 
+## Finding the server (namespace contract)
+
+The client follows the rule in [`flux_flexapi/README.md`](../flux_flexapi/README.md)
+("Object names and sessions"): **`Global\` first** (presence `Global\FlexNet-Controller`
+or `Global\FlexNet Kernel`: a station running as a service, or an elevated `nt`
+station), **else session-local** (presence `FlexNet-Controller`: tray launcher /
+`start.bat` in this session), else no server. All objects then use that one prefix
+(`FlexNet API RAM/Request/Reply`, and `CreateMutexA` of `FlexNet API Mutex`). The
+probe re-runs on every reconnect. `FLUX_FLXAPI_NAMESPACES=local,global` overrides the
+order (diagnostics only).
+
+## Mailbox robustness
+
+Per call: `ResetEvent(Reply)` before the request (a left-over signal must not
+complete the next call), then wait in 50 ms slices until **our** reply is complete
+(`cmd` cleared, `ack == req id`, `cmd_echo == cmd`), re-checking the server's
+presence between slices. Request id = `GetCurrentThreadId()`. A dead server ends a
+call at once; a call that finds the server gone reconnects (re-probing the
+namespaces) and replays `ax_init` if the app had initialised; a timeout drops the
+connection. Unit-tested against a simulated server (`cargo test`).
+
+## Debug log (off by default)
+
+One line per API call (export, arguments, result) plus mailbox events:
+`setx FLUX_FLXAPI_LOG C:\Temp\flxapi32.log` (or `1` for `%TEMP%\flxapi32.log`), or
+`reg add HKCU\Software\FluxNet\flxapi32 /v LogFile /t REG_SZ /d C:\Temp\flxapi32.log`.
+
+## Lab build on a non-Windows host
+
+`./build-lab-i686-gnu.sh` cross-builds the DLL with MinGW (`i686-pc-windows-gnu`) for
+testing in a VM. Releases stay `i686-pc-windows-msvc` (below). See the script for
+the SJLJ/`_Unwind_Resume` quirk.
+
 ## Build
 
 Built by [`dist/build.ps1`](../../dist/build.ps1) (`rustup target add

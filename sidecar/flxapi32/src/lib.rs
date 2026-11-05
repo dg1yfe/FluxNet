@@ -18,7 +18,11 @@
 //! caller-cleanup regardless of arity).
 
 #![allow(non_snake_case)]
+// FFI: every export is called from C with caller-owned pointers; marking them
+// `unsafe extern` would not change the ABI or the contract, so allow the lint.
+#![allow(clippy::not_unsafe_ptr_arg_deref)]
 
+mod log;
 mod mailbox;
 
 use std::cell::UnsafeCell;
@@ -27,8 +31,8 @@ use std::cell::UnsafeCell;
 // back a pointer into a reused buffer that the caller consumes before the next call;
 // a thread-local matches that lifetime without cross-thread races.
 thread_local! {
-    static VER_BUF: UnsafeCell<[u8; 128]> = UnsafeCell::new([0u8; 128]);
-    static IDENT_BUF: UnsafeCell<[u8; 32]> = UnsafeCell::new([0u8; 32]);
+    static VER_BUF: UnsafeCell<[u8; 128]> = const { UnsafeCell::new([0u8; 128]) };
+    static IDENT_BUF: UnsafeCell<[u8; 32]> = const { UnsafeCell::new([0u8; 32]) };
 }
 
 /// Copy `data` (NUL-terminated) into a thread-local and return a pointer to it.
@@ -69,25 +73,35 @@ unsafe fn cstr_arg(p: *const u8) -> Vec<u8> {
 /// `char ax_init(void)` — connect to the kernel; nonzero = a kernel is present.
 #[no_mangle]
 pub extern "C" fn ax_init() -> u32 {
-    if !mailbox::ensure_connected() {
-        return 0;
-    }
-    let mut out = [0u8; 1];
-    if mailbox::call(0x36, &[], &mut out) != 0 {
-        if out[0] != 0 {
-            out[0] as u32
-        } else {
-            1
-        }
-    } else {
+    let r = if !mailbox::ensure_connected() {
         0
+    } else {
+        let mut out = [0u8; 1];
+        if mailbox::call(0x36, &[], &mut out) != 0 {
+            if out[0] != 0 {
+                out[0] as u32
+            } else {
+                1
+            }
+        } else {
+            0
+        }
+    };
+    if r != 0 {
+        mailbox::mark_session();
     }
+    log::line(&format!(
+        "ax_init() -> {r} (profile {})",
+        mailbox::connected_profile().unwrap_or("none")
+    ));
+    r
 }
 
 /// `void ax_exit(void)`.
 #[no_mangle]
 pub extern "C" fn ax_exit() {
-    let _ = mailbox::call(0x01, &[], &mut []);
+    let st = mailbox::call(0x01, &[], &mut []);
+    log::line(&format!("ax_exit() status={st}"));
 }
 
 /// `char *l2_version(void)` — the kernel version string Paxon shows as
@@ -101,6 +115,7 @@ pub extern "C" fn l2_version() -> *const u8 {
     } else {
         b"FluxNet".to_vec()
     };
+    log::line(&format!("l2_version() -> \"{}\"", log::bytes(&bytes)));
     VER_BUF.with(|c| ret_cstr(c, &bytes))
 }
 
@@ -112,13 +127,15 @@ macro_rules! scalar_call {
         pub extern "C" fn $name(chan: u8) -> u32 {
             let req = $reqfn(chan);
             let mut out = [0u8; 4];
-            if mailbox::call($cmd, &req, &mut out[..$width]) != 0 {
+            let r = if mailbox::call($cmd, &req, &mut out[..$width]) != 0 {
                 let mut v = [0u8; 4];
                 v[..$width].copy_from_slice(&out[..$width]);
                 u32::from_le_bytes(v)
             } else {
                 0
-            }
+            };
+            log::line(&format!(concat!(stringify!($name), "({}) -> {}"), chan, r));
+            r
         }
     };
 }
@@ -190,15 +207,77 @@ macro_rules! flx_stub_exports {
 }
 
 flx_stub_exports!(
-    append_crc_ccitt, appl_watchdog, axr_build_route, axr_chk, axr_cnt, axr_get_call,
-    axr_kill_route, axr_route_index, axr_set_thnd, axr_store_entry, axr_store_route,
-    axr_ver, build_call, build_frame, calc_crc_ccitt, calibrate, cdrv, cfg_info,
-    check_crc_ccitt, check_node, chhcfg, chkf, chused, device_vector, dok, drvsegs,
-    dtexp, flxdbg, get_int_count, get_mc, get_stat, get_tic, glnstr, l1_init, l1_scale,
-    l1_sp, l1_version, l1_zch, l2_ack_monitor, l2_chk_monitor, l2_clr_monitor,
-    l2_connect, l2_fconnect, l2_get_f, l2_get_i, l2_get_monitor, l2_get_qnum,
-    l2_get_sabm, l2_get_ui, l2_ialloc, l2_init_qso, l2_printf, l2_puts, l2_report_mh,
-    l2_resp_dm, l2_send_char, l2_send_f, l2_send_frame, l2_send_ui, l2_set_link,
-    l2_set_monitor, l2_set_pid, l2_tx_frame, nodpl, ppa, set_chmode, set_debug_mode,
-    set_mc, set_nc, set_txdelay, strcall, strpath, to_flat,
+    append_crc_ccitt,
+    appl_watchdog,
+    axr_build_route,
+    axr_chk,
+    axr_cnt,
+    axr_get_call,
+    axr_kill_route,
+    axr_route_index,
+    axr_set_thnd,
+    axr_store_entry,
+    axr_store_route,
+    axr_ver,
+    build_call,
+    build_frame,
+    calc_crc_ccitt,
+    calibrate,
+    cdrv,
+    cfg_info,
+    check_crc_ccitt,
+    check_node,
+    chhcfg,
+    chkf,
+    chused,
+    device_vector,
+    dok,
+    drvsegs,
+    dtexp,
+    flxdbg,
+    get_int_count,
+    get_mc,
+    get_stat,
+    get_tic,
+    glnstr,
+    l1_init,
+    l1_scale,
+    l1_sp,
+    l1_version,
+    l1_zch,
+    l2_ack_monitor,
+    l2_chk_monitor,
+    l2_clr_monitor,
+    l2_connect,
+    l2_fconnect,
+    l2_get_f,
+    l2_get_i,
+    l2_get_monitor,
+    l2_get_qnum,
+    l2_get_sabm,
+    l2_get_ui,
+    l2_ialloc,
+    l2_init_qso,
+    l2_printf,
+    l2_puts,
+    l2_report_mh,
+    l2_resp_dm,
+    l2_send_char,
+    l2_send_f,
+    l2_send_frame,
+    l2_send_ui,
+    l2_set_link,
+    l2_set_monitor,
+    l2_set_pid,
+    l2_tx_frame,
+    nodpl,
+    ppa,
+    set_chmode,
+    set_debug_mode,
+    set_mc,
+    set_nc,
+    set_txdelay,
+    strcall,
+    strpath,
+    to_flat,
 );
