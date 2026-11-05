@@ -27,7 +27,9 @@ defmodule FluxCore.AX25.Frame do
             ns: 0,
             nr: 0,
             pid: @pid_no_l3,
-            info: <<>>
+            info: <<>>,
+            # the source C-bit as received (decode/1); nil for frames built here
+            src_c: nil
 
   @type t :: %__MODULE__{}
 
@@ -37,7 +39,7 @@ defmodule FluxCore.AX25.Frame do
     digis = f.digis || []
     dest = Address.encode(%Address{d | command: f.command, last: false})
     # src is the last address only when there are no digipeaters.
-    src = Address.encode(%Address{s | command: not f.command, last: digis == []})
+    src = Address.encode(%Address{s | command: src_c(f), last: digis == []})
     digi_bin = encode_digis(digis)
     ctrl = control_encode(f)
 
@@ -49,6 +51,13 @@ defmodule FluxCore.AX25.Frame do
 
     dest <> src <> digi_bin <> <<ctrl>> <> tail
   end
+
+  # v2 frames have opposite C-bits (derived from :command). A received AX.25
+  # v1 frame has equal ones; keep them so a decoded frame re-encodes byte for
+  # byte (the FlexNet-API shim parses the re-encoded bytes: its monitor shows
+  # v1 as address mode 0; vector monitor.rx_UI_v1).
+  defp src_c(%{src_c: c, command: c}) when is_boolean(c), do: c
+  defp src_c(%{command: cmd}), do: not cmd
 
   # Digipeaters follow src; the final address carries the last-address bit.
   defp encode_digis([]), do: <<>>
@@ -81,7 +90,8 @@ defmodule FluxCore.AX25.Frame do
            ns: Map.get(base, :ns, 0),
            nr: Map.get(base, :nr, 0),
            pid: Map.get(base, :pid, @pid_no_l3),
-           info: Map.get(base, :info, <<>>)
+           info: Map.get(base, :info, <<>>),
+           src_c: src.command
          }}
 
       _ ->

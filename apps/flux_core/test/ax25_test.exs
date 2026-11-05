@@ -28,6 +28,17 @@ defmodule FluxCore.AX25Test do
   end
 
   describe "Frame round-trips" do
+    test "a received v1 frame (equal C-bits) re-encodes byte for byte" do
+      # UI QST <- N0PAX, both C-bits 0, PID CC (FlexNet-API vector monitor.rx_UI_v1)
+      raw = Base.decode16!("A2A6A8404040609C60A082B0406103CC4500")
+      assert {:ok, %Frame{command: false, src_c: false} = f} = Frame.decode(raw)
+      assert Frame.encode(f) == raw
+      # frames built here still get the v2 C-bits from :command
+      ui = %{Frame.ui("x") | dest: Address.parse("CQ"), src: Address.parse("N0PAX")}
+      <<_::binary-6, d, _::binary-6, s, _::binary>> = Frame.encode(ui)
+      assert {Bitwise.band(d, 0x80), Bitwise.band(s, 0x80)} == {0x80, 0}
+    end
+
     setup do
       %{dest: Address.parse("BBB-2"), src: Address.parse("AAA-1")}
     end
