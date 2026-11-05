@@ -330,11 +330,19 @@ impl State {
         self.next_qso += 1;
         self.next_qso
     }
+    /// Queue one received I-frame for `l2_get_i`. The kernel's RX parser takes
+    /// at most [`MAX_RX_PAYLOAD`] (300) info bytes per frame and drops a longer
+    /// frame entirely (`FUN_100056f0`: `if (300 < len) return 0`), so an app
+    /// never gets a record over 300 bytes. FluxNet's links accept any size from
+    /// a peer with a larger N1 (Sulu's x64 test, X1: 364 bytes were cut to 316
+    /// in the 320-byte record). Instead of dropping or cutting, a longer frame
+    /// is delivered as consecutive records of at most 300 bytes, same PID
+    /// (_inferred_ choice; the original would have dropped the frame).
     fn push_rx(&mut self, qso: u16, pid: u8, data: &[u8]) {
-        self.rx
-            .entry(qso)
-            .or_default()
-            .push_back((pid, data.to_vec()));
+        let q = self.rx.entry(qso).or_default();
+        for chunk in data.chunks(MAX_RX_PAYLOAD) {
+            q.push_back((pid, chunk.to_vec()));
+        }
     }
     /// The oldest received I-frame of `qso`, left queued: `l2_get_i` hands
     /// out the same record until `l2_bef(0x0f)` / `(0x11)` consumes it
@@ -2284,6 +2292,27 @@ mod tests {
         assert_eq!(core.chused(0), 0, "unknown channel");
         apply_push(b"\x85\x00KISS\0", &state);
         assert_eq!(core.chused(0), 1);
+    }
+
+    #[test]
+    fn a_long_received_i_frame_is_split_into_300_byte_records() {
+        // X1: 364 info bytes used to arrive as 316 (the rest cut silently)
+        let (mut core, _, state) = setup();
+        let data: Vec<u8> = (0..364u32).map(|i| i as u8).collect();
+        let mut body = vec![push::RX, 3, 0, 0xF0];
+        body.extend_from_slice(&data);
+        apply_push(&body, &state);
+        let first = core.get_i(3).unwrap();
+        core.bef(0x0f, 3);
+        let second = core.get_i(3).unwrap();
+        assert_eq!((first.1.len(), second.1.len()), (300, 64));
+        assert_eq!([first.1, second.1].concat(), data, "nothing lost, in order");
+        assert_eq!(second.0, 0xF0);
+        let rec = crate::dispatch::i_record(Some((0xF0, vec![0; 300])));
+        assert!(
+            rec.len() <= crate::dispatch::REC_GET_I_LEN,
+            "fits the 320 bytes the client reads"
+        );
     }
 
     #[test]
