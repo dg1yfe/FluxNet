@@ -46,15 +46,18 @@ foreach ($dll in 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'MSVCP140.dll') {
   else { Write-Warning "MSVC runtime '$dll' not found in System32 — bundle may need the VC++ redist on the target" }
 }
 
-Write-Host '==> sidecars (flux_launcher, flux_flexapi)'
+Write-Host '==> sidecars (flux_launcher, flux_flexapi, flux_as296)'
 # Statically link the CRT so the standalone exes need no Visual C++ redistributable
 # (the installer stays prerequisite-free). Scoped to the sidecars — the NIF above
 # is already built, and a cdylib should not force a static CRT.
 $env:RUSTFLAGS = '-C target-feature=+crt-static'
 cargo build --release --manifest-path sidecar\flux_launcher\Cargo.toml | Out-Null
 cargo build --release --manifest-path sidecar\flux_flexapi\Cargo.toml | Out-Null
+# The AS296 modem sidecar: hidapi's pure-Rust windows-native backend (HID.DLL).
+cargo build --release --manifest-path sidecar\flux_as296\Cargo.toml | Out-Null
 Copy-Item sidecar\flux_launcher\target\release\flux_launcher.exe "$out\"
 Copy-Item sidecar\flux_flexapi\target\release\flux_flexapi.exe    "$out\"
+Copy-Item sidecar\flux_as296\target\release\flux_as296.exe        "$out\"
 
 Write-Host '==> clean-room Flxapi32.dll (32-bit client shim for FlexNet apps, e.g. Paxon)'
 # Must be 32-bit: it is LoadLibrary'd into 32-bit client apps (Paxon/flextalk/FLEXCTL).
@@ -67,6 +70,7 @@ Copy-Item sidecar\flxapi32\target\i686-pc-windows-msvc\release\flxapi32.dll "$ou
 Write-Host '==> config, run scripts, service template, docs'
 Copy-Item dist\station.toml.example "$out\station.toml"
 Copy-Item "$skel\start.bat","$skel\stop.bat","$skel\console.bat","$skel\README.txt" "$out\"
+Copy-Item THIRD-PARTY-NOTICES.md "$out\"
 Copy-Item deploy\windows\README.md "$out\service\README.md"
 
 $stamp = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mmZ')

@@ -204,6 +204,7 @@ Section "FluxNet (required)" SEC_CORE
   ${EndIf}
   nsExec::ExecToLog 'taskkill /F /T /IM flux_launcher.exe'
   nsExec::ExecToLog 'taskkill /F /IM flux_flexapi.exe'
+  nsExec::ExecToLog 'taskkill /F /IM flux_as296.exe'
   !insertmacro KillUnder "$INSTDIR"
   Sleep 1500
 
@@ -513,11 +514,13 @@ Section "Uninstall"
   RMDir /r "$INSTDIR\service"
   Delete "$INSTDIR\flux_launcher.exe"
   Delete "$INSTDIR\flux_flexapi.exe"
+  Delete "$INSTDIR\flux_as296.exe"
   Delete "$INSTDIR\flxapi32.dll"
   Delete "$INSTDIR\start.bat"
   Delete "$INSTDIR\stop.bat"
   Delete "$INSTDIR\console.bat"
   Delete "$INSTDIR\README.txt"
+  Delete "$INSTDIR\THIRD-PARTY-NOTICES.md"
   Delete "$INSTDIR\VERSION"
   Delete "$INSTDIR\station.toml.example"
   Delete "$INSTDIR\uninstall.exe"

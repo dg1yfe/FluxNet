@@ -24,5 +24,8 @@ Contents
   station.toml    your config (edit this)
   start stop console   relocatable run scripts
   flux_rawfd      AXIP raw-socket helper (only if built; needs elevated privileges)
+  flux_as296      AATiS AS296 USB modem sidecar (spawned by an as296 [[port]]; on
+                  Linux it needs a udev rule, see the user manual)
+  THIRD-PARTY-NOTICES.md   licences of bundled third-party code
   service/        system-service install templates
   VERSION         build stamp (version / os / arch / date)

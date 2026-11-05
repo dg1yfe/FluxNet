@@ -36,6 +36,9 @@ Contents
   fluxnet\            the station daemon: bundled Erlang runtime + the native NIF
   flux_launcher.exe   double-click launcher (tray app)
   flux_flexapi.exe    FlexNet-API compatibility shim (spawned by the station)
+  flux_as296.exe      AATiS AS296 USB modem sidecar (spawned by an as296 [[port]];
+                      do not run FlexNet's as296.dll at the same time)
+  THIRD-PARTY-NOTICES.md   licences of bundled third-party code
   station.toml        your config (edit this)
   start.bat stop.bat console.bat   run scripts
   service\            Windows service (erlsrv) install template

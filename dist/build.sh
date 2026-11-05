@@ -34,11 +34,18 @@ echo "==> flux_rawfd (AXIP helper)"
 cargo build --release --manifest-path sidecar/flux_rawfd/Cargo.toml >/dev/null
 cp sidecar/flux_rawfd/target/release/flux_rawfd "$OUT/flux_rawfd"
 
+echo "==> flux_as296 (AATiS AS296 USB modem sidecar)"
+# hidapi backends: pure Rust on Linux (hidraw, no libudev); the C IOHIDManager
+# backend on macOS (needs the Xcode command-line tools).
+cargo build --release --manifest-path sidecar/flux_as296/Cargo.toml >/dev/null
+cp sidecar/flux_as296/target/release/flux_as296 "$OUT/flux_as296"
+
 echo "==> config, run scripts, service template, docs"
 cp dist/station.toml.example "$OUT/station.toml"
 cp "$skel/start" "$skel/stop" "$skel/console" "$OUT/"
 chmod +x "$OUT/start" "$OUT/stop" "$OUT/console"
 cp "$skel/README.txt" "$OUT/README.txt"
+cp THIRD-PARTY-NOTICES.md "$OUT/THIRD-PARTY-NOTICES.md"
 cp "$skel/service-README.txt" "$OUT/service/README.txt"
 cp "$SVC" "$OUT/service/"
 

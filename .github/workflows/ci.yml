@@ -66,5 +66,14 @@ jobs:
       - name: Compile (warnings as errors)
         run: mix compile --warnings-as-errors
 
+      # The AS296 sidecar: its own unit tests, and a debug build that the Elixir
+      # end-to-end tests (apps/flux_channel/test/as296_test.exs) drive in its
+      # loopback mode. Also proves the hidapi backends build here without extra
+      # packages (Linux: pure-Rust hidraw, no libudev; Windows: windows-native).
+      - name: Test + build the AS296 sidecar
+        run: |
+          cargo test --manifest-path sidecar/flux_as296/Cargo.toml
+          cargo build --manifest-path sidecar/flux_as296/Cargo.toml
+
       - name: Run tests
         run: mix test
