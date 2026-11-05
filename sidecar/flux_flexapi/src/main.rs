@@ -185,6 +185,11 @@ mod windows_server {
         let name_ram = mk("FlexNet API RAM");
         let name_request = mk("FlexNet API Request");
         let name_reply = mk("FlexNet API Reply");
+        // The client-side mailbox lock. Clients CreateMutexA it (create-or-open);
+        // creating it here as well puts it in OUR namespace with a null DACL, so a
+        // client in another session only ever *opens* it (no Global\ creation on
+        // the client side). See README "Object names and sessions".
+        let name_api_mutex = mk("FlexNet API Mutex");
         let name_trace = mk("FlexNet Trace Data");
         // axroute route region: mapping `flexnet_routes` + `FlexNet AX.25 Routes`
         // (lock) + `FlexNet Route Change` (event).
@@ -233,6 +238,11 @@ mod windows_server {
             // Trace Data: flxtrace opens + waits on it; the reader signals per frame.
             let trace_evt = CreateEventA(psa, 0, 0, name_trace.as_ptr() as PCSTR);
             if req_evt.is_null() || reply_evt.is_null() || trace_evt.is_null() {
+                return Err(Error::last_os_error());
+            }
+            // Not owned: clients take it around each request/reply.
+            let api_mutex = CreateMutexA(psa, 0, name_api_mutex.as_ptr() as PCSTR);
+            if api_mutex.is_null() {
                 return Err(Error::last_os_error());
             }
 
@@ -305,7 +315,9 @@ mod windows_server {
 
             // presence + mapping/region handles are held for the process lifetime;
             // route_mutex/route_change move into the RouteRegion.
-            let _ = (presence, mapping, routes_map, ip_map, ip_mutex, parm_evt);
+            let _ = (
+                presence, mapping, api_mutex, routes_map, ip_map, ip_mutex, parm_evt,
+            );
             Ok((
                 Server {
                     mailbox,

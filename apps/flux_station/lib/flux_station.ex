@@ -189,26 +189,38 @@ defmodule FluxStation do
   # connected-mode AX.25 for it over the station channel (LinkBackend). Skipped
   # unless a `[flexapi]` section names an executable that exists (so a non-Windows
   # host, or one without the sidecar built, just runs a plain station).
-  defp flexapi_specs(%Config{flexapi: false}), do: []
+  @flexapi_profiles ["legacy", "nt"]
 
-  defp flexapi_specs(%Config{flexapi_executable: exe} = c) when is_binary(exe) do
+  @doc false
+  # Public for tests only.
+  def flexapi_specs(%Config{flexapi: false}), do: []
+
+  def flexapi_specs(%Config{flexapi_executable: exe} = c) when is_binary(exe) do
     if File.exists?(exe) do
+      profile = flexapi_profile(c.flexapi_profile)
+      Logger.info("[flexapi] FlexNet-API shim #{exe} (#{profile} profile)")
+
       # If the node/router is up, feed axroute's region from it (refresh every 5 s).
       router = if c.node, do: @router, else: nil
 
       [
-        {FlexApi.Gateway,
-         executable: exe,
-         backend: FlexApi.LinkBackend,
-         backend_opts: [
-           # All ports: the shim routes each connect/UI to the channel the app
-           # selected in the FRAME descriptor's port byte — like the original kernel.
-           channels: node_channels(c),
-           local: c.mycall,
-           router: router
-         ],
-         route_refresh_ms: if(router, do: 5_000, else: nil),
-         name: @flexapi}
+        {
+          FlexApi.Gateway,
+          # Win32 object names: "legacy" = bare + FlexNet-Controller; "nt" =
+          # Global\ + Global\FlexNet Kernel (sidecar/flux_flexapi/README.md).
+          executable: exe,
+          backend: FlexApi.LinkBackend,
+          backend_opts: [
+            # All ports: the shim routes each connect/UI to the channel the app
+            # selected in the FRAME descriptor's port byte — like the original kernel.
+            channels: node_channels(c),
+            local: c.mycall,
+            router: router
+          ],
+          route_refresh_ms: if(router, do: 5_000, else: nil),
+          profile: profile,
+          name: @flexapi
+        }
       ]
     else
       Logger.warning(
@@ -219,13 +231,29 @@ defmodule FluxStation do
     end
   end
 
-  defp flexapi_specs(_c) do
+  def flexapi_specs(_c) do
     Logger.warning(
       "[flexapi] enabled but no executable configured; skipping the FlexNet-API shim"
     )
 
     []
   end
+
+  defp flexapi_profile(p) when is_binary(p) do
+    case String.downcase(p) do
+      p when p in @flexapi_profiles ->
+        p
+
+      _ ->
+        Logger.warning(
+          "[flexapi] unknown profile #{inspect(p)} (expected one of #{inspect(@flexapi_profiles)}); using \"legacy\""
+        )
+
+        "legacy"
+    end
+  end
+
+  defp flexapi_profile(other), do: flexapi_profile(inspect(other))
 
   defp transport_mod(:serial), do: KISS.Serial
   defp transport_mod(:axudp), do: AXUDP

@@ -117,4 +117,47 @@ defmodule FluxStationTest do
       _ -> :ok
     end
   end
+
+  describe "flexapi_specs/1 (the FlexNet-API shim child)" do
+    import ExUnit.CaptureLog
+
+    defp shim_config(dir, flexapi) do
+      exe = Path.join(dir, "flux_flexapi")
+      File.write!(exe, "")
+      Config.from_map(%{"mycall" => "N0CALL", "flexapi" => Map.put(flexapi, "executable", exe)})
+    end
+
+    @tag :tmp_dir
+    test "passes [flexapi] profile to the Gateway (it was ignored before)", %{tmp_dir: dir} do
+      assert [{FluxChannel.FlexApi.Gateway, opts}] =
+               FluxStation.flexapi_specs(shim_config(dir, %{"profile" => "nt"}))
+
+      assert opts[:profile] == "nt"
+    end
+
+    @tag :tmp_dir
+    test "profile defaults to legacy and is case-insensitive", %{tmp_dir: dir} do
+      assert [{_, opts}] = FluxStation.flexapi_specs(shim_config(dir, %{}))
+      assert opts[:profile] == "legacy"
+      assert [{_, opts}] = FluxStation.flexapi_specs(shim_config(dir, %{"profile" => "NT"}))
+      assert opts[:profile] == "nt"
+    end
+
+    @tag :tmp_dir
+    test "an unknown profile warns and falls back to legacy", %{tmp_dir: dir} do
+      log =
+        capture_log(fn ->
+          assert [{_, opts}] =
+                   FluxStation.flexapi_specs(shim_config(dir, %{"profile" => "global"}))
+
+          assert opts[:profile] == "legacy"
+        end)
+
+      assert log =~ ~s(unknown profile "global")
+    end
+
+    test "no [flexapi] section, no shim" do
+      assert [] = FluxStation.flexapi_specs(Config.from_map(%{"mycall" => "N0CALL"}))
+    end
+  end
 end

@@ -23,11 +23,80 @@ The FlexNet API gateway (NT-family transport):
 - **`FlexNet-Controller`** — the liveness mutex (hyphen — verified from the
   binaries); the shim **owns** it while running.
 
-Object names are **bare** (no `Global\` prefix) to match the client. `cmd`
+Object names are **bare** in the legacy profile and `Global\`-prefixed in the NT
+profile. Which names a client must open depends on the profile *and* the session
+the station runs in; see [Object names and sessions](#object-names-and-sessions-the-namespace-contract). `cmd`
 doubles as the request opcode over a 47-entry command table; the connected-mode
 terminal subset (`ax_init`, `l2_init_qso`, `l2_send_frame`/`l2_tx_frame`,
 `l2_get_i`, `ch_state`, `l2_get_monitor`, …) is decoded per its verified
 request/reply struct.
+
+## Object names and sessions (the namespace contract)
+
+The server half (this sidecar) and the client half (`sidecar/flxapi32`, and any
+original `Flxapi32.dll`) must agree on **where** the named objects live.
+
+**Windows rules this relies on** (Microsoft Learn, "Kernel object namespaces"):
+- Services (session 0) use the **global** namespace by default. So a *bare* name
+  created by a station running as a service is a global object.
+- A process in a user session (Paxon in session 1) opens global objects only with
+  the case-sensitive **`Global\`** prefix. A bare name means its own session.
+- Creating a **file mapping** (and a symbolic link) in the global namespace *from a
+  session other than 0* needs **SeCreateGlobalPrivilege**. Opening existing ones
+  never does, and mutexes and events are not privilege-checked. A service, in
+  session 0, needs no extra privilege. A normal user's desktop station *cannot*
+  use the NT profile, because `CreateFileMappingA("Global\FlexNet API RAM")` is
+  denied without that privilege (elevated admins have it).
+
+**What the server creates** (`FLUX_FLEXAPI_PROFILE`, set from `station.toml`
+`[flexapi] profile`; FluxStation's default is `legacy`, while the sidecar run
+by hand without the variable defaults to NT):
+
+| profile | prefix `P` | presence (owned mutex) | also creates (all `P` + name, null DACL) |
+|---|---|---|---|
+| `legacy` | none | `FlexNet-Controller` | `FlexNet API RAM`, `FlexNet API Request`, `FlexNet API Reply`, `FlexNet API Mutex`, `FlexNet Trace Data`, route/IP regions, … |
+| `nt` | `Global\` | `Global\FlexNet Kernel` | the same names, each with `Global\` |
+
+`FlexNet API Mutex` is created by the server as well (since this commit). Clients
+still `CreateMutexA` it, which then just opens the server's. So a client in
+another session never has to *create* a global object.
+
+**Where a client finds the server:**
+
+| station runs as | profile | the objects are | a session-1 client must open |
+|---|---|---|---|
+| tray launcher / `start.bat` (user session N) | `legacy` | session N, bare | bare names (same session only) |
+| Windows service (session 0) | `legacy` | global (bare names in session 0) | `Global\FlexNet-Controller`, `Global\FlexNet API RAM`, … |
+| Windows service (session 0) | `nt` | global | `Global\FlexNet Kernel` (presence), `Global\FlexNet API RAM`, … |
+| user session, elevated | `nt` | global | as above |
+
+**The client rule** (for `flxapi32`; Chekov's half, not implemented here):
+
+1. **Global first.** If `OpenMutexA(SYNCHRONIZE, "Global\FlexNet-Controller")` *or*
+   `OpenMutexA(SYNCHRONIZE, "Global\FlexNet Kernel")` succeeds, use prefix
+   `P = "Global\"`.
+2. **Else session-local.** If `OpenMutexA(SYNCHRONIZE, "FlexNet-Controller")`
+   succeeds, use `P = ""`.
+3. **Else** there is no server ("Kernel nicht geladen").
+4. With `P`, open `P+"FlexNet API RAM"`, `P+"FlexNet API Request"` and
+   `P+"FlexNet API Reply"`, and `CreateMutexA(P+"FlexNet API Mutex")`
+   (create-or-open). Use one prefix for all four. Never mix a global presence
+   with local mailbox objects.
+5. Re-run steps 1–3 on every (re)connect attempt instead of caching the first
+   result. A station restart, or a switch between service and tray, can move the
+   server between namespaces.
+
+If both a service and a desktop station run, the client picks the service
+(global first). Running both at once is not supported anyway: they share the
+node name `fluxnet@127.0.0.1` and the web port.
+
+The installer picks the profile: `nt` when the Windows-service component is
+chosen, `legacy` otherwise (the "Support FlexNet apps" component). The
+**original** 2000-build `Flxapi32.dll` opens bare names only, so it can reach a
+station only in its own session (tray launcher, `legacy`). That cannot be fixed
+on the server side. _Not yet verified on Windows:_ the table above beyond the
+legacy-profile session-0 case Chekov observed (2026-11-05: objects under
+`Global\`/bare in session 0, none in `Session\1\`).
 
 ## Layout
 

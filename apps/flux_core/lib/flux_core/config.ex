@@ -110,6 +110,8 @@ defmodule FluxCore.Config do
             node_search_neighbors: nil,
             flexapi: false,
             flexapi_executable: nil,
+            # "legacy" | "nt" (validated by FluxStation; see sidecar/flux_flexapi README)
+            flexapi_profile: "legacy",
             data_dir: nil
 
   @type t :: %__MODULE__{}
@@ -214,6 +216,7 @@ defmodule FluxCore.Config do
         node_search_neighbors: get(node, "search_neighbors", d.node_search_neighbors),
         flexapi: Map.has_key?(map, "flexapi"),
         flexapi_executable: get(flexapi, "executable", d.flexapi_executable),
+        flexapi_profile: get(flexapi, "profile", d.flexapi_profile),
         data_dir: get(map, "data_dir", d.data_dir)
       }
 

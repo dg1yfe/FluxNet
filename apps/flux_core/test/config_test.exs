@@ -114,6 +114,12 @@ defmodule FluxCore.ConfigTest do
       c = Config.from_map(%{"flexapi" => %{"executable" => "/opt/fluxnet/flux_flexapi"}})
       assert c.flexapi
       assert c.flexapi_executable == "/opt/fluxnet/flux_flexapi"
+      assert c.flexapi_profile == "legacy"
+    end
+
+    test "[flexapi] profile is read (default legacy)" do
+      c = Config.from_map(%{"flexapi" => %{"executable" => "x", "profile" => "nt"}})
+      assert c.flexapi_profile == "nt"
     end
   end
 
