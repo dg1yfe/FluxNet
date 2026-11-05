@@ -1,7 +1,6 @@
-# Provenance of flexapi-vectors.json (written by sync-flexapi-vectors.sh; do not edit)
-source_repo: flexnet32 analysis repo
-source_path: doc/data/flexapi-vectors.json
-source_commit: 69b1dd5a2363fd995f77e08823407e1baeb64e67
-sha256: ed560d1d4fb12aa2f2bce79752b5c15e2c823befd9473419d1ae1a7cd6d4c34a
+# flexapi-vectors.json: the exported FlexNet-API vector set (written by
+# sync-flexapi-vectors.sh; do not edit)
+set: exported vector set, schema 1
+sha256: 805c88fa001305ef59daf059f524768cec80bb5717a355ecfd819b40137e3639
 vectors: 243
-schema_doc: doc/data/flexapi-vectors.md (in the analysis repo)
+grades: derived,measured

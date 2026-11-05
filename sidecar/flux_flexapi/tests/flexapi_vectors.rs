@@ -1,11 +1,11 @@
-//! The shared FlexNet-API vectors (`test/vectors/flexapi-vectors.json`, synced
-//! from the analysis repo, see `flexapi-vectors.source`) run against the
+//! The shared FlexNet-API vectors (`test/vectors/flexapi-vectors.json`, the
+//! exported vector set, see `flexapi-vectors.source`) run against the
 //! sidecar's mailbox server: every request goes through `serve_request` on a
 //! real 1224-byte mailbox, as a client would send it.
 //!
-//! Grade-aware: a failing `disasm` or `measured` vector is a test failure (or a
+//! Grade-aware: a failing `derived` or `measured` vector is a test failure (or a
 //! vector to report as wrong). Vectors that cannot be replayed without the
-//! original's session (QSO numbers, link states and traffic of the oracle run)
+//! original's session (QSO numbers, link states and traffic of the measured session)
 //! or that describe a shape only are counted as skipped, with the reason. The
 //! summary is printed with `cargo test -- --nocapture`.
 
@@ -43,7 +43,7 @@ struct Out {
 }
 
 impl Out {
-    /// Reply bytes written (the area was pre-filled with 0xCC, as the oracle did).
+    /// Reply bytes written (the area was pre-filled with 0xCC, as in the measurement).
     fn written(&self) -> usize {
         self.reply
             .iter()
@@ -369,7 +369,7 @@ fn run(v: &Value) -> Res {
         };
     }
 
-    // Measured vectors come from one oracle session (its QSO numbers, link
+    // Measured vectors come from one session against the original (its QSO numbers, link
     // states, traffic, driver). Only what does not depend on that is replayed.
     if grade == "measured" && id.starts_with("measured.") {
         // "No case" in the measured build only (schema: no_case_in): FluxNet
@@ -403,7 +403,7 @@ fn run(v: &Value) -> Res {
                     Err(e) => Res::Fail(e),
                 }
             }
-            _ => Res::Skip("state of the oracle session (or its driver/version text)"),
+            _ => Res::Skip("state of the measured session (or its driver/version text)"),
         };
     }
 

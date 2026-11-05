@@ -1,7 +1,7 @@
 defmodule FluxChannel.FlexApiVectorsTest do
   @moduledoc """
-  The shared FlexNet-API vectors (`test/vectors/flexapi-vectors.json`, synced
-  from the analysis repo; provenance in `flexapi-vectors.source`) on the core
+  The shared FlexNet-API vectors (`test/vectors/flexapi-vectors.json`, an
+  exported vector set; version in `flexapi-vectors.source`) on the core
   side of the shim. The mailbox replies are checked in the sidecar
   (`sidecar/flux_flexapi/tests/flexapi_vectors.rs`); here: what the core feeds
   it. The sidecar parses the frames the core pushes (RX_FRAME, MONITOR) like the

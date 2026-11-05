@@ -1,7 +1,6 @@
 //! The shared FlexNet API test vectors, driven through the shim's **real exports**.
 //!
-//! Source: the analysis repo's `doc/data/flexapi-vectors.json` (format:
-//! `doc/data/flexapi-vectors.md`), synced into FluxNet's **shared**
+//! Source: the exported FlexNet-API vector set, synced into FluxNet's **shared**
 //! `test/vectors/flexapi-vectors.json` by `test/vectors/sync-flexapi-vectors.sh`.
 //! The server's tests (`flux_flexapi`, `flux_channel`) read the same file.
 //! `test/vectors/flexapi-vectors.source` records its commit and SHA-256, which
