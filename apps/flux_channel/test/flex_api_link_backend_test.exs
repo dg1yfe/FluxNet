@@ -64,18 +64,32 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     assert pushes == [{:link_state, 1, 1}], "QSO[6] = 1: disconnected after teardown"
   end
 
-  test "monitoring turns received frames into trace pushes", %{bstate: bstate, chb: chb} do
-    # enable monitoring — subscribes cha's frame tap to this test process
+  test "monitoring turns received frames into trace pushes tagged with port + dir", %{
+    bstate: bstate,
+    chb: chb
+  } do
+    # enable monitoring — a port-0 tap now forwards cha's frames to this process
     {[], bstate} = LinkBackend.handle_action({:monitor_set, true}, bstate)
 
-    # a UI frame crosses the bus; cha receives and taps it
+    # a UI frame crosses the bus; cha receives it and the tap tags it
     ui = %{Frame.ui("beacon") | dest: Address.parse("CQ"), src: Address.parse("DB0PR")}
     BusChannel.send_frame(chb, Frame.encode(ui))
 
-    assert_receive {:ax25_monitor, %Frame{} = frame}, 2000
-    {pushes, _bstate} = LinkBackend.handle_info({:ax25_monitor, frame}, bstate)
-    assert [{:monitor, bytes}] = pushes
+    assert_receive {:flexapi_monitor, 0, :rx, %Frame{} = frame} = msg, 2000
+    {pushes, _bstate} = LinkBackend.handle_info(msg, bstate)
+    assert [{:monitor, 0, :rx, bytes}] = pushes
     assert {:ok, %Frame{info: "beacon"}} = Frame.decode(bytes)
+    assert frame.info == "beacon"
+  end
+
+  test "transmitted frames are traced as :tx", %{bstate: bstate} do
+    {[], bstate} = LinkBackend.handle_action({:monitor_set, true}, bstate)
+    {mod, cha} = bstate.ports[0]
+    ui = %{Frame.ui("out") | dest: Address.parse("CQ"), src: Address.parse("DB0ME")}
+    mod.send_frame(cha, Frame.encode(ui))
+
+    assert_receive {:flexapi_monitor, 0, :tx, %Frame{info: "out"}} = msg, 2000
+    assert {[{:monitor, 0, :tx, _}], _} = LinkBackend.handle_info(msg, bstate)
   end
 
   test "route refresh emits a ROUTES push from the L3 router", %{bstate: bstate} do

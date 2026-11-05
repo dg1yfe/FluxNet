@@ -194,13 +194,41 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   defp subscribe_monitor(%{monitor_subscribed: true} = state, _on?), do: state
   defp subscribe_monitor(state, false), do: state
 
-  # Tap every port's monitor, so flxtrace sees traffic on all channels.
+  # Tap every port's monitor, so flxtrace/Paxon see traffic on all channels. A
+  # channel's monitor messages carry no channel identity, so each port gets a
+  # small linked tap process that tags frames with the port id and direction.
+  # The subscription is confirmed before monitor_set returns, so no frame sent
+  # right after is missed.
   defp subscribe_monitor(state, true) do
-    for {_id, {mod, ch}} <- state.ports, function_exported?(mod, :monitor, 2) do
-      mod.monitor(ch, self())
+    owner = self()
+
+    for {id, {mod, ch}} <- state.ports, function_exported?(mod, :monitor, 2) do
+      tap = spawn_link(fn -> tap_init(owner, id, mod, ch) end)
+
+      receive do
+        {:flexapi_tap_ready, ^tap} -> :ok
+      after
+        5_000 -> Logger.warning("[flexapi] monitor tap for port #{id} did not start")
+      end
     end
 
     %{state | monitor_subscribed: true}
+  end
+
+  defp tap_init(owner, port, mod, ch) do
+    mod.monitor(ch, self())
+    send(owner, {:flexapi_tap_ready, self()})
+    tap_loop(owner, port)
+  end
+
+  defp tap_loop(owner, port) do
+    receive do
+      {:ax25_monitor, frame} -> send(owner, {:flexapi_monitor, port, :rx, frame})
+      {:ax25_monitor_tx, frame} -> send(owner, {:flexapi_monitor, port, :tx, frame})
+      _ -> :ok
+    end
+
+    tap_loop(owner, port)
   end
 
   @impl true
@@ -233,19 +261,13 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     end
   end
 
-  # A monitored frame from the channel tap → a trace push (only while monitoring).
+  # A monitored frame from a port tap → a trace push (only while monitoring).
   # Both directions: FlexNet's Trace shows transmitted frames as well as received.
-  def handle_info({:ax25_monitor, %Frame{} = frame}, %{monitoring: true} = state) do
-    {[{:monitor, Frame.encode(frame)}], state}
+  def handle_info({:flexapi_monitor, port, dir, %Frame{} = frame}, %{monitoring: true} = state) do
+    {[{:monitor, port, dir, Frame.encode(frame)}], state}
   end
 
-  def handle_info({:ax25_monitor, _frame}, state), do: {[], state}
-
-  def handle_info({:ax25_monitor_tx, %Frame{} = frame}, %{monitoring: true} = state) do
-    {[{:monitor, Frame.encode(frame)}], state}
-  end
-
-  def handle_info({:ax25_monitor_tx, _frame}, state), do: {[], state}
+  def handle_info({:flexapi_monitor, _port, _dir, _frame}, state), do: {[], state}
 
   # Periodic route refresh → a ROUTES push feeding axroute's region.
   def handle_info(:refresh_routes, %{router: nil} = state), do: {[], state}

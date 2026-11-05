@@ -191,7 +191,12 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // l2_chk_monitor: () -> u8 (1 = a trace frame is queued)
         cmd::L2_CHK_MONITOR => Reply::ok(vec![core.chk_monitor() as u8]),
         // l2_get_monitor: () -> 406-byte trace record {[4 hdr][u32 len][frame]}
-        cmd::L2_GET_MONITOR => Reply::ok(monitor_record(core.get_monitor())),
+        // l2_get_monitor: () -> 406-byte trace record, or status 0 with no data
+        // when nothing is queued (FLEXCTL: no trace buffer -> status 0).
+        cmd::L2_GET_MONITOR => match core.get_monitor() {
+            rec if rec.is_empty() => Reply::fail(),
+            rec => Reply::ok(monitor_record(rec)),
+        },
         cmd::L2_CLR_MONITOR => {
             core.clr_monitor();
             Reply::ok_empty()
@@ -211,16 +216,13 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
     }
 }
 
-/// Build the `l2_get_monitor` 406-byte trace record from a monitored frame's
-/// bytes: `[4-byte header][u32 frame_len][frame…]`, zero-padded (empty → all-zero).
-/// The server copies `*(u32*)(buf+4)` bytes from `buf+8` (verified from FLEXCTL);
-/// the 4-byte header is a documented gap.
-fn monitor_record(frame: Vec<u8>) -> Vec<u8> {
-    let mut rec = vec![0u8; REC_MONITOR_LEN];
-    let n = frame.len().min(REC_MONITOR_LEN - 8);
-    rec[4..8].copy_from_slice(&(n as u32).to_le_bytes());
-    rec[8..8 + n].copy_from_slice(&frame[..n]);
-    rec
+/// Pad a trace record (`bridge::trace_record`: FRAME descriptor + payload) to the
+/// fixed 406-byte reply the client reads.
+fn monitor_record(rec: Vec<u8>) -> Vec<u8> {
+    let mut out = vec![0u8; REC_MONITOR_LEN];
+    let n = rec.len().min(REC_MONITOR_LEN);
+    out[..n].copy_from_slice(&rec[..n]);
+    out
 }
 
 /// Build the `l2_get_i` 320-byte record from one received I-frame:
@@ -303,10 +305,6 @@ mod tests {
             dispatch(cmd::GET_IDENT, &[0], &mut core).data.len(),
             REC_IDENT_LEN
         );
-        assert_eq!(
-            dispatch(cmd::L2_GET_MONITOR, &[], &mut core).data.len(),
-            REC_MONITOR_LEN
-        );
     }
 
     #[test]
@@ -321,16 +319,13 @@ mod tests {
     }
 
     #[test]
-    fn monitor_record_frames_the_bytes() {
-        let rec = monitor_record(b"AX25".to_vec());
+    fn monitor_record_pads_to_406_and_empty_is_status_0() {
+        let rec = monitor_record(vec![1, 2, 3]);
         assert_eq!(rec.len(), REC_MONITOR_LEN);
-        assert_eq!(&rec[4..8], &4u32.to_le_bytes(), "frame_len at +4");
-        assert_eq!(&rec[8..12], b"AX25", "frame at +8");
-        assert_eq!(
-            &monitor_record(vec![])[4..8],
-            &[0, 0, 0, 0],
-            "empty → len 0"
-        );
+        assert_eq!(&rec[..4], &[1, 2, 3, 0]);
+        let mut core = MockCore::default();
+        let r = dispatch(cmd::L2_GET_MONITOR, &[], &mut core);
+        assert_eq!((r.status, r.data.len()), (STATUS_FAIL, 0), "nothing queued");
     }
 
     #[test]

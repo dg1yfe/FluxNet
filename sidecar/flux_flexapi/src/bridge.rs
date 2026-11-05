@@ -63,6 +63,8 @@ pub(crate) mod desc {
     pub const DIGI_INDEX: usize = 0x0F; // current/next digi; build_frame writes 0
     pub const PORT: usize = 0x10; // channel/port the app selects (≤0x10; verified)
     pub const MODE: usize = 0x11; // 1 = default; 0 => "immediate teardown" (_TODO: verify_)
+    pub const PID: usize = 0x12; // set by l2_send_ui (verified client-side)
+    pub const FRAME_TYPE: usize = 0x13; // 0x0A = UI (set by l2_send_ui)
     pub const PAYLOAD_LEN: usize = 0x1E; // u16, set by the app for l2_tx_frame
     pub const DIGIS: usize = 0x28; // up to 8, stride 7
     pub const MAX_DIGIS: usize = 8;
@@ -371,10 +373,14 @@ fn apply_push(body: &[u8], state: &SharedState) -> PushKind {
                 PushKind::Other
             }
         }
-        push::MONITOR => {
-            st.push_monitor(rest);
-            PushKind::Monitor
-        }
+        // MONITOR = {u8 port; u8 dir (0 rx, 1 tx); raw AX.25 frame}
+        push::MONITOR if rest.len() >= 2 => match trace_record(rest[0], rest[1], &rest[2..]) {
+            Some(rec) => {
+                st.push_monitor(&rec);
+                PushKind::Monitor
+            }
+            None => PushKind::Other, // not a decodable AX.25 frame
+        },
         push::ROUTES => {
             st.set_routes(decode_routes(rest));
             PushKind::Routes
@@ -600,6 +606,83 @@ impl CoreClient for BridgedCore {
 // --- helpers -----------------------------------------------------------------
 fn u16_le(v: &[u8]) -> u16 {
     u16::from_le_bytes([v[0], v[1]])
+}
+
+/// The `l2_get_monitor` (0x12) trace record for one monitored frame: a FRAME
+/// descriptor followed by the payload (analysis repo `api-flxapi32-structs.md`,
+/// "Monitor" + "Corrections", from the 8193 client reversal; the client
+/// relocates the payload as `base + (u8@+0x0e)*7 + 0x28`). `raw` is the on-air
+/// AX.25 frame (addresses, control, PID, info; no FCS).
+///
+/// | off | value | status |
+/// |---|---|---|
+/// | `+0x0e` | digipeater count | verified |
+/// | `+0x10` | channel/port | verified |
+/// | `+0x1e` | u16 payload length, ≤ 300 | verified |
+/// | `+0x28 + 7i` | digipeaters (internal form) | verified |
+/// | `0x28 + 7n` | payload | verified |
+/// | `+0x12` | PID (I and UI frames) | verified for the descriptor (`l2_send_ui`); in a trace record _inferred_ |
+/// | `+0x13` | `0x0A` for UI | verified for UI only (`l2_send_ui`); other frame-type codes _TODO: verify_ (left 0) |
+/// | `+0x00` / `+0x07` | destination / source | _TODO: verify_ (descriptor semantics: `+0x00` = far end, `+0x07` = own) |
+///
+/// Not represented: the RX/TX direction (`dir`) and the digis' H-bits; how the
+/// original marks them is _TODO: verify_. `None` if `raw` has no complete
+/// address field.
+pub fn trace_record(port: u8, _dir: u8, raw: &[u8]) -> Option<Vec<u8>> {
+    const MAX_PAYLOAD: usize = 300;
+    let mut addrs: Vec<[u8; callsign::CALL_LEN]> = Vec::new();
+    let mut i = 0;
+    loop {
+        let a = raw.get(i..i + 7)?;
+        let mut call = [b' '; callsign::CALL_LEN];
+        for (k, b) in a[..6].iter().enumerate() {
+            call[k] = b >> 1;
+        }
+        call[6] = 0x30 | ((a[6] >> 1) & 0x0F);
+        addrs.push(call);
+        i += 7;
+        if a[6] & 0x01 != 0 || addrs.len() == 2 + desc::MAX_DIGIS {
+            break;
+        }
+    }
+    if addrs.len() < 2 {
+        return None;
+    }
+    let control = *raw.get(i)?;
+    i += 1;
+    let is_i = control & 0x01 == 0;
+    let is_ui = control & 0xEF == 0x03;
+    let pid = if is_i || is_ui {
+        let p = *raw.get(i)?;
+        i += 1;
+        Some(p)
+    } else {
+        None
+    };
+    let payload = &raw[i.min(raw.len())..];
+    let payload = &payload[..payload.len().min(MAX_PAYLOAD)];
+
+    let digis = &addrs[2..];
+    let base = desc::DIGIS + digis.len() * callsign::CALL_LEN;
+    let mut rec = vec![0u8; base + payload.len()];
+    rec[desc::PEER..desc::PEER + 7].copy_from_slice(&addrs[0]);
+    rec[desc::OWN..desc::OWN + 7].copy_from_slice(&addrs[1]);
+    rec[desc::DIGI_COUNT] = digis.len() as u8;
+    rec[desc::PORT] = port;
+    if let Some(p) = pid {
+        rec[desc::PID] = p;
+    }
+    if is_ui {
+        rec[desc::FRAME_TYPE] = 0x0A;
+    }
+    rec[desc::PAYLOAD_LEN..desc::PAYLOAD_LEN + 2]
+        .copy_from_slice(&(payload.len() as u16).to_le_bytes());
+    for (k, d) in digis.iter().enumerate() {
+        let off = desc::DIGIS + k * callsign::CALL_LEN;
+        rec[off..off + 7].copy_from_slice(d);
+    }
+    rec[base..].copy_from_slice(payload);
+    Some(rec)
 }
 
 /// `build_frame` (0x14): the 96-byte FRAME descriptor from the two request
@@ -994,14 +1077,79 @@ mod tests {
     fn monitor_push_notifies_and_buffers() {
         let (mut core, _actions, state) = setup();
         let notify = CountNotify::default();
-        let stream = frame(&[push::MONITOR, b'f', b'r']);
+        let raw = ax25_ui(&["APRS", "DB0ABC-1"], 0xF0, b"fr");
+        let mut body = vec![push::MONITOR, 2, 0];
+        body.extend_from_slice(&raw);
+        let mut stream = frame(&body);
+        stream.extend(frame(&[push::MONITOR, 2, 0, 0x01])); // garbage: dropped
 
         run_reader(Cursor::new(stream), state.clone(), &notify);
 
         assert_eq!(notify.monitor.get(), 1, "notifier fired once for the frame");
         assert!(core.chk_monitor());
-        assert_eq!(core.get_monitor(), b"fr".to_vec());
+        assert_eq!(core.get_monitor(), trace_record(2, 0, &raw).unwrap());
         assert!(!core.chk_monitor(), "drained");
+    }
+
+    /// An on-air AX.25 UI frame: addresses (dest, src, digis), 0x03, PID, info.
+    fn ax25_ui(calls: &[&str], pid: u8, info: &[u8]) -> Vec<u8> {
+        let mut v = Vec::new();
+        for (n, c) in calls.iter().enumerate() {
+            let (base, ssid) = c.split_once('-').unwrap_or((c, "0"));
+            let mut a = [b' ' << 1; 7];
+            for (k, ch) in base.bytes().enumerate() {
+                a[k] = ch << 1;
+            }
+            a[6] = 0x60 | (ssid.parse::<u8>().unwrap() << 1) | (n == calls.len() - 1) as u8;
+            v.extend_from_slice(&a);
+        }
+        v.push(0x03);
+        v.push(pid);
+        v.extend_from_slice(info);
+        v
+    }
+
+    #[test]
+    fn trace_record_is_a_frame_descriptor_plus_payload() {
+        // UI APRS <- DB0ABC-1 via DIGI1, PID F0, "hello", on port 2
+        let raw = ax25_ui(&["APRS", "DB0ABC-1", "DIGI1"], 0xF0, b"hello");
+        let rec = trace_record(2, 0, &raw).unwrap();
+        assert_eq!(rec.len(), 0x28 + 7 + 5);
+        assert_eq!(
+            &rec[0x00..0x07],
+            b"APRS  \x30",
+            "dest (+0x00: _TODO: verify_)"
+        );
+        assert_eq!(
+            &rec[0x07..0x0e],
+            b"DB0ABC\x31",
+            "src (+0x07: _TODO: verify_)"
+        );
+        assert_eq!(rec[0x0e], 1, "digi count");
+        assert_eq!(rec[0x10], 2, "port");
+        assert_eq!(rec[0x12], 0xF0, "PID");
+        assert_eq!(rec[0x13], 0x0A, "UI");
+        assert_eq!(&rec[0x1e..0x20], &5u16.to_le_bytes(), "payload length");
+        assert_eq!(&rec[0x28..0x2f], b"DIGI1 \x30", "digi at +0x28");
+        assert_eq!(&rec[0x28 + 7..], b"hello", "payload at 0x28 + 7n");
+    }
+
+    #[test]
+    fn trace_record_caps_the_payload_and_handles_non_info_frames() {
+        let big = vec![b'x'; 400];
+        let rec = trace_record(0, 1, &ax25_ui(&["A", "B"], 0xF0, &big)).unwrap();
+        assert_eq!(&rec[0x1e..0x20], &300u16.to_le_bytes(), "capped at 300");
+        assert_eq!(rec.len(), 0x28 + 300);
+        // an RR (control 0x01): no PID, no payload
+        let mut rr = ax25_ui(&["A", "B"], 0, b"");
+        rr.truncate(14);
+        rr.push(0x01);
+        let rec = trace_record(0, 0, &rr).unwrap();
+        assert_eq!((rec[0x12], rec[0x13], rec.len()), (0, 0, 0x28));
+        assert!(
+            trace_record(0, 0, &[0x82, 0x84]).is_none(),
+            "truncated address"
+        );
     }
 
     #[test]

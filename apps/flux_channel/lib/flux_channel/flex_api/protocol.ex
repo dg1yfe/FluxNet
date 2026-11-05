@@ -44,7 +44,7 @@ defmodule FluxChannel.FlexApi.Protocol do
           {:rx, qso :: non_neg_integer(), pid :: byte(), data :: binary()}
           | {:link_state, qso :: non_neg_integer(), state :: byte()}
           | {:ch_state, chan :: byte(), state :: byte()}
-          | {:monitor, data :: binary()}
+          | {:monitor, port :: byte(), :rx | :tx, ax25 :: binary()}
           | {:routes,
              [{dest :: String.t(), neighbour :: String.t(), metric :: byte(), type :: byte()}]}
 
@@ -85,7 +85,10 @@ defmodule FluxChannel.FlexApi.Protocol do
   def encode_push({:rx, qso, pid, data}), do: <<@p_rx, qso::little-16, pid, data::binary>>
   def encode_push({:link_state, qso, st}), do: <<@p_link_state, qso::little-16, st>>
   def encode_push({:ch_state, chan, st}), do: <<@p_ch_state, chan, st>>
-  def encode_push({:monitor, data}), do: <<@p_monitor, data::binary>>
+  # MONITOR = {u8 port; u8 dir (0 rx, 1 tx); raw AX.25 frame}. The sidecar turns
+  # it into the l2_get_monitor record (FRAME descriptor + payload).
+  def encode_push({:monitor, port, dir, data}),
+    do: <<@p_monitor, port, if(dir == :tx, do: 1, else: 0), data::binary>>
 
   # Routes: repeated [dest\0][neighbour\0][metric][type]; a neighbour "#N" = port N.
   def encode_push({:routes, routes}) do
