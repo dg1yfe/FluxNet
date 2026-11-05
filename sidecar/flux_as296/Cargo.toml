@@ -1,0 +1,48 @@
+[package]
+name = "flux_as296"
+version = "0.1.0"
+edition = "2021"
+description = """
+FluxNet transport sidecar for the AATiS AS296 (and, untested, AS607) USB packet \
+modem. Talks to the modem through the operating system's HID API (no kernel \
+driver, no libusb detach) and to the FluxNet core over stdin/stdout \
+(`packet: 4`). Clean-room from the analysis repo's docs (channel-as296.md, \
+hw-as296.md, driver-linux-as296.md section 6.2); no GPL code.
+"""
+license = "BSD-3-Clause"
+publish = false
+
+[[bin]]
+name = "flux_as296"
+path = "src/main.rs"
+
+[lib]
+name = "flux_as296"
+path = "src/lib.rs"
+
+# hidapi backends (README "Backends"):
+# - Linux: `linux-native-basic-udev`, a pure-Rust hidraw backend with sysfs
+#   enumeration. No libudev, no libusb, no C compiler needed.
+# - Windows: `windows-native`, pure Rust over windows-sys (HID.DLL + SetupAPI).
+# - macOS: the crate always compiles the C HIDAPI library's IOHIDManager
+#   backend (IOKit/CoreFoundation/AppKit frameworks); it is used under HIDAPI's
+#   BSD-style licence (THIRD-PARTY-NOTICES.md).
+# Features are crate-wide but each backend's dependencies are target-gated in
+# hidapi, so one list serves every target.
+[dependencies.hidapi]
+version = "=2.6.7"
+default-features = false
+features = ["linux-native-basic-udev", "windows-native"]
+
+# The FlexNet-kernel coexistence check (OpenMutexW), Windows only.
+[target.'cfg(windows)'.dependencies.windows-sys]
+version = "0.61"
+features = ["Win32_Foundation", "Win32_System_Threading"]
+
+[dev-dependencies]
+serde_json = "1.0.154"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
