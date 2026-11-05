@@ -9,14 +9,30 @@ defmodule FluxChannel.KISS.Serial do
     * `:device` — port name, e.g. `"/dev/ttyUSB0"`, `"COM3"`, or a PTY (required)
     * `:speed` — baud (default 9600)
     * `:crc` — link CRC: `:none` (default), `:rmnc`, or `:smack`
+    * `:channel_access` — `true` (default): frames go through
+      `FluxChannel.TxQueue`, FlexNet's host-side channel access. A KISS link
+      reports no DCD, so only the kernel's **post-burst wait** applies: after
+      each burst the port waits `slot x (1..4) + base`, with the slot 0 (KISS
+      has no TX delay to read: FlexNet's `KISS.DLL` returns 0) and the base
+      `scale x 6 + 1000` ms once a station has been heard (scale from
+      `:speed`: 1384 ms at 9600 Bd). That is what FlexNet does on a KISS port
+      (analysis repo `l2-engine.md` "Channel access (L1)"; 2002 kernel, _TODO:
+      verify_ against the 2000 one). `false`: write each frame at once.
+    * `:duplex` — FlexNet's duplex port mode: backoff `slot x 2 + 100` ms
+      (default false)
+    * `:own_calls` — this station's calls, for the heard-station count
     * `:name` — optional GenServer name
+
+  FluxNet sends **no KISS parameter frames** (TXDELAY, P, SlotTime, …), like
+  FlexNet's `KISS.DLL`. Whether the TNC does carrier sense with its own stored
+  settings depends on its firmware (the KISS spec says it should; unverified).
 
   Available serial ports can be listed with `Circuits.UART.enumerate/0`.
   """
   @behaviour FluxChannel
   use GenServer
   alias Circuits.UART
-  alias FluxChannel.KISS
+  alias FluxChannel.{KISS, TxQueue}
   alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.L2.Link
 
@@ -47,12 +63,23 @@ defmodule FluxChannel.KISS.Serial do
     speed = Keyword.get(opts, :speed, 9600)
     crc = Keyword.get(opts, :crc, :none)
 
+    tq =
+      if Keyword.get(opts, :channel_access, true),
+        do:
+          TxQueue.new(
+            txd: 0,
+            baud: speed,
+            duplex: Keyword.get(opts, :duplex, false),
+            own_calls: Keyword.get(opts, :own_calls, [])
+          ),
+        else: nil
+
     {:ok, uart} = UART.start_link()
 
     # framing None: KISS framing is done here, not by the UART layer.
     case UART.open(uart, device, speed: speed, active: true, framing: UART.Framing.None) do
       :ok ->
-        {:ok, %{uart: uart, buf: <<>>, routes: %{}, crc: crc}}
+        {:ok, %{uart: uart, buf: <<>>, routes: %{}, crc: crc, tq: tq}}
 
       {:error, reason} ->
         {:stop, {:uart_open, reason}}
@@ -64,24 +91,43 @@ defmodule FluxChannel.KISS.Serial do
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
 
   @impl GenServer
-  def handle_cast({:tx, ax25}, s) do
+  def handle_cast({:tx, ax25}, %{tq: nil} = s) do
+    write(s, ax25)
+    {:noreply, s}
+  end
+
+  def handle_cast({:tx, ax25}, s), do: {:noreply, %{s | tq: TxQueue.push(s.tq, ax25, sender(s))}}
+
+  defp write(s, ax25) do
     :ok = UART.write(s.uart, KISS.frame(ax25, s.crc))
     FluxChannel.Monitor.tx(ax25)
-    {:noreply, s}
+  end
+
+  defp sender(s) do
+    fn ax25 ->
+      write(s, ax25)
+      :sent
+    end
   end
 
   @impl GenServer
   def handle_info({:circuits_uart, _device, data}, s) when is_binary(data) do
     {frames, rest} = KISS.deframe(s.buf <> data, s.crc)
-    Enum.each(frames, fn {_cmd, payload} -> dispatch(payload, s) end)
-    {:noreply, %{s | buf: rest}}
+
+    s =
+      Enum.reduce(frames, %{s | buf: rest}, fn {_cmd, payload}, acc -> dispatch(payload, acc) end)
+
+    {:noreply, s}
   end
+
+  def handle_info({:tx_queue, :tick}, %{tq: tq} = s) when tq != nil,
+    do: {:noreply, %{s | tq: TxQueue.tick(tq, sender(s))}}
 
   def handle_info({:circuits_uart, _device, {:error, reason}}, s),
     do: {:stop, {:uart_error, reason}, s}
 
   # ---- routing + monitor (same as KISS.TCP) -----------------------------------
-  defp dispatch(<<>>, _s), do: :ok
+  defp dispatch(<<>>, s), do: s
 
   defp dispatch(payload, s) do
     case Frame.decode(payload) do
@@ -93,8 +139,10 @@ defmodule FluxChannel.KISS.Serial do
           link -> Link.deliver(link, payload)
         end
 
+        if s.tq, do: %{s | tq: TxQueue.on_rx(s.tq, f, sender(s))}, else: s
+
       {:error, _} ->
-        :ok
+        s
     end
   end
 

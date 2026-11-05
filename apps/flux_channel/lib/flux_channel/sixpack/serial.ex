@@ -8,16 +8,32 @@ defmodule FluxChannel.SixPack.Serial do
   the AX.25 frame routed to the matching link — the same contract as `KISS.Serial`.
 
   Per the 6PACK spec the TNC does **no channel access**: DCD/PTT are conveyed in
-  real time so that the host does it. This driver does **not** do it yet: it
-  emits the priority/PTT byte on TX and sends each frame at once; the fuller
-  real-time handshake (priority counters, DCD, ring auto-config) is not yet
-  modelled.
+  real time so that the host does it, and FlexNet's kernel does (the TNC
+  transmits on command; analysis repo `l2-engine.md` "Channel access (L1)").
+  So frames go through `FluxChannel.TxQueue` (`FluxChannel.ChannelAccess`),
+  fed from the TNC's **priority bytes** (`10xy zccc`), as `6PACK.DLL` reads
+  them (`channel-6pack.md`):
+    * z → **DCD**;
+    * y → RX announced (+1, cleared after 20 s; −1 per received frame,
+      _inferred_ from "delivered only with an announced RX");
+    * x → TX count −1 (our TX sends the priority byte `0xA0|ch`, +1). A TX
+      count above 0 counts as our own PTT.
+  The gate holds while DCD or an announced RX is set. Slot = `:txd` x 10 ms;
+  scale = `6144 / (baud / 100)` from the **on-air** `:baud`.
+  _TODO: verify_: the channel-access model is the 2002 kernel's; the ring
+  auto-config, LED, calibration and TNC-alive watchdog are not modelled.
 
   ## Options (`start_link/1`)
     * `:device` — port name, e.g. `"/dev/ttyUSB0"`, `"COM3"`, or a PTY (required)
     * `:speed` — baud (default 9600)
     * `:channel` — 6PACK channel / TNC address 0..7 (default 0)
-    * `:txd` — TX-delay in 10 ms units sent with each packet (default 0)
+    * `:txd` — TX-delay in 10 ms units sent with each packet (default 0;
+      clamped to 0xFB)
+    * `:baud` — the radio's bit rate, for channel access's scale (default 1200:
+      _TODO: verify_, no FlexNet default known; the importer takes the
+      channel's `Baudrates` value)
+    * `:duplex` — FlexNet's duplex port mode: no carrier sense (default false)
+    * `:own_calls` — this station's calls, for the heard-station count
     * `:name` — optional GenServer name
 
   > Not yet exercised against physical 6PACK hardware — the datapath is
@@ -27,7 +43,7 @@ defmodule FluxChannel.SixPack.Serial do
   @behaviour FluxChannel
   use GenServer
   alias Circuits.UART
-  alias FluxChannel.SixPack
+  alias FluxChannel.{SixPack, TxQueue}
   alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.L2.Link
 
@@ -59,6 +75,14 @@ defmodule FluxChannel.SixPack.Serial do
     channel = Keyword.get(opts, :channel, 0)
     txd = Keyword.get(opts, :txd, 0)
 
+    tq =
+      TxQueue.new(
+        txd: txd,
+        baud: Keyword.get(opts, :baud, 1200),
+        duplex: Keyword.get(opts, :duplex, false),
+        own_calls: Keyword.get(opts, :own_calls, [])
+      )
+
     {:ok, uart} = UART.start_link()
 
     case UART.open(uart, device, speed: speed, active: true, framing: UART.Framing.None) do
@@ -69,7 +93,12 @@ defmodule FluxChannel.SixPack.Serial do
            parser: SixPack.new(),
            channel: channel,
            txd: txd,
-           routes: %{}
+           routes: %{},
+           tq: tq,
+           dcd: false,
+           tx_pending: 0,
+           rx_announced: 0,
+           rx_timer: nil
          }}
 
       {:error, reason} ->
@@ -82,32 +111,86 @@ defmodule FluxChannel.SixPack.Serial do
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
 
   @impl GenServer
-  def handle_cast({:tx, ax25}, s) do
-    :ok = UART.write(s.uart, SixPack.frame(ax25, channel: s.channel, txd: s.txd))
-    FluxChannel.Monitor.tx(ax25)
-    {:noreply, s}
-  end
+  def handle_cast({:tx, ax25}, s), do: {:noreply, push(s, ax25)}
 
   @impl GenServer
-  def handle_info({:circuits_uart, _device, data}, s) when is_binary(data) do
-    {frames, parser} = SixPack.deframe(s.parser, data)
-    Enum.each(frames, &handle_frame(&1, s))
-    {:noreply, %{s | parser: parser}}
-  end
+  def handle_info({:circuits_uart, _device, data}, s) when is_binary(data),
+    do: {:noreply, on_bytes(s, data)}
+
+  def handle_info({:tx_queue, :tick}, s),
+    do: {:noreply, with_tq(s, &TxQueue.tick(&1, sender(&2)))}
+
+  def handle_info({:sixpack_tx_sent}, s),
+    do: {:noreply, %{s | tx_pending: s.tx_pending + 1} |> sync_state()}
+
+  # No RX followed an announcement within 20 s (6PACK.DLL's timeout).
+  def handle_info(:rx_announce_timeout, s),
+    do: {:noreply, %{s | rx_announced: 0, rx_timer: nil} |> sync_state()}
 
   def handle_info({:circuits_uart, _device, {:error, reason}}, s),
     do: {:stop, {:uart_error, reason}, s}
+
+  @doc false
+  # The receive path, public for tests (no serial port needed): feed `bytes`
+  # as if read from the TNC.
+  def on_bytes(s, bytes) do
+    {frames, events, parser} = SixPack.deframe_events(s.parser, bytes)
+    s = Enum.reduce(events, %{s | parser: parser}, &on_priority/2)
+    s = Enum.reduce(frames, s, &handle_frame/2)
+    with_tq(sync_state(s), &TxQueue.drain(&1, sender(&2)))
+  end
+
+  # ---- TX + channel access -----------------------------------------------------
+  defp push(s, ax25), do: with_tq(s, &TxQueue.push(&1, ax25, sender(&2)))
+
+  # Run `f.(tq, s)` and store the queue; `s` in `f` is the state *before* the
+  # call (the sender only needs the uart/channel/txd).
+  defp with_tq(s, f), do: %{s | tq: f.(s.tq, s)}
+
+  defp sender(s) do
+    me = self()
+
+    fn ax25 ->
+      :ok = UART.write(s.uart, SixPack.frame(ax25, channel: s.channel, txd: s.txd))
+      FluxChannel.Monitor.tx(ax25)
+      # The priority byte 0xA0|ch announces one more TX: count it once sent.
+      send(me, {:sixpack_tx_sent})
+      :sent
+    end
+  end
+
+  defp on_priority({:priority, ch, tx, rx, dcd}, %{channel: ch} = s) do
+    s = %{s | dcd: dcd}
+    s = if tx, do: %{s | tx_pending: max(s.tx_pending - 1, 0)}, else: s
+    if rx, do: announce(s), else: s
+  end
+
+  defp on_priority(_other_channel, s), do: s
+
+  defp announce(s) do
+    if s.rx_timer, do: Process.cancel_timer(s.rx_timer)
+    t = Process.send_after(self(), :rx_announce_timeout, 20_000)
+    %{s | rx_announced: s.rx_announced + 1, rx_timer: t}
+  end
+
+  defp sync_state(s) do
+    flags = [dcd: s.dcd, rx_announced: s.rx_announced > 0, ptt: s.tx_pending > 0]
+    %{s | tq: TxQueue.set_state(s.tq, flags)}
+  end
 
   # ---- frame handling ----------------------------------------------------------
   defp handle_frame(wire, s) do
     case FluxNative.sixpack_decode(wire) do
       # payload = TXD :: AX.25; strip the TX-delay byte
-      {:ok, {_ch, <<_txd, ax25::binary>>}} -> dispatch(ax25, s)
-      _ -> :ok
+      {:ok, {_ch, <<_txd, ax25::binary>>}} ->
+        dispatch(ax25, %{s | rx_announced: max(s.rx_announced - 1, 0)})
+
+      _ ->
+        s
     end
   end
 
-  defp dispatch(<<>>, _s), do: :ok
+  defp dispatch(<<>>, s), do: s
 
   defp dispatch(ax25, s) do
     case Frame.decode(ax25) do
@@ -119,8 +202,10 @@ defmodule FluxChannel.SixPack.Serial do
           link -> Link.deliver(link, ax25)
         end
 
+        %{s | tq: TxQueue.heard(s.tq, f)}
+
       {:error, _} ->
-        :ok
+        s
     end
   end
 

@@ -14,7 +14,10 @@ defmodule FluxChannel.SixPack do
   control byte (priority, LED, overrun, TNC-address …) is skipped. A packet is
   emitted as a complete `SOF … EOF` wire frame the moment the next control byte
   closes it — ready for `FluxNative.sixpack_decode/1`. Partial packets are
-  carried in the returned state across reads.
+  carried in the returned state across reads. `deframe_events/2` also returns
+  the TNC's **priority bytes** (`10xy zccc`: x = TX count +1, y = RX count +1,
+  z = DCD), which the host's channel access needs (analysis repo
+  `channel-6pack.md`, `sixpack_rx_parse` cases `0x10`–`0x17`).
   """
   import Bitwise
 
@@ -33,7 +36,9 @@ defmodule FluxChannel.SixPack do
   @spec frame(binary(), keyword()) :: binary()
   def frame(ax25, opts \\ []) when is_binary(ax25) do
     channel = Keyword.get(opts, :channel, 0) &&& 0x07
-    txd = Keyword.get(opts, :txd, 0)
+    # TXD 0xFC..0xFF are reserved (0xFF marks the TNC's statistics frames);
+    # FlexNet's 6PACK.DLL clamps TX to 0xFB (channel-6pack.md).
+    txd = min(Keyword.get(opts, :txd, 0), 0xFB)
     wire = FluxNative.sixpack_encode(channel, <<txd>> <> ax25)
 
     if Keyword.get(opts, :priority, true) do
@@ -50,13 +55,32 @@ defmodule FluxChannel.SixPack do
   """
   @spec deframe(state(), binary()) :: {[binary()], state()}
   def deframe(state, bytes) when is_binary(bytes) do
-    {rev, state} =
-      for <<b <- bytes>>, reduce: {[], state} do
-        {frames, st} -> step(b, frames, st)
+    {frames, _events, state} = deframe_events(state, bytes)
+    {frames, state}
+  end
+
+  @typedoc "A priority byte from the TNC: channel, TX-count+1, RX-count+1, DCD."
+  @type priority :: {:priority, 0..7, tx :: boolean(), rx :: boolean(), dcd :: boolean()}
+
+  @doc "As `deframe/2`, plus the priority bytes seen, in order: `{frames, events, state}`."
+  @spec deframe_events(state(), binary()) :: {[binary()], [priority()], state()}
+  def deframe_events(state, bytes) when is_binary(bytes) do
+    {rev, evs, state} =
+      for <<b <- bytes>>, reduce: {[], [], state} do
+        {frames, evs, st} ->
+          if (b &&& 0xC0) == 0x80 do
+            {frames, [priority(b) | evs], st}
+          else
+            {frames, st} = step(b, frames, st)
+            {frames, evs, st}
+          end
       end
 
-    {Enum.reverse(rev), state}
+    {Enum.reverse(rev), Enum.reverse(evs), state}
   end
+
+  defp priority(b),
+    do: {:priority, b &&& 0x07, (b &&& 0x20) != 0, (b &&& 0x10) != 0, (b &&& 0x08) != 0}
 
   # SOF/EOF control class (0100 0ccc): closes an open non-empty packet and starts
   # a new one (a shared delimiter also serves as the next SOF).

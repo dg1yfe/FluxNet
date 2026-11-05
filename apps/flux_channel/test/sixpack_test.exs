@@ -92,4 +92,57 @@ defmodule FluxChannel.SixPackTest do
                Serial.start_link(device: "/dev/tty.fluxnet-6pack-nope")
     end
   end
+
+  describe "priority bytes and channel access" do
+    test "deframe_events reports 10xy zccc priority bytes, and frames still decode" do
+      f = ax25("N0BBB", "N0AAA", "hi")
+      # z (DCD) + y (RX announced) on channel 0, then the packet, then x (TX done) on channel 2.
+      stream = <<0x98>> <> SixPack.frame(f, priority: false) <> <<0xA2>>
+      {[wire], events, _} = SixPack.deframe_events(SixPack.new(), stream)
+      assert events == [{:priority, 0, false, true, true}, {:priority, 2, true, false, false}]
+      assert {:ok, {0, <<0, ^f::binary>>}} = FluxNative.sixpack_decode(wire)
+    end
+
+    test "TXD above 0xFB is clamped (0xFC..0xFF are reserved)" do
+      f = ax25("N0BBB", "N0AAA", "x")
+      {[wire], _} = SixPack.deframe(SixPack.new(), SixPack.frame(f, txd: 0xFF, priority: false))
+      assert {:ok, {0, <<0xFB, _::binary>>}} = FluxNative.sixpack_decode(wire)
+    end
+
+    defp rx_state do
+      %{
+        uart: nil,
+        parser: SixPack.new(),
+        channel: 0,
+        txd: 5,
+        routes: %{},
+        tq: FluxChannel.TxQueue.new(txd: 5, baud: 1200),
+        dcd: false,
+        tx_pending: 0,
+        rx_announced: 0,
+        rx_timer: nil
+      }
+    end
+
+    test "DCD and RX-announced from the TNC reach the gate; a received frame consumes the announcement" do
+      s = Serial.on_bytes(rx_state(), <<0x88>>)
+      assert s.tq.ca.dcd and not s.tq.ca.rx_announced
+      s = Serial.on_bytes(s, <<0x90>>)
+      refute s.tq.ca.dcd
+      assert s.tq.ca.rx_announced and s.rx_announced == 1
+      s = Serial.on_bytes(s, SixPack.frame(ax25("N0BBB", "N0AAA", "x"), priority: false))
+      assert s.rx_announced == 0 and not s.tq.ca.rx_announced
+
+      assert FluxChannel.ChannelAccess.heard_count(s.tq.ca, System.monotonic_time(:millisecond)) ==
+               1
+
+      # Other channels' priority bytes are ignored.
+      assert Serial.on_bytes(rx_state(), <<0x8B>>).tq.ca.dcd == false
+    end
+
+    test "the slot is the port's TX delay and the scale comes from the on-air baud" do
+      ca = rx_state().tq.ca
+      assert {ca.slot_ms, ca.scale} == {50, 512}
+    end
+  end
 end
