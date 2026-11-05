@@ -14,8 +14,9 @@ defmodule FluxChannel.IP.Gateway do
     as FlexNet/32's mode rule does. A datagram over 256 bytes is segmented
     with PID `0x08` in the original's even split (`FluxCore.IP.Segment`);
     received `0x08` segments are reassembled, and Van Jacobson frames (PID
-    `0x06`/`0x07`) are decompressed (`FluxCore.IP.VJ`). FluxNet never sends
-    VJ (receiving it would switch the peer's compressor on).
+    `0x06`/`0x07`) are decompressed (`FluxCore.IP.VJ`). FluxNet sends no VJ:
+    FlexNet/32 compresses toward a peer only when its route to that peer
+    enables VJ or once VJ from that peer has decoded.
     Link management is FluxNet's own (_TODO: verify_ against the original):
     connect on demand, reuse per station, datagrams wait for the link up to
     `vc_queue` seconds, idle disconnect after `vc_idle` seconds, a failed

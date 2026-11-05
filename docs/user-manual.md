@@ -593,8 +593,9 @@ datagrams between it and the radio ports.
   `vc_all = true`. FlexNet/32 makes the same split. A datagram over 256 bytes is not
   fragmented on a link: it is cut into PID `0x08` segments (the scheme FlexNet/32 uses, equal-sized
   pieces) and put back together at the other end. Van Jacobson compressed TCP/IP (RFC 1144, PIDs
-  `0x06`/`0x07`) from a peer is decompressed. FluxNet does not compress itself, so the peer's
-  compressor never switches on.
+  `0x06`/`0x07`) from a peer is decompressed. FluxNet does not compress. A FlexNet/32 peer compresses toward
+  you only if its route to you enables VJ, or after it has received VJ from you, which FluxNet
+  never sends.
 - **IP links**, FluxNet's own rules (_TODO: verify_ against FlexNet/32, not yet measured). A link
   opens when the first datagram for it arrives. It is shared by all destinations behind that
   station. Datagrams wait for the link to come up for up to `vc_queue` seconds (at most 64 of
