@@ -1669,14 +1669,10 @@ pub fn trace_record(port: u8, dir: u8, raw: &[u8]) -> Option<Vec<u8>> {
         return None;
     }
     let base = desc::DIGIS + rx.digis.len() * callsign::CALL_LEN;
+    // the RX parser's descriptor: addresses, type, mode, command/P-F, N(R)/N(S), DAMA
     let mut rec = rx_descriptor(port, &rx)[..base].to_vec();
-    rec[mon::ADDR_MODE] = (rx.dest_c != rx.src_c) as u8;
     let pf = rx.control & 0x10 != 0;
-    if dir == 0 {
-        // RX: the parser's raw bits (destSSID & 0x80, ctl & 0x10)
-        rec[mon::COMMAND] = if rx.dest_c { 0x80 } else { 0 };
-        rec[mon::PF] = if pf { 0x10 } else { 0 };
-    } else {
+    if dir != 0 {
         // TX: the kernel's working descriptor, measured (2000 kernel, oracle
         // stage 1, vector monitor.tx_rules): command 0x01 on I frames, 0x80 on
         // SABM/DISC; P/F 0x40 on SABM/DISC (P), 0x01 on DM (F). Only zero vs
@@ -1693,11 +1689,6 @@ pub fn trace_record(port: u8, dir: u8, raw: &[u8]) -> Option<Vec<u8>> {
             (true, false) => 0x01,
         };
     }
-    rec[mon::NR] = rx.control >> 5;
-    if rx.frame_type == frame_type::I {
-        rec[mon::NS] = (rx.control & 0x0E) >> 1;
-    }
-    rec[mon::DAMA] = rx.dama as u8;
     rec[mon::DIR] = dir;
     rec.extend_from_slice(rx.payload);
     Some(rec)
@@ -1857,9 +1848,12 @@ fn classify(control: u8) -> u8 {
 /// `+0x07` = **source** (`FUN_10007500(&b0d8, frame+2)` / `(&b0df, frame+0xb)`,
 /// the on-air order), `+0x0e` digi count, `+0x0f` repeated digis, `+0x10` port,
 /// `+0x12` PID (I/UI), `+0x13` [`frame_type`], `+0x1e` info length, digis at
-/// `+0x28`. All verified in `FUN_100056f0`. Not filled (left 0): `+0x11`
-/// (`DAT_1000b0e9`, derived from the C-bit) and `+0x14` (`DAT_1000b0ec`), whose
-/// meanings are _TODO: verify_, and `+0x20` (the server's payload pointer).
+/// `+0x28`. All verified in `FUN_100056f0`. Also the parser's `+0x11` address
+/// mode (C-bits differ = 1), `+0x14` command (`destSSID & 0x80`), `+0x15` P/F
+/// (`ctl & 0x10`), `+0x16` N(R), `+0x17` N(S) (I frames only) and `+0x18` DAMA,
+/// as the monitor table gives them (analysis repo `api-flxapi32-structs.md`
+/// § Monitor; vector `l2_get_ui.hit`). Not filled: `+0x20` (the server's
+/// payload pointer).
 pub(crate) fn rx_descriptor(port: u8, rx: &RxFrame) -> [u8; FRAME_DESC_LEN] {
     let mut d = [0u8; FRAME_DESC_LEN];
     d[desc::PEER..desc::PEER + 7].copy_from_slice(&rx.dest);
@@ -1869,6 +1863,14 @@ pub(crate) fn rx_descriptor(port: u8, rx: &RxFrame) -> [u8; FRAME_DESC_LEN] {
     d[desc::PORT] = port;
     d[desc::PID] = rx.pid.unwrap_or(0);
     d[desc::FRAME_TYPE] = rx.frame_type;
+    d[mon::ADDR_MODE] = (rx.dest_c != rx.src_c) as u8;
+    d[mon::COMMAND] = if rx.dest_c { 0x80 } else { 0 };
+    d[mon::PF] = rx.control & 0x10;
+    d[mon::NR] = rx.control >> 5;
+    if rx.frame_type == frame_type::I {
+        d[mon::NS] = (rx.control & 0x0E) >> 1;
+    }
+    d[mon::DAMA] = rx.dama as u8;
     d[desc::PAYLOAD_LEN..desc::PAYLOAD_LEN + 2]
         .copy_from_slice(&(rx.payload.len() as u16).to_le_bytes());
     for (k, digi) in rx.digis.iter().enumerate() {
