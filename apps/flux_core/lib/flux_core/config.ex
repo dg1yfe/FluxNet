@@ -139,6 +139,8 @@ defmodule FluxCore.Config do
             # "legacy" | "nt" (validated by FluxStation; see sidecar/flux_flexapi README)
             flexapi_profile: "legacy",
             paclen: 256,
+            # [ip] (FluxCore.IP.Config), nil without the section
+            ip: nil,
             data_dir: nil
 
   @type t :: %__MODULE__{}
@@ -245,6 +247,7 @@ defmodule FluxCore.Config do
         flexapi: Map.has_key?(map, "flexapi"),
         flexapi_executable: get(flexapi, "executable", d.flexapi_executable),
         flexapi_profile: get(flexapi, "profile", d.flexapi_profile),
+        ip: FluxCore.IP.Config.parse(Map.get(map, "ip")),
         data_dir: get(map, "data_dir", d.data_dir)
       }
 

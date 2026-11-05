@@ -1,0 +1,154 @@
+defmodule FluxCore.IP.Config do
+  @moduledoc """
+  The `[ip]` section of `station.toml` (IP over AX.25):
+
+      [ip]
+      enabled   = true
+      address   = "44.130.63.47"        # the host side (TUN); or addresses = [...]
+      call      = "N0CALL-10"           # IP callsign (default: mycall)
+      port      = 0                     # default AX.25 port
+      mtu       = 256
+      tun       = "fluxnet0"            # the persistent TUN device (Linux)
+      # executable = "/opt/fluxnet/flux_tun"
+
+      [[ip.learn]]                      # where reverse-path learning may happen
+      prefix = "44.0.0.0/9"
+      note   = "AMPRNet"
+
+      [[ip.routed]]                     # prefixes forwarded radio <-> radio (later phase)
+      prefix = "44.130.0.0/16"
+
+      [[ip.route]]
+      dest  = "44.130.20.78"            # host, prefix, or "default"
+      via   = "DB0BM-8"
+      digis = ["DB0TTM"]
+      port  = 0
+      mode  = "ui"                      # "ui" | "vc"
+
+  `[[ip.learn]]` absent: the built-in AMPRNet defaults (44.0.0.0/9,
+  44.128.0.0/10). `learn = []`: learn nowhere. `[[ip.routed]]` has the same
+  shape and defaults to empty. Invalid entries are dropped and listed in
+  `:warnings`.
+  """
+  alias FluxCore.AX25.Address
+  alias FluxCore.IP.{Prefix, Routes}
+
+  defstruct enabled: false,
+            addresses: [],
+            call: nil,
+            port: 0,
+            mtu: 256,
+            forwarding: false,
+            tun: "fluxnet0",
+            executable: nil,
+            learn: nil,
+            routed: [],
+            routes: [],
+            warnings: []
+
+  @type t :: %__MODULE__{}
+
+  @doc "Parse the `[ip]` map (`nil` = no section)."
+  @spec parse(map() | nil) :: t() | nil
+  def parse(nil), do: nil
+
+  def parse(m) when is_map(m) do
+    {addrs, w1} = addresses(m)
+    {learn, w2} = prefix_table(m, "learn", Routes.default_learn())
+    {routed, w3} = prefix_table(m, "routed", [])
+    {routes, w4} = routes(Map.get(m, "route", []))
+
+    %__MODULE__{
+      enabled: Map.get(m, "enabled", true) == true,
+      addresses: addrs,
+      call: str(m["call"]),
+      port: int(m["port"], 0),
+      mtu: int(m["mtu"], 256),
+      forwarding: m["forwarding"] == true,
+      tun: str(m["tun"]) || "fluxnet0",
+      executable: str(m["executable"]),
+      learn: learn,
+      routed: routed,
+      routes: routes,
+      warnings: w1 ++ w2 ++ w3 ++ w4
+    }
+  end
+
+  defp addresses(m) do
+    list = List.wrap(m["addresses"] || m["address"] || [])
+
+    Enum.reduce(list, {[], []}, fn a, {ok, w} ->
+      case Prefix.parse(to_string(a)) do
+        {:ok, {ip, _len}} -> {ok ++ [ip], w}
+        :error -> {ok, w ++ ["[ip] address #{inspect(a)} is not an IPv4 address"]}
+      end
+    end)
+  end
+
+  # An array of tables `[[ip.<key>]] prefix/note`; absent = `default`.
+  defp prefix_table(m, key, default) do
+    case Map.fetch(m, key) do
+      :error ->
+        {default, []}
+
+      {:ok, list} when is_list(list) ->
+        Enum.reduce(list, {[], []}, fn e, {ok, w} ->
+          with %{} <- e, {:ok, p} <- Prefix.parse(to_string(e["prefix"])) do
+            {ok ++ [%{prefix: p, note: str(e["note"])}], w}
+          else
+            _ -> {ok, w ++ ["[[ip.#{key}]] entry #{inspect(e)} has no valid prefix"]}
+          end
+        end)
+
+      {:ok, other} ->
+        {default, ["[ip] #{key} must be an array of tables, got #{inspect(other)}"]}
+    end
+  end
+
+  defp routes(list) when is_list(list) do
+    Enum.reduce(list, {[], []}, fn r, {ok, w} ->
+      case route(r) do
+        {:ok, e} -> {ok ++ [e], w}
+        {:error, why} -> {ok, w ++ ["[[ip.route]] #{inspect(r)}: #{why}"]}
+      end
+    end)
+  end
+
+  defp routes(_), do: {[], ["[ip] route must be an array of tables"]}
+
+  defp route(%{} = r) do
+    with {:ok, p} <- dest(r["dest"]),
+         via when is_binary(via) and via != "" <- r["via"] || {:error, "no via"},
+         {:ok, mode} <- mode(r["mode"]) do
+      {:ok,
+       %{
+         prefix: p,
+         via: Address.parse(via),
+         digis: for(d <- List.wrap(Map.get(r, "digis", [])), is_binary(d), do: Address.parse(d)),
+         port: int(r["port"], 0),
+         mode: mode,
+         vj: r["vj"] == true
+       }}
+    else
+      {:error, why} -> {:error, why}
+      _ -> {:error, "no valid destination or via"}
+    end
+  end
+
+  defp route(_), do: {:error, "not a table"}
+
+  defp dest("default"), do: {:ok, {0, 0}}
+  defp dest(d) when is_binary(d), do: with(:error <- Prefix.parse(d), do: {:error, "bad dest"})
+  defp dest(_), do: {:error, "no dest"}
+
+  defp mode(nil), do: {:ok, :ui}
+  defp mode("ui"), do: {:ok, :ui}
+  defp mode("vc"), do: {:ok, :vc}
+  defp mode(m), do: {:error, "mode #{inspect(m)} (expected \"ui\" or \"vc\")"}
+
+  defp str(s) when is_binary(s) and s != "", do: s
+  defp str(_), do: nil
+
+  defp int(n, _d) when is_integer(n) and n >= 0, do: n
+  defp int(_, d), do: d
+end
