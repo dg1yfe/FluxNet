@@ -23,6 +23,14 @@ programs must exchange to talk — never lifted from a prior implementation. His
 of FlexNet lives in a **separate, private analysis project** and is deliberately excluded from this
 repository; it is not a reference cited here.
 
+## Target: FlexNet's complete feature set
+
+FluxNet aims at **FlexNet/32's complete feature set**, not a subset. Every FlexNet feature that is
+identified will be implemented and then verified against the original. Features not built yet are
+listed below as ⏳ **Planned**. This target was decided on 2026-11-05 and is recorded as ADR-0014 in
+the separate analysis project's decision log. Only the decision is referenced here, never that
+project's material.
+
 ## Compatibility levels
 
 | | Level | Meaning |
@@ -44,6 +52,11 @@ repository; it is not a reference cited here.
 | **6PACK** host↔TNC (`6pack.dll`/`6pack.exe` + TNC2 EPROM firmware) | `SixPack` codec + `SixPack.Serial` | ◑ | Public [6PACK specification] (DG2FEF); FluxNet implements the **PC/host** side; codec vector-tested. Host channel access from the TNC's DCD / RX-announced priority bytes, as FlexNet's kernel does (below). |
 | **AATiS AS296** USB modem (`as296.dll`, USB HID, RMNC CRC-KISS in 8-byte reports) | `flux_as296` sidecar (hidapi) + `FluxChannel.AS296` | ◐ | Clean-room from the reversed `as296.dll`: same feature-report config, chunking, status demux and KISS TXDELAY. Importer maps `Mode`/`TxD*` 1:1. Tested against a loopback fake only; **no real modem yet**. AS607 accepted (PID `0x0607`), untested. |
 | **Kernel channel access** (L1: DCD-gated deferral, random backoff, post-burst base wait; 2002 `flexnet.dll` `ca_*`) | `ChannelAccess` + `TxQueue` on KISS serial, 6PACK, AS296 | ◐ | Mirrors the 2002 kernel's model (gate, per-port queue, half/duplex backoff, base/busy wait, heard list). The 2000 kernel is not compared yet; the DAMA-master turn machine and the other port-mode bits are not implemented. |
+| **Port mode `x` — TX off** | `ChannelAccess` (per-port option) | ⏳ | Planned. The port transmits nothing while receive keeps working. |
+| **Port mode `u` — refuse a DAMA master** | L2 link (per-port option) | ⏳ | Planned. A connected link that receives DAMA-master-marked frames is answered with "DAMA master not allowed" and disconnected. |
+| **DAMA slave** — a link polled by a DAMA master | L2 link + `ChannelAccess` | ⏳ | Planned. Transmit only when the master's poll allows it. When exactly a polled slave may send is **not yet established**; it will be measured against the original before it is built. |
+| **Port mode `m` — DAMA master** | `ChannelAccess` + L2 (per-port option) | ⏳ | Planned. The master polls its connected stations in turn (`RR`/`I` with P set) and holds its own I-frames until the poll cycle. |
+| **Port mode `s` — shared transmitter** | `ChannelAccess` (per-port option) | ⏳ | Planned. Ports that share one transmitter take turns, and only one of them sends at a time. |
 | **AXUDP** — FlexNet's `axip.dll` (AX.25 + CRC-16/X.25 FCS over **UDP/93**, peer auth by source IP:port) | `AXUDP` (`gen_udp`) | ◑ | Matches the documented `axip.dll` contract byte-for-byte (UDP payload = AX.25 + X.25 FCS; default port 93; source-IP+port auth). Not yet cross-tested against a live `axip.dll` peer. |
 | **AXIP** — raw IP **proto 93** (the DOS `ippd` lineage) | `AXIP` (raw `:socket` via the `flux_rawfd` helper) | ◐ | Implements the proto-93 encapsulation contract. **Note:** FlexNet/32 on **Windows** carries AX.25 over **UDP** (`axip.dll`), not raw proto-93 — use **AXUDP** to reach FlexNet/32 stations; raw AXIP is for proto-93 peers (Unix/DOS-style). |
 | **Inter-node routing** — the FlexNet neighbour exchange (PID `0xCE` route-table advertisements) + FlexNet-Search (`FIND`) | `L3.Protocol.FlexNet` + the node `FIND` flood | ◑ | Bit-exact PID-`0xCE` table exchange (split-horizon, accumulating cost) and `FlexNet-Search` flood/answer/relay, implemented + vector-tested. Not yet live-tested against a FlexNet node. |

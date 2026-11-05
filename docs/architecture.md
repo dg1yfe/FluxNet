@@ -264,3 +264,7 @@ that same contract so **unmodified legacy clients run on the FluxNet core**.
    The node **auto-starts from a `[node]` config section** (router + FlexNet neighbours + `FluxNode`,
    all wired to the station channel; `flux_node` stays release-omittable). *(Node-command wire-compat and
    live RF field-testing remain.)*
+10. ⏳ **FlexNet port MODE features** — `x` (TX off), `u` (refuse a DAMA master), **DAMA slave**, `m`
+    (**DAMA master**) and `s` (shared-transmitter turns), configurable per port in `ChannelAccess`/L2,
+    each with tests and verification against the original. This is part of the goal of reaching
+    **FlexNet's complete feature set** (see [compatibility.md](compatibility.md)).
