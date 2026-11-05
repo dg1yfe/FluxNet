@@ -26,6 +26,12 @@ features = [
     "Win32_UI_WindowsAndMessaging", # wvsprintfA (l2_printf / flxdbg, like the original)
 ]
 
+[dev-dependencies]
+# Tests only (the DLL stays dependency-free): read the shared vector fixture
+# (tests/fixtures/flexapi-vectors.json) and check its recorded SHA-256.
+serde_json = "1.0.154"
+sha2 = "0.10.9"
+
 [profile.release]
 # Abort on panic: a Rust unwind must never cross the cdecl FFI boundary back into
 # Delphi. Keep the DLL small and dependency-light.

@@ -579,11 +579,126 @@ pub use imp::{call, connected_profile, connection, ensure_connected, mark_sessio
 // crate build and unit-test on any host.
 #[cfg(not(windows))]
 pub fn ensure_connected() -> bool {
-    false
+    #[cfg(test)]
+    {
+        test_server::installed()
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
 }
 #[cfg(not(windows))]
-pub fn call(_cmd: u8, _req: &[u8], _out: &mut [u8]) -> u32 {
+pub fn call(cmd: u8, req: &[u8], out: &mut [u8]) -> u32 {
+    #[cfg(test)]
+    if let Some(st) = test_server::call(cmd, req, out) {
+        return st;
+    }
+    let _ = (cmd, req, out);
     0
+}
+
+/// Test-only scripted server for host builds. With one installed, every export's
+/// mailbox call goes through the **real** [`transact`] (request encoding, echo
+/// check, reply copy) against a simulated 1224-byte mailbox that keeps its bytes
+/// between calls, like the real region. The script answers per command:
+/// `Some((status, reply))` writes the reply bytes and the status; `None` acts like
+/// a "no case" opcode, which echoes but leaves the status and the reply area alone.
+#[cfg(all(test, not(windows)))]
+pub mod test_server {
+    use super::*;
+    use std::cell::RefCell;
+
+    pub type Script = Box<dyn FnMut(u8, &[u8]) -> Option<(u32, Vec<u8>)>>;
+
+    struct State {
+        script: Script,
+        mb: Vec<u8>,
+        log: Vec<(u8, Vec<u8>)>,
+    }
+    thread_local! {
+        static S: RefCell<Option<State>> = const { RefCell::new(None) };
+    }
+
+    /// Install a script for this thread (replacing any previous one).
+    pub fn install(script: Script) {
+        let mut mb = vec![0u8; MAILBOX_SIZE];
+        wr(&mut mb, OFF_READY, READY_MARKER);
+        S.with(|s| {
+            *s.borrow_mut() = Some(State {
+                script,
+                mb,
+                log: Vec::new(),
+            })
+        });
+    }
+    pub fn uninstall() {
+        S.with(|s| *s.borrow_mut() = None);
+    }
+    pub fn installed() -> bool {
+        S.with(|s| s.borrow().is_some())
+    }
+    /// The `(cmd, request bytes as passed by the export)` of every call since the
+    /// last `take_log`.
+    pub fn take_log() -> Vec<(u8, Vec<u8>)> {
+        S.with(|s| {
+            s.borrow_mut()
+                .as_mut()
+                .map(|st| std::mem::take(&mut st.log))
+                .unwrap_or_default()
+        })
+    }
+
+    struct ScriptLink<'a> {
+        st: &'a mut State,
+        signalled: bool,
+    }
+    impl Link for ScriptLink<'_> {
+        fn lock(&mut self, _ms: u32) -> bool {
+            true
+        }
+        fn unlock(&mut self) {}
+        fn alive(&mut self) -> bool {
+            true
+        }
+        fn reset_reply(&mut self) {
+            self.signalled = false;
+        }
+        fn signal_request(&mut self) {
+            let mb = &mut self.st.mb;
+            let id = rd(mb, OFF_REQ_ID);
+            let cmd = rd(mb, OFF_CMD) as u8;
+            let req = mb[REQ_OFF..REQ_OFF + DATA_MAX].to_vec();
+            if let Some((status, data)) = (self.st.script)(cmd, &req) {
+                let n = data.len().min(DATA_MAX);
+                mb[REPLY_OFF..REPLY_OFF + n].copy_from_slice(&data[..n]);
+                wr(mb, OFF_STATUS, status);
+            }
+            wr(mb, OFF_ACK_ID, id);
+            wr(mb, OFF_CMD_ECHO, cmd as u32);
+            wr(mb, OFF_CMD, 0);
+            self.signalled = true;
+        }
+        fn wait_reply(&mut self, _ms: u32) -> bool {
+            std::mem::take(&mut self.signalled)
+        }
+        fn view(&mut self) -> &mut [u8] {
+            &mut self.st.mb
+        }
+    }
+
+    pub fn call(cmd: u8, req: &[u8], out: &mut [u8]) -> Option<u32> {
+        S.with(|s| {
+            let mut g = s.borrow_mut();
+            let st = g.as_mut()?;
+            st.log.push((cmd, req.to_vec()));
+            let mut link = ScriptLink {
+                st,
+                signalled: false,
+            };
+            Some(transact(&mut link, 1, cmd, req, out).unwrap_or(0))
+        })
+    }
 }
 #[cfg(not(windows))]
 pub fn connected_profile() -> Option<&'static str> {

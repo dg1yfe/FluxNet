@@ -35,6 +35,9 @@ mod axr;
 mod codec;
 mod log;
 mod mailbox;
+// Host-only: drives the exports through mailbox::test_server.
+#[cfg(all(test, not(windows)))]
+mod vectors_test;
 
 use codec::{desc, FRAME_LEN};
 use std::cell::UnsafeCell;
