@@ -25,8 +25,10 @@ defmodule FluxCore.L2.Link do
 
   ## Owner notifications
   `{:l2, link_pid, event}` where event is `:connected`, `{:data, binary}` (or
-  `{:data, binary, pid}` with `data_pid: true`), or `{:disconnected, reason}`
-  (`:local`, `:remote`, `:refused`, `:timeout`, `:error`, `:abort`).
+  `{:data, binary, pid}` with `data_pid: true`), `{:disconnected, reason}`
+  (`:local`, `:remote`, `:refused`, `:timeout`, `:error`, `:abort`), and with
+  `notify_tx: true` `{:tx_status, backlog, flags}` whenever the send backlog
+  (queued + unacknowledged I-frames) or the REJ/peer-busy flags change.
 
   ## Config (`start_link/1` opts)
     * `:local` / `:remote` — `"CALL[-SSID]"` (required)
@@ -71,7 +73,10 @@ defmodule FluxCore.L2.Link do
             peer_busy: false,
             reject_sent: false,
             # disconnect(link, :flush) asked for: DISC once everything is sent+acked
-            release_pending: false
+            release_pending: false,
+            # report {:tx_status, backlog, flags} to the owner (opt-in)
+            notify_tx: false,
+            last_tx: nil
 
   # ---- public API --------------------------------------------------------------
   def start_link(opts), do: :gen_statem.start_link(__MODULE__, opts, [])
@@ -131,6 +136,7 @@ defmodule FluxCore.L2.Link do
       path: parse_path(Keyword.get(opts, :path, [])),
       pid: Keyword.get(opts, :pid, 0xF0),
       data_pid: Keyword.get(opts, :data_pid, false),
+      notify_tx: Keyword.get(opts, :notify_tx, false),
       # SRTT starts at the configured T1 and adapts to the measured round trip.
       srtt: Keyword.get(opts, :t1, @default_t1)
     }
@@ -234,12 +240,12 @@ defmodule FluxCore.L2.Link do
   # sendq / unacked entries are {pid | nil, payload}; nil = the link's :pid.
   def connected(:cast, {:send, payload, pid}, data) do
     d = %{data | sendq: :queue.in({pid, payload}, data.sendq)} |> flush_sendq()
-    {:keep_state, d, connected_timers(d)}
+    report_tx({:keep_state, d, connected_timers(d)})
   end
 
   def connected(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
-      {:ok, frame} -> frame |> rx_connected(data) |> maybe_release()
+      {:ok, frame} -> frame |> rx_connected(data) |> maybe_release() |> report_tx()
       {:error, _} -> {:keep_state, data}
     end
   end
@@ -272,11 +278,11 @@ defmodule FluxCore.L2.Link do
 
   # ============================== timer_recovery ===============================
   def timer_recovery(:cast, {:send, payload, pid}, data),
-    do: {:keep_state, %{data | sendq: :queue.in({pid, payload}, data.sendq)}}
+    do: report_tx({:keep_state, %{data | sendq: :queue.in({pid, payload}, data.sendq)}})
 
   def timer_recovery(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
-      {:ok, frame} -> frame |> rx_recovery(data) |> maybe_release()
+      {:ok, frame} -> frame |> rx_recovery(data) |> maybe_release() |> report_tx()
       {:error, _} -> {:keep_state, data}
     end
   end
@@ -523,6 +529,40 @@ defmodule FluxCore.L2.Link do
 
   defp unchanged(:connected, d, actions), do: {:keep_state, d, actions}
   defp unchanged(:recovered, d, actions), do: {:next_state, :connected, d, actions}
+
+  # With notify_tx: true, tell the owner {:tx_status, backlog, flags} whenever
+  # it changes: backlog = I-frames queued or sent and not yet acknowledged,
+  # flags = 0x08 (a REJ of ours is outstanding) | 0x10 (the peer is busy, RNR).
+  # These are FlexNet's QSO+5 and QSO[7] & 0x18 (l2_stat funcs 1 and 0).
+  defp report_tx(result) do
+    d = state_data(result)
+
+    if d.notify_tx do
+      status =
+        {:queue.len(d.sendq) + length(d.unacked),
+         if(d.reject_sent, do: 0x08, else: 0) + if(d.peer_busy, do: 0x10, else: 0)}
+
+      if status == d.last_tx do
+        result
+      else
+        {n, flags} = status
+        notify(d, {:tx_status, n, flags})
+        put_state_data(result, %{d | last_tx: status})
+      end
+    else
+      result
+    end
+  end
+
+  defp state_data({:keep_state, d}), do: d
+  defp state_data({:keep_state, d, _}), do: d
+  defp state_data({:next_state, _, d}), do: d
+  defp state_data({:next_state, _, d, _}), do: d
+
+  defp put_state_data({:keep_state, _}, d), do: {:keep_state, d}
+  defp put_state_data({:keep_state, _, a}, d), do: {:keep_state, d, a}
+  defp put_state_data({:next_state, s, _}, d), do: {:next_state, s, d}
+  defp put_state_data({:next_state, s, _, a}, d), do: {:next_state, s, d, a}
 
   # Drop everything not yet sent or not yet acknowledged.
   defp discard_tx(data),

@@ -175,6 +175,30 @@ defmodule FluxCore.L2.LinkTest do
     end
   end
 
+  describe "notify_tx: true (FlexNet l2_stat func 1, QSO[7] & 0x18)" do
+    test "reports the backlog and the peer-busy flag when they change" do
+      {:ok, a} = start(t1: 5_000, t3: 60_000, n2: 5, notify_tx: true)
+      a = bring_up(a)
+      Link.send_data(a, "one")
+      assert_receive {:l2, ^a, {:tx_status, 1, 0}}, 500
+      Link.send_data(a, "two")
+      assert_receive {:l2, ^a, {:tx_status, 2, 0}}, 500
+      from_peer(a, Frame.rnr(2, false, false))
+      assert_receive {:l2, ^a, {:tx_status, 0, 0x10}}, 500
+      from_peer(a, Frame.rr(2, false, false))
+      assert_receive {:l2, ^a, {:tx_status, 0, 0}}, 500
+      from_peer(a, Frame.rr(2, false, false))
+      refute_receive {:l2, ^a, {:tx_status, _, _}}, 100
+    end
+
+    test "is off by default" do
+      {:ok, a} = start(t1: 5_000, t3: 60_000, n2: 5)
+      a = bring_up(a)
+      Link.send_data(a, "x")
+      refute_receive {:l2, ^a, {:tx_status, _, _}}, 200
+    end
+  end
+
   describe "disconnect(link, :flush | :discard) and abort/1 (FlexNet l2_bef func 4 / 5 / 3)" do
     setup do
       {:ok, a} = start(t1: 5_000, t3: 60_000, n2: 5)
