@@ -173,8 +173,32 @@ defmodule FluxStation do
     do:
       for(
         p <- Config.ports(c),
-        do: %{port_id: p.id, mod: transport_mod(p.transport), channel: channel_name(p.id)}
+        do: %{
+          port_id: p.id,
+          mod: transport_mod(p.transport),
+          channel: channel_name(p.id),
+          ident: port_ident(p)
+        }
       )
+
+  @doc false
+  # The FlexNet get_ident (0x25) text for a port: ASCII, at most 19 chars (the
+  # client reads <= 20 bytes incl. NUL). The original's is the channel driver's
+  # own ident string (format driver-specific, not known), so this is FluxNet's:
+  # transport + device. Public for tests.
+  def port_ident(p) do
+    text =
+      case p.transport do
+        :serial -> "KISS #{p.serial}"
+        :sixpack -> "6PACK #{p.serial}"
+        :axudp -> "AXUDP :#{p.port}"
+        :axip -> "AXIP"
+        _ -> "KISS #{p.host}:#{p.port}"
+      end
+
+    ascii = String.replace(text, ~r/[^\x20-\x7e]/u, "?")
+    binary_part(ascii, 0, min(byte_size(ascii), 19))
+  end
 
   defp norm(call), do: call |> Address.parse() |> Address.to_string()
 

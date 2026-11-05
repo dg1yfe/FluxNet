@@ -29,8 +29,12 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     %{bstate: bstate, peer: peer, chb: chb}
   end
 
-  test "ax_init reports the port up (ch_state 0 = 1)", %{bstate: bstate} do
-    assert {[{:ch_state, 0, 1}], _} = LinkBackend.handle_action(:init, bstate)
+  test "ax_init reports the port up (ch_state 0 = 1) and its get_ident text", %{
+    bstate: bstate
+  } do
+    # single-port form: the ident falls back to the transport module name
+    assert {[{:ch_state, 0, 1}, {:ident, 0, "BUSCHANNEL"}], _} =
+             LinkBackend.handle_action(:init, bstate)
   end
 
   test "connect / send / receive over real AX.25 on the bus", %{bstate: bstate, peer: peer} do
@@ -129,9 +133,18 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
         local: "DB0ME"
       )
 
-    # ax_init reports BOTH ports operational.
-    {ch_states, bstate} = LinkBackend.handle_action(:init, bstate)
-    assert Enum.sort(ch_states) == [{:ch_state, 0, 1}, {:ch_state, 1, 1}]
+    # ax_init reports BOTH ports operational (+ an ident each).
+    {pushes, bstate} = LinkBackend.handle_action(:init, bstate)
+
+    assert Enum.sort(for {:ch_state, _, _} = p <- pushes, do: p) == [
+             {:ch_state, 0, 1},
+             {:ch_state, 1, 1}
+           ]
+
+    assert Enum.sort(for {:ident, _, _} = p <- pushes, do: p) == [
+             {:ident, 0, "BUSCHANNEL"},
+             {:ident, 1, "BUSCHANNEL"}
+           ]
 
     # Connect on PORT 1 — the SABM must egress cha1 to reach DB0PR (on bus1). Were
     # it sent on port 0 — which shares no medium with DB0PR — it would never connect.
@@ -217,7 +230,8 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
   } do
     alias FluxChannel.FlexApi.Dispatch
 
-    {[<<0x82, 0, 1>>], bstate} = Dispatch.on_action(<<0x01>>, LinkBackend, bstate)
+    {[<<0x82, 0, 1>>, <<0x85, 0, "BUSCHANNEL", 0>>], bstate} =
+      Dispatch.on_action(<<0x01>>, LinkBackend, bstate)
 
     connect = <<0x10, 1::little-16, 0, 1, 1, "DB0ME\0DB0PR">>
     {[<<0x81, 1::little-16, 2>>], bstate} = Dispatch.on_action(connect, LinkBackend, bstate)

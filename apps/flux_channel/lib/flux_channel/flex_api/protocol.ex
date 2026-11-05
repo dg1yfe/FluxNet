@@ -27,6 +27,7 @@ defmodule FluxChannel.FlexApi.Protocol do
   @p_ch_state 0x82
   @p_monitor 0x83
   @p_routes 0x84
+  @p_ident 0x85
 
   @typedoc "A decoded action from the sidecar."
   @type action ::
@@ -45,6 +46,7 @@ defmodule FluxChannel.FlexApi.Protocol do
           | {:link_state, qso :: non_neg_integer(), state :: byte()}
           | {:ch_state, chan :: byte(), state :: byte()}
           | {:monitor, port :: byte(), :rx | :tx, ax25 :: binary()}
+          | {:ident, chan :: byte(), text :: binary()}
           | {:routes,
              [{dest :: String.t(), neighbour :: String.t(), metric :: byte(), type :: byte()}]}
 
@@ -87,6 +89,9 @@ defmodule FluxChannel.FlexApi.Protocol do
   def encode_push({:ch_state, chan, st}), do: <<@p_ch_state, chan, st>>
   # MONITOR = {u8 port; u8 dir (0 rx, 1 tx); raw AX.25 frame}. The sidecar turns
   # it into the l2_get_monitor record (FRAME descriptor + payload).
+  # IDENT = {u8 chan; ascii text; NUL}: what get_ident (0x25) answers for chan.
+  def encode_push({:ident, chan, text}), do: <<@p_ident, chan, text::binary, 0>>
+
   def encode_push({:monitor, port, dir, data}),
     do: <<@p_monitor, port, if(dir == :tx, do: 1, else: 0), data::binary>>
 

@@ -53,6 +53,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     {:ok,
      %{
        ports: ports_from_opts(opts),
+       idents: idents_from_opts(opts),
        local: Keyword.fetch!(opts, :local),
        calls: Keyword.get(opts, :calls, []),
        link_opts: Keyword.get(opts, :link_opts, []),
@@ -77,14 +78,28 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     end
   end
 
+  # Per-port get_ident text (`ident:` in `channels:`), else the transport module.
+  defp idents_from_opts(opts) do
+    case Keyword.get(opts, :channels) do
+      [_ | _] = chans -> Map.new(chans, fn c -> {c.port_id, c[:ident] || mod_ident(c.mod)} end)
+      _ -> %{0 => opts |> Keyword.fetch!(:channel) |> elem(0) |> mod_ident()}
+    end
+  end
+
+  defp mod_ident(mod), do: mod |> Module.split() |> List.last() |> String.upcase()
+
   # The {mod, channel} for a port; fall back to port 0 / any port if unknown.
   defp channel_for(state, port),
     do: state.ports[port] || state.ports[0] || state.ports |> Map.values() |> hd()
 
   @impl true
-  # ax_init: report every port up so the client's ch_state(N) reads "operational".
-  def handle_action(:init, state),
-    do: {for({id, _} <- state.ports, do: {:ch_state, id, @ch_up}), state}
+  # ax_init: report every port up so the client's ch_state(N) reads "operational",
+  # and give each its get_ident text.
+  def handle_action(:init, state) do
+    up = for {id, _} <- state.ports, do: {:ch_state, id, @ch_up}
+    idents = for {id, text} <- state.idents, do: {:ident, id, text}
+    {up ++ idents, state}
+  end
 
   def handle_action({:connect, qso, port, path, meta}, state) do
     own = source_call(meta, state)

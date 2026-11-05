@@ -47,6 +47,8 @@ pub mod push {
     pub const CH_STATE: u8 = 0x82;
     pub const MONITOR: u8 = 0x83;
     pub const ROUTES: u8 = 0x84;
+    /// `{u8 chan; ascii; NUL}`: the channel's get_ident text.
+    pub const IDENT: u8 = 0x85;
 }
 
 const DEFAULT_PID: u8 = 0xF0;
@@ -83,6 +85,8 @@ pub struct State {
     routes: Vec<Route>,
     route_change: u32,
     params: HashMap<u8, [u16; 3]>, // chan → [chmode, txdelay, chbaud]
+    /// Per-channel `get_ident` text (ASCII, without the NUL).
+    idents: HashMap<u8, Vec<u8>>,
     /// The FRAME descriptor each QSO was opened with (`l2_get_f`, `l2_get_qnum`).
     qso_desc: HashMap<u16, [u8; FRAME_DESC_LEN]>,
 }
@@ -381,6 +385,11 @@ fn apply_push(body: &[u8], state: &SharedState) -> PushKind {
             }
             None => PushKind::Other, // not a decodable AX.25 frame
         },
+        push::IDENT if !rest.is_empty() => {
+            let text = rest[1..].split(|&b| b == 0).next().unwrap_or(&[]);
+            st.idents.insert(rest[0], text.to_vec());
+            PushKind::Other
+        }
         push::ROUTES => {
             st.set_routes(decode_routes(rest));
             PushKind::Routes
@@ -573,8 +582,17 @@ impl CoreClient for BridgedCore {
         (self.lock().ch_state(chan) != 0) as u8
     }
 
-    fn get_ident(&mut self, _chan: u8) -> [u8; 20] {
-        [0u8; 20]
+    /// `get_ident` (0x25): the channel's ident as a NUL-terminated ASCII string in
+    /// the 20 bytes the client reads (analysis repo `api-flxapi32-structs.md` §3:
+    /// the server copies `strlen + 1` bytes of the driver's ident). At most 19
+    /// characters; unknown channel -> empty string.
+    fn get_ident(&mut self, chan: u8) -> [u8; 20] {
+        let mut rec = [0u8; 20];
+        if let Some(text) = self.lock().idents.get(&chan) {
+            let n = text.len().min(19);
+            rec[..n].copy_from_slice(&text[..n]);
+        }
+        rec
     }
 
     fn param_get(&mut self, chan: u8, kind: u8) -> u16 {
@@ -982,6 +1000,22 @@ mod tests {
         let q = core.init_qso(&d, 1);
         assert_eq!(core.get_f(q), d);
         assert_eq!(core.get_f(99), [0u8; FRAME_DESC_LEN], "unknown QSO");
+    }
+
+    #[test]
+    fn get_ident_serves_the_pushed_text_nul_terminated() {
+        let (mut core, _, state) = setup();
+        apply_push(b"\x85\x01KISS 127.0.0.1:8001\0", &state);
+        let rec = core.get_ident(1);
+        assert_eq!(&rec[..20], b"KISS 127.0.0.1:8001\0");
+        assert_eq!(
+            core.get_ident(7),
+            [0u8; 20],
+            "unknown channel: empty string"
+        );
+        // longer than 19 characters: cut, still NUL-terminated
+        apply_push(b"\x85\x02ABCDEFGHIJKLMNOPQRSTUVWXYZ\0", &state);
+        assert_eq!(&core.get_ident(2)[..], b"ABCDEFGHIJKLMNOPQRS\0");
     }
 
     #[test]

@@ -156,6 +156,33 @@ defmodule FluxStationTest do
       assert log =~ ~s(unknown profile "global")
     end
 
+    @tag :tmp_dir
+    test "each served port carries a get_ident text (ASCII, <= 19 chars)", %{tmp_dir: dir} do
+      c = shim_config(dir, %{})
+
+      c = %{
+        c
+        | ports: [
+            %Config.Port{id: 0, transport: :tcp, host: "127.0.0.1", port: 8001},
+            %Config.Port{id: 1, transport: :sixpack, serial: "COM1"},
+            %Config.Port{id: 2, transport: :serial, serial: "/dev/serial/by-id/usb-FTDI-xyz"},
+            %Config.Port{id: 3, transport: :serial, serial: "COM\u00e4"}
+          ]
+      }
+
+      [{_, opts}] = FluxStation.flexapi_specs(c)
+      idents = Map.new(opts[:backend_opts][:channels], &{&1.port_id, &1.ident})
+
+      assert idents == %{
+               0 => "KISS 127.0.0.1:8001",
+               1 => "6PACK COM1",
+               2 => "KISS /dev/serial/by",
+               3 => "KISS COM?"
+             }
+
+      assert Enum.all?(Map.values(idents), &(byte_size(&1) <= 19))
+    end
+
     test "no [flexapi] section, no shim" do
       assert [] = FluxStation.flexapi_specs(Config.from_map(%{"mycall" => "N0CALL"}))
     end
