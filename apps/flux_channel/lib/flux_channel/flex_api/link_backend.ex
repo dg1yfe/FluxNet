@@ -62,9 +62,9 @@ defmodule FluxChannel.FlexApi.LinkBackend do
        # l2_set_pid per QSO, for sends that name no PID (l2_puts, send_char)
        qso_pid: %{},
        links: %{},
-       monitoring: false,
-       monitor_subscribed: false
-     }}
+       monitoring: false
+     }
+     |> start_taps()}
   end
 
   # `channels: [%{port_id, mod, channel}]` (multi-port), or the legacy single
@@ -188,12 +188,10 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     {[], state}
   end
 
-  def handle_action({:monitor_set, on?}, state) do
-    # Tap the channel's frame monitor once (if it supports one); the flag gates
-    # whether taps become trace pushes, so flxtrace's set/clr map straight onto it.
-    state = subscribe_monitor(state, on?)
-    {[], %{state | monitoring: on?}}
-  end
+  # The port taps run from init/1 on (they also feed the listen slots); the flag
+  # gates whether tapped frames become trace pushes, so flxtrace's set/clr map
+  # straight onto it.
+  def handle_action({:monitor_set, on?}, state), do: {[], %{state | monitoring: on?}}
 
   def handle_action({:unknown, _tag, _body}, state), do: {[], state}
 
@@ -244,15 +242,13 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     )
   end
 
-  defp subscribe_monitor(%{monitor_subscribed: true} = state, _on?), do: state
-  defp subscribe_monitor(state, false), do: state
-
-  # Tap every port's monitor, so flxtrace/Paxon see traffic on all channels. A
-  # channel's monitor messages carry no channel identity, so each port gets a
-  # small linked tap process that tags frames with the port id and direction.
-  # The subscription is confirmed before monitor_set returns, so no frame sent
-  # right after is missed.
-  defp subscribe_monitor(state, true) do
+  # Tap every port's monitor, so the shim sees all traffic on all channels: the
+  # trace (flxtrace/Paxon, while monitoring) and every received frame for the
+  # sidecar's listen slots (RX_FRAME). A channel's monitor messages carry no
+  # channel identity, so each port gets a small linked tap process that tags
+  # frames with the port id and direction. The subscriptions are confirmed before
+  # init/1 returns, so no frame sent right after is missed.
+  defp start_taps(state) do
     owner = self()
 
     for {id, {mod, ch}} <- state.ports, function_exported?(mod, :monitor, 2) do
@@ -265,23 +261,48 @@ defmodule FluxChannel.FlexApi.LinkBackend do
       end
     end
 
-    %{state | monitor_subscribed: true}
+    state
   end
 
   defp tap_init(owner, port, mod, ch) do
-    mod.monitor(ch, self())
+    tap_subscribe(mod, ch)
     send(owner, {:flexapi_tap_ready, self()})
-    tap_loop(owner, port)
+    tap_loop(owner, port, mod, ch)
   end
 
-  defp tap_loop(owner, port) do
+  # Subscribe to the channel's monitor and watch the channel process: the
+  # subscription is keyed by its pid, so a restarted channel (same registered
+  # name) needs a new one. Retried every second while the channel is down.
+  defp tap_subscribe(mod, ch) do
+    case GenServer.whereis(ch) do
+      pid when is_pid(pid) ->
+        mod.monitor(ch, self())
+        Process.monitor(pid)
+
+      _ ->
+        Process.send_after(self(), :flexapi_tap_resubscribe, 1_000)
+    end
+  end
+
+  defp tap_loop(owner, port, mod, ch) do
     receive do
-      {:ax25_monitor, frame} -> send(owner, {:flexapi_monitor, port, :rx, frame})
-      {:ax25_monitor_tx, frame} -> send(owner, {:flexapi_monitor, port, :tx, frame})
-      _ -> :ok
+      {:ax25_monitor, frame} ->
+        send(owner, {:flexapi_monitor, port, :rx, frame})
+
+      {:ax25_monitor_tx, frame} ->
+        send(owner, {:flexapi_monitor, port, :tx, frame})
+
+      {:DOWN, _ref, :process, _pid, _} ->
+        Process.send_after(self(), :flexapi_tap_resubscribe, 1_000)
+
+      :flexapi_tap_resubscribe ->
+        tap_subscribe(mod, ch)
+
+      _ ->
+        :ok
     end
 
-    tap_loop(owner, port)
+    tap_loop(owner, port, mod, ch)
   end
 
   @impl true
@@ -315,13 +336,16 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     end
   end
 
-  # A monitored frame from a port tap → a trace push (only while monitoring).
-  # Both directions: FlexNet's Trace shows transmitted frames as well as received.
-  def handle_info({:flexapi_monitor, port, dir, %Frame{} = frame}, %{monitoring: true} = state) do
-    {[{:monitor, port, dir, Frame.encode(frame)}], state}
+  # A frame from a port tap: a trace push while monitoring (both directions:
+  # FlexNet's Trace shows transmitted frames as well as received), and for every
+  # received frame an RX_FRAME push, which the sidecar's listen slots match
+  # (l2_get_ui). The original kernel sees every received frame in its RX parser.
+  def handle_info({:flexapi_monitor, port, dir, %Frame{} = frame}, state) do
+    bytes = Frame.encode(frame)
+    trace = if state.monitoring, do: [{:monitor, port, dir, bytes}], else: []
+    rx = if dir == :rx, do: [{:rx_frame, port, bytes}], else: []
+    {trace ++ rx, state}
   end
-
-  def handle_info({:flexapi_monitor, _port, _dir, _frame}, state), do: {[], state}
 
   # Periodic route refresh → a ROUTES push feeding axroute's region.
   def handle_info(:refresh_routes, %{router: nil} = state), do: {[], state}

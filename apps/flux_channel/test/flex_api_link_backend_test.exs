@@ -76,7 +76,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     bstate: bstate,
     chb: chb
   } do
-    # enable monitoring — a port-0 tap now forwards cha's frames to this process
+    # enable monitoring — the port-0 tap (running since init) forwards cha's frames
     {[], bstate} = LinkBackend.handle_action({:monitor_set, true}, bstate)
 
     # a UI frame crosses the bus; cha receives it and the tap tags it
@@ -85,7 +85,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
 
     assert_receive {:flexapi_monitor, 0, :rx, %Frame{} = frame} = msg, 2000
     {pushes, _bstate} = LinkBackend.handle_info(msg, bstate)
-    assert [{:monitor, 0, :rx, bytes}] = pushes
+    assert [{:monitor, 0, :rx, bytes}, {:rx_frame, 0, bytes}] = pushes
     assert {:ok, %Frame{info: "beacon"}} = Frame.decode(bytes)
     assert frame.info == "beacon"
   end
@@ -98,6 +98,56 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
 
     assert_receive {:flexapi_monitor, 0, :tx, %Frame{info: "out"}} = msg, 2000
     assert {[{:monitor, 0, :tx, _}], _} = LinkBackend.handle_info(msg, bstate)
+  end
+
+  test "every received frame becomes an RX_FRAME push, monitoring or not (l2_get_ui)", %{
+    bstate: bstate,
+    chb: chb
+  } do
+    ui = %{Frame.ui("unproto", 0xCF) | dest: Address.parse("CQ"), src: Address.parse("DB0PR")}
+    BusChannel.send_frame(chb, Frame.encode(ui))
+
+    assert_receive {:flexapi_monitor, 0, :rx, %Frame{}} = msg, 2000
+    assert {[{:rx_frame, 0, bytes}], _} = LinkBackend.handle_info(msg, bstate)
+    assert bytes == Frame.encode(ui), "the frame as received, for the sidecar's RX parser"
+    # the exact body the sidecar's reader folds into its listen slots
+    assert <<0x86, 0, ^bytes::binary>> =
+             FluxChannel.FlexApi.Protocol.encode_push({:rx_frame, 0, bytes})
+
+    # transmitted frames are not "received"
+    {mod, cha} = bstate.ports[0]
+    mod.send_frame(cha, Frame.encode(%{ui | src: Address.parse("DB0ME")}))
+    assert_receive {:flexapi_monitor, 0, :tx, _} = tx, 2000
+    assert {[], _} = LinkBackend.handle_info(tx, bstate)
+  end
+
+  test "a restarted channel gets its tap re-subscribed" do
+    {:ok, bus} = SharedBus.start_link()
+    name = :"flexapi_tap_test_#{System.unique_integer([:positive])}"
+    {:ok, ch} = BusChannel.start_link(bus: bus, name: name)
+    {:ok, peer} = BusChannel.start_link(bus: bus)
+    :ok = SharedBus.link(bus, BusChannel.ref(ch), BusChannel.ref(peer))
+    {:ok, _bstate} = LinkBackend.init(channel: {BusChannel, name}, local: "DB0ME")
+
+    # the channel dies and comes back under the same name
+    Process.unlink(ch)
+    ref = Process.monitor(ch)
+    Process.exit(ch, :kill)
+    assert_receive {:DOWN, ^ref, :process, _, _}
+    {:ok, ch2} = BusChannel.start_link(bus: bus, name: name)
+    :ok = SharedBus.link(bus, BusChannel.ref(ch2), BusChannel.ref(peer))
+
+    ui = %{Frame.ui("again") | dest: Address.parse("CQ"), src: Address.parse("DB0PR")}
+    # the tap retries once a second; keep sending until it sees one
+    assert Enum.any?(1..30, fn _ ->
+             BusChannel.send_frame(peer, Frame.encode(ui))
+
+             receive do
+               {:flexapi_monitor, 0, :rx, %Frame{info: "again"}} -> true
+             after
+               200 -> false
+             end
+           end)
   end
 
   test "route refresh emits a ROUTES push from the L3 router", %{bstate: bstate} do

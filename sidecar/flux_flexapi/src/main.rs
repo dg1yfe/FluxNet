@@ -185,6 +185,9 @@ mod windows_server {
         fn on_channel_state(&self) {
             self.events.pulse(4);
         }
+        fn on_unproto(&self) {
+            self.events.pulse(3);
+        }
     }
 
     /// Create all named objects (owning the presence singleton) and return the

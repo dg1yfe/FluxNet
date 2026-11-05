@@ -41,6 +41,7 @@ defmodule FluxChannel.FlexApiTest do
       assert <<0x85, 1, "6PACK COM1", 0>> = Protocol.encode_push({:ident, 1, "6PACK COM1"})
       assert <<0x83, 2, 0, "mon">> = Protocol.encode_push({:monitor, 2, :rx, "mon"})
       assert <<0x83, 2, 1, "mon">> = Protocol.encode_push({:monitor, 2, :tx, "mon"})
+      assert <<0x86, 3, "ax25">> = Protocol.encode_push({:rx_frame, 3, "ax25"})
 
       assert <<0x84, "DB0FBB\0#0\0", 5, 2>> =
                Protocol.encode_push({:routes, [{"DB0FBB", "#0", 5, 2}]})

@@ -13,6 +13,7 @@ pub mod cmd {
     pub const L2_VERSION: u8 = 0x03;
     pub const L2_CHECK_PATH: u8 = 0x04;
     pub const L2_GET_SABM: u8 = 0x05;
+    pub const L2_GET_UI: u8 = 0x07;
     pub const L2_IALLOC: u8 = 0x08;
     pub const L2_SEND_CHAR: u8 = 0x0A;
     pub const GET_TIC: u8 = 0x0D;

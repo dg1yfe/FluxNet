@@ -19,11 +19,13 @@
 //!   even `connect` needs no reply.
 //! * **Pushes** (core → sidecar), first byte a tag: `RX {qso:u16, pid:u8, data}`,
 //!   `LINK_STATE {qso:u16, state:u8}`, `CH_STATE {chan:u8, state:u8}`,
-//!   `MONITOR {data}`. The reader thread folds these into the mirror.
+//!   `MONITOR {data}`, `RX_FRAME {port:u8, raw AX.25}` (every received frame, for
+//!   the listen slots). The reader thread folds these into the mirror.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use crate::callsign;
 use crate::core::CoreClient;
@@ -53,6 +55,9 @@ pub mod push {
     pub const ROUTES: u8 = 0x84;
     /// `{u8 chan; ascii; NUL}`: the channel's get_ident text.
     pub const IDENT: u8 = 0x85;
+    /// `{u8 port; raw on-air AX.25 frame}`: one frame received on `port` (every
+    /// frame, not only monitored ones). Feeds the listen slots (`l2_get_ui`).
+    pub const RX_FRAME: u8 = 0x86;
 }
 
 const DEFAULT_PID: u8 = 0xF0;
@@ -93,6 +98,59 @@ pub struct State {
     idents: HashMap<u8, Vec<u8>>,
     /// The FRAME descriptor each QSO was opened with (`l2_get_f`, `l2_get_qnum`).
     qso_desc: HashMap<u16, [u8; FRAME_DESC_LEN]>,
+    /// The kernel's listen slots ([`ListenSlot`]), at most [`MAX_LISTEN_SLOTS`].
+    slots: Vec<ListenSlot>,
+}
+
+/// Number of listen slots: flexnet.dll's table `DAT_1000aee0` is 20 × 0x18 B
+/// (`FUN_100043f0` allocates the first free one; analysis repo `l2-engine.md`).
+pub const MAX_LISTEN_SLOTS: usize = 20;
+
+/// How long a poll keeps a listen slot listening. flexnet.dll `FUN_10004520`
+/// counts the slot timers down once per 10 `get_tic` ticks, and `get_tic` is a
+/// 100 ms tick (`kernel_main_loop` adds 1 per 100 ms of `GetTickCount`), so one
+/// count = 1 s. `l2_get_ui` reloads the UI timer with 10 (`FUN_10004440`), and
+/// a slot holds received UI frames only while it is > 0; `l2_get_sabm` reloads
+/// the SABM timer with `0x708` and an incoming SABM is queued only while it is
+/// `>= 0x6fe` (`FUN_10004120`), i.e. also for 10 counts. With node mode off the
+/// SABM timer is zeroed once below `0x6fe`. So both kinds of listening last 10 s
+/// after the app's last poll (all verified from the decompiled code).
+pub const LISTEN_WINDOW: Duration = Duration::from_secs(10);
+
+/// One listen slot: a callsign an app polls with `l2_get_ui` / `l2_get_sabm`.
+/// The original's slot (stride 0x18) holds the 7-byte call at +0, the UI queue
+/// at +7/+0xb, the SABM queue at +0x10 and the two countdown timers at
+/// +0x14/+0x16; here the timers are the times of the last polls.
+struct ListenSlot {
+    call: [u8; callsign::CALL_LEN],
+    /// Last `l2_get_ui` poll (None = UI timer run out).
+    ui_poll: Option<Instant>,
+    /// Received UI frames for this call: `l2_get_ui` records, oldest first.
+    uis: VecDeque<Vec<u8>>,
+}
+
+impl ListenSlot {
+    fn new(call: [u8; callsign::CALL_LEN]) -> Self {
+        Self {
+            call,
+            ui_poll: None,
+            uis: VecDeque::new(),
+        }
+    }
+}
+
+/// Is `t` (a last poll) still inside the [`LISTEN_WINDOW`] at `now`?
+fn within_window(t: Option<Instant>, now: Instant) -> bool {
+    t.is_some_and(|t| now.saturating_duration_since(t) <= LISTEN_WINDOW)
+}
+
+/// flexnet.dll `FUN_100077d0`: does slot call `a` match call `b`? The 6
+/// characters must be equal, and the SSIDs (low nibble of byte 6) too unless
+/// either byte 6 is 0 (never the case for the `0x30 | ssid` form).
+fn call_matches(a: &[u8; callsign::CALL_LEN], b: &[u8]) -> bool {
+    b.len() >= callsign::CALL_LEN
+        && a[..6] == b[..6]
+        && (a[6] == 0 || b[6] == 0 || (a[6] ^ b[6]) & 0x0F == 0)
 }
 
 /// `l2_stat(0)` link-state codes, FlexNet's `QSO[6]` enum (analysis repo,
@@ -211,6 +269,76 @@ impl State {
             *slot = value;
         }
     }
+
+    // ---- listen slots ----------------------------------------------------------
+
+    /// The slot listening for `call`, if any (calls are unique per slot: one is
+    /// only allocated when none matches).
+    fn slot_mut(&mut self, call: &[u8]) -> Option<&mut ListenSlot> {
+        self.slots.iter_mut().find(|s| call_matches(&s.call, call))
+    }
+
+    /// The slot for `call`, allocated if there is none and one is free
+    /// (`FUN_100043f0`; all 20 in use -> None, the poll just returns nothing).
+    fn slot_for(&mut self, call: [u8; callsign::CALL_LEN]) -> Option<&mut ListenSlot> {
+        let i = match self.slots.iter().position(|s| call_matches(&s.call, &call)) {
+            Some(i) => i,
+            None if self.slots.len() < MAX_LISTEN_SLOTS => {
+                self.slots.push(ListenSlot::new(call));
+                self.slots.len() - 1
+            }
+            None => return None,
+        };
+        self.slots.get_mut(i)
+    }
+
+    /// The slot timers running out (`FUN_10004520`, once per second there; here
+    /// before every request, see [`CoreClient::tick`]): a UI timer at 0 drops the
+    /// slot's queued UI frames, and a slot with both timers at 0 is freed.
+    fn expire_slots(&mut self, now: Instant) {
+        for s in &mut self.slots {
+            if !within_window(s.ui_poll, now) {
+                s.ui_poll = None;
+                s.uis.clear();
+            }
+        }
+        self.slots.retain(|s| s.ui_poll.is_some());
+    }
+
+    /// `l2_get_ui` (0x07) for `call` (`FUN_10004440`): reload the slot's UI timer
+    /// (allocating the slot on the first poll) and hand out the oldest queued UI
+    /// record. A call that parses empty (first character a space) is ignored.
+    fn get_ui(&mut self, call: &[u8], now: Instant) -> Option<Vec<u8>> {
+        let call = callsign::encode_bytes(call);
+        if call[0] == b' ' {
+            return None;
+        }
+        self.expire_slots(now);
+        let slot = self.slot_for(call)?;
+        slot.ui_poll = Some(now);
+        slot.uis.pop_front()
+    }
+
+    /// A received UI frame (`FUN_10004120`, internal type 10): queue it for the
+    /// slot listening for its destination, if that slot's UI timer runs. Only a
+    /// frame whose digipeaters have all repeated it counts (`desc[0x0f] ==
+    /// desc[0x0e]`). Returns whether it was queued ("Unproto Received").
+    fn offer_ui(&mut self, port: u8, rx: &RxFrame, now: Instant) -> bool {
+        if rx.frame_type != frame_type::UI
+            || rx.repeated != rx.digis.len()
+            || rx.info_len > MAX_RX_PAYLOAD
+        {
+            return false;
+        }
+        let rec = ui_record(port, rx);
+        match self.slot_mut(&rx.dest) {
+            Some(slot) if within_window(slot.ui_poll, now) => {
+                slot.uis.push_back(rec);
+                true
+            }
+            _ => false,
+        }
+    }
 }
 
 pub type SharedState = Arc<Mutex<State>>;
@@ -250,6 +378,8 @@ pub enum PushKind {
     QsoState,
     /// A channel's state changed.
     ChannelState,
+    /// A received UI frame was queued in a listen slot (`l2_get_ui`).
+    Unproto,
 }
 
 /// The kernel's notification events, by name (each gets the server's profile
@@ -266,8 +396,7 @@ pub mod events {
     /// An incoming SABM matched a listen slot (`l2_get_sabm`). Created, never
     /// pulsed yet: no listen slots.
     pub const CONNECT_REQUEST: &str = "FlexNet Connect Request";
-    /// An incoming UI matched a listen slot (`l2_get_ui`). Created, never
-    /// pulsed yet: no listen slots.
+    /// An incoming UI was queued in a listen slot (apps then read `l2_get_ui`).
     pub const UNPROTO_RECEIVED: &str = "FlexNet Unproto Received";
     /// A per-channel (L1) state change (apps then read `ch_state`).
     pub const CHANNEL_STATE: &str = "FlexNet Channel State";
@@ -300,6 +429,8 @@ pub trait Notify {
     fn on_qso_state(&self) {}
     /// Pulse [`events::CHANNEL_STATE`].
     fn on_channel_state(&self) {}
+    /// Pulse [`events::UNPROTO_RECEIVED`].
+    fn on_unproto(&self) {}
 }
 
 /// A do-nothing notifier (tests / non-Windows dry runs).
@@ -322,6 +453,7 @@ pub fn run_reader<R: Read>(mut r: R, state: SharedState, notify: &dyn Notify) {
             PushKind::QsoData => notify.on_qso_data(),
             PushKind::QsoState => notify.on_qso_state(),
             PushKind::ChannelState => notify.on_channel_state(),
+            PushKind::Unproto => notify.on_unproto(),
             PushKind::Other => {}
         }
     }
@@ -348,11 +480,21 @@ pub fn run_reader_then<R: Read>(
 
 /// Fold one push into the mirror; returns its [`PushKind`].
 fn apply_push(body: &[u8], state: &SharedState) -> PushKind {
+    apply_push_at(body, state, Instant::now())
+}
+
+/// [`apply_push`] at a given time (the listen-slot timers compare against it).
+fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
     let Some((&tag, rest)) = body.split_first() else {
         return PushKind::Other;
     };
     let mut st = state.lock().unwrap();
     match tag {
+        // RX_FRAME = {u8 port; raw AX.25 frame}: every received frame.
+        push::RX_FRAME if !rest.is_empty() => match parse_rx(&rest[1..]) {
+            Some(rx) if st.offer_ui(rest[0], &rx, now) => PushKind::Unproto,
+            _ => PushKind::Other,
+        },
         // RX = {u16 qso; u8 PID; info}
         push::RX if rest.len() >= 3 => {
             if rest.len() == 3 {
@@ -588,6 +730,14 @@ impl CoreClient for BridgedCore {
         0
     }
 
+    fn get_ui(&mut self, call: &[u8]) -> Option<Vec<u8>> {
+        self.lock().get_ui(call, Instant::now())
+    }
+
+    fn tick(&mut self) {
+        self.lock().expire_slots(Instant::now());
+    }
+
     fn stat(&mut self, func: u8, val: u16) -> u16 {
         // func 0 = link status for QSO `val` (verified: QSO[6] | 0x40-if-data).
         if func == 0 {
@@ -704,8 +854,79 @@ fn u16_le(v: &[u8]) -> u16 {
 /// original marks them is _TODO: verify_. `None` if `raw` has no complete
 /// address field.
 pub fn trace_record(port: u8, _dir: u8, raw: &[u8]) -> Option<Vec<u8>> {
-    const MAX_PAYLOAD: usize = 300;
+    let rx = parse_rx(raw)?;
+    let digis = &rx.digis;
+    let base = desc::DIGIS + digis.len() * callsign::CALL_LEN;
+    let mut rec = vec![0u8; base + rx.payload.len()];
+    rec[desc::PEER..desc::PEER + 7].copy_from_slice(&rx.dest);
+    rec[desc::OWN..desc::OWN + 7].copy_from_slice(&rx.src);
+    rec[desc::DIGI_COUNT] = digis.len() as u8;
+    rec[desc::PORT] = port;
+    if let Some(p) = rx.pid {
+        rec[desc::PID] = p;
+    }
+    if rx.frame_type == frame_type::UI {
+        rec[desc::FRAME_TYPE] = frame_type::UI;
+    }
+    rec[desc::PAYLOAD_LEN..desc::PAYLOAD_LEN + 2]
+        .copy_from_slice(&(rx.payload.len() as u16).to_le_bytes());
+    for (k, d) in digis.iter().enumerate() {
+        let off = desc::DIGIS + k * callsign::CALL_LEN;
+        rec[off..off + 7].copy_from_slice(d);
+    }
+    rec[base..].copy_from_slice(rx.payload);
+    Some(rec)
+}
+
+/// The kernel's internal frame-type numbers, written to a received frame's
+/// descriptor at `+0x13`. The TX send-code and the RX classifier
+/// (`DAT_1000a4a0`) share one numbering (analysis repo `l2-engine.md`, "The
+/// send-code enum", verified); `FUN_10004120` tests `+0x13 == 5` (SABM) and
+/// `== 10` (UI). 0 = a frame type outside that table (SREJ, SABME, …).
+pub mod frame_type {
+    pub const I: u8 = 1;
+    pub const RR: u8 = 2;
+    pub const RNR: u8 = 3;
+    pub const REJ: u8 = 4;
+    pub const SABM: u8 = 5;
+    pub const DISC: u8 = 6;
+    pub const DM: u8 = 7;
+    pub const UA: u8 = 8;
+    pub const FRMR: u8 = 9;
+    pub const UI: u8 = 10;
+}
+
+/// One received on-air AX.25 frame (no FCS), split like the kernel's RX parser
+/// `ax25_rx_parse` (flexnet.dll `FUN_100056f0`): callsigns in the internal
+/// 7-byte form, the digipeaters, and how many of them have repeated it.
+pub(crate) struct RxFrame<'a> {
+    pub dest: [u8; callsign::CALL_LEN],
+    pub src: [u8; callsign::CALL_LEN],
+    pub digis: Vec<[u8; callsign::CALL_LEN]>,
+    /// Digipeaters with the H-bit ("has been repeated") set. The parser counts
+    /// them into `DAT_1000b0e7` = descriptor `+0x0f`.
+    pub repeated: usize,
+    /// [`frame_type`] code (0 = not in the table).
+    pub frame_type: u8,
+    /// PID of an I or UI frame.
+    pub pid: Option<u8>,
+    /// The info field (I/UI), at most [`MAX_RX_PAYLOAD`] bytes.
+    pub payload: &'a [u8],
+    /// The info field's length before that cut.
+    pub info_len: usize,
+}
+
+/// The RX parser drops a frame whose info field is longer than 300 bytes
+/// (`FUN_100056f0`: `if (300 < len) return 0`), so no listen slot gets one; the
+/// client's `l2_get_ui` and `l2_get_monitor` buffers are sized for it. The trace
+/// cuts longer payloads to 300 instead (as it always has).
+pub const MAX_RX_PAYLOAD: usize = 300;
+
+/// Parse a received frame. `None` without a complete address field or control
+/// byte, or with more than 8 digipeaters (the RX parser rejects those).
+pub(crate) fn parse_rx(raw: &[u8]) -> Option<RxFrame<'_>> {
     let mut addrs: Vec<[u8; callsign::CALL_LEN]> = Vec::new();
+    let mut repeated_flags = Vec::new();
     let mut i = 0;
     loop {
         let a = raw.get(i..i + 7)?;
@@ -715,9 +936,13 @@ pub fn trace_record(port: u8, _dir: u8, raw: &[u8]) -> Option<Vec<u8>> {
         }
         call[6] = 0x30 | ((a[6] >> 1) & 0x0F);
         addrs.push(call);
+        repeated_flags.push(a[6] & 0x80 != 0);
         i += 7;
-        if a[6] & 0x01 != 0 || addrs.len() == 2 + desc::MAX_DIGIS {
+        if a[6] & 0x01 != 0 {
             break;
+        }
+        if addrs.len() == 2 + desc::MAX_DIGIS {
+            return None;
         }
     }
     if addrs.len() < 2 {
@@ -725,39 +950,97 @@ pub fn trace_record(port: u8, _dir: u8, raw: &[u8]) -> Option<Vec<u8>> {
     }
     let control = *raw.get(i)?;
     i += 1;
-    let is_i = control & 0x01 == 0;
-    let is_ui = control & 0xEF == 0x03;
-    let pid = if is_i || is_ui {
+    let frame_type = classify(control);
+    let pid = if matches!(frame_type, frame_type::I | frame_type::UI) {
         let p = *raw.get(i)?;
         i += 1;
         Some(p)
     } else {
         None
     };
-    let payload = &raw[i.min(raw.len())..];
-    let payload = &payload[..payload.len().min(MAX_PAYLOAD)];
+    let info = &raw[i.min(raw.len())..];
+    let payload = &info[..info.len().min(MAX_RX_PAYLOAD)];
 
-    let digis = &addrs[2..];
-    let base = desc::DIGIS + digis.len() * callsign::CALL_LEN;
-    let mut rec = vec![0u8; base + payload.len()];
-    rec[desc::PEER..desc::PEER + 7].copy_from_slice(&addrs[0]);
-    rec[desc::OWN..desc::OWN + 7].copy_from_slice(&addrs[1]);
-    rec[desc::DIGI_COUNT] = digis.len() as u8;
-    rec[desc::PORT] = port;
-    if let Some(p) = pid {
-        rec[desc::PID] = p;
+    let digis = addrs.split_off(2);
+    let repeated = repeated_flags[2..].iter().filter(|&&h| h).count();
+    Some(RxFrame {
+        dest: addrs[0],
+        src: addrs[1],
+        digis,
+        repeated,
+        frame_type,
+        pid,
+        payload,
+        info_len: info.len(),
+    })
+}
+
+/// The [`frame_type`] of a control byte (P/F ignored).
+fn classify(control: u8) -> u8 {
+    if control & 0x01 == 0 {
+        return frame_type::I;
     }
-    if is_ui {
-        rec[desc::FRAME_TYPE] = 0x0A;
+    if control & 0x03 == 0x01 {
+        return match control & 0x0C {
+            0x00 => frame_type::RR,
+            0x04 => frame_type::RNR,
+            0x08 => frame_type::REJ,
+            _ => 0,
+        };
     }
-    rec[desc::PAYLOAD_LEN..desc::PAYLOAD_LEN + 2]
-        .copy_from_slice(&(payload.len() as u16).to_le_bytes());
-    for (k, d) in digis.iter().enumerate() {
+    match control & 0xEF {
+        0x2F => frame_type::SABM,
+        0x43 => frame_type::DISC,
+        0x0F => frame_type::DM,
+        0x63 => frame_type::UA,
+        0x87 => frame_type::FRMR,
+        0x03 => frame_type::UI,
+        _ => 0,
+    }
+}
+
+/// The 96-byte descriptor the RX parser builds for a received frame (its
+/// global `DAT_1000b0d8`, which `FUN_10004120` gets): `+0x00` = **destination**,
+/// `+0x07` = **source** (`FUN_10007500(&b0d8, frame+2)` / `(&b0df, frame+0xb)`,
+/// the on-air order), `+0x0e` digi count, `+0x0f` repeated digis, `+0x10` port,
+/// `+0x12` PID (I/UI), `+0x13` [`frame_type`], `+0x1e` info length, digis at
+/// `+0x28`. All verified in `FUN_100056f0`. Not filled (left 0): `+0x11`
+/// (`DAT_1000b0e9`, derived from the C-bit) and `+0x14` (`DAT_1000b0ec`), whose
+/// meanings are _TODO: verify_, and `+0x20` (the server's payload pointer).
+pub(crate) fn rx_descriptor(port: u8, rx: &RxFrame) -> [u8; FRAME_DESC_LEN] {
+    let mut d = [0u8; FRAME_DESC_LEN];
+    d[desc::PEER..desc::PEER + 7].copy_from_slice(&rx.dest);
+    d[desc::OWN..desc::OWN + 7].copy_from_slice(&rx.src);
+    d[desc::DIGI_COUNT] = rx.digis.len() as u8;
+    d[desc::DIGI_INDEX] = rx.repeated as u8;
+    d[desc::PORT] = port;
+    d[desc::PID] = rx.pid.unwrap_or(0);
+    d[desc::FRAME_TYPE] = rx.frame_type;
+    d[desc::PAYLOAD_LEN..desc::PAYLOAD_LEN + 2]
+        .copy_from_slice(&(rx.payload.len() as u16).to_le_bytes());
+    for (k, digi) in rx.digis.iter().enumerate() {
         let off = desc::DIGIS + k * callsign::CALL_LEN;
-        rec[off..off + 7].copy_from_slice(d);
+        d[off..off + 7].copy_from_slice(digi);
     }
-    rec[base..].copy_from_slice(payload);
-    Some(rec)
+    d
+}
+
+/// Size of the `l2_get_ui` reply the client reads: `0x18c` = the 96-byte
+/// descriptor + 300 payload bytes (Flxapi32.dll `l2_get_ui` @ `0x10002e60`,
+/// `FUN_10002a70(7, call, …, buf, 0x18c)`).
+pub const REC_GET_UI_LEN: usize = 0x18C;
+
+/// The `l2_get_ui` (0x07) record for a received UI frame: the frame's RX
+/// descriptor, then the payload at `+0x60`. flexnet.dll's case 7 copies the
+/// descriptor (`FUN_10007820`: `digis*7 + 0x28` bytes) to reply `+0`, and the
+/// `+0x1e` payload bytes to `ram + 0x2d0` = reply `+0x60`; the client then
+/// points `+0x20` at its own `+0x60` copy when `+0x1e != 0`. Zero-padded to
+/// [`REC_GET_UI_LEN`].
+pub(crate) fn ui_record(port: u8, rx: &RxFrame) -> Vec<u8> {
+    let mut rec = vec![0u8; REC_GET_UI_LEN];
+    rec[..FRAME_DESC_LEN].copy_from_slice(&rx_descriptor(port, rx));
+    rec[FRAME_DESC_LEN..FRAME_DESC_LEN + rx.payload.len()].copy_from_slice(rx.payload);
+    rec
 }
 
 /// `build_frame` (0x14): the 96-byte FRAME descriptor from the two request
@@ -1147,8 +1430,12 @@ mod tests {
         qso_data: std::cell::Cell<u32>,
         qso_state: std::cell::Cell<u32>,
         channel_state: std::cell::Cell<u32>,
+        unproto: std::cell::Cell<u32>,
     }
     impl Notify for CountNotify {
+        fn on_unproto(&self) {
+            self.unproto.set(self.unproto.get() + 1);
+        }
         fn on_monitor(&self) {
             self.monitor.set(self.monitor.get() + 1);
         }
@@ -1249,6 +1536,193 @@ mod tests {
         v.push(pid);
         v.extend_from_slice(info);
         v
+    }
+
+    /// An on-air frame: addresses (dest, src, digis; the first `h` digis with the
+    /// H-bit set), the control byte, then (I/UI) the PID and info.
+    fn ax25(calls: &[&str], h: usize, control: u8, pid: Option<u8>, info: &[u8]) -> Vec<u8> {
+        let mut v = ax25_ui(calls, 0, b"");
+        v.truncate(calls.len() * 7);
+        for k in 0..h {
+            v[(2 + k) * 7 + 6] |= 0x80;
+        }
+        v.push(control);
+        v.extend(pid);
+        v.extend_from_slice(info);
+        v
+    }
+
+    fn rx_frame_push(port: u8, raw: &[u8]) -> Vec<u8> {
+        [&[push::RX_FRAME, port], raw].concat()
+    }
+
+    // ---- l2_get_ui (0x07): listen slots + the RX descriptor record
+
+    #[test]
+    fn ui_record_is_the_rx_descriptor_plus_payload_at_0x60() {
+        // UI CQ <- DB0PR-1 via DIGI1* (repeated), PID F0, "hello", port 2
+        let raw = ax25(&["CQ", "DB0PR-1", "DIGI1"], 1, 0x03, Some(0xF0), b"hello");
+        let rec = ui_record(2, &parse_rx(&raw).unwrap());
+        assert_eq!(rec.len(), 0x18C, "what the client reads");
+        assert_eq!(&rec[0x00..0x07], b"CQ    \x30", "+0x00 = destination (RX)");
+        assert_eq!(&rec[0x07..0x0e], b"DB0PR \x31", "+0x07 = source (RX)");
+        assert_eq!(
+            (rec[0x0e], rec[0x0f], rec[0x10]),
+            (1, 1, 2),
+            "digis, repeated, port"
+        );
+        assert_eq!((rec[0x12], rec[0x13]), (0xF0, 10), "PID, type 10 = UI");
+        assert_eq!(&rec[0x1e..0x20], &5u16.to_le_bytes(), "payload length");
+        assert_eq!(
+            &rec[0x20..0x24],
+            &[0; 4],
+            "no server pointer; the client sets it"
+        );
+        assert_eq!(&rec[0x28..0x2f], b"DIGI1 \x30");
+        assert_eq!(&rec[0x60..0x65], b"hello", "payload at +0x60");
+        assert!(rec[0x65..].iter().all(|&b| b == 0));
+    }
+
+    #[test]
+    fn parse_rx_classifies_and_counts_repeated_digis() {
+        let raw = ax25(&["A", "B", "D1", "D2"], 1, 0x3F, None, b"");
+        let sabm = parse_rx(&raw).unwrap();
+        assert_eq!(
+            (sabm.frame_type, sabm.digis.len(), sabm.repeated),
+            (frame_type::SABM, 2, 1)
+        );
+        let raw = ax25(&["A", "B"], 0, 0x22, Some(0xF0), b"x");
+        let i = parse_rx(&raw).unwrap();
+        assert_eq!(
+            (i.frame_type, i.pid, i.payload),
+            (frame_type::I, Some(0xF0), &b"x"[..])
+        );
+        for (ctrl, t) in [
+            (0x41, frame_type::RR),
+            (0x05, frame_type::RNR),
+            (0x09, frame_type::REJ),
+            (0x53, frame_type::DISC),
+            (0x1F, frame_type::DM),
+            (0x73, frame_type::UA),
+            (0x87, frame_type::FRMR),
+            (0x6F, 0), // SABME: not in the table
+        ] {
+            assert_eq!(classify(ctrl), t, "control {ctrl:#04x}");
+        }
+        let nine = ["A", "B", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+        assert!(
+            parse_rx(&ax25(&nine, 0, 0x03, Some(0xF0), b"")).is_none(),
+            "> 8 digis"
+        );
+    }
+
+    #[test]
+    fn get_ui_listens_then_hands_out_one_frame_per_call() {
+        let (mut core, actions, state) = setup();
+        let notify = CountNotify::default();
+        let ui = |dest: &str, info: &[u8]| {
+            rx_frame_push(0, &ax25(&[dest, "DB0PR"], 0, 0x03, Some(0xF0), info))
+        };
+        // Not listening yet: the frame is not kept.
+        run_reader(
+            Cursor::new(frame(&ui("CQ", b"early"))),
+            state.clone(),
+            &notify,
+        );
+        assert_eq!(notify.unproto.get(), 0);
+
+        // The first poll registers the slot (and finds nothing).
+        let r = crate::dispatch::dispatch(crate::protocol::cmd::L2_GET_UI, b"CQ\0", &mut core);
+        assert_eq!((r.status, r.data.len()), (crate::protocol::STATUS_FAIL, 0));
+
+        let mut stream = frame(&ui("CQ", b"one"));
+        stream.extend(frame(&ui("CQ", b"two")));
+        stream.extend(frame(&ui("QST", b"other call"))); // nobody listens
+        run_reader(Cursor::new(stream), state.clone(), &notify);
+        assert_eq!(notify.unproto.get(), 2, "Unproto Received per queued frame");
+
+        for want in [&b"one"[..], b"two"] {
+            let r = crate::dispatch::dispatch(crate::protocol::cmd::L2_GET_UI, b"CQ\0", &mut core);
+            assert_eq!(r.status, crate::protocol::STATUS_OK);
+            assert_eq!(&r.data[0x60..0x60 + want.len()], want);
+        }
+        assert!(core.get_ui(b"CQ").is_none(), "drained");
+        assert!(
+            actions.0.lock().unwrap().is_empty(),
+            "served from the mirror"
+        );
+    }
+
+    #[test]
+    fn ui_listening_needs_the_exact_ssid_and_all_digis_repeated() {
+        let (_core, _actions, state) = setup();
+        let t0 = Instant::now();
+        state.lock().unwrap().get_ui(b"CQ-1", t0);
+        let offer = |raw: Vec<u8>| apply_push_at(&rx_frame_push(0, &raw), &state, t0);
+        assert!(matches!(
+            offer(ax25(&["CQ", "B"], 0, 0x03, Some(0xF0), b"")),
+            PushKind::Other
+        ));
+        assert!(
+            matches!(
+                offer(ax25(&["CQ-1", "B", "D1"], 0, 0x03, Some(0xF0), b"")),
+                PushKind::Other
+            ),
+            "not yet repeated by D1"
+        );
+        assert!(matches!(
+            offer(ax25(&["CQ-1", "B", "D1"], 1, 0x03, Some(0xF0), b"")),
+            PushKind::Unproto
+        ));
+        assert!(
+            matches!(
+                offer(ax25(&["CQ-1", "B"], 0, 0x3F, None, b"")),
+                PushKind::Other
+            ),
+            "a SABM is not unproto"
+        );
+        assert!(
+            matches!(
+                offer(ax25(&["CQ-1", "B"], 0, 0x03, Some(0xF0), &[b'x'; 301])),
+                PushKind::Other
+            ),
+            "> 300 info bytes: dropped by the RX parser"
+        );
+    }
+
+    #[test]
+    fn a_ui_slot_stops_listening_10s_after_the_last_poll() {
+        let (_core, _actions, state) = setup();
+        let t0 = Instant::now();
+        let raw = ax25(&["CQ", "B"], 0, 0x03, Some(0xF0), b"x");
+        let mut st = state.lock().unwrap();
+        assert!(st.get_ui(b"CQ", t0).is_none());
+        let t1 = t0 + Duration::from_secs(9);
+        assert!(
+            st.offer_ui(0, &parse_rx(&raw).unwrap(), t1),
+            "within the window"
+        );
+        // queued, but no poll for > 10 s: the timer runs out, the queue is dropped
+        let t2 = t0 + Duration::from_secs(11);
+        assert!(!st.offer_ui(0, &parse_rx(&raw).unwrap(), t2));
+        st.expire_slots(t2);
+        assert!(st.slots.is_empty(), "both timers out: slot freed");
+        assert!(st.get_ui(b"CQ", t2).is_none(), "the old frame is gone");
+    }
+
+    #[test]
+    fn at_most_20_listen_slots() {
+        let (_core, _actions, state) = setup();
+        let now = Instant::now();
+        let mut st = state.lock().unwrap();
+        for n in 0..25 {
+            st.get_ui(format!("CALL{n}").as_bytes(), now);
+        }
+        assert_eq!(st.slots.len(), MAX_LISTEN_SLOTS);
+        assert!(
+            st.get_ui(b"", now).is_none() && st.slots.len() == 20,
+            "empty call ignored"
+        );
     }
 
     #[test]

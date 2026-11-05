@@ -60,6 +60,7 @@ pub fn serve_request(mailbox: &mut [u8], core: &mut dyn CoreClient) -> bool {
         return false;
     }
     let request = mb.request_data().to_vec();
+    core.tick();
     let reply = dispatch((cmd & 0xFF) as u8, &request, core);
     mb.write_reply(&reply.data);
     mb.complete(reply.status);
@@ -173,6 +174,14 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
 
         // l2_get_sabm: char callsign -> u16 qso (0 = none)
         cmd::L2_GET_SABM => Reply::ok(core.get_sabm(&cstr(req)).to_le_bytes().to_vec()),
+
+        // l2_get_ui: char callsign -> 396-byte record {RX FRAME desc; payload @0x60}
+        // (bridge::ui_record), or status 0 and no data when none is queued (the
+        // original's case 7 sets status = the record pointer, 0 = none).
+        cmd::L2_GET_UI => match core.get_ui(cstr_bytes(req)) {
+            Some(rec) => Reply::ok(rec),
+            None => Reply::fail(),
+        },
 
         // l2_stat: {u8 func; u16 val} -> u16
         cmd::L2_STAT => {
@@ -342,8 +351,13 @@ fn split_cstr(b: &[u8]) -> (&[u8], &[u8]) {
 
 /// Extract a C string (up to the first NUL, else the whole slice) as UTF-8-lossy.
 fn cstr(req: &[u8]) -> String {
+    String::from_utf8_lossy(cstr_bytes(req)).into_owned()
+}
+
+/// The bytes of a C string: up to the first NUL, else the whole slice.
+fn cstr_bytes(req: &[u8]) -> &[u8] {
     let end = req.iter().position(|&b| b == 0).unwrap_or(req.len());
-    String::from_utf8_lossy(&req[..end]).into_owned()
+    &req[..end]
 }
 
 #[cfg(test)]

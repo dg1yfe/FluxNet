@@ -10,7 +10,8 @@ defmodule FluxChannel.FlexApi.Protocol do
       `SEND`, `SEND_UI`, `DISCONNECT`, `MONITOR_SET`. QSO numbers are assigned by
       the sidecar, so no reply is needed.
     * **pushes** (core → sidecar), first byte a tag — `RX`, `LINK_STATE`,
-      `CH_STATE`, `MONITOR` — that keep the sidecar's read mirror fresh.
+      `CH_STATE`, `MONITOR`, `RX_FRAME`, … — that keep the sidecar's read mirror
+      fresh.
   """
 
   # Action tags (sidecar → core).
@@ -30,6 +31,7 @@ defmodule FluxChannel.FlexApi.Protocol do
   @p_monitor 0x83
   @p_routes 0x84
   @p_ident 0x85
+  @p_rx_frame 0x86
 
   @typedoc "A decoded action from the sidecar."
   @type action ::
@@ -51,6 +53,7 @@ defmodule FluxChannel.FlexApi.Protocol do
           | {:ch_state, chan :: byte(), state :: byte()}
           | {:monitor, port :: byte(), :rx | :tx, ax25 :: binary()}
           | {:ident, chan :: byte(), text :: binary()}
+          | {:rx_frame, port :: byte(), ax25 :: binary()}
           | {:routes,
              [{dest :: String.t(), neighbour :: String.t(), metric :: byte(), type :: byte()}]}
 
@@ -110,6 +113,10 @@ defmodule FluxChannel.FlexApi.Protocol do
 
   def encode_push({:monitor, port, dir, data}),
     do: <<@p_monitor, port, if(dir == :tx, do: 1, else: 0), data::binary>>
+
+  # RX_FRAME = {u8 port; raw AX.25 frame}: every frame received on a port (not
+  # gated by monitoring). The sidecar's listen slots match it (l2_get_ui).
+  def encode_push({:rx_frame, port, data}), do: <<@p_rx_frame, port, data::binary>>
 
   # Routes: repeated [dest\0][neighbour\0][metric][type]; a neighbour "#N" = port N.
   def encode_push({:routes, routes}) do
