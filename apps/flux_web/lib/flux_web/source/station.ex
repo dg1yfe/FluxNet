@@ -33,12 +33,44 @@ defmodule FluxWeb.Source.Station do
         do: {i, pid}
   end
 
-  defp channel_rows(channels),
-    do:
-      for(
-        {id, _pid} <- channels,
-        do: %{name: "Port #{id}", transport: "—", status: :up, peer: "—"}
-      )
+  defp channel_rows(channels), do: for({id, pid} <- channels, do: channel_row(id, pid))
+
+  # Transports that expose live state get a richer row. Detected by the process's
+  # initial call, so flux_web needs no compile-time dependency on flux_channel.
+  defp channel_row(id, pid) do
+    case Process.info(pid, :dictionary) do
+      {:dictionary, d} ->
+        case Keyword.get(d, :"$initial_call") do
+          {FluxChannel.AS296, :init, 1} -> as296_row(id, pid)
+          _ -> plain_row(id)
+        end
+
+      _ ->
+        plain_row(id)
+    end
+  end
+
+  defp plain_row(id), do: %{name: "Port #{id}", transport: "—", status: :up, peer: "—"}
+
+  defp as296_row(id, pid) do
+    i = apply(FluxChannel.AS296, :info, [pid])
+
+    flags =
+      [dcd: "DCD", ptt: "PTT", busy: "not ready"]
+      |> Enum.filter(fn {k, _} -> Map.get(i, k) end)
+      |> Enum.map_join(" ", &elem(&1, 1))
+
+    fw = if i.fw_version, do: "fw #{i.fw_version}", else: "fw ?"
+
+    %{
+      name: "Port #{id}",
+      transport: "AS296 (#{apply(FluxChannel.AS296, :mode_name, [i.mode])})",
+      status: i.device,
+      peer: Enum.join(Enum.reject([fw, flags, "queued #{i.queued}"], &(&1 == "")), " · ")
+    }
+  catch
+    :exit, _ -> plain_row(id)
+  end
 
   # The last few heard/sent frames, from the same taps that feed the full trace view.
   defp monitor_rows do
