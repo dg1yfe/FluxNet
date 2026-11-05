@@ -1,7 +1,7 @@
 defmodule FluxCore.L2.LinkTest do
   use ExUnit.Case, async: true
   import FluxCore.LinkHelper
-  alias FluxCore.AX25.Frame
+  alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.L2.Link
 
   describe "link setup" do
@@ -172,6 +172,72 @@ defmodule FluxCore.L2.LinkTest do
       assert %Frame{type: :dm} = next_tx()
       assert_receive {:l2, ^a, {:disconnected, :error}}, 500
       assert Link.state(a) == :disconnected
+    end
+  end
+
+  describe "DM is the end in every state (D2)" do
+    test "timer recovery: the poll answered with DM F disconnects" do
+      {:ok, a} = start(t1: 5_000, t3: 100, n2: 5)
+      a = bring_up(a)
+      assert %Frame{type: :rr, pf: true, command: true} = next_tx(1_000), "T3 poll"
+      from_peer(a, %{Frame.dm(true) | command: false})
+      assert_receive {:l2, ^a, {:disconnected, :remote}}, 500
+      assert Link.state(a) == :disconnected
+    end
+
+    test "connected and awaiting connection: DM disconnects; disconnected: ignored" do
+      {:ok, a} = start(t1: 5_000, t3: 60_000, n2: 5)
+      a = bring_up(a)
+      from_peer(a, Frame.dm(false))
+      assert_receive {:l2, ^a, {:disconnected, :remote}}, 500
+      from_peer(a, Frame.dm(false))
+      assert next_tx(200) == :none, "no answer to a DM while disconnected"
+      Link.connect(a)
+      assert %Frame{type: :sabm} = next_tx()
+      from_peer(a, Frame.dm(true))
+      assert_receive {:l2, ^a, {:disconnected, :refused}}, 500
+    end
+  end
+
+  describe "the owner's end ends the link" do
+    test "a connected link sends DM and stops; an idle one just stops" do
+      for {up?, frames} <- [{true, [:dm]}, {false, []}] do
+        test_pid = self()
+        owner = spawn(fn -> receive do: (:go -> :ok) end)
+
+        {:ok, a} =
+          Link.start_link(
+            local: "A",
+            remote: "B",
+            owner: owner,
+            tx: fn b -> send(test_pid, {:tx, b}) end
+          )
+
+        Process.unlink(a)
+        ref = Process.monitor(a)
+
+        if up? do
+          Link.deliver(
+            a,
+            Frame.encode(%{Frame.sabm(true) | dest: Address.parse("A"), src: Address.parse("B")})
+          )
+
+          assert_receive {:tx, _ua}, 500
+        end
+
+        send(owner, :go)
+        assert_receive {:DOWN, ^ref, :process, ^a, :normal}, 1_000
+        sent = for {:tx, b} <- drain(), do: elem(Frame.decode(b), 1).type
+        assert sent == frames
+      end
+    end
+  end
+
+  defp drain(acc \\ []) do
+    receive do
+      m -> drain([m | acc])
+    after
+      50 -> Enum.reverse(acc)
     end
   end
 

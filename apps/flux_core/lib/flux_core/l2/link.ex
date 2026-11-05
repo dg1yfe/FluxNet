@@ -30,6 +30,9 @@ defmodule FluxCore.L2.Link do
   `notify_tx: true` `{:tx_status, backlog, flags}` whenever the send backlog
   (queued + unacknowledged I-frames) or the REJ/peer-busy flags change.
 
+  A link monitors its owner and stops when the owner ends (sending DM first if
+  it is connected), so no orphaned link keeps answering for its address.
+
   ## Config (`start_link/1` opts)
     * `:local` / `:remote` — `"CALL[-SSID]"` (required)
     * `:tx` — 1-arity fun sending on-air bytes to the channel (required)
@@ -141,6 +144,11 @@ defmodule FluxCore.L2.Link do
       srtt: Keyword.get(opts, :t1, @default_t1)
     }
 
+    # A link lives no longer than its owner (D2, oracle stage 1): left running
+    # after its owner ended, a link stays attached in its channel and answers
+    # the next SABM to its address with UA on its own.
+    if data.owner != self(), do: Process.monitor(data.owner)
+
     {:ok, :disconnected, data}
   end
 
@@ -183,6 +191,9 @@ defmodule FluxCore.L2.Link do
 
   def disconnected({:call, from}, :srtt, data),
     do: {:keep_state, data, [{:reply, from, data.srtt}]}
+
+  def disconnected(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
+    do: owner_gone(data, false)
 
   def disconnected(_type, _event, data), do: {:keep_state, data}
 
@@ -234,6 +245,9 @@ defmodule FluxCore.L2.Link do
   def awaiting_connection({:call, from}, :srtt, data),
     do: {:keep_state, data, [{:reply, from, data.srtt}]}
 
+  def awaiting_connection(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
+    do: owner_gone(data, false)
+
   def awaiting_connection(_type, _event, data), do: {:keep_state, data}
 
   # ================================ connected ==================================
@@ -273,6 +287,9 @@ defmodule FluxCore.L2.Link do
 
   def connected({:call, from}, :srtt, data),
     do: {:keep_state, data, [{:reply, from, data.srtt}]}
+
+  def connected(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
+    do: owner_gone(data, true)
 
   def connected(_type, _event, data), do: {:keep_state, data}
 
@@ -320,6 +337,9 @@ defmodule FluxCore.L2.Link do
   def timer_recovery({:call, from}, :srtt, data),
     do: {:keep_state, data, [{:reply, from, data.srtt}]}
 
+  def timer_recovery(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
+    do: owner_gone(data, true)
+
   def timer_recovery(_type, _event, data), do: {:keep_state, data}
 
   # ============================= awaiting_release ==============================
@@ -357,6 +377,9 @@ defmodule FluxCore.L2.Link do
 
   def awaiting_release({:call, from}, :srtt, data),
     do: {:keep_state, data, [{:reply, from, data.srtt}]}
+
+  def awaiting_release(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
+    do: owner_gone(data, false)
 
   def awaiting_release(_type, _event, data), do: {:keep_state, data}
 
@@ -563,6 +586,12 @@ defmodule FluxCore.L2.Link do
   defp put_state_data({:keep_state, _, a}, d), do: {:keep_state, d, a}
   defp put_state_data({:next_state, s, _}, d), do: {:next_state, s, d}
   defp put_state_data({:next_state, s, _, a}, d), do: {:next_state, s, d, a}
+
+  # The owner ended: stop. A link that is up first tells the peer with DM.
+  defp owner_gone(data, up?) do
+    if up?, do: tx(data, Frame.dm(true))
+    {:stop, :normal, data}
+  end
 
   # Drop everything not yet sent or not yet acknowledged.
   defp discard_tx(data),

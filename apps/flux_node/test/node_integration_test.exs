@@ -136,6 +136,68 @@ defmodule FluxNode.IntegrationTest do
     await_data(user, "72 de DEST")
   end
 
+  # Oracle stage 1, D2 (analysis qemu/test-reports/2026-11-05-win11-arm64-oracle-
+  # stage1.md): a station that connects again after a disconnect got TWO UAs. The
+  # first session's link outlived the session, stayed attached in the channel
+  # and answered the new SABM itself; a zombie link was left that polled after
+  # T3 and never saw the peer's DM.
+  test "a reconnect after a disconnect gets exactly one UA, and no link is left over", %{
+    dir: dir
+  } do
+    {:ok, bus} = SharedBus.start_link()
+    {:ok, node_ch} = BusChannel.start_link(bus: bus)
+    {:ok, user_ch} = BusChannel.start_link(bus: bus)
+    :ok = SharedBus.link(bus, BusChannel.ref(user_ch), BusChannel.ref(node_ch))
+    {:ok, router} = Router.start_link(advertise_ms: 60_000)
+
+    start_supervised!(
+      {FluxNode,
+       channels: [%{port_id: 0, mod: BusChannel, channel: node_ch}],
+       router: router,
+       node_call: "NODE",
+       ssid_lo: 1,
+       ssid_hi: 1,
+       mheard_opts: [dir: dir],
+       link_opts: [t1: 500, n2: 8]}
+    )
+
+    :ok = BusChannel.monitor(user_ch, self())
+
+    {:ok, user} =
+      Link.start_link(
+        local: "USR-1",
+        remote: "NODE-1",
+        owner: self(),
+        tx: fn b -> BusChannel.send_frame(user_ch, b) end,
+        t1: 500,
+        n2: 8
+      )
+
+    :ok = BusChannel.attach(user_ch, "USR-1", "NODE-1", user)
+
+    for round <- 1..2 do
+      Link.connect(user)
+      assert_receive {:l2, ^user, :connected}, 2_000
+      await_data(user, "FluxNet node NODE-1")
+      Link.disconnect(user)
+      assert_receive {:l2, ^user, {:disconnected, :local}}, 2_000
+      # every UA the user's channel received in this round: one for the SABM,
+      # one for the DISC
+      uas = count_received(:ua, 300)
+      assert uas == 2, "round #{round}: #{uas} UAs"
+    end
+  end
+
+  defp count_received(type, quiet_ms, n \\ 0) do
+    receive do
+      {:ax25_monitor, %Frame{type: ^type}} -> count_received(type, quiet_ms, n + 1)
+      {:ax25_monitor, _} -> count_received(type, quiet_ms, n)
+      {:ax25_monitor_tx, _} -> count_received(type, quiet_ms, n)
+    after
+      quiet_ms -> n
+    end
+  end
+
   test "cross-port routing: a CONNECT entering on one port is relayed out another", %{dir: dir} do
     # Two independent media = two ports. The user is on port 0's medium, DEST-1 on
     # port 1's — they share NO medium, so the only path is *through the node, across
