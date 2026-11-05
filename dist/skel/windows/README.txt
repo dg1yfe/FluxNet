@@ -27,6 +27,10 @@ Run unmodified FlexNet apps (FLEXCTL, ...)?
         executable = "<full path to this folder>\flux_flexapi.exe"
     Then launch your existing FLEXCTL; it finds the shim as the kernel. The
     original flexkrnl.exe service must be stopped and disabled.
+    FlexNet apps (Paxon, ...) load <Home>\flxapi32.dll, Home from the 32-bit
+    registry view. Without the installer, set it yourself (elevated prompt;
+    note the old value first with: reg query "HKLM\SOFTWARE\FlexNet" /v Home /reg:32):
+        reg add "HKLM\SOFTWARE\FlexNet" /v Home /t REG_SZ /d "<full path to this folder>" /f /reg:32
 
 Contents
   fluxnet\            the station daemon: bundled Erlang runtime + the native NIF

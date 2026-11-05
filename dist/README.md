@@ -91,11 +91,29 @@ its plugins live:
 executable = "C:\\...\\fluxnet-<ver>-windows-x64\\flux_flexapi.exe"
 ```
 
-FluxNet ships **none** of the FlexNet userland (`FLEXCTL.exe`, `Flxapi32.dll`,
-`flexnet.dll`, `axroute.dll`, `iprmgr.dll`, …) — that stays your existing install,
-untouched, by clean-room design. FluxNet owns `Global\FlexNet Kernel`, so **the
-original `flexkrnl.exe` service must be stopped and disabled** — two kernels would
-fight over the same objects.
+FluxNet ships **none** of the original FlexNet userland (`FLEXCTL.exe`, the original
+`Flxapi32.dll`, `flexnet.dll`, `axroute.dll`, `iprmgr.dll`, …) — that stays your
+existing install, untouched, by clean-room design. It does ship its own clean-room
+`flxapi32.dll` (the client DLL FlexNet apps load). With `profile = "nt"` FluxNet owns
+`Global\FlexNet Kernel`, so **the original `flexkrnl.exe` service must be stopped and
+disabled** — two kernels would fight over the same objects.
+
+**Where FlexNet apps find the DLL — `HKLM\Software\FlexNet\Home`.** Paxon and the
+other (32-bit) FlexNet apps load exactly `<Home>\flxapi32.dll`, reading `Home` from the
+**32-bit registry view** (`HKLM\SOFTWARE\WOW6432Node\FlexNet` on 64-bit Windows). A
+`Home` in the 64-bit view only gives "DLL nicht gefunden", and a leftover FlexNet `Home`
+makes them load the old DLL. The installer's "Support FlexNet apps" component sets it
+(saving any previous value and restoring it on uninstall). **With the `.zip` you set it
+by hand**, from an elevated prompt (note the old value first, to put it back later):
+
+```bat
+reg query "HKLM\SOFTWARE\FlexNet" /v Home /reg:32
+reg add "HKLM\SOFTWARE\FlexNet" /v Home /t REG_SZ /d "C:\fluxnet\fluxnet-0.1.0-windows-x64" /f /reg:32
+```
+
+(`/d` is the folder that contains `flxapi32.dll`; `/reg:32` is what puts it in the view
+FlexNet apps read.) Undo with `reg add … /d "<old value>" /f /reg:32`, or
+`reg delete "HKLM\SOFTWARE\FlexNet" /v Home /f /reg:32` if there was none.
 
 ## The web console (`flux_web`)
 

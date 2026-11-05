@@ -216,16 +216,8 @@ Section "FluxNet (required)" SEC_CORE
   ; Registry: install location + Add/Remove Programs entry.
   WriteRegStr HKLM "Software\${APPNAME}" "InstallDir" "$INSTDIR"
 
-  ; FlexNet client apps (Paxon, flextalk, FLEXCTL) locate flxapi32.dll via
-  ; HKLM\Software\FlexNet value "Home": they load "<Home>\flxapi32.dll". Point it at
-  ; our dir so they load OUR clean-room flxapi32.dll -> the FluxNet core. Write it
-  ; only when absent, so we never clobber a real FlexNet install's own pointer
-  ; (tracked with a flag so the uninstaller removes only what we added).
-  ReadRegStr $0 HKLM "Software\FlexNet" "Home"
-  ${If} $0 == ""
-    WriteRegStr HKLM "Software\FlexNet" "Home" "$INSTDIR"
-    WriteRegStr HKLM "Software\${APPNAME}" "WroteFlexNetHome" "1"
-  ${EndIf}
+  ; HKLM\Software\FlexNet\Home (where FlexNet apps load flxapi32.dll from) is
+  ; set by SEC_FLEXAPPS, not here.
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayName" "${APPNAME} ${VERSION}"
   WriteRegStr HKLM "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKLM "${UNINSTKEY}" "Publisher" "${PUBLISHER}"
@@ -341,6 +333,27 @@ Section /o "Support FlexNet apps (Paxon, flextalk, ...)" SEC_FLEXAPPS
     StrCpy $1 "nt"
   ${EndIf}
   Call EnableFlexapi
+
+  ; FlexNet apps load exactly "<Home>\flxapi32.dll", with Home from
+  ; HKLM\Software\FlexNet. They are 32-bit, so they read the 32-bit view
+  ; (WOW6432Node), which is this 32-bit installer's default view (verified by
+  ; Chekov: Paxon loads the DLL named there, and a Home in the 64-bit view only
+  ; gives "DLL nicht gefunden"). Point it at our clean-room flxapi32.dll. A
+  ; leftover FlexNet Home would otherwise win and load the old DLL. The value
+  ; found at the first takeover is kept in Software\FluxNet\PrevFlexNetHome, and
+  ; the uninstaller restores it (or deletes Home if there was none).
+  ReadRegStr $0 HKLM "Software\FlexNet" "Home"
+  ${If} $0 != "$INSTDIR"
+    ReadRegStr $5 HKLM "Software\${APPNAME}" "WroteFlexNetHome"
+    ${If} $5 != "1"
+      ${If} $0 != ""
+        WriteRegStr HKLM "Software\${APPNAME}" "PrevFlexNetHome" "$0"
+        DetailPrint "FlexNet Home was $0; saved, restored on uninstall."
+      ${EndIf}
+      WriteRegStr HKLM "Software\${APPNAME}" "WroteFlexNetHome" "1"
+    ${EndIf}
+    WriteRegStr HKLM "Software\FlexNet" "Home" "$INSTDIR"
+  ${EndIf}
 SectionEnd
 
 ; Hidden, always last: start the service registered by SEC_SERVICE, now that
@@ -364,7 +377,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "Start Menu + Desktop shortcuts: the tray launcher, the web console, and 'edit station.toml'."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "Tier 1: register FluxNet as a Windows service (erlsrv, ${SERVICE}) that starts now and at every boot, and runs headless. Pre-selected when the service already exists."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_STARTUP} "Tier 2: launch the tray app automatically when you log in."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_FLEXAPPS} "Let unmodified FlexNet programs (Paxon, flextalk, ...) use FluxNet: enables [flexapi] in station.toml (profile 'nt' with the service, 'legacy' otherwise). Pre-selected when FlexNet is detected."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_FLEXAPPS} "Let unmodified FlexNet programs (Paxon, flextalk, ...) use FluxNet: enables [flexapi] in station.toml (profile 'nt' with the service, 'legacy' otherwise) and points HKLM\Software\FlexNet\Home at FluxNet (the old value is restored on uninstall). Pre-selected when FlexNet is detected."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; ---- install-time callbacks --------------------------------------------------
@@ -385,6 +398,14 @@ Function .onInit
   ${EndIf}
   ${If} $0 != ""
     !insertmacro SelectSection ${SEC_IMPORT}
+    !insertmacro SelectSection ${SEC_FLEXAPPS}
+  ${EndIf}
+
+  ; A FlexNet Home pointing somewhere else (a FlexNet install, 32-bit view where
+  ; FlexNet apps read it) also means FlexNet apps are in use.
+  ReadRegStr $1 HKLM "Software\FlexNet" "Home"
+  ${If} $1 != ""
+  ${AndIf} $1 != "$INSTDIR"
     !insertmacro SelectSection ${SEC_FLEXAPPS}
   ${EndIf}
 
@@ -444,11 +465,20 @@ Section "Uninstall"
   DeleteRegValue HKLM "${ENVKEY}" "FLUXNET_DATA"
   SendMessage ${HWND_BROADCAST} ${WM_SETTINGCHANGE} 0 "STR:Environment" /TIMEOUT=5000
 
-  ; Undo the FlexNet "Home" pointer only if WE set it (leave a real FlexNet's alone).
+  ; Undo the FlexNet "Home" pointer only if WE set it and it still points at us
+  ; (if something repointed it since, leave that alone): restore the value saved
+  ; at the takeover, or delete it (and the then-empty key) if there was none.
   ReadRegStr $0 HKLM "Software\${APPNAME}" "WroteFlexNetHome"
+  ReadRegStr $1 HKLM "Software\FlexNet" "Home"
+  ReadRegStr $2 HKLM "Software\${APPNAME}" "PrevFlexNetHome"
   ${If} $0 == "1"
-    DeleteRegValue HKLM "Software\FlexNet" "Home"
-    DeleteRegKey /ifempty HKLM "Software\FlexNet"
+  ${AndIf} $1 == "$INSTDIR"
+    ${If} $2 != ""
+      WriteRegStr HKLM "Software\FlexNet" "Home" "$2"
+    ${Else}
+      DeleteRegValue HKLM "Software\FlexNet" "Home"
+      DeleteRegKey /ifempty HKLM "Software\FlexNet"
+    ${EndIf}
   ${EndIf}
 
   DeleteRegKey HKLM "${UNINSTKEY}"
