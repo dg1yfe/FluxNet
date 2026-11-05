@@ -263,6 +263,8 @@ defmodule FluxStation do
        ip: ip,
        call: call,
        channels: node_channels(c),
+       link_opts: link_timing(c),
+       node: flexapi_node(c),
        tun: {:port, ip.executable || sidecar_path("flux_tun")},
        name: FluxStation.IP}
     ]

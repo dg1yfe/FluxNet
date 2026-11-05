@@ -1,0 +1,255 @@
+defmodule FluxChannel.IP.GatewayVCTest do
+  @moduledoc """
+  IP over AX.25, connected mode, end to end: two FluxNet stations over AXUDP on
+  localhost, each with an `IP.Gateway` and a fake TUN (this test process plays
+  both hosts). Covers TCP over an AX.25 link, the UI fallback for other
+  protocols, PID 0x08 segmentation, VJ reception, link reuse, failed connects,
+  idle disconnect and incoming links.
+  """
+  use ExUnit.Case
+  alias FluxChannel.AXUDP
+  alias FluxChannel.IP.Gateway
+  alias FluxCore.AX25.Frame
+  alias FluxCore.IP.{Config, Packet, Prefix}
+  alias FluxCore.L2.Link
+
+  @fast [t1: 200, t1_max: 400, n2: 2]
+
+  defp a(t), do: elem(Prefix.parse_addr(t), 1)
+
+  defp ip(proto, src, dst, payload, id \\ 7) do
+    h = %{tos: 0, id: id, ttl: 64, protocol: proto, src: src, dst: dst}
+    Packet.build_header(h, <<>>, 20 + byte_size(payload), true, false, 0) <> payload
+  end
+
+  # IP 44.0.0.1 -> 44.0.0.2, TCP 1024 -> 23 (20-byte headers)
+  defp tcp(id, seq, ack, flags, win, data, csum \\ 0) do
+    t = <<1024::16, 23::16, seq::32, ack::32, 5::4, 0::4, flags, win::16, csum::16, 0::16>>
+    ip(6, a("44.0.0.1"), a("44.0.0.2"), t <> data, id)
+  end
+
+  defp fake_tun(tag) do
+    me = self()
+
+    spawn_link(fn ->
+      Stream.repeatedly(fn -> receive(do: ({:to_tun, d} -> send(me, {tag, d}))) end)
+      |> Stream.run()
+    end)
+  end
+
+  defp gateway(ipcfg, call, ch, tag, extra \\ []) do
+    {:ok, gw} =
+      Gateway.start_link(
+        [
+          ip: Config.parse(ipcfg),
+          call: call,
+          channels: [%{port_id: 0, mod: AXUDP, channel: ch}],
+          tun: {:fake, fake_tun(tag)},
+          link_opts: @fast
+        ] ++ extra
+      )
+
+    gw
+  end
+
+  # Frames received on a channel, as {:ax25_monitor, frame} to the test.
+  defp watch(ch), do: :ok = FluxChannel.Monitor.subscribe(ch)
+
+  defp i_frames(timeout \\ 300) do
+    receive do
+      {:ax25_monitor, %Frame{type: :i} = f} -> [f | i_frames(timeout)]
+      {:ax25_monitor, _} -> i_frames(timeout)
+    after
+      timeout -> []
+    end
+  end
+
+  setup do
+    {:ok, cha} = AXUDP.start_link(port: 0)
+    {:ok, chb} = AXUDP.start_link(port: 0, peers: [{~c"127.0.0.1", AXUDP.port(cha)}])
+    :ok = AXUDP.add_peer(cha, ~c"127.0.0.1", AXUDP.port(chb))
+    %{cha: cha, chb: chb}
+  end
+
+  defp pair(s, a_extra \\ %{}, b_extra \\ %{}) do
+    ipa =
+      Map.merge(
+        %{
+          "address" => "44.0.0.1",
+          "route" => [%{"dest" => "44.0.0.2", "via" => "N0BBB-10", "mode" => "vc"}]
+        },
+        a_extra
+      )
+
+    gwa = gateway(ipa, "N0AAA-10", s.cha, :host_a)
+    gwb = gateway(Map.merge(%{"address" => "44.0.0.2"}, b_extra), "N0BBB-10", s.chb, :host_b)
+    Process.sleep(50)
+    {gwa, gwb}
+  end
+
+  test "TCP goes over an AX.25 link (I-frames, PID 0xCC); the answer reuses that link", s do
+    {gwa, gwb} = pair(s)
+    watch(s.chb)
+    d = tcp(1, 1000, 0, 0x02, 512, "")
+    send(gwa, {:from_tun, d})
+    assert_receive {:host_b, ^d}, 3_000
+    assert [%Frame{pid: 0xCC, info: ^d}] = i_frames()
+
+    # B learned A in mode vc from the link and answers over the same link
+    reply = ip(6, a("44.0.0.2"), a("44.0.0.1"), <<23::16, 1024::16, 0::128>>)
+    send(gwb, {:from_tun, reply})
+    assert_receive {:host_a, ^reply}, 3_000
+
+    ia = Gateway.info(gwa)
+    ib = Gateway.info(gwb)
+    assert [%{peer: "N0BBB-10", state: :up}] = ia.vcs
+    assert [%{peer: "N0AAA-10", state: :up}] = ib.vcs
+    assert {ia.stats.vc_connects, ib.stats.vc_connects} == {1, 0}
+    assert [%{dest: "44.0.0.1/32", mode: :vc, kind: :learned}] = ib.routes
+  end
+
+  test "on a vc route, other protocols go UI unless vc_all is set", s do
+    {gwa, _} = pair(s)
+    watch(s.chb)
+    d = ip(17, a("44.0.0.1"), a("44.0.0.2"), "udp")
+    send(gwa, {:from_tun, d})
+    assert_receive {:host_b, ^d}, 2_000
+    assert_receive {:ax25_monitor, %Frame{type: :ui, pid: 0xCC}}, 1_000
+    assert Gateway.info(gwa).vcs == []
+  end
+
+  test "vc_all = true: UDP goes over the link too", s do
+    {gwa, _} = pair(s, %{"vc_all" => true})
+    d = ip(17, a("44.0.0.1"), a("44.0.0.2"), "udp")
+    send(gwa, {:from_tun, d})
+    assert_receive {:host_b, ^d}, 3_000
+    assert [%{state: :up}] = Gateway.info(gwa).vcs
+  end
+
+  test "a datagram over 256 bytes goes as PID 0x08 segments and arrives whole", s do
+    {gwa, gwb} = pair(s)
+    watch(s.chb)
+    d = tcp(2, 1, 0, 0x10, 512, :binary.copy("0123456789", 58))
+    assert byte_size(d) == 620
+    send(gwa, {:from_tun, d})
+    assert_receive {:host_b, ^d}, 3_000
+
+    segs = i_frames()
+    assert Enum.map(segs, & &1.pid) == [0x08, 0x08, 0x08]
+    assert Enum.map(segs, &byte_size(&1.info)) == [208, 208, 208]
+    assert Gateway.info(gwb).stats.vc_reassembled == 1
+  end
+
+  test "VJ frames (PID 0x07, then 0x06) from a peer are decompressed for the host", s do
+    {_gwa, gwb} = pair(s)
+    me = self()
+
+    {:ok, link} =
+      Link.start_link(
+        [
+          local: "N0XYZ-1",
+          remote: "N0BBB-10",
+          tx: &AXUDP.send_frame(s.cha, &1),
+          owner: me,
+          data_pid: true
+        ] ++ @fast
+      )
+
+    :ok = AXUDP.attach(s.cha, "N0XYZ-1", "N0BBB-10", link)
+    Link.connect(link)
+    assert_receive {:l2, ^link, :connected}, 2_000
+
+    d1 = tcp(100, 1000, 2000, 0x10, 512, "0123456789")
+    <<pre::binary-9, _, _::16, post::binary-8, rest::binary>> = d1
+    Link.send_data(link, pre <> <<3, 0::16>> <> post <> rest, 0x07)
+    assert_receive {:host_b, ^d1}, 2_000
+
+    # C|P|S, slot 3, TCP checksum BEEF, seq delta 10
+    Link.send_data(link, <<0x58, 3, 0xBE, 0xEF, 10>> <> "abcde", 0x06)
+    d2 = tcp(101, 1010, 2000, 0x18, 512, "abcde", 0xBEEF)
+    assert_receive {:host_b, ^d2}, 2_000
+    assert Gateway.info(gwb).stats.vj_decoded == 2
+  end
+
+  test "a failed connect drops datagrams for that station for vc_retry seconds", s do
+    gwa =
+      gateway(
+        %{
+          "address" => "44.0.0.1",
+          "vc_retry" => 60,
+          "route" => [%{"dest" => "44.0.0.9", "via" => "N0NONE", "mode" => "vc"}]
+        },
+        "N0AAA-10",
+        s.cha,
+        :host_a
+      )
+
+    d = ip(6, a("44.0.0.1"), a("44.0.0.9"), <<0::160>>)
+    send(gwa, {:from_tun, d})
+    # T1 200 ms, N2 2: the link gives up within about a second
+    Process.sleep(1_500)
+    send(gwa, {:from_tun, d})
+    Process.sleep(50)
+    st = Gateway.info(gwa).stats
+    assert {st.vc_connects, st.vc_failed, st.vc_dropped} == {1, 1, 2}
+    assert Gateway.info(gwa).vcs == []
+  end
+
+  test "an idle link is disconnected after vc_idle seconds", s do
+    # housekeeping every 100 ms here (5 s in a station)
+    gwa =
+      gateway(
+        %{
+          "address" => "44.0.0.1",
+          "vc_idle" => 1,
+          "route" => [%{"dest" => "44.0.0.2", "via" => "N0BBB-10", "mode" => "vc"}]
+        },
+        "N0AAA-10",
+        s.cha,
+        :host_a,
+        tick_ms: 100
+      )
+
+    gwb = gateway(%{"address" => "44.0.0.2"}, "N0BBB-10", s.chb, :host_b, tick_ms: 100)
+    Process.sleep(50)
+
+    d = tcp(3, 1, 0, 0x02, 512, "")
+    send(gwa, {:from_tun, d})
+    assert_receive {:host_b, ^d}, 3_000
+    assert [%{state: :up}] = Gateway.info(gwa).vcs
+    Process.sleep(1_600)
+    assert Gateway.info(gwa).vcs == []
+    assert Gateway.info(gwb).vcs == []
+  end
+
+  test "vc_accept = false, or an IP call inside the node's SSID range: no incoming link" do
+    for {b_extra, opts} <- [
+          {%{"vc_accept" => false}, []},
+          {%{}, [node: %{call: "N0BBB", ssid_lo: 0, ssid_hi: 15}]}
+        ] do
+      {:ok, chb} = AXUDP.start_link(port: 0)
+      {:ok, cha} = AXUDP.start_link(port: 0, peers: [{~c"127.0.0.1", AXUDP.port(chb)}])
+      :ok = AXUDP.add_peer(chb, ~c"127.0.0.1", AXUDP.port(cha))
+
+      gwa =
+        gateway(
+          %{
+            "address" => "44.0.0.1",
+            "route" => [%{"dest" => "44.0.0.2", "via" => "N0BBB-10", "mode" => "vc"}]
+          },
+          "N0AAA-10",
+          cha,
+          :host_a
+        )
+
+      gwb =
+        gateway(Map.merge(%{"address" => "44.0.0.2"}, b_extra), "N0BBB-10", chb, :host_b, opts)
+
+      Process.sleep(50)
+      send(gwa, {:from_tun, tcp(4, 1, 0, 0x02, 512, "")})
+      refute_receive {:host_b, _}, 1_500
+      assert Gateway.info(gwa).stats.vc_failed == 1
+      assert Gateway.info(gwb).vcs == []
+    end
+  end
+end
