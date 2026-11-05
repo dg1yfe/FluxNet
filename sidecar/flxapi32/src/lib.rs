@@ -17,10 +17,10 @@
 //! project, cross-checked against the original's disassembly (addresses cited per
 //! export). Pure local helpers live in [`codec`] (unit-tested).
 //!
-//! Not implemented (return 0/NULL): the `axr_*` route-region family (the original
-//! reads the `flexnet_routes` shared region locally; FluxNet's server publishes it,
-//! the client side is future work) — so `build_frame`'s local `frame_update_route`
-//! and `l2_get_sabm`/`l2_get_ui`'s `axr_store_route` side effects are skipped.
+//! The `axr_*` route family works on the shared route region locally, as the
+//! original does (see [`axr`]). FluxNet's server publishes that region. The
+//! original's side effects are reproduced: `build_frame`'s `frame_update_route`,
+//! and `l2_get_sabm`/`l2_get_ui`'s `axr_store_route`.
 //! Win9x-only calls (`drvsegs`, `device_vector`, `nodpl`) return 0 as the original
 //! does on NT.
 
@@ -31,6 +31,7 @@
 // Several exports must keep a C-shaped signature (8 vararg slots, u16 params).
 #![allow(clippy::too_many_arguments)]
 
+mod axr;
 mod codec;
 mod log;
 mod mailbox;
@@ -262,6 +263,9 @@ pub extern "C" fn build_frame(out: *mut u8, mycall: *const u8, path: *const u8) 
     if ok && !out.is_null() {
         unsafe { std::ptr::copy_nonoverlapping(d.as_ptr(), out, FRAME_LEN) };
     }
+    // As the original (`0x1000305d`): apply the route table to the descriptor,
+    // whatever the call returned.
+    frame_update_route(out);
     trace!(
         "build_frame(\"{}\", \"{}\") ok={ok} peer=\"{}\" own=\"{}\" port={} digis={}",
         log::bytes(&a),
@@ -597,6 +601,11 @@ pub extern "C" fn l2_get_sabm(mycall: *const u8) -> u16 {
     } else {
         0
     };
+    // As the original (`0x10002b30`): on a hit, learn the caller's path from the
+    // QSO's descriptor (`axr_store_route(l2_get_f(qso), 0, learned, 0)`).
+    if q != 0 {
+        axr_store_route(l2_get_f(q), 0, axr::LEARNED, 0);
+    }
     trace_changed(
         format!("l2_get_sabm/{}", log::bytes(&req)),
         q as u32,
@@ -630,6 +639,9 @@ pub extern "C" fn l2_get_ui(mycall: *const u8) -> *const u8 {
         }
         base as *const u8
     });
+    // As the original (`0x10002c80`): learn the sender's path from the record
+    // (`axr_store_route(rec, 1, learned, 0)`).
+    axr_store_route(p, 1, axr::LEARNED, 0);
     trace!(
         "l2_get_ui(\"{}\") len={} peer=\"{}\"",
         log::bytes(&req[..req.len() - 1]),
@@ -1150,32 +1162,216 @@ pub extern "C" fn nodpl(_x: i16) -> *const u8 {
     std::ptr::null()
 }
 
-// ---- axr_* route region (not implemented yet) ------------------------------------------------
+// ---- axr_* route table (client-side, on the shared route region) -------------------------
 
-/// Define `__cdecl` exports returning 0 — ABI-safe under caller-cleanup for any
-/// real arity. The `axr_*` family reads the `flexnet_routes` shared region locally
-/// in the original; implementing that client side is future work.
-macro_rules! flx_stub_exports {
-    ($($name:ident),* $(,)?) => {
-        $(
-            #[no_mangle]
-            pub extern "C" fn $name() -> usize {
-                trace!(concat!(stringify!($name), "() -> 0 (not implemented)"));
-                0
-            }
-        )*
-    };
+/// Read 96 descriptor bytes from a caller pointer.
+fn frame96(p: *const u8) -> [u8; FRAME_LEN] {
+    let mut d = [0u8; FRAME_LEN];
+    if !p.is_null() {
+        unsafe { std::ptr::copy_nonoverlapping(p, d.as_mut_ptr(), FRAME_LEN) };
+    }
+    d
 }
 
-flx_stub_exports!(
-    axr_build_route,
-    axr_chk,
-    axr_cnt,
-    axr_get_call,
-    axr_kill_route,
-    axr_route_index,
-    axr_set_thnd,
-    axr_store_entry,
-    axr_store_route,
-    axr_ver,
-);
+/// `int axr_ver(void)` (`0x100019f0`) — the route-format version; GUIs abort unless 4.
+#[no_mangle]
+pub extern "C" fn axr_ver() -> u32 {
+    axr::VERSION
+}
+
+/// `int axr_cnt(void)` (`0x10001620`) — the route count (header `+8`), read unlocked.
+#[no_mangle]
+pub extern "C" fn axr_cnt() -> u32 {
+    axr::with_unlocked(|r| axr::count(r)).unwrap_or(0)
+}
+
+/// `int axr_route_index(void *out49, int idx)` (`0x10001480`) — copy record `idx`;
+/// 1 if `idx < count`, else 0.
+#[no_mangle]
+pub extern "C" fn axr_route_index(out: *mut u8, idx: i32) -> u32 {
+    axr::with_locked(|r| match axr::rec_at(r, idx) {
+        Some(o) if !out.is_null() => {
+            unsafe { std::ptr::copy_nonoverlapping(r[o..].as_ptr(), out, axr::REC_LEN) };
+            1
+        }
+        Some(_) => 1,
+        None => 0,
+    })
+    .unwrap_or(0)
+}
+
+/// `int axr_get_call(void *out49, u8 *call7, int fuzzy)` (`0x100014f0`) — look up a
+/// destination (fuzzy = the SSID-fallback mode, which finds only exact matches in
+/// this build; see [`axr`]); copy its record; 1/0.
+#[no_mangle]
+pub extern "C" fn axr_get_call(out: *mut u8, call: *const u8, fuzzy: i32) -> u32 {
+    if call.is_null() {
+        return 0;
+    }
+    let key = unsafe { read_n(call, 7) };
+    axr::with_locked(|r| {
+        let hit = if fuzzy != 0 {
+            axr::find_fuzzy(r, &key)
+        } else {
+            axr::find_exact(r, &key)
+        };
+        match hit {
+            Some(o) => {
+                if !out.is_null() {
+                    unsafe { std::ptr::copy_nonoverlapping(r[o..].as_ptr(), out, axr::REC_LEN) };
+                }
+                1
+            }
+            None => 0,
+        }
+    })
+    .unwrap_or(0)
+}
+
+/// `int axr_build_route(FRAME *out, u8 *from7, void *rec49)` (`0x10001570`) —
+/// resolve the full digipeater path to `rec`'s destination into `out`; 0 if longer
+/// than 8 digis (or no region), else 1.
+#[no_mangle]
+pub extern "C" fn axr_build_route(out: *mut u8, from: *const u8, rec: *const u8) -> u32 {
+    if from.is_null() || rec.is_null() || out.is_null() {
+        return 0;
+    }
+    let from7 = unsafe { read_n(from, 7) };
+    let rec49 = unsafe { read_n(rec, axr::REC_LEN) };
+    let node = check_node() != 0;
+    let mut o = frame96(out);
+    let r =
+        axr::with_locked(|reg| axr::build_route(reg, &mut o, &from7, &rec49, node)).unwrap_or(0);
+    unsafe { std::ptr::copy_nonoverlapping(o.as_ptr(), out, FRAME_LEN) };
+    trace!("axr_build_route() -> {r} digis={}", o[desc::DIGI_COUNT]);
+    r
+}
+
+/// `frame_update_route(FRAME *)` (`0x100015d0`, not exported): apply the table to an
+/// outgoing descriptor (run by `build_frame`).
+fn frame_update_route(d: *mut u8) {
+    if d.is_null() {
+        return;
+    }
+    let mut fr = frame96(d);
+    if let Some(r) = axr::with_locked(|reg| axr::frame_update(reg, &mut fr)) {
+        unsafe { std::ptr::copy_nonoverlapping(fr.as_ptr(), d, FRAME_LEN) };
+        trace!("frame_update_route() -> {r} digis={}", fr[desc::DIGI_COUNT]);
+    }
+}
+
+/// `int axr_store_entry(u8 *dest7, u8 *nb7, u8 type, u8 hop)` (`0x100013d0`) —
+/// add/update one edge. Argument 3 is the **type**, argument 4 the **hop** (from
+/// the binary; see [`axr`]). Skipped when `dest[0] == 0`. The original's return
+/// value is whatever `CloseHandle` left in `eax`; here 1 = stored, 0 = skipped.
+#[no_mangle]
+pub extern "C" fn axr_store_entry(dest: *const u8, nb: *const u8, typ: u8, hop: u8) -> u32 {
+    if dest.is_null() || nb.is_null() || unsafe { *dest } == 0 {
+        return 0;
+    }
+    let (d, n) = unsafe { (read_n(dest, 7), read_n(nb, 7)) };
+    let now = axr::now();
+    axr::with_locked(|r| axr::store_entry(r, &d, &n, typ, hop, now))
+        .map(|_| 1)
+        .unwrap_or(0)
+}
+
+/// `int axr_store_route(FRAME *f, int dir, u8 type, u8 hop)` (`0x10001370`) — learn
+/// a path from a descriptor (see [`axr::store_route`]). Return value as
+/// [`axr_store_entry`].
+#[no_mangle]
+pub extern "C" fn axr_store_route(fr: *const u8, dir: u32, typ: u8, hop: u8) -> u32 {
+    if fr.is_null() {
+        return 0;
+    }
+    let d = frame96(fr);
+    let now = axr::now();
+    let r = axr::with_locked(|reg| {
+        // check_node is a kernel call, made under the route mutex as in the original.
+        let node = check_node() != 0;
+        axr::store_route(reg, &d, dir, typ, hop, node, now)
+    });
+    trace!(
+        "axr_store_route(dir={dir}, type={typ}, hop={hop}) done={}",
+        r.is_some()
+    );
+    r.map(|_| 1).unwrap_or(0)
+}
+
+/// `int axr_kill_route(u8 *dest7)` (`0x10001430`) — delete a destination and
+/// re-point records that used it. Return value as [`axr_store_entry`].
+#[no_mangle]
+pub extern "C" fn axr_kill_route(dest: *const u8) -> u32 {
+    if dest.is_null() {
+        return 0;
+    }
+    let d = unsafe { read_n(dest, 7) };
+    axr::with_locked(|r| axr::kill(r, &d))
+        .map(|_| 1)
+        .unwrap_or(0)
+}
+
+/// `void axr_set_thnd(u8 *call7, LONG handle)` (`0x10001630`) — a GUI item handle at
+/// record `+0x2c` (exact match).
+#[no_mangle]
+pub extern "C" fn axr_set_thnd(call: *const u8, handle: u32) -> u32 {
+    if call.is_null() {
+        return 0;
+    }
+    let c = unsafe { read_n(call, 7) };
+    axr::with_locked(|r| axr::set_thnd(r, &c, handle))
+        .map(|_| 1)
+        .unwrap_or(0)
+}
+
+/// `axr_chk` state: the original's `.data` words `0x10006568..0x10006578`.
+struct ChkState {
+    init: bool,
+    last_seen: u32,
+    last_saved: u32,
+    calls: u32,
+    msg: u32,
+}
+static CHK: std::sync::Mutex<ChkState> = std::sync::Mutex::new(ChkState {
+    init: false,
+    last_seen: 0,
+    last_saved: 0,
+    calls: 0,
+    msg: 0,
+});
+
+/// `void axr_chk(void)` (`0x10001240`) — the change poller.
+/// - First call: register the window message `FlexNet Route Change` and snapshot
+///   the change counter.
+/// - When the counter has moved: broadcast that message
+///   (`SendMessageA(HWND_BROADCAST, msg, 0, 0)`), then clear every record's
+///   `+0x0e` under the route mutex.
+/// - Every 300 calls the original also saves the table to `AXR.FPR`. That save is
+///   omitted here (FluxNet's server owns persistence); the bookkeeping is kept.
+#[no_mangle]
+pub extern "C" fn axr_chk() {
+    let Some(cur) = axr::with_unlocked(|r| axr::change(r)) else {
+        return;
+    };
+    let mut st = CHK.lock().unwrap_or_else(|e| e.into_inner());
+    if !st.init {
+        st.msg = axr::register_route_change();
+        st.last_seen = cur;
+        st.last_saved = cur;
+        st.init = true;
+    }
+    if cur != st.last_seen {
+        st.last_seen = cur;
+        let msg = st.msg;
+        // As the original: broadcast after OpenMutexA succeeded, before waiting on it.
+        let done = axr::with_locked_after(|| axr::broadcast_route_change(msg), axr::clear_changed);
+        trace!("axr_chk: change {cur} broadcast={}", done.is_some());
+    }
+    st.calls += 1;
+    if st.calls >= 300 {
+        st.calls = 0;
+        if cur != st.last_saved {
+            st.last_saved = cur; // (AXR.FPR save omitted)
+        }
+    }
+}

@@ -92,6 +92,10 @@ pub struct Profile {
     /// The client-owned mailbox lock (full name). Every client of one server must
     /// use the same one.
     pub lock: &'static str,
+    /// The `axr_*` route section (full name; `names.rs` `route_section`).
+    pub routes: &'static str,
+    /// The route mutex (full name): `P + "FlexNet AX.25 Routes"`.
+    pub route_mutex: &'static str,
 }
 
 impl Profile {
@@ -109,6 +113,8 @@ pub const NT: Profile = Profile {
     prefix: "Global\\",
     presence: &["Global\\FlexNet Kernel"],
     lock: "Global\\FlexNet API Lock",
+    routes: "Global\\FlexNet AX25 routes",
+    route_mutex: "Global\\FlexNet AX.25 Routes",
 };
 
 /// A legacy-profile station in session 0 (e.g. a service), seen from a user
@@ -119,6 +125,8 @@ pub const GLOBAL_LEGACY: Profile = Profile {
     prefix: "Global\\",
     presence: &["Global\\FlexNet-Controller"],
     lock: "Global\\FlexNet API Mutex",
+    routes: "Global\\flexnet_routes",
+    route_mutex: "Global\\FlexNet AX.25 Routes",
 };
 
 /// Session-local bare names (tray launcher / `start.bat` in this session; the 2000
@@ -129,6 +137,8 @@ pub const LOCAL: Profile = Profile {
     prefix: "",
     presence: &["FlexNet-Controller"],
     lock: "FlexNet API Mutex",
+    routes: "flexnet_routes",
+    route_mutex: "FlexNet AX.25 Routes",
 };
 
 /// Default probe order. Adjust here (or via `FLUX_FLXAPI_NAMESPACES`).
@@ -443,12 +453,17 @@ mod imp {
     /// the absence once per outage instead of once per API call.
     static ABSENT_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+    /// Bumped on every successful (re)connect, so state tied to one server
+    /// instance (the `axr_*` route view) knows when to reopen.
+    static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
     fn open_any() -> Option<Conn> {
         use std::sync::atomic::Ordering::SeqCst;
         let spec = std::env::var("FLUX_FLXAPI_NAMESPACES").ok();
         for p in profile_order(spec.as_deref()) {
             if let Some(c) = unsafe { open(p) } {
                 ABSENT_LOGGED.store(false, SeqCst);
+                GENERATION.fetch_add(1, SeqCst);
                 crate::log::line(&format!("mailbox: connected via {} profile", p.label));
                 return Some(c);
             }
@@ -544,10 +559,21 @@ mod imp {
         let g = slot().lock().unwrap_or_else(|e| e.into_inner());
         g.as_ref().map(|c| c.profile.label)
     }
+
+    /// The connected profile and the connection generation (see [`GENERATION`]).
+    pub fn connection() -> Option<(Profile, u64)> {
+        let g = slot().lock().unwrap_or_else(|e| e.into_inner());
+        g.as_ref().map(|c| {
+            (
+                c.profile,
+                GENERATION.load(std::sync::atomic::Ordering::SeqCst),
+            )
+        })
+    }
 }
 
 #[cfg(windows)]
-pub use imp::{call, connected_profile, ensure_connected, mark_session};
+pub use imp::{call, connected_profile, connection, ensure_connected, mark_session};
 
 // Off-Windows the DLL is never actually loaded, but keeping the surface lets the
 // crate build and unit-test on any host.
@@ -808,9 +834,16 @@ mod tests {
         assert_eq!(LOCAL.presence, &["FlexNet-Controller"], "hyphen, verified");
         assert_eq!(LOCAL.lock, "FlexNet API Mutex");
         assert_eq!(LOCAL.name("FlexNet API RAM"), "FlexNet API RAM");
+        // Route section and mutex (names.rs route_section / the route mutex).
+        assert_eq!(NT.routes, "Global\\FlexNet AX25 routes", "2002 client");
+        assert_eq!(GLOBAL_LEGACY.routes, "Global\\flexnet_routes");
+        assert_eq!(LOCAL.routes, "flexnet_routes", "2000 client");
+        assert_eq!(LOCAL.route_mutex, "FlexNet AX.25 Routes");
+        assert_eq!(NT.route_mutex, "Global\\FlexNet AX.25 Routes");
         for p in DEFAULT_ORDER {
             assert!(p.lock.starts_with(p.prefix), "{}: one prefix", p.label);
             assert!(p.presence.iter().all(|n| n.starts_with(p.prefix)));
+            assert!(p.routes.starts_with(p.prefix) && p.route_mutex.starts_with(p.prefix));
         }
     }
 }
