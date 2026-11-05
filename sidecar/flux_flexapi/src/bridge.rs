@@ -1185,8 +1185,10 @@ impl CoreClient for BridgedCore {
     ///   - 2: the byte `l2_init_qso` sets to 2 (meaning undetermined; 2 here);
     ///   - 6: length of the first queued RX I-frame (what `l2_get_i` returns);
     ///   - 9: number of queued RX I-frames;
-    ///   - 10: 1 if the channel's transmitter path is free; FluxNet's channels
-    ///     queue frames at any time, so 1 (_inferred_ equivalent);
+    ///   - 10: the channel-access state (`FUN_10008180` / 2000 `0x407c60`):
+    ///     **0 = may send** (measured 0 on an idle, connected link; vector
+    ///     `measured.l2_stat_10_3`). FluxNet's channels queue frames at any time:
+    ///     0;
     ///   - 1 (TX backlog), 3 (retransmits), 4/7 (SRTT), 5 (activity timer), 8
     ///     (retries): link internals the mirror does not have yet: 0 (_TODO_; 1
     ///     comes with the TX buffer model).
@@ -1208,7 +1210,6 @@ impl CoreClient for BridgedCore {
                     .and_then(|q| q.front())
                     .map_or(0, |(_, d)| d.len() as u16),
                 9 => rx.map_or(0, |q| q.len() as u16),
-                10 => 1,
                 _ => 0,
             };
         }
@@ -2121,7 +2122,7 @@ mod tests {
     fn l2_stat_selectors_for_qsos_and_channels() {
         let (mut core, _, state) = setup();
         let q = core.init_qso(&build_descriptor(b"DB0ME", b"DB0PR"), 1);
-        assert_eq!(core.stat(10, q), 1, "TX ready (ipax polls it)");
+        assert_eq!(core.stat(10, q), 0, "0 = may send (measured; ipax polls it)");
         assert_eq!((core.stat(0, 99), core.stat(10, 99)), (0, 0), "no such QSO");
         assert_eq!(core.stat(1, q), 0, "TX queue count: not mirrored yet");
         assert_eq!(core.stat(2, q), 2);
