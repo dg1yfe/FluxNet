@@ -83,3 +83,35 @@ jobs:
 
       - name: Run tests
         run: mix test
+
+  # IP over AX.25 on Linux with real TUN devices (needs root for the setup; the
+  # stations themselves run unprivileged on persistent TUNs they own).
+  ip-linux:
+    name: ip over ax.25 (linux, real TUN)
+    runs-on: ubuntu-latest
+    env:
+      MIX_ENV: prod
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Erlang/OTP + Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Build the release and flux_tun
+        run: |
+          mix deps.get
+          mix release --overwrite
+          cargo test --manifest-path sidecar/flux_tun/Cargo.toml
+          cargo build --release --manifest-path sidecar/flux_tun/Cargo.toml
+
+      - name: flux_tun real-TUN self-test
+        run: sudo bash sidecar/flux_tun/tests/linux-tun-selftest.sh sidecar/flux_tun/target/release/flux_tun nobody
+
+      - name: Two stations, two network namespaces, ping over AX.25
+        run: sudo bash test/ip/netns-two-stations.sh _build/prod/rel/fluxnet sidecar/flux_tun/target/release/flux_tun "$USER"

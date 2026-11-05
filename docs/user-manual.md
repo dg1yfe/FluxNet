@@ -189,6 +189,9 @@ n2     = 4                 # max retransmission attempts before giving up
 | `duplex` | `[[port]]` | boolean | `false` | KISS serial / `6pack` / `as296`: FlexNet's duplex port mode — no carrier sense, short backoff (§5.6). |
 | `channel_access` | `[[port]]` | `"flexnet"` / `"none"` | `"flexnet"` (KISS serial) | `"none"` writes KISS-serial frames at once, without the post-burst wait (§5.6). |
 | `mode`, `txd9600`, `txd4800`, `txd1200`, `pid`, `usb_serial`, `hid_path`, `executable`, `refuse_on_flexnet` | `[[port]]` (`type = "as296"`) | see §5.5 | `0`, `12`, `16`, `25`, `0x0296`, —, —, next to the release, `false` | The AS296 modem (§5.5). |
+| `address`/`addresses`, `call`, `port`, `mtu`, `tun`, `executable` | `[ip]` | see §5.7 | —, mycall, `0`, `256`, `"fluxnet0"`, next to the release | IP over AX.25 (§5.7). |
+| `prefix`, `note` | `[[ip.learn]]`, `[[ip.routed]]` | string | learn: 44.0.0.0/9 + 44.128.0.0/10; routed: none | Where routes may be learned; what may be forwarded (§5.7). |
+| `dest`, `via`, `digis`, `port`, `mode` | `[[ip.route]]` | see §5.7 | — | IP routes: destination → AX.25 station (§5.7). |
 | `t1` | `[timing]` | integer (ms) | `3000` | Base retransmit/ack timer. |
 | `t3` | `[timing]` | integer (ms) | `180000` | Idle keepalive timer (3 minutes). |
 | `t1_max` | `[timing]` | integer (ms) | `30000` | Upper bound on the adaptive RTO. |
@@ -558,6 +561,97 @@ channel without a rate, and the importer skips such a channel.
 > These rules are read from the **2002** FlexNet kernel. The 2000 kernel has not been compared yet.
 
 ---
+
+### 5.7 IP over AX.25 (TCP/IP over the radio)
+
+FluxNet can carry your computer's IPv4 traffic over AX.25, the way FlexNet/32's IP coupler does:
+IP datagrams go out as AX.25 frames with PID `0xCC` (RFC 1226), and AX.25 ARP (PID `0xCD`) is
+answered. Your computer sees an ordinary network interface (a TUN device); the station moves the
+datagrams between it and the radio ports.
+
+> **This release (phase 1):** Linux only, datagram (UI) mode only, no forwarding between radio
+> ports. Connected mode (`mode = "vc"`, with PID `0x08` segmentation and Van Jacobson header
+> compression) comes next; until then such routes are sent as UI. macOS (`utun`) and Windows
+> (Wintun, in the Windows service) follow later.
+
+**What it does**
+- **To the radio:** the route table picks the station that fronts the destination (callsign,
+  digipeaters, port). Datagrams over 256 bytes are fragmented per RFC 791 into pieces of at most
+  256 bytes, as FlexNet/32 does. A datagram with Don't-Fragment set that is too big is dropped,
+  and your computer gets ICMP "fragmentation needed" (3/4, next-hop MTU 256).
+- **From the radio:** UI frames to the IP callsign carrying IP are checked; those for your
+  computer's address go to the TUN (fragments as they are: your computer reassembles them).
+  Others are dropped (forwarding is a later phase).
+- **Learning:** a datagram received from a station teaches "this source IP is reached via that
+  callsign", as FlexNet/32 does, but only inside the **learn table** below. A route you configured
+  always wins over a learned one.
+- **ARP:** requests for your computer's address (sent to the IP callsign or to `QST`) are answered
+  with a correct reply. Replies from FlexNet/32 carry garbage in their "target hardware address";
+  FluxNet never reads that field. FluxNet sends no ARP requests in this release (neither does
+  FlexNet).
+- **IPv6** is not carried (AX.25 has no PID for it): it is dropped and counted.
+
+**Set up the TUN device (once, as root).** The station runs without root: it attaches to a
+persistent TUN device that belongs to the station's user. Address, MTU and routes are set here,
+because changing them needs privileges.
+```sh
+ip tuntap add dev fluxnet0 mode tun user fluxnet      # owned by the user that runs FluxNet
+ip addr add 44.130.63.47/32 dev fluxnet0               # your AMPRNet address
+ip link set fluxnet0 mtu 256 up
+ip route add 44.130.0.0/16 dev fluxnet0                # what goes over the radio
+sysctl -w net.ipv6.conf.fluxnet0.disable_ipv6=1
+```
+Route only the AMPRNet prefixes you reach by radio. **Never route all of 44.0.0.0/8 there:**
+44.192.0.0/10 is no longer AMPRNet (it was sold in 2019) and is ordinary Internet space now.
+To keep the device across reboots, use your distribution's network configuration (for example a
+systemd-networkd `.netdev` with `[Tun] User=fluxnet`, plus a `.network` file).
+
+**Configure the station**
+```toml
+[ip]
+address = "44.130.63.47"        # your computer's address on the TUN (or addresses = [...])
+call    = "N0CALL-10"           # the IP callsign (default: mycall); keep it apart from the node's SSIDs
+port    = 0                     # default radio port
+mtu     = 256                   # must match the TUN device's MTU
+tun     = "fluxnet0"
+# executable = "/opt/fluxnet/flux_tun"   # default: next to the release
+
+[[ip.route]]
+dest  = "44.130.20.78"          # an address, a prefix like "44.130.20.0/24", or "default"
+via   = "DB0BM-8"               # the station that fronts it
+digis = ["DB0TTM"]
+port  = 0
+mode  = "ui"                    # "ui" (datagram) or "vc" (connected; phase 2)
+
+[[ip.route]]
+dest = "default"                # everything else, like FlexNet's 0.0.0.0 entry
+via  = "DB0GW-10"
+```
+
+**The learn table** — where FluxNet may learn routes from received traffic. Without any
+`[[ip.learn]]` entries the built-in defaults apply, the two AMPRNet blocks:
+```toml
+[[ip.learn]]
+prefix = "44.0.0.0/9"
+note   = "AMPRNet"
+
+[[ip.learn]]
+prefix = "44.128.0.0/10"
+note   = "AMPRNet"
+```
+Add or remove entries as you like; once you list any, only your list counts. `learn = []` (inside
+`[ip]`) means "learn nowhere".
+
+**The routed table** — the prefixes the station will forward between radio ports once forwarding
+is available (a later phase). It has the same shape and is empty by default:
+```toml
+[[ip.routed]]
+prefix = "44.130.0.0/16"
+note   = "DL"
+```
+
+The web console will show the route, learn and routed tables and the counters (and later let you
+edit the tables).
 
 ## 6. Running as an always-on service
 
