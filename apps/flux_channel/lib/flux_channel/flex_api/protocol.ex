@@ -34,7 +34,7 @@ defmodule FluxChannel.FlexApi.Protocol do
           :init
           | {:connect, qso :: non_neg_integer(), port :: byte(), path :: binary(),
              %{own: binary(), mode: byte(), desc_mode: byte()}}
-          | {:send, qso :: non_neg_integer(), data :: binary()}
+          | {:send, qso :: non_neg_integer(), pid :: byte(), data :: binary()}
           | {:send_ui, port :: byte(), path :: binary(), pid :: byte(), data :: binary()}
           | {:disconnect, qso :: non_neg_integer(), :flush | :abort}
           | {:monitor_set, on? :: boolean()}
@@ -62,7 +62,9 @@ defmodule FluxChannel.FlexApi.Protocol do
     {:connect, qso, port, path, %{own: own, mode: mode, desc_mode: desc_mode}}
   end
 
-  def decode_action(<<@a_send, qso::little-16, data::binary>>), do: {:send, qso, data}
+  # SEND = {u16 qso; u8 pid; data}; pid 0 = the link's own PID (l2_puts).
+  def decode_action(<<@a_send, qso::little-16, pid, data::binary>>),
+    do: {:send, qso, pid, data}
 
   def decode_action(<<@a_send_ui, port, rest::binary>>) do
     {path, <<pid, data::binary>>} = split_cstr(rest)

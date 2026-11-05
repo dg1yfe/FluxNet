@@ -12,7 +12,7 @@
 //!
 //! * **Actions** (sidecar → core), first byte a tag: `INIT`, `CONNECT`
 //!   `{qso:u16, port:u8, mode:u8, desc_mode:u8, own\0, path}`, `SEND {qso:u16,
-//!   data}`, `SEND_UI {port:u8, path\0, pid, data}`, `DISCONNECT {qso:u16,
+//!   pid:u8, data}` (pid 0 = the link's PID), `SEND_UI {port:u8, path\0, pid, data}`, `DISCONNECT {qso:u16,
 //!   kind:u8}` (0 = flush then DISC, 1 = abort with DM), `MONITOR_SET {on:u8}`. The `port` is the
 //!   channel the app selected in the FRAME descriptor (+0x10) — the core routes the
 //!   connect/UI to that port's channel. QSO numbers are assigned by the sidecar, so
@@ -499,6 +499,11 @@ impl CoreClient for BridgedCore {
     /// `l2_bef(func, qso)` (0x19), per the 2002 kernel's `FUN_10004c50`
     /// (analysis repo `api-flxapi32-structs.md`, "Gap resolutions"):
     /// * 5 = flush TX, then DISC once the queue drains -> DISCONNECT kind 0
+    /// * 4 = what Paxon's "Trennen" and TNC32's `D` command send. The RE lists
+    ///   only "set TX-req flag QSO+7 |= 4" (_inferred_). Until the original's
+    ///   case 4 is verified (_TODO: verify_), it is treated as a graceful
+    ///   disconnect: the TX queue drains, then DISC -> also DISCONNECT kind 0
+    ///   (our kind 0 already delivers queued data first).
     /// * 3 = refuse/abort: DM + disconnect -> DISCONNECT kind 1
     /// * 1 = connect (SABM): already sent by our CONNECT on `l2_init_qso`, so a
     ///   no-op here (`l2_fconnect` = init_qso + bef(1)).
@@ -507,7 +512,7 @@ impl CoreClient for BridgedCore {
     /// * others: semantics only inferred in the RE, no-op.
     fn bef(&mut self, func: u8, val: u16) {
         let kind = match func {
-            5 => 0,
+            4 | 5 => 0,
             3 => 1,
             _ => return,
         };
@@ -520,9 +525,11 @@ impl CoreClient for BridgedCore {
         true
     }
 
-    fn send_frame(&mut self, qso: u16, frame: &[u8]) {
+    /// SEND = `{u16 qso; u8 pid; data}`; pid 0 = the link's own PID.
+    fn send_frame(&mut self, qso: u16, pid: u8, info: &[u8]) {
         let mut r = qso.to_le_bytes().to_vec();
-        r.extend_from_slice(frame);
+        r.push(pid);
+        r.extend_from_slice(info);
         self.emit(action::SEND, &r);
     }
 
@@ -547,8 +554,9 @@ impl CoreClient for BridgedCore {
         true
     }
 
+    /// `l2_puts`: a text string, sent with the link's PID (pid 0 in SEND).
     fn puts(&mut self, qso: u16, s: &[u8]) {
-        self.send_frame(qso, s);
+        self.send_frame(qso, 0, s);
     }
 
     fn get_i(&mut self, qso: u16) -> Option<(u8, Vec<u8>)> {
@@ -980,6 +988,7 @@ mod tests {
         };
         bef(&mut core, 5);
         bef(&mut core, 3);
+        bef(&mut core, 4); // Paxon "Trennen" / TNC32 D: graceful (_TODO: verify_)
         for func in [1u8, 2, 7] {
             bef(&mut core, func); // connect (sent with CONNECT), accept, enqueue: no action
         }
@@ -989,6 +998,7 @@ mod tests {
             vec![
                 vec![action::DISCONNECT, 7, 0, 0], // kind 0: flush, then DISC
                 vec![action::DISCONNECT, 7, 0, 1], // kind 1: abort, DM
+                vec![action::DISCONNECT, 7, 0, 0], // func 4: graceful
             ]
         );
     }
@@ -1248,9 +1258,18 @@ mod tests {
     #[test]
     fn send_frame_emits_action_with_qso() {
         let (mut core, actions, _) = setup();
-        core.send_frame(9, b"data");
+        core.send_frame(9, 0xCC, b"data");
+        core.puts(9, b"text");
         let sent = actions.0.lock().unwrap();
-        assert_eq!(sent[0], [&[action::SEND, 9, 0], b"data".as_ref()].concat());
+        assert_eq!(
+            sent[0],
+            [&[action::SEND, 9, 0, 0xCC], b"data".as_ref()].concat()
+        );
+        assert_eq!(
+            sent[1],
+            [&[action::SEND, 9, 0, 0], b"text".as_ref()].concat(),
+            "puts: pid 0 = the link's PID"
+        );
     }
 
     #[test]

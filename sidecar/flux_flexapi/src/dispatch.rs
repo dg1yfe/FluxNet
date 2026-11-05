@@ -110,10 +110,17 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             Reply::ok(vec![core.ialloc(qso, len) as u8])
         }
 
-        // l2_send_frame: {u16 qso; u8 frame[]}
+        // l2_send_frame: {u16 qso; rec: {u16 len; u8 PID; info[len]}} — the same
+        // record as l2_get_i (Chekov, Paxon lab 2026-11-05: l2_ialloc(1,5) then
+        // l2_send_frame(1, 05 00 F0 "HELP\r")). Forwarding the record raw sent
+        // "05 00 F0 HELP" to the peer. A len beyond the request is clamped.
         cmd::L2_SEND_FRAME => {
             let qso = u16_at(req, 0).unwrap_or(0);
-            core.send_frame(qso, req.get(2..).unwrap_or(&[]));
+            let (Some(len), Some(&pid)) = (u16_at(req, 2), req.get(4)) else {
+                return Reply::fail();
+            };
+            let info = req.get(5..).unwrap_or(&[]);
+            core.send_frame(qso, pid, &info[..(len as usize).min(info.len())]);
             Reply::ok_empty()
         }
 
@@ -137,9 +144,14 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         }
 
         // l2_get_i: {u16 qso} -> 320-byte record {u16 len; u8 PID; u8 info[]}
+        // Nothing queued -> status 0 and no data (the client copies nothing and
+        // returns NULL); a status-1 empty record would be read as a frame.
         cmd::L2_GET_I => {
             let qso = u16_at(req, 0).unwrap_or(0);
-            Reply::ok(i_record(core.get_i(qso)))
+            match core.get_i(qso) {
+                Some(frame) => Reply::ok(i_record(Some(frame))),
+                None => Reply::fail(),
+            }
         }
 
         // l2_get_f: {u16 qso} -> 96-byte FRAME descriptor
@@ -308,20 +320,38 @@ mod tests {
     #[test]
     fn send_frame_reaches_core() {
         let mut core = MockCore::default();
-        let mut req = 7u16.to_le_bytes().to_vec(); // qso 7
-        req.extend_from_slice(b"hello");
-        let r = dispatch(cmd::L2_SEND_FRAME, &req, &mut core);
+        // Paxon's request: qso 1, record {len 5, PID F0, "HELP\r"}
+        let r = dispatch(cmd::L2_SEND_FRAME, b"\x01\x00\x05\x00\xF0HELP\r", &mut core);
         assert_eq!(r.status, STATUS_OK);
-        assert_eq!(core.sent, vec![(7u16, b"hello".to_vec())]);
+        assert_eq!(
+            core.sent,
+            vec![(1u16, b"\xF0HELP\r".to_vec())],
+            "PID + info only"
+        );
+        // len longer than the request: clamped; too short for a record: fail
+        dispatch(cmd::L2_SEND_FRAME, b"\x02\x00\x09\x00\xCCab", &mut core);
+        assert_eq!(core.sent[1], (2u16, b"\xCCab".to_vec()));
+        assert_eq!(
+            dispatch(cmd::L2_SEND_FRAME, b"\x02\x00\x01", &mut core).status,
+            STATUS_FAIL
+        );
+    }
+
+    #[test]
+    fn empty_queues_answer_status_0_without_data() {
+        let mut core = MockCore::default(); // nothing queued
+        for (c, req) in [
+            (cmd::L2_GET_I, &[1u8, 0][..]),
+            (cmd::L2_GET_MONITOR, &[][..]),
+        ] {
+            let r = dispatch(c, req, &mut core);
+            assert_eq!((r.status, r.data.len()), (STATUS_FAIL, 0), "cmd {c:#x}");
+        }
     }
 
     #[test]
     fn pointer_records_are_fixed_size() {
         let mut core = MockCore::default();
-        assert_eq!(
-            dispatch(cmd::L2_GET_I, &[0, 0], &mut core).data.len(),
-            REC_GET_I_LEN
-        );
         assert_eq!(
             dispatch(cmd::GET_IDENT, &[0], &mut core).data.len(),
             REC_IDENT_LEN

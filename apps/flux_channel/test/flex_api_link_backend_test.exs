@@ -48,7 +48,11 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     assert pushes == [{:link_state, 1, 5}]
 
     # Sending on the QSO really delivers an I-frame to the peer over AX.25.
-    {[], bstate} = LinkBackend.handle_action({:send, 1, "hello"}, bstate)
+    # Paxon's l2_send_frame record (PID F0) arrives as {:send, qso, pid, info}:
+    # only the info goes on air.
+    {[], bstate} = LinkBackend.handle_action({:send, 1, 0xF0, "HELP\r"}, bstate)
+    assert_receive {:l2, ^peer, {:data, "HELP\r"}}, 2000
+    {[], bstate} = LinkBackend.handle_action({:send, 1, 0, "hello"}, bstate)
     assert_receive {:l2, ^peer, {:data, "hello"}}, 2000
 
     # The peer replies → the shim link delivers it → an :rx push for the QSO.

@@ -29,7 +29,9 @@ pub trait CoreClient {
     fn bef(&mut self, func: u8, val: u16);
     fn ialloc(&mut self, qso: u16, len: u16) -> bool;
     /// Send a fully-built frame via a QSO.
-    fn send_frame(&mut self, qso: u16, frame: &[u8]);
+    /// `l2_send_frame`: one I-frame on `qso` with this PID (decoded from the
+    /// `{u16 len; u8 PID; info}` record).
+    fn send_frame(&mut self, qso: u16, pid: u8, info: &[u8]);
     /// Transmit a FRAME descriptor + payload (the `l2_tx_frame` path).
     fn tx_frame(&mut self, desc: &[u8], payload: &[u8]) -> bool;
     fn puts(&mut self, qso: u16, s: &[u8]);
@@ -86,8 +88,8 @@ impl CoreClient for MockCore {
     fn ialloc(&mut self, _qso: u16, _len: u16) -> bool {
         true
     }
-    fn send_frame(&mut self, qso: u16, frame: &[u8]) {
-        self.sent.push((qso, frame.to_vec()));
+    fn send_frame(&mut self, qso: u16, pid: u8, info: &[u8]) {
+        self.sent.push((qso, [&[pid], info].concat()));
     }
     fn tx_frame(&mut self, _desc: &[u8], payload: &[u8]) -> bool {
         self.sent.push((0, payload.to_vec()));

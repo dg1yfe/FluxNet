@@ -52,6 +52,18 @@ defmodule FluxCore.L2.LinkTest do
       assert Link.state(a) == :connected
     end
 
+    test "send_data/3 sends I-frames with the given PID, retransmits keep it", %{a: a} do
+      Link.send_data(a, "ip", 0xCC)
+      assert %Frame{type: :i, ns: 0, pid: 0xCC, info: "ip"} = next_tx()
+      Link.send_data(a, "text")
+      assert %Frame{type: :i, ns: 1, pid: 0xF0, info: "text"} = next_tx()
+      # REJ(0) -> both are retransmitted with their own PIDs
+      from_peer(a, Frame.rej(0, false, false))
+
+      assert [%Frame{ns: 0, pid: 0xCC}, %Frame{ns: 1, pid: 0xF0}] =
+               Enum.filter(drain_tx(), &(&1.type == :i))
+    end
+
     test "data_pid: true also reports the I-frame's PID" do
       {:ok, b} = start(t1: 5_000, t3: 60_000, n2: 5, data_pid: true)
       b = bring_up(b)

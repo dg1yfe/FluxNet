@@ -17,7 +17,7 @@ defmodule FluxChannel.FlexApiTest do
       assert {:connect, 1, 0, "DB0ABC", %{own: "N0PAX-3", mode: 1, desc_mode: 1}} =
                Protocol.decode_action(<<0x10, 1::little-16, 0, 1, 1, "N0PAX-3\0DB0ABC">>)
 
-      assert {:send, 7, "hi"} = Protocol.decode_action(<<0x11, 7::little-16, "hi">>)
+      assert {:send, 7, 0xF0, "hi"} = Protocol.decode_action(<<0x11, 7::little-16, 0xF0, "hi">>)
 
       assert {:send_ui, 1, "DB0X", 0xF0, "beacon"} =
                Protocol.decode_action(<<0x12, 1, "DB0X\0", 0xF0, "beacon">>)
@@ -57,7 +57,7 @@ defmodule FluxChannel.FlexApiTest do
 
     test "send action echoes back as an rx push for the same QSO", %{state: state} do
       {pushes, _state} =
-        Dispatch.on_action(<<0x11, 42::little-16, "hello">>, LoopbackBackend, state)
+        Dispatch.on_action(<<0x11, 42::little-16, 0, "hello">>, LoopbackBackend, state)
 
       assert pushes == [<<0x80, 42::little-16, 0xF0, "hello">>]
     end

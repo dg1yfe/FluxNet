@@ -76,7 +76,15 @@ defmodule FluxCore.L2.Link do
   # ---- public API --------------------------------------------------------------
   def start_link(opts), do: :gen_statem.start_link(__MODULE__, opts, [])
   def connect(link), do: :gen_statem.cast(link, :connect)
-  def send_data(link, data) when is_binary(data), do: :gen_statem.cast(link, {:send, data})
+  def send_data(link, data) when is_binary(data), do: :gen_statem.cast(link, {:send, data, nil})
+
+  @doc """
+  Send `data` as I-frames with this `pid` (instead of the link's `:pid`), e.g.
+  for a FlexNet `l2_send_frame` record that names its own PID.
+  """
+  def send_data(link, data, pid) when is_binary(data) and pid in 0..255,
+    do: :gen_statem.cast(link, {:send, data, pid})
+
   def disconnect(link), do: :gen_statem.cast(link, :disconnect)
 
   @doc """
@@ -218,8 +226,9 @@ defmodule FluxCore.L2.Link do
   def awaiting_connection(_type, _event, data), do: {:keep_state, data}
 
   # ================================ connected ==================================
-  def connected(:cast, {:send, payload}, data) do
-    d = %{data | sendq: :queue.in(payload, data.sendq)} |> flush_sendq()
+  # sendq / unacked entries are {pid | nil, payload}; nil = the link's :pid.
+  def connected(:cast, {:send, payload, pid}, data) do
+    d = %{data | sendq: :queue.in({pid, payload}, data.sendq)} |> flush_sendq()
     {:keep_state, d, connected_timers(d)}
   end
 
@@ -254,8 +263,8 @@ defmodule FluxCore.L2.Link do
   def connected(_type, _event, data), do: {:keep_state, data}
 
   # ============================== timer_recovery ===============================
-  def timer_recovery(:cast, {:send, payload}, data),
-    do: {:keep_state, %{data | sendq: :queue.in(payload, data.sendq)}}
+  def timer_recovery(:cast, {:send, payload, pid}, data),
+    do: {:keep_state, %{data | sendq: :queue.in({pid, payload}, data.sendq)}}
 
   def timer_recovery(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
@@ -521,11 +530,11 @@ defmodule FluxCore.L2.Link do
 
   defp flush_sendq(data) do
     if outstanding(data) < @window and not :queue.is_empty(data.sendq) do
-      {{:value, payload}, q} = :queue.out(data.sendq)
+      {{:value, {pid, payload} = item}, q} = :queue.out(data.sendq)
       ns = data.vs
-      tx(data, Frame.info(ns, data.vr, payload, false, data.pid))
+      tx(data, Frame.info(ns, data.vr, payload, false, pid || data.pid))
 
-      %{data | sendq: q, vs: rem(data.vs + 1, 8), unacked: data.unacked ++ [{ns, payload}]}
+      %{data | sendq: q, vs: rem(data.vs + 1, 8), unacked: data.unacked ++ [{ns, item}]}
       |> mark_sent()
       |> flush_sendq()
     else
@@ -538,8 +547,8 @@ defmodule FluxCore.L2.Link do
   defp mark_sent(data), do: data
 
   defp retransmit(data) do
-    Enum.each(data.unacked, fn {ns, info} ->
-      tx(data, Frame.info(ns, data.vr, info, false, data.pid))
+    Enum.each(data.unacked, fn {ns, {pid, info}} ->
+      tx(data, Frame.info(ns, data.vr, info, false, pid || data.pid))
     end)
 
     # Karn's algorithm: a retransmitted frame's ack is ambiguous — don't measure it.

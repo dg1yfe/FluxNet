@@ -117,8 +117,12 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     end
   end
 
-  def handle_action({:send, qso, data}, state) do
-    with %{^qso => link} <- state.qsos, do: Link.send_data(link, data)
+  # l2_send_frame / l2_puts: pid 0 = the link's own PID.
+  def handle_action({:send, qso, pid, data}, state) do
+    with %{^qso => link} <- state.qsos do
+      if pid == 0, do: Link.send_data(link, data), else: Link.send_data(link, data, pid)
+    end
+
     {[], state}
   end
 
