@@ -24,5 +24,11 @@ sysctl -qw "net.ipv6.conf.$dev.disable_ipv6=1" 2>/dev/null || true
 # a device owned by root, for the refusal case
 ip tuntap add dev fxroot0 mode tun user root
 
-chmod 0755 "$exe"
-runuser -u "$user" -- python3 -I "$here/tun_driver.py" "$exe" "$dev" fxroot0
+# The checkout may sit under a home directory the user cannot enter (CI):
+# run copies from a world-readable temporary directory.
+tmp=$(mktemp -d)
+trap 'cleanup; rm -rf "$tmp"' EXIT
+install -m 0755 "$exe" "$tmp/flux_tun"
+install -m 0644 "$here/tun_driver.py" "$tmp/tun_driver.py"
+chmod 0755 "$tmp"
+runuser -u "$user" -- python3 -I "$tmp/tun_driver.py" "$tmp/flux_tun" "$dev" fxroot0

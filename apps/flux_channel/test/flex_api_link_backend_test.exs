@@ -613,7 +613,9 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     assert {[<<0x81, 1::little-16, 1>>], _} = dispatch_next(bstate, peer)
   end
 
+  # the stand-in sidecar is a shell script
   @tag :tmp_dir
+  @tag :unix
   test "the Gateway fills the sidecar mirror at start: port states, idents, READY", %{
     tmp_dir: dir
   } do
