@@ -140,6 +140,8 @@ pub struct State {
     /// QSOs from `l2_init_qso` that `l2_bef(1)` has not connected yet: qso ->
     /// the request's mode byte.
     pending_connect: HashMap<u16, u8>,
+    /// Each QSO's `l2_init_qso` mode byte (the kernel's `QSO+4`).
+    qso_mode: HashMap<u16, u8>,
     /// Released QSOs (`l2_bef(6)`, descriptor mode 0): the kernel's "torn
     /// down" `QSO+8`; `l2_get_qnum` and `l2_stat` skip them.
     torn_down: std::collections::HashSet<u16>,
@@ -295,8 +297,23 @@ impl State {
             .or_default()
             .push_back((pid, data.to_vec()));
     }
-    fn drain_rx(&mut self, qso: u16) -> Option<(u8, Vec<u8>)> {
-        self.rx.get_mut(&qso).and_then(VecDeque::pop_front)
+    /// The oldest received I-frame of `qso`, left queued: `l2_get_i` hands
+    /// out the same record until `l2_bef(0x0f)` / `(0x11)` consumes it
+    /// (measured, 2000 kernel: 4841 identical replies; 2002 code: case 0x0f
+    /// falls into 0x11, which dequeues).
+    fn peek_rx(&self, qso: u16) -> Option<(u8, Vec<u8>)> {
+        self.rx.get(&qso).and_then(VecDeque::front).cloned()
+    }
+    /// `l2_bef(0x0f)` / `(0x11)`: consume the oldest received I-frame. For a QSO
+    /// set up with mode 0, 0x0f instead frees a raw-frame buffer FluxNet does
+    /// not keep (2002 case 0x0f), so only 0x11 consumes there.
+    fn consume_rx(&mut self, qso: u16, func: u8) {
+        if func == 0x0f && self.qso_mode.get(&qso) == Some(&0) {
+            return;
+        }
+        if let Some(q) = self.rx.get_mut(&qso) {
+            q.pop_front();
+        }
     }
     fn set_link_state(&mut self, qso: u16, st: u8) {
         self.link_state.insert(qso, st);
@@ -602,6 +619,7 @@ impl State {
             return false;
         }
         self.pending_connect.remove(&qso);
+        self.qso_mode.insert(qso, 1);
         self.pending_in.insert(qso, r);
         match self.slot_mut(&rx.dest) {
             Some(slot) if !slot.sabms.contains(&qso) => slot.sabms.push_back(qso),
@@ -1033,6 +1051,7 @@ impl CoreClient for BridgedCore {
         let qso = st.init_qso(d);
         if qso != 0 {
             st.pending_connect.insert(qso, mode);
+            st.qso_mode.insert(qso, mode);
         }
         qso
     }
@@ -1072,6 +1091,10 @@ impl CoreClient for BridgedCore {
         }
         if func == 1 {
             self.connect(val);
+            return;
+        }
+        if func == 0x0f || func == 0x11 {
+            self.lock().consume_rx(val, func);
             return;
         }
         if func == 6 {
@@ -1124,7 +1147,7 @@ impl CoreClient for BridgedCore {
     }
 
     fn get_i(&mut self, qso: u16) -> Option<(u8, Vec<u8>)> {
-        self.lock().drain_rx(qso)
+        self.lock().peek_rx(qso)
     }
 
     fn get_f(&mut self, qso: u16) -> Option<[u8; FRAME_DESC_LEN]> {
@@ -2122,7 +2145,11 @@ mod tests {
     fn l2_stat_selectors_for_qsos_and_channels() {
         let (mut core, _, state) = setup();
         let q = core.init_qso(&build_descriptor(b"DB0ME", b"DB0PR"), 1);
-        assert_eq!(core.stat(10, q), 0, "0 = may send (measured; ipax polls it)");
+        assert_eq!(
+            core.stat(10, q),
+            0,
+            "0 = may send (measured; ipax polls it)"
+        );
         assert_eq!((core.stat(0, 99), core.stat(10, 99)), (0, 0), "no such QSO");
         assert_eq!(core.stat(1, q), 0, "TX queue count: not mirrored yet");
         assert_eq!(core.stat(2, q), 2);
@@ -2225,7 +2252,13 @@ mod tests {
         apply_push(&[push::RX, 5, 0, 0xF0, b'h', b'i'], &state);
         apply_push(&[push::CH_STATE, 0, 3], &state);
         assert_eq!(core.get_i(5), Some((0xF0, b"hi".to_vec())));
-        assert_eq!(core.get_i(5), None, "drained");
+        assert_eq!(
+            core.get_i(5),
+            Some((0xF0, b"hi".to_vec())),
+            "peeked, not dequeued"
+        );
+        core.bef(0x0f, 5); // the app consumes it
+        assert_eq!(core.get_i(5), None);
         assert_eq!(core.ch_state(0), 3);
         assert_eq!(core.ch_active(0), 1);
         // none of those reads emitted an action across the pipe
@@ -2309,9 +2342,12 @@ mod tests {
         stream.extend(frame(&[push::RX, 7, 0, 0xF0, b'b']));
         stream.extend(frame(&[push::LINK_STATE, 7, 0, 1]));
         run_reader(Cursor::new(stream), state, &NoNotify);
-        // one l2_get_i per received frame
+        // l2_get_i returns the oldest until l2_bef(0x0f) (or 0x11) consumes it
         assert_eq!(core.get_i(7), Some((0xF0, b"a".to_vec())));
+        assert_eq!(core.get_i(7), Some((0xF0, b"a".to_vec())));
+        core.bef(0x0f, 7);
         assert_eq!(core.get_i(7), Some((0xF0, b"b".to_vec())));
+        core.bef(0x11, 7);
         assert_eq!(core.get_i(7), None);
     }
 

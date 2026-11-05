@@ -478,20 +478,20 @@ fn monitor_record(rec: Vec<u8>) -> Vec<u8> {
     out
 }
 
-/// Build the `l2_get_i` 320-byte record from one received I-frame:
-/// `{u16 len@0; u8 PID@2; u8 info[len]@3}`, zero-padded (None -> all zero = no
-/// frame). Analysis repo `api-flxapi32-structs.md` §3 "l2_get_i" (resolved,
-/// verified both sides: flexnet.dll's RX writer builds `{len; PID; info}`, and
-/// Flextalk reads PID at +2 and info from +3). The server copies `len + 4`
-/// bytes, the last being slack, so at most 320 - 4 info bytes fit.
+/// Build the `l2_get_i` record from one received I-frame:
+/// `{u16 len@0; u8 PID@2; u8 info[len]@3}` plus one slack byte (0): the
+/// server copies exactly `len + 4` bytes (measured: 39 bytes for 35 info bytes,
+/// the last one 0; analysis vector `measured.l2_get_i_prompt`) and leaves the
+/// rest of the reply area alone. The client reads up to 320 bytes, so at most
+/// 320 - 4 info bytes fit. None -> a 4-byte all-zero record.
 pub(crate) fn i_record(frame: Option<(u8, Vec<u8>)>) -> Vec<u8> {
-    let mut rec = vec![0u8; REC_GET_I_LEN];
-    if let Some((pid, info)) = frame {
-        let n = info.len().min(REC_GET_I_LEN - 4);
-        rec[0..2].copy_from_slice(&(n as u16).to_le_bytes());
-        rec[2] = pid;
-        rec[3..3 + n].copy_from_slice(&info[..n]);
-    }
+    let (pid, info) = frame.unwrap_or((0, Vec::new()));
+    let n = info.len().min(REC_GET_I_LEN - 4);
+    let mut rec = Vec::with_capacity(n + 4);
+    rec.extend_from_slice(&(n as u16).to_le_bytes());
+    rec.push(pid);
+    rec.extend_from_slice(&info[..n]);
+    rec.push(0);
     rec
 }
 
@@ -587,12 +587,11 @@ mod tests {
     #[test]
     fn i_record_encodes_len_and_info() {
         let rec = i_record(Some((0xCF, b"hi".to_vec())));
-        assert_eq!(rec.len(), REC_GET_I_LEN);
-        assert_eq!(&rec[0..2], &2u16.to_le_bytes(), "len at +0");
-        assert_eq!(rec[2], 0xCF, "PID at +2");
-        assert_eq!(&rec[3..5], b"hi", "info at +3");
-        assert_eq!(rec[5], 0, "nothing after the info");
-        assert_eq!(&i_record(None)[0..2], &[0, 0], "no frame → len 0");
+        assert_eq!(
+            rec, b"\x02\x00\xCFhi\x00",
+            "len, PID, info + slack: len + 4 bytes"
+        );
+        assert_eq!(i_record(None), vec![0; 4], "no frame → len 0");
     }
 
     #[test]
