@@ -526,16 +526,22 @@ impl CoreClient for BridgedCore {
         self.emit(action::SEND, &r);
     }
 
+    /// `l2_tx_frame` (0x15), UI: addressed from the descriptor's path + port
+    /// (`+0x10`), PID from `+0x12` (set by the client's `l2_send_ui`; analysis
+    /// repo `api-flxapi32-structs.md`, FRAME table). A PID of 0 (a descriptor no
+    /// one filled in) is sent as 0xF0 (no L3), since 0x00 is no defined AX.25 PID.
+    /// The payload length lives at `+0x1e` and is applied dispatcher-side.
     fn tx_frame(&mut self, desc: &[u8], payload: &[u8]) -> bool {
-        // The payload length lives at desc[+0x1e] and is applied dispatcher-side;
-        // here we address the frame from the descriptor's path + port (+0x10). UI
-        // PID extraction from the descriptor is a small residual (defaults no-L3).
         let path = decode_path(desc);
         let port = desc.get(desc::PORT).copied().unwrap_or(0);
+        let pid = match desc.get(desc::PID).copied().unwrap_or(0) {
+            0 => DEFAULT_PID,
+            p => p,
+        };
         let mut r = vec![port];
         r.extend_from_slice(path.as_bytes());
         r.push(0);
-        r.push(DEFAULT_PID);
+        r.push(pid);
         r.extend_from_slice(payload);
         self.emit(action::SEND_UI, &r);
         true
@@ -937,6 +943,28 @@ mod tests {
         assert_eq!(r.data, build_descriptor(b"N0PAX-3", b"N0NOD").to_vec());
         // Paxon's own-call check compares strcall(desc+0x00) with MyCall.
         assert_ne!(&r.data[0x00..0x07], &r.data[0x07..0x0e], "peer != own");
+    }
+
+    #[test]
+    fn tx_frame_sends_the_descriptor_pid() {
+        let (mut core, actions, _) = setup();
+        let mut d = build_descriptor(b"N0PAX", b"APRS");
+        d[desc::PORT] = 1;
+        d[desc::PID] = 0xCC; // IP
+        core.tx_frame(&d, b"x");
+        d[desc::PID] = 0;
+        core.tx_frame(&d, b"y");
+        let sent = actions.0.lock().unwrap();
+        // SEND_UI = {port, path NUL, pid, data}
+        assert_eq!(
+            sent[0],
+            [&[action::SEND_UI, 1], b"APRS\0\xCCx".as_ref()].concat()
+        );
+        assert_eq!(
+            sent[1],
+            [&[action::SEND_UI, 1], b"APRS\0\xF0y".as_ref()].concat(),
+            "0 -> F0"
+        );
     }
 
     // ---- l2_bef (0x19): disconnect / abort ("Gap resolutions" func table)
