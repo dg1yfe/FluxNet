@@ -466,7 +466,10 @@ mod imp {
                 return 0;
             };
             match transact(conn, id, cmd, req, out) {
-                Ok(status) => return status,
+                Ok(status) => {
+                    census(cmd, status);
+                    return status;
+                }
                 Err(CallError::Gone) => {
                     crate::log::line(&format!(
                         "mailbox: cmd {cmd:#04x}: server gone (attempt {attempt}); reconnecting"
@@ -486,6 +489,30 @@ mod imp {
             }
         }
         0
+    }
+
+    /// Opcode census for the debug log: the first answered call of each command,
+    /// and the first status-0 ("not handled / failed") reply of each, are logged
+    /// once per process. That shows which opcodes an app really uses, including
+    /// polled or silent ones (`get_tic`, `l2_ack_monitor`), and which ones the
+    /// server refuses, without flooding the log.
+    fn census(cmd: u8, status: u32) {
+        use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+        static SEEN: [AtomicU8; 256] = [const { AtomicU8::new(0) }; 256];
+        if !crate::log::enabled() {
+            return;
+        }
+        let bit = if status == 0 { 2 } else { 1 };
+        if SEEN[cmd as usize].fetch_or(bit, Relaxed) & bit == 0 {
+            crate::log::line(&format!(
+                "mailbox: cmd {cmd:#04x} {} (status {status})",
+                if status == 0 {
+                    "first status-0 reply"
+                } else {
+                    "first answered"
+                }
+            ));
+        }
     }
 
     /// The label of the connected profile, if any (for diagnostics).
