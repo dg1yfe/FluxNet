@@ -122,7 +122,11 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
                 return Reply::fail();
             };
             let info = req.get(5..).unwrap_or(&[]);
-            core.send_frame(qso, pid, &info[..(len as usize).min(info.len())]);
+            let info = &info[..(len as usize).min(info.len())];
+            let digis = core.get_f(qso)[crate::bridge::desc::DIGI_COUNT];
+            if fits_on_air(digis, info.len()) {
+                core.send_frame(qso, pid, info);
+            }
             Reply::ok_empty()
         }
 
@@ -134,7 +138,9 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             }
             let len = u16_at(req, crate::bridge::desc::PAYLOAD_LEN).unwrap_or(0) as usize;
             let end = (FRAME_DESC_LEN + len).min(req.len());
-            let ok = core.tx_frame(&req[..FRAME_DESC_LEN], &req[FRAME_DESC_LEN..end]);
+            let payload = &req[FRAME_DESC_LEN..end];
+            let ok = fits_on_air(req[crate::bridge::desc::DIGI_COUNT], payload.len())
+                && core.tx_frame(&req[..FRAME_DESC_LEN], payload);
             Reply::ok(vec![ok as u8])
         }
 
@@ -323,6 +329,16 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // rather than a bogus success.
         _ => Reply::fail(),
     }
+}
+
+/// The on-air builder's size limit (flexnet.dll `FUN_10007250`; analysis repo
+/// `api-flxapi32-structs.md`, `0x15 l2_tx_frame` "Kernel limit"): a frame is
+/// refused if `15 + 7·digis (+1 PID for I/UI) + len > 375`. Both callers here
+/// send I or UI frames, so the PID byte counts. `digis` is capped at 8.
+pub const MAX_ON_AIR: usize = 375;
+
+fn fits_on_air(digis: u8, len: usize) -> bool {
+    15 + 7 * (digis.min(8) as usize) + 1 + len <= MAX_ON_AIR
 }
 
 /// Pad a trace record (`bridge::trace_record`: FRAME descriptor + payload) to the
@@ -552,6 +568,44 @@ mod tests {
             dispatch(cmd::L2_RESP_DM, &[0; 10], &mut core).status,
             STATUS_FAIL
         );
+    }
+
+    #[test]
+    fn frames_over_the_kernel_size_limit_are_refused() {
+        // UI, no digis: 15 + 1 + 359 = 375 fits, 360 does not
+        let mut req = vec![0u8; FRAME_DESC_LEN];
+        for (len, ok) in [(359usize, 1u8), (360, 0)] {
+            req.truncate(FRAME_DESC_LEN);
+            req[0x1e..0x20].copy_from_slice(&(len as u16).to_le_bytes());
+            req.extend(std::iter::repeat_n(b'x', len));
+            let mut core = MockCore::default();
+            let r = dispatch(cmd::L2_TX_FRAME, &req, &mut core);
+            assert_eq!(r.data, vec![ok], "UI with {len} bytes");
+            assert_eq!(core.sent.len(), ok as usize);
+        }
+        // two digis cost 14 bytes
+        req.truncate(FRAME_DESC_LEN);
+        req[0x0e] = 2;
+        req[0x1e..0x20].copy_from_slice(&346u16.to_le_bytes());
+        req.extend(std::iter::repeat_n(b'x', 346));
+        assert_eq!(
+            dispatch(cmd::L2_TX_FRAME, &req, &mut MockCore::default()).data,
+            vec![0]
+        );
+        // l2_send_frame (I, the QSO's digis: none in the mock): 359 sent, 360 dropped
+        let mut core = MockCore::default();
+        for len in [359u16, 360] {
+            let mut r = vec![1, 0];
+            r.extend_from_slice(&len.to_le_bytes());
+            r.push(0xF0);
+            r.extend(std::iter::repeat_n(b'y', len as usize));
+            assert_eq!(
+                dispatch(cmd::L2_SEND_FRAME, &r, &mut core).status,
+                STATUS_OK
+            );
+        }
+        assert_eq!(core.sent.len(), 1);
+        assert_eq!(core.sent[0].1.len(), 1 + 359);
     }
 
     #[test]
