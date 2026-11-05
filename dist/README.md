@@ -176,6 +176,16 @@ station, in your session). See `sidecar/flux_flexapi/README.md` for the namespac
 rules. An existing `[flexapi]` section is left untouched. The station-only default
 (no component) runs no shim.
 
+#### Upgrading: the FlexNet-API shim and the service
+
+On an upgrade, "Support FlexNet apps" starts ticked when the existing `station.toml` already has a
+`[flexapi]` section. If you tick **"Run as a Windows service"**, the installer sets that section's
+`profile` to `"nt"`, the profile the service needs in session 0 (Global\ names). A fresh service
+install writes the same. It replaces a `profile` line that is not already `"nt"`, or adds one, and
+logs the old line in the installer's details. The rest of `station.toml` is left as it is. Going the
+other way (unticking the service on a later upgrade) leaves the profile alone. For a tray/desktop
+station set `profile = "legacy"` by hand, since a normal user cannot run the `nt` profile.
+
 #### FlexNet apps still loading the old `flxapi32.dll`
 
 When an old FlexNet was configured **without** admin rights, Windows saved

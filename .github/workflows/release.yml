@@ -51,6 +51,14 @@ jobs:
       - name: Install NSIS
         run: choco install nsis --no-progress -y
 
+      # The installer's station.toml edits ([flexapi] detection, the service's
+      # profile switch), on a copy per case.
+      - name: Test the installer's station.toml edits
+        shell: bash
+        run: |
+          export PATH="/c/Program Files (x86)/NSIS:$PATH"
+          bash dist/windows/test/flexapi-toml-test.sh
+
       - name: Build the installer
         shell: pwsh
         run: |

@@ -19,6 +19,9 @@ Unicode true
 !include "Sections.nsh"
 !include "WinMessages.nsh"
 !include "WordFunc.nsh"
+; FindFlexapi, FlexapiProfileToNt (station.toml edits; tested by
+; dist/windows/test/flexapi-toml-test.sh under wine).
+!include "flexapi-toml.nsh"
 
 ; ---- parameters (override with -D on the makensis command line) --------------
 !ifndef VERSION
@@ -145,28 +148,11 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
 ; last section starts it, after every section that edits station.toml has run.
 Var ServiceReady
 
-; Append a [flexapi] section to $INSTDIR\station.toml unless it already has one
-; (a line starting with "[flexapi]"; commented "# [flexapi]" lines do not count).
-; $1 = profile ("legacy" | "nt"). An existing [flexapi] is the user's and is kept.
+; Append a [flexapi] section to $INSTDIR\station.toml unless it already has one.
+; $1 = profile ("legacy" | "nt"). An existing [flexapi] is the user's and is kept
+; (except its profile on a service install: FlexapiProfileToNt).
 Function EnableFlexapi
-  StrCpy $4 ""
-  ClearErrors
-  FileOpen $2 "$INSTDIR\station.toml" r
-  ${IfNot} ${Errors}
-    ${Do}
-      ClearErrors
-      FileRead $2 $3
-      ${If} ${Errors}
-        ${ExitDo}
-      ${EndIf}
-      StrCpy $3 $3 9
-      ${If} $3 == "[flexapi]"
-        StrCpy $4 "found"
-        ${ExitDo}
-      ${EndIf}
-    ${Loop}
-    FileClose $2
-  ${EndIf}
+  Call FindFlexapi
   ${If} $4 == "found"
     DetailPrint "station.toml already has a [flexapi] section; left as is."
   ${Else}
@@ -317,6 +303,9 @@ Section /o "Run as a Windows service (start at boot)" SEC_SERVICE
     ; Started by the hidden last section, once station.toml is final.
     StrCpy $ServiceReady "1"
   ${EndIf}
+
+  ; An existing [flexapi] (upgrade from a tray install) gets the service's profile.
+  Call FlexapiProfileToNt
 SectionEnd
 
 Section /o "Start the tray launcher at login" SEC_STARTUP
@@ -452,6 +441,14 @@ Function .onInit
   ${EndIf}
   ${If} $1 != ""
   ${AndIf} $1 != "$INSTDIR"
+    !insertmacro SelectSection ${SEC_FLEXAPPS}
+  ${EndIf}
+
+  ; An earlier install already enabled the shim ([flexapi] in its station.toml;
+  ; $INSTDIR comes from InstallDirRegKey here): keep "Support FlexNet apps" on,
+  ; so an upgrade shows what is configured (Sulu, N2).
+  Call FindFlexapi
+  ${If} $4 == "found"
     !insertmacro SelectSection ${SEC_FLEXAPPS}
   ${EndIf}
 
