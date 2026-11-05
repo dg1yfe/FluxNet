@@ -174,6 +174,21 @@ station, in your session). See `sidecar/flux_flexapi/README.md` for the namespac
 rules. An existing `[flexapi]` section is left untouched. The station-only default
 (no component) runs no shim.
 
+#### FlexNet apps still loading the old `flxapi32.dll`
+
+When an old FlexNet was configured **without** admin rights, Windows saved
+its settings in that user's UAC *VirtualStore*, including a copy of
+`HKLM\Software\FlexNet\Home`. For that user the copy wins over the real value,
+so a FlexNet app run without admin rights keeps loading the **old**
+`flxapi32.dll` (measured on Windows 11). "Support FlexNet apps" fixes this for
+the user who runs the installer: it saves that user's VirtualStore `Home`, removes
+it, and the uninstaller restores it. It **cannot** reach other users'
+VirtualStores. Each of them runs, once, in a normal (non-admin) command prompt:
+
+```console
+> reg delete "HKCU\Software\Classes\VirtualStore\MACHINE\SOFTWARE\WOW6432Node\FlexNet" /v Home /f
+```
+
 #### Command-line options
 
 | option | effect |

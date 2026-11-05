@@ -38,6 +38,9 @@ Unicode true
 !define PUBLISHER "FluxNet (dg1yfe)"
 !define FLUXBAT "$INSTDIR\fluxnet\bin\fluxnet.bat"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APPNAME}"
+; The per-user UAC VirtualStore copy of the (32-bit view's) FlexNet key, where a
+; non-elevated FLEXCTL's HKLM writes land (FluxCore.FlexNetImport moduledoc).
+!define VSTORE_FLEXNET "Software\Classes\VirtualStore\MACHINE\SOFTWARE\WOW6432Node\FlexNet"
 !define ENVKEY "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
 ; The Windows service. `fluxnet.bat install` (Elixir's release script) registers
 ; it with `erlsrv add "<release>_<release>"`, so the erlsrv name is fluxnet_fluxnet.
@@ -354,6 +357,27 @@ Section /o "Support FlexNet apps (Paxon, flextalk, ...)" SEC_FLEXAPPS
     ${EndIf}
     WriteRegStr HKLM "Software\FlexNet" "Home" "$INSTDIR"
   ${EndIf}
+
+  ; A per-user UAC VirtualStore copy of Home, left by an earlier NON-elevated
+  ; FLEXCTL, overrides HKLM for that user's non-elevated programs: Paxon then
+  ; loads the old <VirtualStore Home>\flxapi32.dll (measured by Chekov,
+  ; Windows 11). This installer runs elevated; in admin-approval mode that is the
+  ; installing user's HKCU (with another admin's credentials it is that admin's).
+  ; Elevated processes are not virtualized, and HKCU\Software\Classes\VirtualStore
+  ; is shared, not redirected, for 32-bit processes (Microsoft, "Registry Keys
+  ; Affected by WOW64"), so the key is read as is. Save the value next to PrevFlexNetHome, then remove
+  ; it; the uninstaller puts it back. Other users' VirtualStores are out of
+  ; reach (dist/README.md has the one-line fix).
+  ReadRegStr $6 HKCU "${VSTORE_FLEXNET}" "Home"
+  ${If} $6 != ""
+    ReadRegStr $5 HKLM "Software\${APPNAME}" "WroteVirtualStoreHome"
+    ${If} $5 != "1"
+      WriteRegStr HKLM "Software\${APPNAME}" "PrevVirtualStoreHome" "$6"
+      WriteRegStr HKLM "Software\${APPNAME}" "WroteVirtualStoreHome" "1"
+      DetailPrint "Your VirtualStore FlexNet Home was $6; saved, restored on uninstall."
+    ${EndIf}
+    DeleteRegValue HKCU "${VSTORE_FLEXNET}" "Home"
+  ${EndIf}
 SectionEnd
 
 ; Hidden, always last: start the service registered by SEC_SERVICE, now that
@@ -497,6 +521,18 @@ Section "Uninstall"
       DeleteRegValue HKLM "Software\FlexNet" "Home"
       DeleteRegKey /ifempty HKLM "Software\FlexNet"
     ${EndIf}
+  ${EndIf}
+
+  ; Put back the uninstalling user's VirtualStore Home if the installer removed
+  ; one, unless something wrote a new one since. (If another user uninstalls,
+  ; it lands in that user's VirtualStore: the value is not per user here.)
+  ReadRegStr $0 HKLM "Software\${APPNAME}" "WroteVirtualStoreHome"
+  ReadRegStr $2 HKLM "Software\${APPNAME}" "PrevVirtualStoreHome"
+  ReadRegStr $1 HKCU "${VSTORE_FLEXNET}" "Home"
+  ${If} $0 == "1"
+  ${AndIf} $2 != ""
+  ${AndIf} $1 == ""
+    WriteRegStr HKCU "${VSTORE_FLEXNET}" "Home" "$2"
   ${EndIf}
 
   DeleteRegKey HKLM "${UNINSTKEY}"
