@@ -228,10 +228,14 @@ Section "Uninstall"
   RMDir /r "$SMPROGRAMS\${APPNAME}"
 
   ; Program files — but KEEP the user's station.toml and data\.
+  ; SEC_CORE installs the whole bundle (File /r "${SRCDIR}\*"), so this list must
+  ; name every top-level entry of the staged bundle; dist/windows/check-uninstall.sh
+  ; enforces that in the release build.
   RMDir /r "$INSTDIR\fluxnet"
   RMDir /r "$INSTDIR\service"
   Delete "$INSTDIR\flux_launcher.exe"
   Delete "$INSTDIR\flux_flexapi.exe"
+  Delete "$INSTDIR\flxapi32.dll"
   Delete "$INSTDIR\start.bat"
   Delete "$INSTDIR\stop.bat"
   Delete "$INSTDIR\console.bat"

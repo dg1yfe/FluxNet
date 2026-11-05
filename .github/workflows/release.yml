@@ -42,6 +42,12 @@ jobs:
       - name: Stage the Windows bundle
         run: pwsh dist/build.ps1
 
+      # The installer copies the bundle wholesale but the uninstaller deletes by
+      # name; fail the build if a top-level bundle entry has no Delete/RMDir.
+      - name: Check the uninstaller covers the bundle
+        shell: bash
+        run: bash dist/windows/check-uninstall.sh dist/out/fluxnet-*-windows-x64
+
       - name: Install NSIS
         run: choco install nsis --no-progress -y
 
