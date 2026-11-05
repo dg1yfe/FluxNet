@@ -1638,8 +1638,8 @@ pub(crate) mod mon {
 /// | `+0x11` | address mode: 0 = the C-bits are equal (v1), 1 = they differ (v2) |
 /// | `+0x12` | PID (I and UI) |
 /// | `+0x13` | [`frame_type`] |
-/// | `+0x14` | `0x80` if the destination C-bit is set (command), else 0 |
-/// | `+0x15` | `0x10` if P/F is set, else 0 |
+/// | `+0x14` | command (destination C-bit): RX `0x80`; TX `0x01` (I) / `0x80` (else), measured |
+/// | `+0x15` | P/F: RX `0x10`; TX `0x40` (command P) / `0x01` (response F), measured |
 /// | `+0x16` / `+0x17` | N(R) (`control >> 5`, every type) / N(S) (I frames only) |
 /// | `+0x18` | 1 = DAMA (source SSID bit `0x20` clear) |
 /// | `+0x19` | direction |
@@ -1663,8 +1663,28 @@ pub fn trace_record(port: u8, dir: u8, raw: &[u8]) -> Option<Vec<u8>> {
     let base = desc::DIGIS + rx.digis.len() * callsign::CALL_LEN;
     let mut rec = rx_descriptor(port, &rx)[..base].to_vec();
     rec[mon::ADDR_MODE] = (rx.dest_c != rx.src_c) as u8;
-    rec[mon::COMMAND] = if rx.dest_c { 0x80 } else { 0 };
-    rec[mon::PF] = rx.control & 0x10;
+    let pf = rx.control & 0x10 != 0;
+    if dir == 0 {
+        // RX: the parser's raw bits (destSSID & 0x80, ctl & 0x10)
+        rec[mon::COMMAND] = if rx.dest_c { 0x80 } else { 0 };
+        rec[mon::PF] = if pf { 0x10 } else { 0 };
+    } else {
+        // TX: the kernel's working descriptor, measured (2000 kernel, oracle
+        // stage 1, vector monitor.tx_rules): command 0x01 on I frames, 0x80 on
+        // SABM/DISC; P/F 0x40 on SABM/DISC (P), 0x01 on DM (F). Only zero vs
+        // non-zero is a contract; other frame types follow the same split
+        // (command with P -> 0x40, response with F -> 0x01; _inferred_).
+        rec[mon::COMMAND] = match (rx.dest_c, rx.frame_type) {
+            (false, _) => 0,
+            (true, frame_type::I) => 0x01,
+            (true, _) => 0x80,
+        };
+        rec[mon::PF] = match (pf, rx.dest_c) {
+            (false, _) => 0,
+            (true, true) => 0x40,
+            (true, false) => 0x01,
+        };
+    }
     rec[mon::NR] = rx.control >> 5;
     if rx.frame_type == frame_type::I {
         rec[mon::NS] = (rx.control & 0x0E) >> 1;
@@ -3163,7 +3183,13 @@ mod tests {
         assert_eq!((rec[0x0e], rec[0x0f], rec[0x10]), (2, 1, 1));
         assert_eq!(rec[0x11], 1, "C-bits differ: v2");
         assert_eq!((rec[0x12], rec[0x13]), (0xF0, frame_type::I));
-        assert_eq!((rec[0x14], rec[0x15]), (0x80, 0x10), "command, P");
+        assert_eq!(
+            (rec[0x14], rec[0x15]),
+            (0x01, 0x40),
+            "TX: I command 0x01, P 0x40"
+        );
+        let rx_rec = trace_record(1, 0, &raw).unwrap();
+        assert_eq!((rx_rec[0x14], rx_rec[0x15]), (0x80, 0x10), "RX: 0x80, 0x10");
         assert_eq!((rec[0x16], rec[0x17]), (5, 3), "N(R), N(S)");
         assert_eq!(
             (rec[0x18], rec[0x19], rec[0x1a]),
@@ -3173,6 +3199,18 @@ mod tests {
         assert_eq!(&rec[0x1e..0x20], &2u16.to_le_bytes());
         assert_eq!(&rec[0x28 + 14..], b"hi");
         // a v1 frame (both C-bits 0) and a response; N(S) only for I frames
+        // measured TX: SABM with P -> cmd 0x80, P/F 0x40; DM with F -> 0, 0x01
+        let mut sabm = ax25(&["A", "B"], 0, 0x3F, None, b"");
+        sabm[6] |= 0x80;
+        let t = trace_record(0, 1, &sabm).unwrap();
+        assert_eq!(
+            (t[0x13], t[0x14], t[0x15], t[0x19]),
+            (frame_type::SABM, 0x80, 0x40, 1)
+        );
+        let mut dm = ax25(&["A", "B"], 0, 0x1F, None, b"");
+        dm[13] |= 0x80;
+        let t = trace_record(0, 1, &dm).unwrap();
+        assert_eq!((t[0x13], t[0x14], t[0x15]), (frame_type::DM, 0, 0x01));
         let ua = trace_record(0, 0, &ax25(&["A", "B"], 0, 0x73, None, b"")).unwrap();
         assert_eq!(
             (ua[0x11], ua[0x13], ua[0x14], ua[0x15], ua[0x17]),
