@@ -9,6 +9,11 @@ defmodule FluxCore.IP.Config do
       port      = 0                     # default AX.25 port
       mtu       = 256
       tun       = "fluxnet0"            # the persistent TUN device (Linux)
+      vc_all    = false                 # a "vc" route carries all protocols, not only TCP
+      vc_idle   = 600                   # s: disconnect an idle IP link
+      vc_retry  = 60                    # s: after a failed connect, drop instead of retrying
+      vc_queue  = 59                    # s: datagrams waiting for a link expire
+      vc_accept = true                  # accept incoming IP links
       # executable = "/opt/fluxnet/flux_tun"
 
       [[ip.learn]]                      # where reverse-path learning may happen
@@ -40,6 +45,11 @@ defmodule FluxCore.IP.Config do
             mtu: 256,
             forwarding: false,
             tun: "fluxnet0",
+            vc_all: false,
+            vc_idle: 600,
+            vc_retry: 60,
+            vc_queue: 59,
+            vc_accept: true,
             executable: nil,
             learn: nil,
             routed: [],
@@ -65,6 +75,11 @@ defmodule FluxCore.IP.Config do
       port: int(m["port"], 0),
       mtu: int(m["mtu"], 256),
       forwarding: m["forwarding"] == true,
+      vc_all: m["vc_all"] == true,
+      vc_idle: int(m["vc_idle"], 600),
+      vc_retry: int(m["vc_retry"], 60),
+      vc_queue: int(m["vc_queue"], 59),
+      vc_accept: m["vc_accept"] != false,
       tun: str(m["tun"]) || "fluxnet0",
       executable: str(m["executable"]),
       learn: learn,
