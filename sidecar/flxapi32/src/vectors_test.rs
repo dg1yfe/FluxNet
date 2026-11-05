@@ -1,9 +1,11 @@
 //! The shared FlexNet API test vectors, driven through the shim's **real exports**.
 //!
 //! Source: the analysis repo's `doc/data/flexapi-vectors.json` (format:
-//! `doc/data/flexapi-vectors.md`). A verbatim copy sits in
-//! `tests/fixtures/flexapi-vectors.json`; `tests/fixtures/flexapi-vectors.source`
-//! records its commit and SHA-256, which [`fixture_is_the_recorded_copy`] checks.
+//! `doc/data/flexapi-vectors.md`), synced into FluxNet's **shared**
+//! `test/vectors/flexapi-vectors.json` by `test/vectors/sync-flexapi-vectors.sh`.
+//! The server's tests (`flux_flexapi`, `flux_channel`) read the same file.
+//! `test/vectors/flexapi-vectors.source` records its commit and SHA-256, which
+//! [`fixture_is_the_recorded_copy`] checks.
 //!
 //! For every mailbox vector with an export the shim implements:
 //! 1. The export's arguments are decoded from the vector's **request bytes** (per
@@ -25,8 +27,14 @@ use crate::mailbox::test_server;
 use serde_json::Value;
 use std::ffi::CString;
 
-const FIXTURE: &str = include_str!("../tests/fixtures/flexapi-vectors.json");
-const SOURCE: &str = include_str!("../tests/fixtures/flexapi-vectors.source");
+const FIXTURE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../test/vectors/flexapi-vectors.json"
+));
+const SOURCE: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../test/vectors/flexapi-vectors.source"
+));
 
 /// Hex tokens to bytes; `cc` (a byte the kernel did not write) is kept as 0xCC.
 /// `None` if any token is not a hex byte (text placeholders).
@@ -433,6 +441,7 @@ fn fixture_is_the_recorded_copy() {
         .lines()
         .find(|l| l.starts_with("sha256:"))
         .expect("sha256 line in flexapi-vectors.source");
+    // "sha256: <hex>"
     assert_eq!(line.split_whitespace().nth(1), Some(got.as_str()));
 }
 
@@ -464,6 +473,12 @@ fn mailbox_layout_matches_the_vectors() {
     assert_eq!(off("reply"), mailbox::REPLY_OFF);
 }
 
+/// Client-side vectors (no mailbox exchange) that a dedicated `#[test]` in this
+/// file checks against the shim's own code.
+const CLIENT_SIDE_TESTS: &[&str] = &[
+    "axr.store_route.rx", // axr_store_route_rx_matches_the_vector
+];
+
 #[test]
 fn shared_vectors_through_the_exports() {
     let doc: Value = serde_json::from_str(FIXTURE).unwrap();
@@ -480,8 +495,21 @@ fn shared_vectors_through_the_exports() {
         match kind {
             "request_reply" | "request" => {}
             "sequence" => {
+                // No mailbox steps: a client-side computation (the server's
+                // harness classifies it as `Side::Client`). It must have its own
+                // test here, or it would count as checked without being driven.
+                let Some(steps) = v["sequence"].as_array().cloned() else {
+                    if CLIENT_SIDE_TESTS.contains(&id.as_str()) {
+                        skipped.push(format!("{id} (client-side: dedicated test)"));
+                    } else {
+                        failures.push(format!(
+                            "{id}: client-side sequence without a dedicated test (add one, \
+                             then list it in CLIENT_SIDE_TESTS)"
+                        ));
+                    }
+                    continue;
+                };
                 // Steps through the matching exports, request bytes only.
-                let steps = v["sequence"].as_array().cloned().unwrap_or_default();
                 let mut ok = true;
                 for st in &steps {
                     let (Some(op), Some(q)) = (
@@ -606,4 +634,95 @@ fn shared_vectors_through_the_exports() {
         failures.join("\n")
     );
     assert!(checked >= 150, "only {checked} vectors checked");
+}
+
+/// The 7-byte internal form of a callsign text ("N0ABC-3"), or a port
+/// ("port 0 (…)") as the 7 bytes `[port, 0, 0, 0, 0, 0, 0]`.
+fn call7(s: &str) -> [u8; 7] {
+    if let Some(rest) = s.strip_prefix("port ") {
+        let p: u8 = rest.split_whitespace().next().unwrap().parse().unwrap();
+        return [p, 0, 0, 0, 0, 0, 0];
+    }
+    let (name, ssid) = match s.split_once('-') {
+        Some((n, x)) => (n, x.parse::<u8>().unwrap()),
+        None => (s, 0),
+    };
+    let mut o = [b' '; 7];
+    o[..name.len()].copy_from_slice(name.as_bytes());
+    o[6] = 0x30 | ssid;
+    o
+}
+
+fn vector<'a>(doc: &'a Value, id: &str) -> &'a Value {
+    doc["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["id"] == id)
+        .unwrap_or_else(|| panic!("vector {id}"))
+}
+
+/// `axr.region_layout`: the route region and record offsets `axr.rs` uses.
+#[test]
+fn axr_region_layout_matches_the_vectors() {
+    let doc: Value = serde_json::from_str(FIXTURE).unwrap();
+    let v = vector(&doc, "axr.region_layout");
+    let off = |key: &str, starts: &str| {
+        v[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"].as_str().unwrap().starts_with(starts))
+            .and_then(|f| f["off"].as_u64())
+            .unwrap_or_else(|| panic!("{key} {starts}")) as usize
+    };
+    assert_eq!(off("fields", "change counter"), axr::OFF_CHANGE);
+    assert_eq!(off("fields", "count"), axr::OFF_COUNT);
+    assert_eq!(off("fields", "record 0"), axr::HEADER_LEN);
+    let rec0 = v["fields"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "record 0")
+        .unwrap();
+    assert_eq!(rec0["len"].as_u64(), Some(axr::REC_LEN as u64));
+    assert_eq!(off("record_fields", "neighbour"), axr::R_NB);
+    assert_eq!(
+        off("record_fields", "volatile change counter"),
+        axr::R_CHANGED
+    );
+    assert_eq!(off("record_fields", "per-route 0/1 flag"), axr::R_HOP);
+    assert_eq!(off("record_fields", "u32 Unix time"), axr::R_TIME);
+    assert_eq!(off("record_fields", "UI handle"), axr::R_THND);
+    assert_eq!(off("record_fields", "type"), axr::R_TYPE);
+}
+
+/// `axr.store_route.rx`: `axr_store_route(rx_desc, 1, learned, 0)` stores exactly
+/// the expected edges.
+#[test]
+fn axr_store_route_rx_matches_the_vector() {
+    let doc: Value = serde_json::from_str(FIXTURE).unwrap();
+    let v = vector(&doc, "axr.store_route.rx");
+    let desc = pad(
+        &hex(v["request"]["hex"].as_str().unwrap()).unwrap(),
+        FRAME_LEN,
+    );
+    let mut region = vec![0u8; axr::HEADER_LEN + 8 * axr::REC_LEN];
+    axr::store_route(&mut region, &desc, 1, axr::LEARNED, 0, false, 1234);
+    let want = v["expect_store_entry"].as_array().unwrap();
+    assert_eq!(axr::count(&region) as usize, want.len());
+    for e in want {
+        let dest = call7(e["dest"].as_str().unwrap());
+        let nb = call7(e["nb"].as_str().unwrap());
+        let r = axr::find_exact(&region, &dest).unwrap_or_else(|| panic!("{}", e["dest"]));
+        assert_eq!(
+            &region[r + axr::R_NB..r + axr::R_NB + 7],
+            &nb,
+            "{}",
+            e["dest"]
+        );
+        assert_eq!(region[r + axr::R_TYPE] as u64, e["type"].as_u64().unwrap());
+        // hop 0 on a new record: flag byte 0.
+        assert_eq!(region[r + axr::R_HOP], 0);
+    }
 }

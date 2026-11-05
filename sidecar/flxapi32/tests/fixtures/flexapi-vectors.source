@@ -1,9 +1,0 @@
-flexapi-vectors.json: a verbatim copy of the analysis repo's shared FlexNet API test vectors.
-source:   flexnet32 analysis repo, doc/data/flexapi-vectors.json
-          (format: doc/data/flexapi-vectors.md; generator: tools/gen_flexapi_vectors.py)
-commit:   0583487a03705ca9b605dc760e1194e88fb47bca
-          "vectors: mask dead build_frame bytes; tag 2000-only no-case measured vectors"
-sha256:   936576533e9a83a8b451ded245838ef5a719ec8d244cdcdb7eacdb0945ed374e
-copied:   2026-11-05T12:56Z by Chekov
-Do not edit this copy. To update: copy the file from a newer analysis commit and update
-commit + sha256 above (the test checks the sha256).

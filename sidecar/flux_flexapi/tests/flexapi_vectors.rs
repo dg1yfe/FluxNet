@@ -301,6 +301,49 @@ fn run_record_layout(v: &Value) -> Res {
     }
 }
 
+/// Which side of the mailbox a vector exercises. The schema has no explicit
+/// field for it, so it is derived from the vector's shape. Anything this
+/// cannot place is a test **failure**: a new shape is classified here on
+/// purpose, not silently skipped and not left to panic in a runner.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+enum Side {
+    /// One or more mailbox exchanges: the server's job, replayed below.
+    Mailbox,
+    /// Computed inside `Flxapi32.dll` with no mailbox exchange (e.g.
+    /// `axr_store_route`, which works on the AXR shared region). The shim's
+    /// tests check these (`sidecar/flxapi32/src/vectors_test.rs`).
+    Client,
+    /// A layout or a cross-cutting rule: nothing to replay.
+    Shape,
+}
+
+fn side(v: &Value) -> Result<Side, String> {
+    match v["kind"].as_str().unwrap_or("") {
+        "layout" | "rule" => Ok(Side::Shape),
+        // The monitor record the server builds from an on-air frame.
+        "record_layout" => Ok(Side::Mailbox),
+        "request" | "request_reply" => match opcode(v) {
+            Some(_) => Ok(Side::Mailbox),
+            None => Err("request vector without an opcode".into()),
+        },
+        "sequence" => match v["sequence"].as_array() {
+            Some(steps)
+                if !steps.is_empty()
+                    && steps
+                        .iter()
+                        .all(|s| s["cmd"].is_string() && s["hex"].is_string()) =>
+            {
+                Ok(Side::Mailbox)
+            }
+            Some(_) => Err("sequence whose steps are not all mailbox calls".into()),
+            None if v["call"].is_string() => Ok(Side::Client),
+            None => Err("sequence with neither mailbox steps nor a client call".into()),
+        },
+        k => Err(format!("unknown kind {k:?}")),
+    }
+}
+
+/// Replays one `Side::Mailbox` vector against the server.
 fn run(v: &Value) -> Res {
     let id = v["id"].as_str().unwrap();
     let kind = v["kind"].as_str().unwrap();
@@ -308,14 +351,12 @@ fn run(v: &Value) -> Res {
     let reply = &v["reply"];
     let compare = reply["compare"].as_str().unwrap_or("");
     match kind {
-        "layout" | "rule" => return Res::Skip("shape or rule, nothing to replay"),
         "record_layout" => return run_record_layout(v),
         "sequence" => return run_sequence(v),
         _ => {}
     }
-    let Some(op) = opcode(v) else {
-        return Res::Skip("no single opcode");
-    };
+    // `side()` admitted this vector as Mailbox, which for these kinds means it has one.
+    let op = opcode(v).expect("Mailbox request vector without an opcode");
     let req = bytes(v["request"]["hex"].as_str().unwrap_or(""));
     let mut rig = Rig::new();
     if op == 0 {
@@ -453,8 +494,25 @@ fn the_shared_flexapi_vectors_hold() {
     assert_eq!(doc["schema"], 1);
     let vectors = doc["vectors"].as_array().unwrap();
     let (mut pass, mut skip, mut fails) = (0, BTreeMap::<&str, usize>::new(), Vec::new());
+    let mut sides = BTreeMap::<Side, usize>::new();
     for v in vectors {
-        match run(v) {
+        let s = match side(v) {
+            Ok(s) => s,
+            Err(e) => {
+                fails.push(format!(
+                    "{}: cannot classify by side ({e}); teach side() about it",
+                    v["id"].as_str().unwrap_or("?")
+                ));
+                continue;
+            }
+        };
+        *sides.entry(s).or_default() += 1;
+        let res = match s {
+            Side::Mailbox => run(v),
+            Side::Client => Res::Skip("client-side (no mailbox exchange): flxapi32's tests"),
+            Side::Shape => Res::Skip("shape or rule, nothing to replay"),
+        };
+        match res {
             Res::Pass => pass += 1,
             Res::Skip(why) => *skip.entry(why).or_default() += 1,
             Res::Fail(e) => fails.push(format!(
@@ -469,6 +527,7 @@ fn the_shared_flexapi_vectors_hold() {
         vectors.len(),
         fails.len()
     );
+    println!("  by side: {sides:?}");
     for (why, n) in &skip {
         println!("  skipped {n}: {why}");
     }
