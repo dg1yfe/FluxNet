@@ -139,8 +139,10 @@ tray launcher** (Start-Menu/Desktop shortcuts, optional start-at-login), keeps
 `station.toml`/`data\` across upgrades and uninstall, and adds an Add/Remove-Programs
 uninstaller. When it detects an existing FlexNet install it also pre-checks
 **"Import my FlexNet config"** — that runs the release's `FluxCore.FlexNetImport`
-(via `eval`) to read `HKLM\Software\FlexNet\Drv32` and seed `station.toml` from your
-FlexNet channels (never overwriting an existing config). The copy-and-run `.zip`
+(via `eval`) to read `HKLM\SOFTWARE\WOW6432Node\FlexNet\Drv32` (the 32-bit view a
+32-bit FlexNet writes to on 64-bit Windows) or else `HKLM\SOFTWARE\FlexNet\Drv32`, and
+seed `station.toml` from your FlexNet channels (never overwriting an existing config).
+The detection and the importer check both views. The copy-and-run `.zip`
 remains the portable/advanced option.
 
 Build it (needs the staged bundle; `makensis` runs on Windows *or* Linux):

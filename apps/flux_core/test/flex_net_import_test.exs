@@ -2,7 +2,7 @@ defmodule FluxCore.FlexNetImportTest do
   use ExUnit.Case, async: true
   alias FluxCore.{Config, FlexNetImport}
 
-  # Decoded FlexNet registry channels, as read_registry/0 yields them (a captured
+  # Decoded FlexNet registry channels, as read_registry/1 yields them (a captured
   # HKLM\Software\FlexNet\Drv32 export): a 6PACK ring, a KISS TNC, an AXUDP link,
   # a soundcard modem, and the node channel.
   defp sample do
@@ -84,14 +84,119 @@ defmodule FluxCore.FlexNetImportTest do
     assert p2.peers == [{~c"44.0.0.1", 93}, {~c"10.0.0.5", 10_093}]
   end
 
-  test "registry read is Windows-only" do
+  test "registry read is Windows-only (without an injected reader)" do
     if match?({:win32, _}, :os.type()) do
       # On Windows this reads the real registry (possibly empty) — must not crash.
-      assert match?({:ok, _}, FlexNetImport.read_registry()) or
+      assert match?({:ok, %{channels: _}}, FlexNetImport.read_registry()) or
                match?({:error, _}, FlexNetImport.read_registry())
     else
       assert {:error, :not_windows} = FlexNetImport.read_registry()
       assert {:error, :not_windows} = FlexNetImport.run()
+    end
+  end
+
+  describe "registry path selection (32-bit WOW6432Node view vs native)" do
+    @wow "HKLM\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32"
+    @native "HKLM\\SOFTWARE\\FlexNet\\Drv32"
+
+    # A fake :win32reg reader: `by_path` maps a display path to its read result;
+    # unlisted paths read as empty (no FlexNet key there).
+    defp reader(by_path) do
+      keys = Map.new(FlexNetImport.registry_paths(), fn {label, key} -> {key, label} end)
+      fn key -> Map.get(by_path, Map.fetch!(keys, key), {:ok, []}) end
+    end
+
+    defp kiss(n), do: %{channel: n, values: %{"DLL" => "KISS.DLL", "Port" => "COM#{n + 1}"}}
+
+    test "searches WOW6432Node first, then the native path, with the exact keys" do
+      assert [{@wow, wow_key}, {@native, native_key}] = FlexNetImport.registry_paths()
+      assert wow_key == ~c"\\hklm\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32"
+      assert native_key == ~c"\\hklm\\SOFTWARE\\FlexNet\\Drv32"
+
+      me = self()
+
+      FlexNetImport.read_registry(
+        reader: fn key ->
+          send(me, {:read, key})
+          {:ok, []}
+        end
+      )
+
+      # read in preference order, once each
+      assert [^wow_key, ^native_key] =
+               for(_ <- 1..2, do: receive(do: ({:read, k} -> k), after: (0 -> :missing)))
+
+      refute_received {:read, _}
+    end
+
+    test "keys only under WOW6432Node are imported (the Chekov case)" do
+      r = reader(%{@wow => {:ok, [kiss(0)]}})
+
+      assert {:ok, %{channels: [%{channel: 0}], source: @wow, also_found: []}} =
+               FlexNetImport.read_registry(reader: r)
+    end
+
+    test "keys only under the native path are imported (32-bit Windows, 64-bit regedit)" do
+      r = reader(%{@native => {:ok, [kiss(1)]}})
+
+      assert {:ok, %{channels: [%{channel: 1}], source: @native}} =
+               FlexNetImport.read_registry(reader: r)
+    end
+
+    test "both have channels: WOW6432Node wins, the native path is reported" do
+      r = reader(%{@wow => {:ok, [kiss(0)]}, @native => {:ok, [kiss(1), kiss(2)]}})
+
+      assert {:ok, %{channels: [%{channel: 0}], source: @wow, also_found: [@native]}} =
+               FlexNetImport.read_registry(reader: r)
+    end
+
+    test "neither has channels: empty, no source; run/1 reports :no_flexnet" do
+      r = reader(%{})
+      assert {:ok, %{channels: [], source: nil}} = FlexNetImport.read_registry(reader: r)
+      assert {:error, :no_flexnet} = FlexNetImport.run(reader: r)
+    end
+
+    test "a read error on one path does not hide channels on the other" do
+      r = reader(%{@wow => {:error, {:registry, :boom}}, @native => {:ok, [kiss(0)]}})
+      assert {:ok, %{source: @native}} = FlexNetImport.read_registry(reader: r)
+    end
+
+    test "a read error is surfaced when no path has channels" do
+      r = reader(%{@wow => {:error, {:registry, :boom}}})
+      assert {:error, {:registry, :boom}} = FlexNetImport.read_registry(reader: r)
+    end
+
+    test "run/1 names the source path in the TOML header" do
+      r = reader(%{@wow => {:ok, [kiss(0)]}})
+      assert {:ok, toml, @wow} = FlexNetImport.run(reader: r)
+      assert toml =~ "# (#{@wow})."
+      assert {:ok, _} = Toml.decode(toml)
+    end
+
+    @tag :tmp_dir
+    test "cli_import/2 reports the path it read and writes the file", %{tmp_dir: dir} do
+      path = Path.join(dir, "station.toml")
+      r = reader(%{@wow => {:ok, [kiss(0)]}, @native => {:ok, [kiss(1)]}})
+
+      out = ExUnit.CaptureIO.capture_io(fn -> FlexNetImport.cli_import(path, reader: r) end)
+      assert out =~ "Imported FlexNet config from #{@wow} -> #{path}"
+      assert out =~ "Note: #{@native} also has FlexNet channels; not imported."
+      assert File.read!(path) =~ "# (#{@wow})."
+
+      # never overwrites an existing station.toml
+      again = ExUnit.CaptureIO.capture_io(fn -> FlexNetImport.cli_import(path, reader: r) end)
+      assert again =~ "already exists"
+    end
+
+    @tag :tmp_dir
+    test "cli_import/2 lists both searched paths when nothing is found", %{tmp_dir: dir} do
+      path = Path.join(dir, "station.toml")
+
+      out =
+        ExUnit.CaptureIO.capture_io(fn -> FlexNetImport.cli_import(path, reader: reader(%{})) end)
+
+      assert out =~ "No FlexNet config in the registry (checked #{@wow}, #{@native})"
+      refute File.exists?(path)
     end
   end
 end

@@ -10,7 +10,7 @@ defmodule FluxCore.FlexNetImport do
   and their params across.
 
   The mapping (`to_toml/1`) is **pure** — it takes the decoded channels, so it is
-  fully testable off-Windows; only `read_registry/0` touches the registry (and only
+  fully testable off-Windows; only `read_registry/1` touches the registry (and only
   on Windows). Drivers with a clean FluxNet equivalent map directly; the rest are
   emitted as review comments (nothing is silently dropped):
 
@@ -21,14 +21,57 @@ defmodule FluxCore.FlexNetImport do
 
   The output is a starting point to review, not a silent takeover — always writes
   a `mycall` placeholder and never overwrites an existing `station.toml`.
+
+  ## Which registry view
+
+  FlexNet/32 is a **32-bit** program. WOW64 redirects a 32-bit process's
+  `HKLM\\Software` access to `HKLM\\SOFTWARE\\WOW6432Node\\…` (documented: Microsoft,
+  "Registry Redirector"). So a FlexNet config written by 32-bit FLEXCTL on 64-bit
+  Windows should land there. That is _inferred_: no real FLEXCTL has been run on
+  64-bit Windows to confirm it. The FluxNet BEAM is 64-bit and
+  reads the 64-bit view. `:win32reg` has no `KEY_WOW64_32KEY` option: OTP's
+  `registry_drv.c` opens keys with plain `KEY_READ`/`KEY_WRITE`. So this module
+  opens the `WOW6432Node` path **directly** as an ordinary key.
+  Microsoft calls that location "reserved by the system" and advises against
+  direct access ("may change"), so this is a pragmatic workaround, not a
+  documented API. A config migrated by a 64-bit `regedit` import lands in the
+  native path instead.
+
+  `read_registry/1` therefore checks, in order (`registry_paths/0`):
+
+    1. `HKLM\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32` (the 32-bit view), and
+    2. `HKLM\\SOFTWARE\\FlexNet\\Drv32` (the native view; the only one on 32-bit
+       Windows),
+
+  and imports the first that has channels. The chosen path is reported by
+  `cli_import/2` and recorded in the TOML header. The selection
+  (`select_source/1`) is pure, and the reader is injectable, so both are tested
+  off-Windows.
   """
 
-  @doc "Read the registry (Windows) and render a `station.toml`, or `{:error, reason}`."
-  @spec run() :: {:ok, String.t()} | {:error, term()}
-  def run do
-    case read_registry() do
-      {:ok, []} -> {:error, :no_flexnet}
-      {:ok, channels} -> {:ok, to_toml(channels)}
+  @wow6432 {"HKLM\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32",
+            ~c"\\hklm\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32"}
+  @native {"HKLM\\SOFTWARE\\FlexNet\\Drv32", ~c"\\hklm\\SOFTWARE\\FlexNet\\Drv32"}
+
+  @typedoc "A decoded FlexNet channel: `%{channel: n, values: %{name => value}}`."
+  @type channel :: %{channel: non_neg_integer(), values: map()}
+
+  @typedoc """
+  A registry read: the channels, the path they came from (`nil` if none had
+  any), and other searched paths that also had channels (not imported).
+  """
+  @type found :: %{channels: [channel()], source: String.t() | nil, also_found: [String.t()]}
+
+  @doc """
+  Read the registry (Windows) and render a `station.toml`. Returns the TOML and
+  the registry path it came from, or `{:error, reason}` (`:no_flexnet` when no
+  searched path has channels). `opts` are passed to `read_registry/1`.
+  """
+  @spec run(keyword()) :: {:ok, String.t(), String.t()} | {:error, term()}
+  def run(opts \\ []) do
+    case read_registry(opts) do
+      {:ok, %{channels: []}} -> {:error, :no_flexnet}
+      {:ok, %{channels: channels, source: source}} -> {:ok, to_toml(channels, source), source}
       {:error, _} = err -> err
     end
   end
@@ -36,65 +79,134 @@ defmodule FluxCore.FlexNetImport do
   @doc """
   Render a `station.toml` from decoded channels — each `%{channel: n, values: map}`
   (value names as in the registry: `"DLL"`, `"Port"`, `"COM Baudrate"`, …). Pure.
+  `source` is the registry path named in the header (default: the native path).
   """
-  @spec to_toml([map()]) :: String.t()
-  def to_toml(channels) do
+  @spec to_toml([map()], String.t()) :: String.t()
+  def to_toml(channels, source \\ elem(@native, 0)) do
     mapped = Enum.map(channels, &map_channel/1)
     ports = for {:port, p} <- mapped, do: port_block(p)
     notes = for {:note, n} <- mapped, do: "# " <> n
 
-    IO.iodata_to_binary([header(), "\n", Enum.intersperse(ports, "\n"), notes_section(notes)])
+    IO.iodata_to_binary([
+      header(source),
+      "\n",
+      Enum.intersperse(ports, "\n"),
+      notes_section(notes)
+    ])
   end
 
   @doc """
-  Read the registry into `[%{channel, values}]` (Windows only). `{:error,
-  :not_windows}` elsewhere; `{:ok, []}` when no FlexNet config is present.
+  The registry paths searched for FlexNet channels, in preference order, as
+  `{display_path, win32reg_key}`: the 32-bit view (`WOW6432Node`), then the
+  native path. See the moduledoc for why.
   """
-  @spec read_registry() :: {:ok, [map()]} | {:error, term()}
-  def read_registry do
-    if match?({:win32, _}, :os.type()), do: read_win32(), else: {:error, :not_windows}
+  @spec registry_paths() :: [{String.t(), charlist()}]
+  def registry_paths, do: [@wow6432, @native]
+
+  @doc """
+  Read FlexNet's channels from the registry, checking every `registry_paths/0`
+  entry, and pick one with `select_source/1`.
+
+  `{:error, :not_windows}` off-Windows unless a reader is injected. Options:
+
+    * `:reader` — `fn win32reg_key -> {:ok, [channel]} | {:error, term} end`, called
+      once per searched path (default: the `:win32reg` reader). For tests.
+  """
+  @spec read_registry(keyword()) :: {:ok, found()} | {:error, term()}
+  def read_registry(opts \\ []) do
+    reader = Keyword.get(opts, :reader)
+
+    cond do
+      reader ->
+        read_paths(reader)
+
+      match?({:win32, _}, :os.type()) ->
+        read_paths(&read_win32/1)
+
+      true ->
+        {:error, :not_windows}
+    end
+  end
+
+  defp read_paths(reader) do
+    registry_paths()
+    |> Enum.map(fn {label, key} -> {label, reader.(key)} end)
+    |> select_source()
+  end
+
+  @doc """
+  Choose which registry read to import, from `[{display_path, read_result}]` in
+  preference order: the **first path with channels** wins. Other paths that also
+  had channels are listed in `also_found`. If no path has channels, a read error
+  (if any) is returned. Otherwise the result is empty with `source: nil`. Pure.
+  """
+  @spec select_source([{String.t(), {:ok, [channel()]} | {:error, term()}}]) ::
+          {:ok, found()} | {:error, term()}
+  def select_source(reads) do
+    with_channels = for {label, {:ok, [_ | _] = chs}} <- reads, do: {label, chs}
+
+    case with_channels do
+      [{label, chs} | rest] ->
+        {:ok, %{channels: chs, source: label, also_found: Enum.map(rest, &elem(&1, 0))}}
+
+      [] ->
+        case Enum.find(reads, &match?({_, {:error, _}}, &1)) do
+          {_label, {:error, _} = err} -> err
+          nil -> {:ok, %{channels: [], source: nil, also_found: []}}
+        end
+    end
   end
 
   @doc """
   Convenience entry point for the installer / release `eval`: import the registry
   into `path` (default `$FLUXNET_CONFIG` or `./station.toml`), **without**
-  overwriting an existing file. Prints what it did.
+  overwriting an existing file. Prints what it did, including the registry path
+  it read. `opts` are passed to `read_registry/1`.
   """
-  @spec cli_import(Path.t()) :: :ok
-  def cli_import(path \\ default_path()) do
-    cond do
-      File.exists?(path) ->
-        IO.puts("station.toml already exists at #{path}; not overwriting.")
-
-      true ->
-        case run() do
-          {:ok, toml} ->
-            File.write!(path, toml)
-            IO.puts("Imported FlexNet config -> #{path}")
-
-          {:error, :no_flexnet} ->
-            IO.puts("No FlexNet config in the registry; nothing imported.")
-
-          {:error, :not_windows} ->
-            IO.puts("Registry import is Windows-only.")
-
-          {:error, reason} ->
-            IO.puts("Import failed: #{inspect(reason)}")
-        end
+  @spec cli_import(Path.t(), keyword()) :: :ok
+  def cli_import(path \\ default_path(), opts \\ []) do
+    if File.exists?(path) do
+      IO.puts("station.toml already exists at #{path}; not overwriting.")
+    else
+      import_into(path, opts)
     end
 
     :ok
   end
 
+  defp import_into(path, opts) do
+    case read_registry(opts) do
+      {:ok, %{channels: []}} ->
+        IO.puts("No FlexNet config in the registry (checked #{searched()}); nothing imported.")
+
+      {:ok, %{channels: channels, source: source, also_found: also}} ->
+        File.write!(path, to_toml(channels, source))
+        IO.puts("Imported FlexNet config from #{source} -> #{path}")
+
+        for other <- also,
+            do: IO.puts("Note: #{other} also has FlexNet channels; not imported.")
+
+      {:error, :not_windows} ->
+        IO.puts("Registry import is Windows-only.")
+
+      {:error, reason} ->
+        IO.puts("Import failed: #{inspect(reason)}")
+    end
+  end
+
+  defp searched, do: Enum.map_join(registry_paths(), ", ", &elem(&1, 0))
+
   defp default_path,
     do: System.get_env("FLUXNET_CONFIG") || Path.join(File.cwd!(), "station.toml")
 
   # ---- registry (Windows) -----------------------------------------------------
-  defp read_win32 do
+  # Read Channel 0..15 under `base` (a win32reg key). A missing key or channel is
+  # simply absent, so a path with no FlexNet config reads as {:ok, []}.
+  defp read_win32(base) do
     {:ok, reg} = :win32reg.open([:read])
 
     try do
-      {:ok, for(n <- 0..15, ch = read_channel(reg, n), do: ch)}
+      {:ok, for(n <- 0..15, ch = read_channel(reg, base, n), do: ch)}
     after
       :win32reg.close(reg)
     end
@@ -104,8 +216,8 @@ defmodule FluxCore.FlexNetImport do
     kind, e -> {:error, {:registry, {kind, e}}}
   end
 
-  defp read_channel(reg, n) do
-    key = ~c"\\hklm\\SOFTWARE\\FlexNet\\Drv32\\Channel #{n}"
+  defp read_channel(reg, base, n) do
+    key = base ++ ~c"\\Channel #{n}"
 
     with :ok <- :win32reg.change_key(reg, key),
          {:ok, vals} <- :win32reg.values(reg) do
@@ -250,10 +362,10 @@ defmodule FluxCore.FlexNetImport do
   defp be16(_), do: nil
 
   # ---- TOML rendering ---------------------------------------------------------
-  defp header do
+  defp header(source) do
     """
     # station.toml — imported from a FlexNet install's Windows registry
-    # (HKLM\\Software\\FlexNet\\Drv32). REVIEW before use: set your callsign, add any
+    # (#{source}). REVIEW before use: set your callsign, add any
     # AXUDP/AXIP peers, and sanity-check per-port params. One [[port]] per FlexNet
     # channel; drivers with no FluxNet equivalent are listed as comments below.
     # Generated by `mix flux.import_flexnet`.

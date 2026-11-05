@@ -144,8 +144,9 @@ Section "FluxNet (required)" SEC_CORE
 SectionEnd
 
 Section /o "Import my existing FlexNet config" SEC_IMPORT
-  ; Read this PC's FlexNet channels from the registry (HKLM\Software\FlexNet\Drv32)
-  ; and translate them into station.toml. The release 'eval' runs the pure importer
+  ; Read this PC's FlexNet channels from the registry (HKLM\SOFTWARE\WOW6432Node\
+  ; FlexNet\Drv32, else HKLM\SOFTWARE\FlexNet\Drv32) and translate them into
+  ; station.toml. The release 'eval' runs the pure importer
   ; (FluxCore.FlexNetImport) WITHOUT starting the station -- :win32reg does the read,
   ; the mapping is pure. The target path is passed via FLUXNET_CONFIG so nothing has
   ; to be quote-escaped through cmd -> .bat -> BEAM. cli_import() never overwrites an
@@ -198,7 +199,16 @@ Function .onInit
   ; kernel reads HKLM\Software\FlexNet\Drv32\Channel N at boot, so Channel 0's DLL
   ; value is the tell-tale. Left unchecked otherwise (the user can still tick it;
   ; with no FlexNet config it just reports so and no-ops).
+  ; Check both registry views, like the importer (FluxCore.FlexNetImport): this
+  ; 32-bit installer reads the 32-bit view (WOW6432Node) by default, which is where
+  ; 32-bit FlexNet/32 writes on 64-bit Windows; a 64-bit regedit import lands in the
+  ; 64-bit view. SetRegView 64 is ignored on 32-bit Windows.
   ReadRegStr $0 HKLM "Software\FlexNet\Drv32\Channel 0" "DLL"
+  ${If} $0 == ""
+    SetRegView 64
+    ReadRegStr $0 HKLM "Software\FlexNet\Drv32\Channel 0" "DLL"
+    SetRegView default
+  ${EndIf}
   ${If} $0 != ""
     !insertmacro SelectSection ${SEC_IMPORT}
   ${EndIf}
