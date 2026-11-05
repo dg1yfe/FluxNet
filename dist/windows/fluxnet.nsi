@@ -136,6 +136,48 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
   ${EndIf}
 !macroend
 
+; Set by SEC_SERVICE once the service is registered and configured; the hidden
+; last section starts it, after every section that edits station.toml has run.
+Var ServiceReady
+
+; Append a [flexapi] section to $INSTDIR\station.toml unless it already has one
+; (a line starting with "[flexapi]"; commented "# [flexapi]" lines do not count).
+; $1 = profile ("legacy" | "nt"). An existing [flexapi] is the user's and is kept.
+Function EnableFlexapi
+  StrCpy $4 ""
+  ClearErrors
+  FileOpen $2 "$INSTDIR\station.toml" r
+  ${IfNot} ${Errors}
+    ${Do}
+      ClearErrors
+      FileRead $2 $3
+      ${If} ${Errors}
+        ${ExitDo}
+      ${EndIf}
+      StrCpy $3 $3 9
+      ${If} $3 == "[flexapi]"
+        StrCpy $4 "found"
+        ${ExitDo}
+      ${EndIf}
+    ${Loop}
+    FileClose $2
+  ${EndIf}
+  ${If} $4 == "found"
+    DetailPrint "station.toml already has a [flexapi] section; left as is."
+  ${Else}
+    DetailPrint "Enabling the FlexNet-API shim in station.toml ($1 profile)."
+    FileOpen $2 "$INSTDIR\station.toml" a
+    FileSeek $2 0 END
+    FileWrite $2 "$\r$\n# Added by the FluxNet installer ($\"Support FlexNet apps$\"): run the FlexNet-API$\r$\n"
+    FileWrite $2 "# shim so unmodified FlexNet apps (Paxon, flextalk, ...) can use this station.$\r$\n"
+    FileWrite $2 "# profile: $\"legacy$\" for the tray/desktop station, $\"nt$\" for the Windows service.$\r$\n"
+    FileWrite $2 "[flexapi]$\r$\n"
+    FileWrite $2 "executable = '$INSTDIR\flux_flexapi.exe'$\r$\n"
+    FileWrite $2 "profile = $\"$1$\"$\r$\n"
+    FileClose $2
+  ${EndIf}
+FunctionEnd
+
 ; ---- sections ----------------------------------------------------------------
 Section "FluxNet (required)" SEC_CORE
   SectionIn RO
@@ -274,9 +316,40 @@ Section /o "Run as a Windows service (start at boot)" SEC_SERVICE
     ${If} $0 != 0
       DetailPrint "erlsrv set ${SERVICE} failed (exit code $0)."
     ${EndIf}
-    ; Start the SERVICE. Never `fluxnet.bat start`: that runs a foreground node
-    ; and nsExec would wait on it forever. `erlsrv start` waits at most 60 s for
-    ; the running state.
+    ; Started by the hidden last section, once station.toml is final.
+    StrCpy $ServiceReady "1"
+  ${EndIf}
+SectionEnd
+
+Section /o "Start the tray launcher at login" SEC_STARTUP
+  CreateShortcut "$SMSTARTUP\FluxNet.lnk" "$INSTDIR\flux_launcher.exe"
+SectionEnd
+
+Section /o "Support FlexNet apps (Paxon, flextalk, ...)" SEC_FLEXAPPS
+  ; Enable [flexapi] so the station runs flux_flexapi, the server half of the
+  ; FlexNet API. Without it Paxon finds no server ("Kernel nicht geladen"). The
+  ; profile follows where the station runs (sidecar/flux_flexapi/README.md,
+  ; "Object names and sessions"): "nt" (Global\ names) for the service in
+  ; session 0, "legacy" (session-local names) for the tray/desktop station,
+  ; which a normal user can't run as "nt" (no SeCreateGlobalPrivilege).
+  ; Pre-selected when an existing FlexNet install is detected (.onInit).
+  ${IfNot} ${FileExists} "$INSTDIR\station.toml"
+    CopyFiles /SILENT "$INSTDIR\station.toml.example" "$INSTDIR\station.toml"
+  ${EndIf}
+  StrCpy $1 "legacy"
+  ${If} ${SectionIsSelected} ${SEC_SERVICE}
+    StrCpy $1 "nt"
+  ${EndIf}
+  Call EnableFlexapi
+SectionEnd
+
+; Hidden, always last: start the service registered by SEC_SERVICE, now that
+; SEC_IMPORT / SEC_FLEXAPPS have written station.toml. Never `fluxnet.bat start`:
+; that runs a foreground node and nsExec would wait on it forever.
+; `erlsrv start` waits at most 60 s for the running state.
+Section "-Start the service"
+  ${If} $ServiceReady == "1"
+    !insertmacro FindErlsrv $R9
     nsExec::ExecToLog '"$R9" start ${SERVICE}'
     Pop $0
     ${If} $0 != 0
@@ -285,16 +358,13 @@ Section /o "Run as a Windows service (start at boot)" SEC_SERVICE
   ${EndIf}
 SectionEnd
 
-Section /o "Start the tray launcher at login" SEC_STARTUP
-  CreateShortcut "$SMSTARTUP\FluxNet.lnk" "$INSTDIR\flux_launcher.exe"
-SectionEnd
-
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_CORE} "The station (bundled Erlang runtime + native NIF), the tray launcher, the FlexNet-API shim, and your config."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_IMPORT} "Migrate an existing FlexNet install: read its channels from the registry (HKLM\Software\FlexNet\Drv32) and translate them into your station.toml. Pre-selected when FlexNet is detected. Never overwrites an existing config."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "Start Menu + Desktop shortcuts: the tray launcher, the web console, and 'edit station.toml'."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "Tier 1: register FluxNet as a Windows service (erlsrv, ${SERVICE}) that starts now and at every boot, and runs headless. Pre-selected when the service already exists."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_STARTUP} "Tier 2: launch the tray app automatically when you log in."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_FLEXAPPS} "Let unmodified FlexNet programs (Paxon, flextalk, ...) use FluxNet: enables [flexapi] in station.toml (profile 'nt' with the service, 'legacy' otherwise). Pre-selected when FlexNet is detected."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; ---- install-time callbacks --------------------------------------------------
@@ -315,6 +385,7 @@ Function .onInit
   ${EndIf}
   ${If} $0 != ""
     !insertmacro SelectSection ${SEC_IMPORT}
+    !insertmacro SelectSection ${SEC_FLEXAPPS}
   ${EndIf}
 
   ; Keep an existing service across an upgrade: SEC_CORE unregisters it before

@@ -145,8 +145,18 @@ uninstaller. When it detects an existing FlexNet install it also pre-checks
 (via `eval`) to read `HKLM\SOFTWARE\WOW6432Node\FlexNet\Drv32` (the 32-bit view a
 32-bit FlexNet writes to on 64-bit Windows) or else `HKLM\SOFTWARE\FlexNet\Drv32`, and
 seed `station.toml` from your FlexNet channels (never overwriting an existing config).
-The detection and the importer check both views. The copy-and-run `.zip`
-remains the portable/advanced option.
+The detection and the importer check both views.
+
+**"Support FlexNet apps (Paxon, flextalk, ...)"** (off by default, pre-checked when
+FlexNet is detected) appends a `[flexapi]` section to `station.toml` so the station
+runs the FlexNet-API server (`flux_flexapi.exe`). Without it a FlexNet app finds no
+server ("Kernel nicht geladen"). The profile is `nt` when the service component is
+also chosen (Global\ names, session 0) and `legacy` otherwise (the tray/desktop
+station, in your session). See `sidecar/flux_flexapi/README.md` for the namespace
+rules. An existing `[flexapi]` section is left untouched. The station-only default
+(no component) runs no shim.
+
+The copy-and-run `.zip` remains the portable/advanced option.
 
 Build it (needs the staged bundle; `makensis` runs on Windows *or* Linux):
 

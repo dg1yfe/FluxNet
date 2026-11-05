@@ -54,5 +54,6 @@ n2 = 4
 #                                #   the Windows service and the real FLEXCTL. A non-elevated
 #                                #   desktop station cannot use "nt" (no SeCreateGlobalPrivilege).
 #                                #   Contract: sidecar/flux_flexapi/README.md.
-# To drive Paxon: enable this, run FluxNet from the tray launcher (same session), and point
-# Paxon's Flexnet device at our flxapi32.dll (the installer writes HKLM\Software\FlexNet\Home).
+# To drive Paxon: enable this (the installer's "Support FlexNet apps" component does it for
+# you), run FluxNet from the tray launcher (same session), and point Paxon's Flexnet device
+# at our flxapi32.dll (the installer writes HKLM\Software\FlexNet\Home).
