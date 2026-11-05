@@ -28,5 +28,5 @@ pub use crate::bridge::{
     run_reader, run_reader_then, BridgedCore, NoNotify, Notify, SharedState, State, WriterActions,
 };
 pub use crate::core::{CoreClient, MockCore};
-pub use crate::dispatch::{dispatch, Reply};
+pub use crate::dispatch::{dispatch, serve_request, Reply};
 pub use crate::mailbox::{MailboxView, MAILBOX_SIZE};

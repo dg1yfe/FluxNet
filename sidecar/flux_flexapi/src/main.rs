@@ -70,7 +70,7 @@ fn main() {
 /// a live-Windows run + a Windows-CI build step are the remaining validation.
 #[cfg(windows)]
 mod windows_server {
-    use flux_flexapi::{dispatch, CoreClient, MailboxView, MAILBOX_SIZE};
+    use flux_flexapi::{serve_request, CoreClient, MailboxView, MAILBOX_SIZE};
     use std::ffi::{c_void, CString};
     use std::io::{Error, Result};
     use windows_sys::core::PCSTR;
@@ -376,20 +376,15 @@ mod windows_server {
         }
     }
 
-    /// Serve the command RPC forever, driving `core`.
+    /// Serve the command RPC forever, driving `core`. A Request signal without a
+    /// pending command gets no reply (see `serve_request`).
     pub fn serve(server: Server, core: &mut dyn CoreClient) -> ! {
         let mailbox = unsafe { std::slice::from_raw_parts_mut(server.mailbox, MAILBOX_SIZE) };
         loop {
             unsafe { WaitForSingleObject(server.req_evt, INFINITE) };
-            let (cmd, request) = {
-                let mb = MailboxView::new(mailbox);
-                ((mb.cmd() & 0xFF) as u8, mb.request_data().to_vec())
-            };
-            let reply = dispatch(cmd, &request, core);
-            let mut mb = MailboxView::new(mailbox);
-            mb.write_reply(&reply.data);
-            mb.complete(reply.status);
-            unsafe { SetEvent(server.reply_evt) };
+            if serve_request(mailbox, core) {
+                unsafe { SetEvent(server.reply_evt) };
+            }
         }
     }
 }

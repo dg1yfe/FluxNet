@@ -45,6 +45,27 @@ impl Reply {
     }
 }
 
+/// One server step on the mailbox after the Request event fired. Returns `true`
+/// if a reply was written and the Reply event must be signalled.
+///
+/// Like FLEXCTL's `api_ipc_init` loop (analysis repo `api-flxapi32-structs.md`
+/// §1, verified): `while (cmd == 0) keep waiting`, so a Request signal with no
+/// command pending (a stray or late signal) is ignored; it gets **no** reply and
+/// no Reply signal. Otherwise dispatch, write the reply at +624, echo
+/// `ack_pid`/`cmd_echo`, set `status` and clear `cmd`.
+pub fn serve_request(mailbox: &mut [u8], core: &mut dyn CoreClient) -> bool {
+    let mut mb = crate::mailbox::MailboxView::new(mailbox);
+    let cmd = mb.cmd();
+    if cmd == 0 {
+        return false;
+    }
+    let request = mb.request_data().to_vec();
+    let reply = dispatch((cmd & 0xFF) as u8, &request, core);
+    mb.write_reply(&reply.data);
+    mb.complete(reply.status);
+    true
+}
+
 /// Decode one command from its request bytes, drive the core, and produce the reply.
 pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
     match command {
@@ -339,6 +360,40 @@ mod tests {
         let mut core = MockCore::default();
         let r = dispatch(0x2A /* an unimplemented command */, &[], &mut core);
         assert_eq!(r.status, STATUS_FAIL);
+    }
+
+    #[test]
+    fn serve_request_ignores_a_request_signal_without_a_command() {
+        use crate::mailbox::{MailboxView, MAILBOX_SIZE};
+        let mut core = MockCore::default();
+        let mut buf = vec![0u8; MAILBOX_SIZE];
+        MailboxView::new(&mut buf).set_req_pid(42); // cmd stays 0
+        let before = buf.clone();
+        assert!(
+            !serve_request(&mut buf, &mut core),
+            "no reply, no Reply signal"
+        );
+        assert_eq!(buf, before, "mailbox untouched");
+        assert!(!core.initialized);
+    }
+
+    #[test]
+    fn serve_request_dispatches_echoes_and_clears_cmd() {
+        use crate::mailbox::{MailboxView, MAILBOX_SIZE};
+        let mut core = MockCore::default();
+        let mut buf = vec![0u8; MAILBOX_SIZE];
+        {
+            let mut mb = MailboxView::new(&mut buf);
+            mb.set_req_pid(42);
+            mb.set_cmd(cmd::AX_INIT as u32);
+        }
+        assert!(serve_request(&mut buf, &mut core));
+        let mb = MailboxView::new(&mut buf);
+        assert_eq!(
+            (mb.ack_pid(), mb.cmd_echo(), mb.status(), mb.cmd()),
+            (42, 0x36, 1, 0)
+        );
+        assert!(core.initialized);
     }
 
     #[test]
