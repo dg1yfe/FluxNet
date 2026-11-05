@@ -10,8 +10,19 @@
 use crate::core::CoreClient;
 use crate::protocol::{cmd, param, u16_at, FRAME_DESC_LEN, STATUS_FAIL, STATUS_OK};
 
+/// An ASCIIZ prefix: the bytes up to and including the first NUL (all of
+/// `rec` if it has none). What the original copies for string results.
+fn asciiz(rec: &[u8]) -> Vec<u8> {
+    let n = rec
+        .iter()
+        .position(|&b| b == 0)
+        .map_or(rec.len(), |i| i + 1);
+    rec[..n].to_vec()
+}
+
 /// Fixed sizes of the pointer-return records (outer size verified; inner layout
-/// is a documented gap).
+/// is a documented gap). `REC_IDENT_LEN` is what the client reads; the server
+/// writes only the ASCIIZ part (`asciiz`).
 pub const REC_GET_I_LEN: usize = 320;
 pub const REC_IDENT_LEN: usize = 20;
 pub const REC_MONITOR_LEN: usize = 406;
@@ -121,6 +132,16 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             Reply::keep()
         }
         // l2_version: () -> NUL-terminated kernel version string.
+        // Status: the original puts its own kernel-space string pointer there
+        // (measured 0x0040c040). FluxNet answers 1 (STATUS_OK) on purpose, and that
+        // is fully compatible: on NT the client never dereferences the status. Its
+        // mailbox helper (Flxapi32 2000 0x100027f0) copies the reply and returns 1
+        // only when status != 0, and l2_version (0x10002a44) then returns a
+        // pointer to that per-process copy (cmp eax,1 / adc / and esi), else NULL.
+        // Disassembled 2026-11-05; the same holds for every pointer-result command
+        // (get_ident 0x10003774). A real pointer value would be meaningless in
+        // another process anyway. (Win9x clients read the status dword as a VxD
+        // pointer, but FluxNet serves NT only.)
         cmd::L2_VERSION => Reply::ok(core.l2_version()),
 
         // build_frame: TWO NUL-terminated strings, own call then
@@ -242,8 +263,12 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         cmd::CH_STATE => Reply::value(core.ch_state(req.first().copied().unwrap_or(0)) as u32),
         cmd::CH_ACTIVE => Reply::value(core.ch_active(req.first().copied().unwrap_or(0)) as u32),
 
-        // get_ident: {u8 chan} -> 20-byte record
-        cmd::GET_IDENT => Reply::ok(core.get_ident(req.first().copied().unwrap_or(0)).to_vec()),
+        // get_ident: {u8 chan} -> the ident as ASCIIZ, strlen + 1 bytes, like the
+        // original (measured, oracle stage 1: "AXIP UDP\0" = 9 bytes, an unknown
+        // channel "\0" = 1). The client copies 20 bytes whatever the server wrote
+        // (Flxapi32 2000 get_ident 0x10003774, outlen 0x14); the rest of the reply
+        // area keeps old contents, as with the original. Status 1, see L2_VERSION.
+        cmd::GET_IDENT => Reply::ok(asciiz(&core.get_ident(req.first().copied().unwrap_or(0)))),
 
         // Channel parameters for the NT parameter window. Widths from the
         // client prototypes (api-flxapi32.md export table): get_chmode and
@@ -354,7 +379,12 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             Reply::ok(v)
         }
 
-        // chused: {u8 chan} -> u8
+        // chused: {u8 chan} -> u8. 2002 semantics (the 2000 kernel has no case):
+        // flexnet.dll FUN_100012d0 returns 1 iff chan < 16 and a driver is bound
+        // to it (its entry in the table at 0x1000a7c0 is not the "no driver"
+        // stub 0x10001200), or chan == 15 (the built-in loop channel, always 1).
+        // FluxNet's core answers "has an ident", i.e. a configured port; it has
+        // no loop channel 15, so chused(15) is 0 here (disassembled 2026-11-05).
         cmd::CHUSED => Reply::value(core.chused(req.first().copied().unwrap_or(0)) as u32),
 
         // l2_report_mh: {u8 port} -> the next newly heard station's 7-byte
@@ -571,12 +601,14 @@ mod tests {
     }
 
     #[test]
-    fn pointer_records_are_fixed_size() {
+    fn get_ident_writes_strlen_plus_one() {
         let mut core = MockCore::default();
-        assert_eq!(
-            dispatch(cmd::GET_IDENT, &[0], &mut core).data.len(),
-            REC_IDENT_LEN
-        );
+        // MockCore has no idents: the empty string, 1 byte (measured get_ident(1)).
+        let r = dispatch(cmd::GET_IDENT, &[0], &mut core);
+        assert_eq!((r.status, r.data), (STATUS_OK, vec![0]));
+        assert_eq!(asciiz(b"AXIP UDP\0\0\0\0"), b"AXIP UDP\0");
+        // No NUL in the record: all of it (the cores always leave one).
+        assert_eq!(asciiz(&[b'A'; REC_IDENT_LEN]).len(), REC_IDENT_LEN);
     }
 
     #[test]
