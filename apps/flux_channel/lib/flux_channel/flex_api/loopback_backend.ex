@@ -31,6 +31,7 @@ defmodule FluxChannel.FlexApi.LoopbackBackend do
   def handle_action({:disconnect, qso, _kind}, state), do: {[{:link_state, qso, 1}], state}
   def handle_action({:drop, _qso, _ref}, state), do: {[], state}
   def handle_action({:set_link, _a, _b}, state), do: {[], state}
+  def handle_action({:tx_raw, _port, _raw}, state), do: {[], state}
   def handle_action({:monitor_set, _on?}, state), do: {[], state}
   def handle_action({:set_pid, _qso, _pid}, state), do: {[], state}
   def handle_action({:resp_dm, _port, _own, _path}, state), do: {[], state}

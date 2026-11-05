@@ -265,6 +265,25 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     {[{:link_state, qso, @disconnected}], state}
   end
 
+  # l2_tx_frame: a frame the sidecar built from the app's descriptor (any type,
+  # C-bits, P/F, N(R)/N(S) as given). It goes out as built, but only from one of
+  # this station's calls; an empty source (a descriptor without +0x07) becomes
+  # the station call.
+  def handle_action({:tx_raw, port, raw}, state) do
+    case Frame.decode(raw) do
+      {:ok, %Frame{src: %Address{call: ""}} = f} ->
+        tx_raw_if_own(port, Frame.encode(%{f | src: Address.parse(state.local)}), f, state)
+
+      {:ok, f} ->
+        tx_raw_if_own(port, raw, f, state)
+
+      {:error, _} ->
+        Logger.warning("[flexapi] l2_tx_frame: undecodable frame dropped")
+    end
+
+    {[], state}
+  end
+
   # l2_set_link(a, b) (2002 kernel FUN_10005020): QSO a's partner := b and QSO
   # b's := a, each only if it is a valid QSO number (1..1000); 0 unlinks. With a
   # partner, the kernel hands a QSO's received data to the partner's TX queue
@@ -284,6 +303,19 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   end
 
   def handle_action({:unknown, _tag, _body}, state), do: {[], state}
+
+  defp tx_raw_if_own(port, raw, %Frame{src: src}, state) do
+    own = if src.call == "", do: state.local, else: Address.to_string(src)
+
+    if own_call?(own, state) do
+      {mod, ch} = channel_for(state, port)
+      mod.send_frame(ch, raw)
+    else
+      Logger.warning(
+        "[flexapi] l2_tx_frame from #{inspect(own)} not sent: not a callsign of this station"
+      )
+    end
+  end
 
   defp set_partner(splice, q, _p) when q < 1 or q > 1000, do: splice
   defp set_partner(splice, q, 0), do: Map.delete(splice, q)

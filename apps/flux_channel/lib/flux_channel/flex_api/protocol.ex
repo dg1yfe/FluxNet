@@ -27,6 +27,7 @@ defmodule FluxChannel.FlexApi.Protocol do
   @a_refuse 0x19
   @a_drop 0x1A
   @a_set_link 0x1B
+  @a_tx_raw 0x1C
 
   # Push tags (core → sidecar).
   @p_rx 0x80
@@ -54,6 +55,7 @@ defmodule FluxChannel.FlexApi.Protocol do
           | {:refuse, qso :: non_neg_integer(), ref :: non_neg_integer()}
           | {:drop, qso :: non_neg_integer(), ref :: non_neg_integer()}
           | {:set_link, a :: non_neg_integer(), b :: non_neg_integer()}
+          | {:tx_raw, port :: byte(), ax25 :: binary()}
           | {:unknown, tag :: byte(), body :: binary()}
 
   @typedoc "A push the core sends toward the sidecar's mirror."
@@ -128,6 +130,10 @@ defmodule FluxChannel.FlexApi.Protocol do
   # DROP = {u16 qso; u16 ref}: l2_bef 4/5/6 on a pending connect: forget it, no frame.
   def decode_action(<<@a_drop, qso::little-16, ref::little-16, _::binary>>),
     do: {:drop, qso, ref}
+
+  # TX_RAW = {u8 port; raw AX.25 frame}: l2_tx_frame, built by the sidecar the
+  # way the kernel's on-air builder does (bridge.rs on_air_frame).
+  def decode_action(<<@a_tx_raw, port, raw::binary>>), do: {:tx_raw, port, raw}
 
   # SET_LINK = {u16 a; u16 b} (l2_set_link): cross-connect QSOs a and b.
   def decode_action(<<@a_set_link, a::little-16, b::little-16, _::binary>>),

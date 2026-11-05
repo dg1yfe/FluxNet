@@ -53,6 +53,8 @@ pub mod action {
     pub const DROP: u8 = 0x1A;
     /// `{u16 a; u16 b}` (l2_set_link): cross-connect QSOs a and b.
     pub const SET_LINK: u8 = 0x1B;
+    /// `{u8 port; raw on-air AX.25 frame}` (l2_tx_frame): send it as built.
+    pub const TX_RAW: u8 = 0x1C;
 }
 
 /// DISCONNECT `kind` byte: which `l2_bef` teardown the app asked for.
@@ -86,8 +88,6 @@ pub mod push {
     /// `{}`: the port states and idents (CH_STATE, IDENT) before it are complete.
     pub const READY: u8 = 0x88;
 }
-
-const DEFAULT_PID: u8 = 0xF0;
 
 /// Field offsets in the 96-byte FRAME descriptor (analysis repo,
 /// `api-flxapi32-structs.md` "96-byte FRAME descriptor" and "Connect path" §2,
@@ -1020,25 +1020,21 @@ impl CoreClient for BridgedCore {
         self.emit(action::SEND, &r);
     }
 
-    /// `l2_tx_frame` (0x15), UI: addressed from the descriptor's path + port
-    /// (`+0x10`), PID from `+0x12` (set by the client's `l2_send_ui`; analysis
-    /// repo `api-flxapi32-structs.md`, FRAME table). A PID of 0 (a descriptor no
-    /// one filled in) is sent as 0xF0 (no L3), since 0x00 is no defined AX.25 PID.
-    /// The payload length lives at `+0x1e` and is applied dispatcher-side.
+    /// `l2_tx_frame` (0x15): build the on-air frame from the descriptor as the
+    /// kernel's builder does ([`on_air_frame`]) and send it raw (TX_RAW
+    /// `{port; frame}`). The core checks that the source is one of the
+    /// station's calls. Returns the builder's result (see [`TxBuild`]).
     fn tx_frame(&mut self, desc: &[u8], payload: &[u8]) -> bool {
-        let path = decode_path(desc);
-        let port = desc.get(desc::PORT).copied().unwrap_or(0);
-        let pid = match desc.get(desc::PID).copied().unwrap_or(0) {
-            0 => DEFAULT_PID,
-            p => p,
-        };
-        let mut r = vec![port];
-        r.extend_from_slice(path.as_bytes());
-        r.push(0);
-        r.push(pid);
-        r.extend_from_slice(payload);
-        self.emit(action::SEND_UI, &r);
-        true
+        match on_air_frame(desc, payload) {
+            TxBuild::Frame(raw) => {
+                let mut r = vec![desc[desc::PORT]];
+                r.extend_from_slice(&raw);
+                self.emit(action::TX_RAW, &r);
+                true
+            }
+            TxBuild::Ignored => true,
+            TxBuild::TooLong => false,
+        }
     }
 
     /// `l2_puts`: a text string, sent with the link's PID (pid 0 in SEND).
@@ -1592,6 +1588,100 @@ fn build_descriptor(own: &[u8], path: &[u8]) -> [u8; FRAME_DESC_LEN] {
     d
 }
 
+/// What the kernel's on-air builder makes of a descriptor ([`on_air_frame`]).
+#[derive(Debug, PartialEq)]
+pub enum TxBuild {
+    /// The frame to send (no FCS).
+    Frame(Vec<u8>),
+    /// The builder returns 1 without building anything: port > 16, more than
+    /// 8 digis, or a `+0x13` type outside 1..10.
+    Ignored,
+    /// Over the 375-byte limit: the builder returns 0.
+    TooLong,
+}
+
+/// The on-air frame for a FRAME descriptor + payload, per flexnet.dll 2002's
+/// on-air builder `FUN_10007250(desc, 0)` (what `l2_tx_frame`, case 0x15,
+/// calls):
+/// * addresses: `+0x00` destination, `+0x07` source, then the `+0x0e` digis
+///   from `+0x28`; digi `i` gets the H-bit when `i < +0x0f`; the last address
+///   gets the extension bit. SSID octets carry the reserved bits `0x60`
+///   (_inferred_ from the DAMA branch, which clears `0x20`; the address encoder
+///   `FUN_10007530` itself was not traced). DAMA ports are not modelled.
+/// * C-bits: none when `+0x11 == 0` (v1); else `+0x14 != 0` sets the
+///   destination's (command), `+0x14 == 0` the source's (response).
+/// * control: the type `+0x13` (1 I .. 10 UI) indexes the template table
+///   `DAT_1000a4e8` (`00 01 05 09 2f 43 0f 63 87 03`); I frames add
+///   `N(S) << 1` (`+0x17`), I and S frames `N(R) << 5` (`+0x16`); `+0x15 != 0`
+///   sets P/F (`0x10`).
+/// * the PID `+0x12` follows the control byte for I and UI frames;
+/// * then the `+0x1e` payload bytes; `15 + 7n (+1 PID) + len > 0x177` is
+///   refused.
+///
+/// Not modelled: address mode 2 (FlexNet compressed links, built only when
+/// the builder's second argument is set, never for case 0x15).
+pub fn on_air_frame(d: &[u8], payload: &[u8]) -> TxBuild {
+    const CONTROL: [u8; 10] = [0x00, 0x01, 0x05, 0x09, 0x2f, 0x43, 0x0f, 0x63, 0x87, 0x03];
+    if d.len() < FRAME_DESC_LEN || d[desc::PORT] > 0x10 || d[desc::DIGI_COUNT] > 8 {
+        return TxBuild::Ignored;
+    }
+    let ty = d[desc::FRAME_TYPE];
+    if !(1..=10).contains(&ty) {
+        return TxBuild::Ignored;
+    }
+    let n = d[desc::DIGI_COUNT] as usize;
+    let addr = |c: &[u8]| -> [u8; 7] {
+        let mut a = [0u8; 7];
+        for k in 0..6 {
+            a[k] = c[k] << 1;
+        }
+        a[6] = 0x60 | ((c[6] & 0x0F) << 1);
+        a
+    };
+    let mut f = Vec::with_capacity(16 + 7 * n + payload.len());
+    let mut dest = addr(&d[desc::PEER..desc::PEER + 7]);
+    let mut src = addr(&d[desc::OWN..desc::OWN + 7]);
+    if d[mon::ADDR_MODE] != 0 {
+        if d[mon::COMMAND] != 0 {
+            dest[6] |= 0x80;
+        } else {
+            src[6] |= 0x80;
+        }
+    }
+    f.extend_from_slice(&dest);
+    f.extend_from_slice(&src);
+    for i in 0..n {
+        let off = desc::DIGIS + i * callsign::CALL_LEN;
+        let mut a = addr(&d[off..off + 7]);
+        if i < d[desc::DIGI_INDEX] as usize {
+            a[6] |= 0x80;
+        }
+        f.extend_from_slice(&a);
+    }
+    *f.last_mut().expect("at least two addresses") |= 0x01;
+    let mut ctl = CONTROL[(ty - 1) as usize];
+    if ctl & 0x02 == 0 {
+        if ctl == 0 {
+            ctl = d[mon::NS].wrapping_mul(2);
+        }
+        ctl = ctl.wrapping_add(d[mon::NR].wrapping_mul(0x20));
+    }
+    if d[mon::PF] != 0 {
+        ctl |= 0x10;
+    }
+    f.push(ctl);
+    let mut header = 15 + 7 * n;
+    if ty == frame_type::I || ty == frame_type::UI {
+        f.push(d[desc::PID]);
+        header += 1;
+    }
+    if header + payload.len() > 0x177 {
+        return TxBuild::TooLong;
+    }
+    f.extend_from_slice(payload);
+    TxBuild::Frame(f)
+}
+
 /// Recover the `"TARGET DIGI1 …"` path string from a FRAME descriptor.
 fn decode_path(d: &[u8]) -> String {
     let mut parts = Vec::new();
@@ -1795,24 +1885,73 @@ mod tests {
     }
 
     #[test]
-    fn tx_frame_sends_the_descriptor_pid() {
+    fn tx_frame_builds_the_frame_the_descriptor_describes() {
+        // what l2_send_ui sets: +0x11 = 1, +0x12 = PID, +0x13 = 10, +0x14 = 1
+        let ui_desc = |own: &[u8], path: &[u8], pid| {
+            let mut d = build_descriptor(own, path);
+            d[0x11] = 1;
+            d[0x12] = pid;
+            d[0x13] = frame_type::UI;
+            d[0x14] = 1;
+            d
+        };
         let (mut core, actions, _) = setup();
-        let mut d = build_descriptor(b"N0PAX", b"APRS");
+        let mut d = ui_desc(b"N0PAX-3", b"APRS via DIGI", 0xCC);
         d[desc::PORT] = 1;
-        d[desc::PID] = 0xCC; // IP
-        core.tx_frame(&d, b"x");
-        d[desc::PID] = 0;
-        core.tx_frame(&d, b"y");
-        let sent = actions.0.lock().unwrap();
-        // SEND_UI = {port, path NUL, pid, data}
+        assert!(core.tx_frame(&d, b"x"));
+        let sent = actions.0.lock().unwrap().clone();
+        let mut want = vec![action::TX_RAW, 1];
+        want.extend_from_slice(&ax25_ui(&["APRS", "N0PAX-3", "DIGI"], 0xCC, b"x"));
+        want[2 + 6] |= 0x80; // command: dest C-bit
+        assert_eq!(sent, vec![want], "UI, own call from +0x07, PID from +0x12");
+
+        // I frame N(S) 2, N(R) 5, P, response (src C-bit), PID F0
+        let mut d = build_descriptor(b"DB0ME", b"DB0PR");
+        (
+            d[0x11], d[0x12], d[0x13], d[0x14], d[0x15], d[0x16], d[0x17],
+        ) = (1, 0xF0, frame_type::I, 0, 1, 5, 2);
+        let TxBuild::Frame(f) = on_air_frame(&d, b"hi") else {
+            panic!()
+        };
+        assert_eq!((f[6] & 0x80, f[13] & 0x80), (0, 0x80), "response");
         assert_eq!(
-            sent[0],
-            [&[action::SEND_UI, 1], b"APRS\0\xCCx".as_ref()].concat()
+            (f[13] & 1, f[14], f[15], &f[16..]),
+            (1, 0xB4, 0xF0, &b"hi"[..])
         );
+
+        // v1 SABM (no C-bits), P; a digi already repeated (+0x0f = 1)
+        let mut d = build_descriptor(b"DB0ME", b"DB0PR D1 D2");
+        (d[0x0f], d[0x11], d[0x13], d[0x15]) = (1, 0, frame_type::SABM, 1);
+        let TxBuild::Frame(f) = on_air_frame(&d, b"") else {
+            panic!()
+        };
+        assert_eq!((f[6] & 0x80, f[13] & 0x80), (0, 0), "v1");
         assert_eq!(
-            sent[1],
-            [&[action::SEND_UI, 1], b"APRS\0\xF0y".as_ref()].concat(),
-            "0 -> F0"
+            (f[20] & 0x80, f[27] & 0x81),
+            (0x80, 0x01),
+            "H on D1; D2 last"
+        );
+        assert_eq!((f[28], f.len()), (0x3F, 29), "SABM|P, no PID");
+
+        // RR N(R) 3; type 0 and port 17 are ignored (1, nothing sent); too long
+        d[0x0f] = 0;
+        (d[0x13], d[0x15], d[0x16]) = (frame_type::RR, 0, 3);
+        let TxBuild::Frame(f) = on_air_frame(&d, b"") else {
+            panic!()
+        };
+        assert_eq!(f[28], 0x61);
+        d[0x13] = 0;
+        assert_eq!(on_air_frame(&d, b""), TxBuild::Ignored);
+        let mut d = ui_desc(b"N0PAX", b"CQ", 0xF0);
+        d[desc::PORT] = 17;
+        assert_eq!(on_air_frame(&d, b""), TxBuild::Ignored);
+        d[desc::PORT] = 0;
+        assert!(matches!(on_air_frame(&d, &[0; 359]), TxBuild::Frame(_)));
+        assert_eq!(on_air_frame(&d, &[0; 360]), TxBuild::TooLong);
+        d[0x13] = frame_type::DISC;
+        assert!(
+            matches!(on_air_frame(&d, &[0; 360]), TxBuild::Frame(_)),
+            "no PID byte"
         );
     }
 

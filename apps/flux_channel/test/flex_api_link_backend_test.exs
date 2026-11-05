@@ -222,6 +222,38 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     assert_receive {:ax25_monitor, %Frame{type: :i, info: "ip", pid: 0xCC}}, 2000
   end
 
+  test "l2_tx_frame (TX_RAW) sends the frame as built, from own calls only", %{
+    bstate: bstate,
+    chb: chb
+  } do
+    import ExUnit.CaptureLog
+    :ok = BusChannel.monitor(chb, self())
+    # an RR response with N(R) 3 from DB0ME-2: not a UI frame
+    rr = %{
+      Frame.rr(3, false, false)
+      | dest: Address.parse("DB0PR"),
+        src: Address.parse("DB0ME-2")
+    }
+
+    {[], bstate} = LinkBackend.handle_action({:tx_raw, 0, Frame.encode(rr)}, bstate)
+    assert_receive {:ax25_monitor, %Frame{type: :rr, nr: 3, command: false} = f}, 2000
+    assert {f.src.call, f.src.ssid} == {"DB0ME", 2}
+
+    # an empty source becomes the station call
+    ui = %{Frame.ui("x") | dest: Address.parse("CQ"), src: %Address{call: ""}}
+    {[], bstate} = LinkBackend.handle_action({:tx_raw, 0, Frame.encode(ui)}, bstate)
+    assert_receive {:ax25_monitor, %Frame{type: :ui, src: %{call: "DB0ME"}}}, 2000
+
+    log =
+      capture_log(fn ->
+        foreign = %{ui | src: Address.parse("N0PAX")}
+        {[], _} = LinkBackend.handle_action({:tx_raw, 0, Frame.encode(foreign)}, bstate)
+      end)
+
+    assert log =~ "not sent"
+    refute_receive {:ax25_monitor, _}, 300
+  end
+
   test "l2_resp_dm sends a DM to the descriptor's address, own call checked", %{
     bstate: bstate,
     chb: chb

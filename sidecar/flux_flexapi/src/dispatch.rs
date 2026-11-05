@@ -168,8 +168,9 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             Reply::keep()
         }
 
-        // l2_tx_frame: {FRAME desc[96]; u8 payload[]} -> u8 ok
-        // The payload length is carried in the descriptor at +0x1e (verified).
+        // l2_tx_frame: {FRAME desc[96]; u8 payload[] @0x60} -> u8 ok; the payload
+        // length is the descriptor's +0x1e. Built per +0x13 type, +0x11/+0x14
+        // C-bits, +0x15 P/F, +0x16/+0x17 N(R)/N(S) (bridge::on_air_frame).
         cmd::L2_TX_FRAME => {
             if req.len() < FRAME_DESC_LEN {
                 return Reply::fail();
@@ -177,8 +178,8 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             let len = u16_at(req, crate::bridge::desc::PAYLOAD_LEN).unwrap_or(0) as usize;
             let end = (FRAME_DESC_LEN + len).min(req.len());
             let payload = &req[FRAME_DESC_LEN..end];
-            let ok = fits_on_air(req[crate::bridge::desc::DIGI_COUNT], payload.len())
-                && core.tx_frame(&req[..FRAME_DESC_LEN], payload);
+            // the size limit is the builder's (bridge::on_air_frame)
+            let ok = core.tx_frame(&req[..FRAME_DESC_LEN], payload);
             Reply::value(ok as u32)
         }
 
@@ -691,26 +692,7 @@ mod tests {
 
     #[test]
     fn frames_over_the_kernel_size_limit_are_refused() {
-        // UI, no digis: 15 + 1 + 359 = 375 fits, 360 does not
-        let mut req = vec![0u8; FRAME_DESC_LEN];
-        for (len, ok) in [(359usize, 1u8), (360, 0)] {
-            req.truncate(FRAME_DESC_LEN);
-            req[0x1e..0x20].copy_from_slice(&(len as u16).to_le_bytes());
-            req.extend(std::iter::repeat_n(b'x', len));
-            let mut core = MockCore::default();
-            let r = dispatch(cmd::L2_TX_FRAME, &req, &mut core);
-            assert_eq!(r.status, ok as u32, "UI with {len} bytes");
-            assert_eq!(core.sent.len(), ok as usize);
-        }
-        // two digis cost 14 bytes
-        req.truncate(FRAME_DESC_LEN);
-        req[0x0e] = 2;
-        req[0x1e..0x20].copy_from_slice(&346u16.to_le_bytes());
-        req.extend(std::iter::repeat_n(b'x', 346));
-        assert_eq!(
-            dispatch(cmd::L2_TX_FRAME, &req, &mut MockCore::default()).status,
-            0
-        );
+        // (l2_tx_frame's limit is the builder's: bridge on_air_frame tests)
         // l2_send_frame (I, the QSO's digis: none in the mock): 359 sent, 360 dropped
         let mut core = MockCore::default();
         for len in [359u16, 360] {
@@ -725,12 +707,17 @@ mod tests {
     }
 
     #[test]
-    fn version_nodpl_drvsegs_answer_status_0() {
+    fn version_nodpl_answer_status_0_drvsegs_has_no_case() {
         let mut core = MockCore::default();
-        for c in [cmd::VERSION, cmd::NODPL, cmd::DRVSEGS] {
+        for c in [cmd::VERSION, cmd::NODPL] {
             let r = dispatch(c, &[0, 0], &mut core);
-            assert_eq!((r.status, r.data.len()), (STATUS_FAIL, 0), "cmd {c:#x}");
+            assert_eq!(
+                (r.status, r.data.len(), r.keep_status),
+                (STATUS_FAIL, 0, false),
+                "cmd {c:#x}"
+            );
         }
+        assert!(dispatch(cmd::DRVSEGS, &[0], &mut core).keep_status);
     }
 
     #[test]
