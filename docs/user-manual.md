@@ -176,7 +176,7 @@ n2     = 4                 # max retransmission attempts before giving up
 | `monitor` | *(top level)* | boolean | `false` | Print all heard frames (the terminal's monitor). |
 | `digipeat` | *(top level)* | boolean | `false` | Daemon: run a standalone digipeater on the channel (requires `mycall`). |
 | `data_dir` | *(top level)* | string | `nil` | Reserved. See the note below — the data directory is currently set by `FLUXNET_DATA`, not by this key. |
-| `type` | `[transport]` | `"tcp"` / `"serial"` / `"axudp"` / `"axip"` / `"6pack"` | `"tcp"` | Which transport. If omitted, FluxNet infers `serial` when a `serial` device is given, else `tcp`. |
+| `type` | `[transport]` | `"tcp"` / `"serial"` / `"axudp"` / `"axip"` / `"6pack"` / `"as296"` (`[[port]]` only) | `"tcp"` | Which transport. If omitted, FluxNet infers `serial` when a `serial` device is given, else `tcp`. |
 | `host` | `[transport]` | string | `"127.0.0.1"` | KISS-over-TCP host. |
 | `port` | `[transport]` | integer | `8001` | KISS-over-TCP port; for `axudp`, the **local UDP bind** port (93 is the AXUDP port but privileged). |
 | `serial` | `[transport]` | string | `nil` | Serial device path (e.g. `/dev/ttyUSB0`, `COM3`) — for `serial` and `6pack`. |
@@ -185,6 +185,10 @@ n2     = 4                 # max retransmission attempts before giving up
 | `peers` | `[transport]` | list of `"host:port"` | `[]` | `axudp`/`axip`: peers to transmit to and accept datagrams from (`axudp` authenticates source IP:port, `axip` source IP — its port is ignored). |
 | `channel` | `[transport]` | integer 0–7 | `0` | `6pack`: the 6PACK channel / TNC address. |
 | `txd` | `[transport]` | integer | `0` | `6pack`: TX-delay sent with each packet (10 ms units). |
+| `baud` | `[[port]]` | integer | `nil` (6PACK: 1200) | `6pack`: the radio's bit rate; sizes channel access's base wait (§5.6). |
+| `duplex` | `[[port]]` | boolean | `false` | KISS serial / `6pack` / `as296`: FlexNet's duplex port mode — no carrier sense, short backoff (§5.6). |
+| `channel_access` | `[[port]]` | `"flexnet"` / `"none"` | `"flexnet"` (KISS serial) | `"none"` writes KISS-serial frames at once, without the post-burst wait (§5.6). |
+| `mode`, `txd9600`, `txd4800`, `txd1200`, `pid`, `usb_serial`, `hid_path`, `executable`, `refuse_on_flexnet` | `[[port]]` (`type = "as296"`) | see §5.5 | `0`, `12`, `16`, `25`, `0x0296`, —, —, next to the release, `false` | The AS296 modem (§5.5). |
 | `t1` | `[timing]` | integer (ms) | `3000` | Base retransmit/ack timer. |
 | `t3` | `[timing]` | integer (ms) | `180000` | Idle keepalive timer (3 minutes). |
 | `t1_max` | `[timing]` | integer (ms) | `30000` | Upper bound on the adaptive RTO. |
@@ -445,6 +449,7 @@ serial  = "/dev/ttyUSB0"
 speed   = 9600
 channel = 0                 # TNC/ring address 0–7
 txd     = 0                 # TX-delay, 10 ms units
+baud    = 1200              # the radio's bit rate (sizes channel access, §5.6)
 ```
 
 > **Honest scope.** AXUDP is tested over real UDP sockets (two stations complete a QSO on localhost).
@@ -452,8 +457,101 @@ txd     = 0                 # TX-delay, 10 ms units
 > datagrams, and the `flux_rawfd` fd-passing handoff is tested end-to-end against the real helper in
 > its `--udp` mode; the privileged raw socket itself isn't exercised in CI (it needs root); IPv4 only.
 > The 6PACK codec is golden-vector tested and round-trips through its deframer, but has **not yet been
-> driven by physical 6PACK hardware**, and the fuller real-time handshake (priority counters, DCD,
-> ring auto-config) is not modelled.
+> driven by physical 6PACK hardware**. FluxNet reads the TNC's DCD and RX announcements for channel
+> access (§5.6); the rest of the real-time handshake (ring auto-config, LEDs, calibration, the TNC
+> watchdog) is not modelled.
+
+### 5.5 The AATiS AS296 USB modem (and the AS607)
+
+The **AS296** is an AATiS self-build USB modem (9k6 and 4k8 FSK, 1k2 AFSK, POCSAG receive) that
+FlexNet/32 drives with `as296.dll`. FluxNet drives it with the **`flux_as296`** sidecar, which the
+station spawns for an `as296` port. The sidecar talks to the modem through the operating system's HID
+API, so it needs no kernel driver and no WinUSB/Zadig swap. It ships in the bundles and the Windows
+installer next to `fluxnet/`.
+
+```toml
+mycall = "N0CALL-1"
+[[port]]
+type    = "as296"
+mode    = 0            # see the table below
+txd9600 = 12           # TX delays in 10 ms units, as296.dll's defaults
+txd4800 = 16
+txd1200 = 25
+# pid = 0x0607                  # an AS607 (untested)
+# usb_serial = "..."            # or hid_path = "/dev/hidraw2": pick one of several modems
+# executable = "/opt/fluxnet/flux_as296"   # default: next to the release, or $FLUXNET_AS296
+# refuse_on_flexnet = true      # Windows: do not open while an original FlexNet kernel runs
+# duplex = true                 # skip carrier sense (FlexNet's duplex port mode)
+```
+
+| `mode` | as296.dll name | TX / RX | TX delay used |
+|---|---|---|---|
+| 0 (`"9696"`) | TX/RX 9k6 (default) | 9600 / 9600 | `txd9600` |
+| 1 (`"9612"`) | TX 9k6 / RX 1k2 | 9600 / 1200 | `txd9600` |
+| 2 (`"1296"`) | TX 1k2 / RX 9k6 | 1200 / 9600 | `txd1200` |
+| 3 (`"1212"`) | TX/RX 1k2 | 1200 / 1200 | `txd1200` |
+| 4 (`"4848"`) | TX/RX 4k8 (CPU 1.0b and later) | 4800 / 4800 | `txd4800` |
+| 5 (`"pocs"`) | RX POCSAG 1k2: **receive only** | — | — |
+| 6 (`"poci"`) | RX POCSAG inverted: **receive only** | — | — |
+
+`mix flux.import_flexnet` (and the installer's "Import my FlexNet config") turns an `as296.dll`
+channel into this block, carrying `Mode` and the three TX delays over 1:1.
+
+**Channel access.** As with FlexNet, the station decides when to transmit (see §5.6). The modem
+reports DCD and PTT in its status reports, and FluxNet holds TX while another station's carrier is
+up. The web console's channel table shows the modem's state (up/down, firmware version byte,
+DCD/PTT/not ready, queued frames).
+
+**Linux: allow access to the modem.** The modem appears as a `/dev/hidraw*` node, which only root
+may open by default. As root, create `/etc/udev/rules.d/60-aatis-as296.rules` containing:
+
+```
+# AATiS AS296 / AS607 USB packet modems (FluxNet flux_as296)
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="7355", ATTRS{idProduct}=="0296", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="7355", ATTRS{idProduct}=="0607", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+```
+
+Then run `sudo udevadm control --reload-rules && sudo udevadm trigger` and re-plug the modem.
+`uaccess` lets the logged-in desktop user in; for a service account, put it in the `plugdev` group
+(the group name varies by distribution). Unlike the GPL Linux driver `usb-as296-to-tty-d`, FluxNet
+does not detach the kernel's HID driver and needs no `kissattach`.
+
+**Windows: not at the same time as FlexNet.** FlexNet's `as296.dll` and `flux_as296` both use
+Windows' HID driver and could both open the modem at once. They would then corrupt each other's
+traffic and settings. Stop FlexNet before starting a FluxNet AS296 port. If an original FlexNet kernel
+is running (and this station runs no FlexNet-API shim of its own), FluxNet logs a warning; with
+`refuse_on_flexnet = true` it does not open the modem at all.
+
+**macOS:** the modem is opened exclusively; no setup is needed.
+
+> **Honest scope.** No real AS296 has driven this yet. The protocol comes from the reversed
+> `as296.dll` and the hardware docs, cross-checked with the Linux driver's documented behaviour. The
+> tests run a full QSO through the real sidecar against a loopback fake, which is not a model of the
+> firmware. Still unverified on hardware: how often the status reports come and what their bits
+> mean, the USB throughput at 9600 Bd, POCSAG reception, and the AS607 as a whole.
+
+### 5.6 Channel access: when a port transmits
+
+FlexNet's kernel, not the TNC, decides when its 6PACK and AS296 ports transmit. FluxNet now does the
+same, with the same model, for **6PACK**, **AS296** and **KISS over serial**:
+- **Carrier sense.** While the modem reports DCD from another station (or a 6PACK TNC announces a
+  received frame), frames wait in the port's queue. KISS reports no DCD, so a KISS port never waits
+  for a carrier.
+- **Backoff.** After each of its own bursts, a half-duplex port waits **slot × (1–4, random) + base**.
+  - The slot is the port's TX delay.
+  - The base is `scale × 6 + 1000` ms (at most 2550 ms, about 1.4 s at 9600 Bd), once a station
+    has been heard on the port.
+  - While the channel is busy, the wait is the slot × (stations heard − 1).
+  - A duplex port (`duplex = true`) skips carrier sense and backs off `slot × 2 + 100` ms.
+- **No KISS parameter frames.** FluxNet sends no TXDELAY/P/SlotTime to a KISS TNC, as FlexNet does
+  not. Whether a KISS TNC also does carrier sense with its own stored settings depends on its
+  firmware. The KISS specification says it should; that is unverified for real TNCs.
+- `channel_access = "none"` on a `[[port]]` turns this off for KISS serial (each frame is written at
+  once, as before). KISS over TCP (Direwolf and other soundmodems) does not use it.
+
+For 6PACK, also set `baud` to the radio's bit rate (default 1200): it sizes the base wait.
+
+> These rules are read from the **2002** FlexNet kernel. The 2000 kernel has not been compared yet.
 
 ---
 

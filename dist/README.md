@@ -191,6 +191,17 @@ VirtualStores. Each of them runs, once, in a normal (non-admin) command prompt:
 > reg delete "HKCU\Software\Classes\VirtualStore\MACHINE\SOFTWARE\WOW6432Node\FlexNet" /v Home /f
 ```
 
+#### An AATiS AS296 modem
+
+The bundle and the installer include `flux_as296` (`.exe`), the AS296 USB modem sidecar. An
+`as296` `[[port]]` (user manual §5.5) spawns it; "Import my FlexNet config" creates that port from
+an `as296.dll` channel. It uses Windows' own HID driver, so no driver install or WinUSB swap is
+needed.
+
+**Do not run FlexNet with `as296.dll` and a FluxNet AS296 port at the same time.** Both can open the
+modem, and they would corrupt each other's traffic. FluxNet warns when an original FlexNet kernel is
+running; `refuse_on_flexnet = true` in the port makes it refuse to open the modem instead.
+
 #### FlexNet apps that bring their own `flxapi32.dll` (flextalk, maybe TNC32)
 
 `Home` only reaches apps that load `<Home>\flxapi32.dll` themselves, as Paxon
