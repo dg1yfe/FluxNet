@@ -4952,6 +4952,215 @@
    "doc": "api-conformance.md#2-mailbox-opcodes"
   },
   {
+   "id": "axr.region_layout",
+   "kind": "layout",
+   "export": "axr_*",
+   "builds": [
+    "2000",
+    "2002"
+   ],
+   "description": "Route region: 2000 section 'flexnet_routes', 2002 'Global\\\\FlexNet AX25 routes', 0x25625C bytes, created by the client DLL; mutex 'FlexNet AX.25 Routes'. Header: +0 reserved, +4 u32 change counter, +8 u32 record count; records from +0x0C, 49 bytes each, sorted by destination (binary search, exact match incl. SSID).",
+   "fields": [
+    {
+     "off": 0,
+     "len": 4,
+     "name": "reserved"
+    },
+    {
+     "off": 4,
+     "len": 4,
+     "name": "change counter"
+    },
+    {
+     "off": 8,
+     "len": 4,
+     "name": "count (<= 50000)"
+    },
+    {
+     "off": 12,
+     "len": 49,
+     "name": "record 0"
+    }
+   ],
+   "record_fields": [
+    {
+     "off": 0,
+     "len": 7,
+     "name": "destination"
+    },
+    {
+     "off": 7,
+     "len": 7,
+     "name": "neighbour, or port if byte 7 < 0x10"
+    },
+    {
+     "off": 14,
+     "len": 1,
+     "name": "volatile change counter (reset by axr_chk)"
+    },
+    {
+     "off": 15,
+     "len": 1,
+     "name": "per-route 0/1 flag = the IP layer's VJ flag, written as (hop arg - 1)"
+    },
+    {
+     "off": 16,
+     "len": 20,
+     "name": "reserved (round-tripped)"
+    },
+    {
+     "off": 36,
+     "len": 4,
+     "name": "u32 Unix time of last change"
+    },
+    {
+     "off": 40,
+     "len": 4,
+     "name": "volatile"
+    },
+    {
+     "off": 44,
+     "len": 4,
+     "name": "UI handle (axr_set_thnd)"
+    },
+    {
+     "off": 48,
+     "len": 1,
+     "name": "type: 2 learned, 3 manual, 4 permanent"
+    }
+   ],
+   "provenance": {
+    "grade": "disasm",
+    "refs": [
+     "Flxapi32 2000 DllMain 0x10001146, sub_10001fe0, sub_10002010",
+     "2002 FUN_10001030, FUN_10002110"
+    ]
+   },
+   "doc": "router-axr.md#3-in-memory-table--the-flexnet_routes-shared-region-verified"
+  },
+  {
+   "id": "axr.fpr_record.0",
+   "kind": "layout",
+   "export": "axr_chk (save) / DllMain (load)",
+   "builds": [
+    "2000",
+    "2002"
+   ],
+   "description": "AXR.FPR record 0 of the repository sample (DB0AAB via DB0TTM, manual), 50 bytes = 48 + CRC-16/X-25 LE; and the 49-byte in-memory record it loads into (disk[14] -> mem[15], disk[15] -> mem[0x30]; mem[0x0e] = 0, mem[0x28..0x2f] volatile).",
+   "disk": {
+    "hex": "44 42 30 41 41 42 30 44 42 30 54 54 4d 30 00 03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 2d c5 7d 39 00 00 00 00 00 00 00 00 ad e3",
+    "crc": "e3ad"
+   },
+   "memory": {
+    "hex": "44 42 30 41 41 42 30 44 42 30 54 54 4d 30 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 2d c5 7d 39 00 00 00 00 00 00 00 00 03",
+    "dont_care": "0x0e (change counter), 0x28-0x2f (volatile)"
+   },
+   "provenance": {
+    "grade": "measured",
+    "setup": "bytes read from the original AXR.FPR in the repo root (1350 B, 27 records, 2000-08-24); CRC recomputed",
+    "refs": [
+     "AXR.FPR",
+     "Flxapi32 2000 save 0x100018d0 / load 0x10001680"
+    ]
+   },
+   "doc": "router-axr.md#2-axrfpr--on-disk-record-layout-verified"
+  },
+  {
+   "id": "axr.store_entry.rules",
+   "kind": "rule",
+   "export": "axr_store_entry",
+   "builds": [
+    "2000",
+    "2002"
+   ],
+   "signature": "int axr_store_entry(const u8 dest7[7], const u8 nb7[7], u8 type, u8 hop)",
+   "rule": "existing & rec.type==4 & type==2 -> no change; existing & (type==rec.type or type==2) & same nb & (hop==0 or rec[0x0f]==hop-1) -> no change (no time, no counter); else update nb/type, rec[0x0f]=hop-1 if hop!=0, time, rec[0x0e]++, change++; new -> insert with rec[0x0f] = 1 if hop==2 else 0",
+   "provenance": {
+    "grade": "disasm",
+    "refs": [
+     "2000 sub_10001a00",
+     "2002 FUN_10001af0"
+    ]
+   },
+   "confirmed_by": [],
+   "note": "differential test vs the 2000 DLL: FluxNet shim-client-api 80bb55b axr.rs (Chekov), 74/74 identical",
+   "doc": "router-axr.md#51-verified-details-2026-11-05-d-in-both-builds-chekovs-differential-test-agrees"
+  },
+  {
+   "id": "axr.store_route.rx",
+   "kind": "sequence",
+   "export": "axr_store_route (from l2_get_ui)",
+   "builds": [
+    "2000",
+    "2002"
+   ],
+   "call": "axr_store_route(rx_desc, 1, 2 /*learned*/, 0)",
+   "request": {
+    "hex": "43 51 20 20 20 20 30 4e 30 41 42 43 20 33 02 01 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 4e 30 44 49 47 20 32 4e 30 44 49 47 20 33 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "note": "RX descriptor of the measured UI 'CQ de N0ABC-3 via N0DIG-2*,N0DIG-3' (measured.l2_get_monitor_rx_digi_window)"
+   },
+   "expect_store_entry": [
+    {
+     "dest": "N0ABC-3",
+     "nb": "N0DIG-2",
+     "type": 2,
+     "hop": 0
+    },
+    {
+     "dest": "N0DIG-2",
+     "nb": "port 0 (00 00 00 00 00 00 00)",
+     "type": 2,
+     "hop": 0
+    }
+   ],
+   "note": "dir 1: chain = src, then the repeated digis (i < +0x0f); the last element gets the port edge (+0x10, or all-zero in node mode). After the first edge type 4->3 and hop->0.",
+   "provenance": {
+    "grade": "disasm",
+    "refs": [
+     "2000 sub_10001b40",
+     "2002 FUN_10001c30",
+     "l2_get_ui call site 0x10002c96"
+    ]
+   },
+   "doc": "router-axr.md#51-verified-details-2026-11-05-d-in-both-builds-chekovs-differential-test-agrees"
+  },
+  {
+   "id": "axr.lookup.exact_only",
+   "kind": "rule",
+   "export": "axr_get_call",
+   "builds": [
+    "2000",
+    "2002"
+   ],
+   "rule": "axr_get_call(out, call, fuzzy): both fuzzy==0 and fuzzy!=0 find only records whose 6 name bytes AND SSID byte equal the key",
+   "provenance": {
+    "grade": "disasm",
+    "refs": [
+     "2000 sub_10002010 modes 0/1",
+     "2002 FUN_10002110"
+    ]
+   },
+   "doc": "router-axr.md#51-verified-details-2026-11-05-d-in-both-builds-chekovs-differential-test-agrees"
+  },
+  {
+   "id": "axr.memmove_u16",
+   "kind": "rule",
+   "export": "axr_store_*/axr_kill_route",
+   "builds": [
+    "2000",
+    "2002"
+   ],
+   "rule": "insert/kill compute the memmove length as u16 ((count*49 - pos + region + 0x0c) & 0xffff): moves > 65535 bytes are truncated",
+   "provenance": {
+    "grade": "disasm",
+    "refs": [
+     "2000 0x10001e32, 0x10001f2d",
+     "2002 FUN_10001ee0, FUN_10001f80"
+    ]
+   },
+   "doc": "router-axr.md#51-verified-details-2026-11-05-d-in-both-builds-chekovs-differential-test-agrees"
+  },
+  {
    "id": "measured.ax_init",
    "kind": "request_reply",
    "opcode": "0x36",

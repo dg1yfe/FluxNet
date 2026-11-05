@@ -310,6 +310,11 @@ fn run(v: &Value) -> Res {
     match kind {
         "layout" | "rule" => return Res::Skip("shape or rule, nothing to replay"),
         "record_layout" => return run_record_layout(v),
+        // Client-only sequences (e.g. `axr.store_route.rx`) have no mailbox steps;
+        // the shim's tests (sidecar/flxapi32) check them.
+        "sequence" if v["sequence"].as_array().is_none() => {
+            return Res::Skip("client-side sequence, no mailbox steps")
+        }
         "sequence" => return run_sequence(v),
         _ => {}
     }
