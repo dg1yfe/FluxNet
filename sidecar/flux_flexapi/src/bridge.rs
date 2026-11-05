@@ -2523,7 +2523,11 @@ mod tests {
         assert_eq!(core.get_f(q), Some(d));
         assert_eq!(core.get_f(99), None, "unknown QSO");
         let r = crate::dispatch::dispatch(crate::protocol::cmd::L2_GET_F, &[99, 0], &mut core);
-        assert_eq!((r.status, r.data.len()), (0, 0), "status 0: no such QSO");
+        assert_eq!(
+            (r.status, r.data),
+            (0, vec![0; 4]),
+            "status 0 (+ its dword): no such QSO"
+        );
     }
 
     #[test]
@@ -2784,7 +2788,10 @@ mod tests {
 
         // The first poll registers the slot (and finds nothing).
         let r = crate::dispatch::dispatch(crate::protocol::cmd::L2_GET_UI, b"CQ\0", &mut core);
-        assert_eq!((r.status, r.data.len()), (crate::protocol::STATUS_FAIL, 0));
+        assert_eq!(
+            (r.status, r.data),
+            (crate::protocol::STATUS_FAIL, vec![0; 4])
+        );
 
         let mut stream = frame(&ui("CQ", b"one"));
         stream.extend(frame(&ui("CQ", b"two")));

@@ -51,8 +51,15 @@ impl Reply {
             keep_status: false,
         }
     }
-    /// No record / malformed request: status 0, nothing written.
+    /// No record / malformed request: status 0, and (as the kernel's cases do
+    /// with `ram[0x9c] = ram[5]`) the zero status dword as the reply's first 4
+    /// bytes (measured: `l2_get_f` of a missing QSO, vector `l2_get_f.none`).
     fn fail() -> Self {
+        Self::value(STATUS_FAIL)
+    }
+    /// Status 0 with the reply area untouched: the cases that only copy when
+    /// they have a pointer (2002 0x2e nodpl, 0x2f l2_report_mh).
+    fn null() -> Self {
         Self {
             status: STATUS_FAIL,
             data: Vec::new(),
@@ -360,7 +367,7 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
                 rec[..7].copy_from_slice(&call);
                 Reply::ok(rec)
             }
-            None => Reply::fail(),
+            None => Reply::null(),
         },
 
         // check_node: status 0, no data = "no node module" (FLEXCTL: status =
@@ -407,7 +414,8 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         //   clients must not use it; api-flxapi32-structs.md server §1).
         // * 0x2e nodpl: the node module's frame queue; FluxNet reports node mode
         //   off (check_node = 0), so there is never a node frame.
-        cmd::VERSION | cmd::NODPL => Reply::fail(),
+        cmd::VERSION => Reply::fail(),
+        cmd::NODPL => Reply::null(),
 
         // The channel-driver queries of the 2002 FLEXCTL. In the kernel each
         // channel 0..14 is a loaded driver DLL (`flexnet_driver`), 15 the local
@@ -551,14 +559,14 @@ mod tests {
     }
 
     #[test]
-    fn empty_queues_answer_status_0_without_data() {
+    fn empty_queues_answer_status_0_and_a_zero_dword() {
         let mut core = MockCore::default(); // nothing queued
         for (c, req) in [
             (cmd::L2_GET_I, &[1u8, 0][..]),
             (cmd::L2_GET_MONITOR, &[][..]),
         ] {
             let r = dispatch(c, req, &mut core);
-            assert_eq!((r.status, r.data.len()), (STATUS_FAIL, 0), "cmd {c:#x}");
+            assert_eq!((r.status, r.data), (STATUS_FAIL, vec![0; 4]), "cmd {c:#x}");
         }
     }
 
@@ -588,7 +596,11 @@ mod tests {
         assert_eq!(&rec[..4], &[1, 2, 3, 0]);
         let mut core = MockCore::default();
         let r = dispatch(cmd::L2_GET_MONITOR, &[], &mut core);
-        assert_eq!((r.status, r.data.len()), (STATUS_FAIL, 0), "nothing queued");
+        assert_eq!(
+            (r.status, r.data),
+            (STATUS_FAIL, vec![0; 4]),
+            "nothing queued"
+        );
     }
 
     #[test]
@@ -711,11 +723,12 @@ mod tests {
     #[test]
     fn version_nodpl_answer_status_0_drvsegs_has_no_case() {
         let mut core = MockCore::default();
-        for c in [cmd::VERSION, cmd::NODPL] {
+        // version: status 0 and its dword; nodpl: status 0, reply untouched
+        for (c, len) in [(cmd::VERSION, 4), (cmd::NODPL, 0)] {
             let r = dispatch(c, &[0, 0], &mut core);
             assert_eq!(
                 (r.status, r.data.len(), r.keep_status),
-                (STATUS_FAIL, 0, false),
+                (STATUS_FAIL, len, false),
                 "cmd {c:#x}"
             );
         }
