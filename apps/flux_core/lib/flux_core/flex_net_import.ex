@@ -37,21 +37,44 @@ defmodule FluxCore.FlexNetImport do
   documented API. A config migrated by a 64-bit `regedit` import lands in the
   native path instead.
 
+  **UAC virtualization (measured).** FLEXCTL is a legacy 32-bit program without
+  a manifest, so when it runs **non-elevated** (the normal double-click case)
+  Windows virtualizes its `HKLM` writes into the user's VirtualStore: the whole
+  config lands in
+  `HKCU\\Software\\Classes\\VirtualStore\\MACHINE\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32`,
+  and a non-elevated kernel reads it back from there. Run elevated, it writes
+  `HKLM\\SOFTWARE\\WOW6432Node\\FlexNet` and does not see the VirtualStore copy
+  (oracle stage 1, analysis repo
+  `qemu/test-reports/2026-11-05-win11-arm64-oracle-stage1.md`, Windows 11 ARM64).
+  The VirtualStore is per user: the importer finds it for the user it runs as
+  (the installer elevates the same user in admin-approval mode; another admin
+  account has its own `HKCU`).
+
   `read_registry/1` therefore checks, in order (`registry_paths/0`):
 
-    1. `HKLM\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32` (the 32-bit view), and
-    2. `HKLM\\SOFTWARE\\FlexNet\\Drv32` (the native view; the only one on 32-bit
-       Windows),
+    1. `HKCU\\Software\\Classes\\VirtualStore\\MACHINE\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32`
+       (what a non-elevated FlexNet writes and uses; measured),
+    2. `HKLM\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32` (the 32-bit view; elevated
+       FlexNet; measured),
+    3. `HKLM\\SOFTWARE\\FlexNet\\Drv32` (the native view; the only one on 32-bit
+       Windows), and
+    4. `HKCU\\Software\\Classes\\VirtualStore\\MACHINE\\SOFTWARE\\FlexNet\\Drv32`
+       (the VirtualStore of a 32-bit Windows; _inferred_, not measured),
 
-  and imports the first that has channels. The chosen path is reported by
+  and imports the first that has channels; the others with channels are
+  reported (`also_found`). The chosen path is reported by
   `cli_import/2` and recorded in the TOML header. The selection
   (`select_source/1`) is pure, and the reader is injectable, so both are tested
   off-Windows.
   """
 
+  @vstore_wow {"HKCU\\Software\\Classes\\VirtualStore\\MACHINE\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32",
+               ~c"\\hkcu\\Software\\Classes\\VirtualStore\\MACHINE\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32"}
   @wow6432 {"HKLM\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32",
             ~c"\\hklm\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32"}
   @native {"HKLM\\SOFTWARE\\FlexNet\\Drv32", ~c"\\hklm\\SOFTWARE\\FlexNet\\Drv32"}
+  @vstore_native {"HKCU\\Software\\Classes\\VirtualStore\\MACHINE\\SOFTWARE\\FlexNet\\Drv32",
+                  ~c"\\hkcu\\Software\\Classes\\VirtualStore\\MACHINE\\SOFTWARE\\FlexNet\\Drv32"}
 
   @typedoc "A decoded FlexNet channel: `%{channel: n, values: %{name => value}}`."
   @type channel :: %{channel: non_neg_integer(), values: map()}
@@ -97,11 +120,12 @@ defmodule FluxCore.FlexNetImport do
 
   @doc """
   The registry paths searched for FlexNet channels, in preference order, as
-  `{display_path, win32reg_key}`: the 32-bit view (`WOW6432Node`), then the
-  native path. See the moduledoc for why.
+  `{display_path, win32reg_key}`: the user's VirtualStore copy of the 32-bit
+  view, the 32-bit view (`WOW6432Node`), the native path, and the VirtualStore
+  copy of the native path. See the moduledoc for why.
   """
   @spec registry_paths() :: [{String.t(), charlist()}]
-  def registry_paths, do: [@wow6432, @native]
+  def registry_paths, do: [@vstore_wow, @wow6432, @native, @vstore_native]
 
   @doc """
   Read FlexNet's channels from the registry, checking every `registry_paths/0`

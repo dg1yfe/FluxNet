@@ -96,8 +96,10 @@ defmodule FluxCore.FlexNetImportTest do
   end
 
   describe "registry path selection (32-bit WOW6432Node view vs native)" do
+    @vstore "HKCU\\Software\\Classes\\VirtualStore\\MACHINE\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32"
     @wow "HKLM\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32"
     @native "HKLM\\SOFTWARE\\FlexNet\\Drv32"
+    @vstore_native "HKCU\\Software\\Classes\\VirtualStore\\MACHINE\\SOFTWARE\\FlexNet\\Drv32"
 
     # A fake :win32reg reader: `by_path` maps a display path to its read result;
     # unlisted paths read as empty (no FlexNet key there).
@@ -108,10 +110,23 @@ defmodule FluxCore.FlexNetImportTest do
 
     defp kiss(n), do: %{channel: n, values: %{"DLL" => "KISS.DLL", "Port" => "COM#{n + 1}"}}
 
-    test "searches WOW6432Node first, then the native path, with the exact keys" do
-      assert [{@wow, wow_key}, {@native, native_key}] = FlexNetImport.registry_paths()
+    test "searches the VirtualStore, WOW6432Node, native, native VirtualStore, with the exact keys" do
+      assert [
+               {@vstore, vs_key},
+               {@wow, wow_key},
+               {@native, native_key},
+               {@vstore_native, vsn_key}
+             ] =
+               FlexNetImport.registry_paths()
+
+      assert vs_key ==
+               ~c"\\hkcu\\Software\\Classes\\VirtualStore\\MACHINE\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32"
+
       assert wow_key == ~c"\\hklm\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32"
       assert native_key == ~c"\\hklm\\SOFTWARE\\FlexNet\\Drv32"
+
+      assert vsn_key ==
+               ~c"\\hkcu\\Software\\Classes\\VirtualStore\\MACHINE\\SOFTWARE\\FlexNet\\Drv32"
 
       me = self()
 
@@ -123,10 +138,38 @@ defmodule FluxCore.FlexNetImportTest do
       )
 
       # read in preference order, once each
-      assert [^wow_key, ^native_key] =
-               for(_ <- 1..2, do: receive(do: ({:read, k} -> k), after: (0 -> :missing)))
+      assert [^vs_key, ^wow_key, ^native_key, ^vsn_key] =
+               for(_ <- 1..4, do: receive(do: ({:read, k} -> k), after: (0 -> :missing)))
 
       refute_received {:read, _}
+    end
+
+    # Oracle stage 1 (analysis qemu/test-reports/2026-11-05-win11-arm64-oracle-
+    # stage1/captures/registry-nonelevated.txt): a non-elevated FLEXCTL wrote its
+    # AXIP channel only to the VirtualStore. These are the measured values.
+    test "the measured non-elevated config in the VirtualStore is imported (axip)" do
+      measured = %{
+        channel: 0,
+        values: %{
+          "DLL" => "C:\\FlexNet\\AXIP.DLL",
+          "Channels" => 1,
+          "Port" => <<0x00, 0x5D>>,
+          "Destinations" => <<0x7F, 0x00, 0x00, 0x01>>,
+          "Destination Ports" => <<0x27, 0x6E>>,
+          "Modes" => <<0x00, 0x00>>
+        }
+      }
+
+      r = reader(%{@vstore => {:ok, [measured]}, @wow => {:ok, [kiss(1)]}})
+
+      assert {:ok, %{channels: [^measured], source: @vstore, also_found: [@wow]}} =
+               FlexNetImport.read_registry(reader: r)
+
+      assert {:ok, toml, @vstore} = FlexNetImport.run(reader: r)
+      {:ok, cfg} = Toml.decode(toml)
+
+      assert [%{"id" => 0, "type" => "axudp", "port" => 93, "peers" => ["127.0.0.1:10094"]}] =
+               cfg["port"]
     end
 
     test "keys only under WOW6432Node are imported (the Chekov case)" do
@@ -213,13 +256,15 @@ defmodule FluxCore.FlexNetImportTest do
     end
 
     @tag :tmp_dir
-    test "cli_import/2 lists both searched paths when nothing is found", %{tmp_dir: dir} do
+    test "cli_import/2 lists every searched path when nothing is found", %{tmp_dir: dir} do
       path = Path.join(dir, "station.toml")
 
       out =
         ExUnit.CaptureIO.capture_io(fn -> FlexNetImport.cli_import(path, reader: reader(%{})) end)
 
-      assert out =~ "No FlexNet config in the registry (checked #{@wow}, #{@native})"
+      assert out =~
+               "No FlexNet config in the registry (checked #{@vstore}, #{@wow}, #{@native}, #{@vstore_native})"
+
       refute File.exists?(path)
     end
   end
