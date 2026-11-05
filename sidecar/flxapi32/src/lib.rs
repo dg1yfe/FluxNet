@@ -130,6 +130,13 @@ fn call(cmd: u8, req: &[u8], out: &mut [u8]) -> bool {
     mailbox::call(cmd, req, out) != 0
 }
 
+/// One mailbox call for a **void** export; `true` = the server answered. A void
+/// handler leaves the status untouched (as the original kernels do), so the status
+/// says nothing here and must not be logged as a failure.
+fn call_void(cmd: u8, req: &[u8]) -> bool {
+    mailbox::call_answered(cmd, req, &mut []).is_some()
+}
+
 /// Bytes of a NUL-terminated C string (without the NUL), bounded.
 unsafe fn cbytes(p: *const u8, max: usize) -> Vec<u8> {
     let mut v = Vec::new();
@@ -220,15 +227,15 @@ pub extern "C" fn ax_init() -> u32 {
 /// `void ax_exit(void)` (cmd 0x01).
 #[no_mangle]
 pub extern "C" fn ax_exit() {
-    let ok = call(0x01, &[], &mut []);
-    trace!("ax_exit() ok={ok}");
+    let answered = call_void(0x01, &[]);
+    trace!("ax_exit() answered={answered}");
 }
 
 /// `void appl_watchdog(u16)` (cmd 0x0E, `{u16}`).
 #[no_mangle]
 pub extern "C" fn appl_watchdog(v: u16) {
-    let ok = call(0x0E, &v.to_le_bytes(), &mut []);
-    trace!("appl_watchdog({v}) ok={ok}");
+    let answered = call_void(0x0E, &v.to_le_bytes());
+    trace!("appl_watchdog({v}) answered={answered}");
 }
 
 /// `char *l2_version(void)` (cmd 0x03) — the kernel version string Paxon shows as
@@ -351,8 +358,8 @@ pub extern "C" fn l2_bef(func: u8, val: u16) {
     let mut req = [0u8; 16];
     req[0] = func;
     req[1..3].copy_from_slice(&val.to_le_bytes());
-    let ok = call(0x19, &req, &mut []);
-    trace!("l2_bef(func={func}, qso={val}) ok={ok}");
+    let answered = call_void(0x19, &req);
+    trace!("l2_bef(func={func}, qso={val}) answered={answered}");
 }
 
 /// `void l2_resp_dm(FRAME*)` (cmd 0x1B, descriptor in a 512-byte request).
@@ -360,8 +367,8 @@ pub extern "C" fn l2_bef(func: u8, val: u16) {
 pub extern "C" fn l2_resp_dm(d: *const u8) {
     let mut req = unsafe { read_n(d, FRAME_LEN) };
     req.resize(0x200, 0);
-    let ok = call(0x1B, &req, &mut []);
-    trace!("l2_resp_dm() ok={ok}");
+    let answered = call_void(0x1B, &req);
+    trace!("l2_resp_dm() answered={answered}");
 }
 
 /// `u16 l2_check_path(char *src, char *dst)` (cmd 0x04): request
@@ -409,9 +416,9 @@ pub extern "C" fn l2_send_frame(qso: u16, rec: *const u8) {
     let mut req = qso.to_le_bytes().to_vec();
     req.extend_from_slice(&unsafe { read_n(rec, 259) });
     req.resize(0x400, 0);
-    let ok = call(0x17, &req, &mut []);
+    let answered = call_void(0x17, &req);
     trace!(
-        "l2_send_frame(qso={qso}, rec[0..8]={}) ok={ok}",
+        "l2_send_frame(qso={qso}, rec[0..8]={}) answered={answered}",
         log::bytes(&req[2..10])
     );
 }
@@ -422,8 +429,8 @@ pub extern "C" fn l2_send_char(qso: u16, ch: u8) {
     let mut req = [0u8; 16];
     req[0..2].copy_from_slice(&qso.to_le_bytes());
     req[2] = ch;
-    let ok = call(0x0A, &req, &mut []);
-    trace!("l2_send_char(qso={qso}, {ch:#04x}) ok={ok}");
+    let answered = call_void(0x0A, &req);
+    trace!("l2_send_char(qso={qso}, {ch:#04x}) answered={answered}");
 }
 
 /// `void l2_puts(u16 qso, char *str)` (cmd 0x09): request
@@ -434,8 +441,11 @@ pub extern "C" fn l2_puts(qso: u16, s: *const u8) {
     let mut req = qso.to_le_bytes().to_vec();
     req.extend_from_slice(&text);
     req.push(0);
-    let ok = call(0x09, &req, &mut []);
-    trace!("l2_puts(qso={qso}, \"{}\") ok={ok}", log::bytes(&text));
+    let answered = call_void(0x09, &req);
+    trace!(
+        "l2_puts(qso={qso}, \"{}\") answered={answered}",
+        log::bytes(&text)
+    );
 }
 
 /// `void l2_printf(u16 qso, char *fmt, …)`: `wvsprintfA` into 1024 B,
@@ -465,8 +475,8 @@ pub extern "C" fn l2_set_pid(qso: u16, pid: u8) {
     let mut req = [0u8; 16];
     req[0..2].copy_from_slice(&qso.to_le_bytes());
     req[2] = pid;
-    let ok = call(0x1C, &req, &mut []);
-    trace!("l2_set_pid(qso={qso}, {pid:#04x}) ok={ok}");
+    let answered = call_void(0x1C, &req);
+    trace!("l2_set_pid(qso={qso}, {pid:#04x}) answered={answered}");
 }
 
 /// `u8 l2_tx_frame(FRAME*)` (cmd 0x15): the descriptor with the
@@ -807,8 +817,8 @@ pub extern "C" fn l1_init() -> u8 {
 /// `void l1_sp(void)` (cmd 0x37, newer build).
 #[no_mangle]
 pub extern "C" fn l1_sp() {
-    let ok = call(0x37, &[], &mut []);
-    trace!("l1_sp() ok={ok}");
+    let answered = call_void(0x37, &[]);
+    trace!("l1_sp() answered={answered}");
 }
 
 /// `u8 set_chmode(u8 chan, u16 mode, u16 baud)` (cmd 0x1F, `{chan@0; mode@1;
@@ -832,8 +842,8 @@ pub extern "C" fn set_chmode(chan: u8, mode: u16, baud: u16) -> u8 {
 /// `void set_txdelay(u8 chan, u8 txd)` (cmd 0x20, `{chan; txd}`, inlen 3).
 #[no_mangle]
 pub extern "C" fn set_txdelay(chan: u8, txd: u8) {
-    let ok = call(0x20, &[chan, txd, 0], &mut []);
-    trace!("set_txdelay({chan}, {txd}) ok={ok}");
+    let answered = call_void(0x20, &[chan, txd, 0]);
+    trace!("set_txdelay({chan}, {txd}) answered={answered}");
 }
 
 /// `void calibrate(u8 chan, u8 minutes)` (cmd 0x21, `{chan; min}` in 16 B).
@@ -842,8 +852,8 @@ pub extern "C" fn calibrate(chan: u8, minutes: u8) {
     let mut req = [0u8; 16];
     req[0] = chan;
     req[1] = minutes;
-    let ok = call(0x21, &req, &mut []);
-    trace!("calibrate({chan}, {minutes}) ok={ok}");
+    let answered = call_void(0x21, &req);
+    trace!("calibrate({chan}, {minutes}) answered={answered}");
 }
 
 /// `void l2_set_link(u16 a, u16 b)` (cmd 0x35, `{u16 a; u16 b}` in 16 B).
@@ -852,8 +862,8 @@ pub extern "C" fn l2_set_link(a: u16, b: u16) {
     let mut req = [0u8; 16];
     req[0..2].copy_from_slice(&a.to_le_bytes());
     req[2..4].copy_from_slice(&b.to_le_bytes());
-    let ok = call(0x35, &req, &mut []);
-    trace!("l2_set_link({a}, {b}) ok={ok}");
+    let answered = call_void(0x35, &req);
+    trace!("l2_set_link({a}, {b}) answered={answered}");
 }
 
 // ---- monitor (trace) ---------------------------------------------------------------------------
@@ -935,8 +945,8 @@ pub extern "C" fn l2_ack_monitor() {
 #[no_mangle]
 pub extern "C" fn l2_clr_monitor() {
     unsafe { (*MONITOR.0.get()).cached = false };
-    let ok = call(0x10, &[], &mut []);
-    trace!("l2_clr_monitor() ok={ok}");
+    let answered = call_void(0x10, &[]);
+    trace!("l2_clr_monitor() answered={answered}");
 }
 
 // ---- newer-build (NT) config exports ---------------------------------------------------------
@@ -1375,5 +1385,30 @@ pub extern "C" fn axr_chk() {
         if cur != st.last_saved {
             st.last_saved = cur; // (AXR.FPR save omitted)
         }
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod void_call_tests {
+    use super::*;
+    use crate::mailbox::test_server;
+
+    /// A void handler answers but leaves the status untouched (the server's
+    /// previous status, here 0): the void export counts that as answered, while
+    /// the status-based `call` reads it as a failure (the old `ok=false` log).
+    #[test]
+    fn void_handler_counts_as_answered() {
+        test_server::install(Box::new(|_cmd, _req| None));
+        assert!(call_void(0x19, &[4, 3, 0]));
+        assert!(!call(0x19, &[4, 3, 0], &mut []));
+        test_server::uninstall();
+    }
+
+    /// No server at all: not answered.
+    #[test]
+    fn no_server_is_not_answered() {
+        test_server::uninstall();
+        assert!(!call_void(0x19, &[4, 3, 0]));
+        assert_eq!(mailbox::call_answered(0x19, &[4, 3, 0], &mut []), None);
     }
 }
