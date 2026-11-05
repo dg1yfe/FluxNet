@@ -225,8 +225,8 @@ defmodule FluxCore.L2.LinkTest do
   end
 
   describe "the owner's end ends the link" do
-    test "a connected link sends DM and stops; an idle one just stops" do
-      for {up?, frames} <- [{true, [:dm]}, {false, []}] do
+    test "a connected link sends DISC and stops; an idle one just stops" do
+      for {up?, frames} <- [{true, [:disc]}, {false, []}] do
         test_pid = self()
         owner = spawn(fn -> receive do: (:go -> :ok) end)
 
@@ -258,11 +258,74 @@ defmodule FluxCore.L2.LinkTest do
     end
   end
 
+  defp peer_loop(a) do
+    receive do
+      {:tx, b} ->
+        with {:ok, %Frame{type: :disc}} <- Frame.decode(b) do
+          ua = %{Frame.ua(true) | dest: Address.parse("A"), src: Address.parse("B")}
+          Link.deliver(a, Frame.encode(ua))
+        end
+
+        peer_loop(a)
+    end
+  end
+
   defp drain(acc \\ []) do
     receive do
       m -> drain([m | acc])
     after
       50 -> Enum.reverse(acc)
+    end
+  end
+
+  describe "an orderly owner shutdown (X2)" do
+    test "a link stopped with its supervisor-style :shutdown parent sends DISC" do
+      test_pid = self()
+
+      parent =
+        spawn(fn ->
+          {:ok, a} =
+            Link.start_link(local: "A", remote: "B", tx: fn b -> send(test_pid, {:tx, b}) end)
+
+          send(test_pid, {:link, a})
+          receive do: (:stop -> exit(:shutdown))
+        end)
+
+      assert_receive {:link, a}, 500
+      ref = Process.monitor(a)
+      sabm = %{Frame.sabm(true) | dest: Address.parse("A"), src: Address.parse("B")}
+      Link.deliver(a, Frame.encode(sabm))
+      assert_receive {:tx, _ua}, 500
+      send(parent, :stop)
+      assert_receive {:DOWN, ^ref, :process, ^a, _}, 1_000
+      assert [:disc] == for({:tx, b} <- drain(), do: elem(Frame.decode(b), 1).type)
+    end
+
+    test "disconnect_all/2 sends DISC and returns once the UA is in" do
+      # a peer that answers a DISC with UA
+      peer =
+        spawn(fn ->
+          receive do
+            {:link, a} -> peer_loop(a)
+          end
+        end)
+
+      {:ok, a} =
+        Link.start_link(
+          local: "A",
+          remote: "B",
+          owner: self(),
+          tx: fn b -> send(peer, {:tx, b}) end
+        )
+
+      send(peer, {:link, a})
+      sabm = %{Frame.sabm(true) | dest: Address.parse("A"), src: Address.parse("B")}
+      Link.deliver(a, Frame.encode(sabm))
+      assert_receive {:l2, ^a, :connected}, 500
+      assert :ok == Link.disconnect_all([a, nil], 1_000)
+      assert Link.state(a) == :disconnected
+      # nothing to do for a link that is not up
+      assert :ok == Link.disconnect_all([a], 100)
     end
   end
 

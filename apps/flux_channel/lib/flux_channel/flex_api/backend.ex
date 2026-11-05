@@ -23,5 +23,8 @@ defmodule FluxChannel.FlexApi.Backend do
   @callback handle_info(msg :: term(), state()) ::
               {[FluxChannel.FlexApi.Protocol.push()], state()}
 
-  @optional_callbacks handle_info: 2
+  @doc "The gateway is stopping: close what the backend holds (optional)."
+  @callback shutdown(state()) :: :ok
+
+  @optional_callbacks handle_info: 2, shutdown: 1
 end

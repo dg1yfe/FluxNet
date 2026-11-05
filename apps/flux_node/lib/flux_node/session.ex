@@ -23,6 +23,8 @@ defmodule FluxNode.Session do
 
   @impl true
   def init(opts) do
+    # so terminate/2 runs on a station stop and can close the links in order
+    Process.flag(:trap_exit, true)
     node_call = Keyword.fetch!(opts, :node_call)
     remote = Keyword.fetch!(opts, :remote)
     tx = Keyword.fetch!(opts, :tx)
@@ -65,6 +67,14 @@ defmodule FluxNode.Session do
   end
 
   def handle_info(_msg, s), do: {:noreply, s}
+
+  @impl true
+  # The session ends (BYE, the user's disconnect, or a station stop): DISC every
+  # link that is still up and wait briefly for the UAs (Sulu's x64 test, X2).
+  def terminate(_reason, s) do
+    Link.disconnect_all([s.user, s.out], 2_000)
+    :ok
+  end
 
   # ---- events from the user link ----------------------------------------------
   defp from_user(:connected, s) do

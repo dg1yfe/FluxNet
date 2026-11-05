@@ -406,7 +406,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   # :disconnected, it would answer the next SABM to that address with UA by itself.
   defp stop_link(link) do
     Process.unlink(link)
-    :gen_statem.stop(link)
+    Link.release(link)
   catch
     :exit, _ -> :ok
   end
@@ -603,6 +603,14 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     end
 
     tap_loop(owner, port, mod, ch)
+  end
+
+  @impl true
+  # The station stops: DISC every connected QSO and wait briefly for the UAs
+  # (Sulu's x64 test, X2: a stopped station left its peer polling).
+  def shutdown(state) do
+    state.links |> Map.keys() |> Link.disconnect_all(2_000)
+    :ok
   end
 
   @impl true

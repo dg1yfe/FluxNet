@@ -364,6 +364,18 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     end
   end
 
+  test "shutdown (the station stops) disconnects every connected QSO (X2)", %{
+    bstate: bstate,
+    peer: peer
+  } do
+    {[{:link_state, 1, 2}], bstate} =
+      LinkBackend.handle_action({:connect, 1, 0, "DB0PR", meta("DB0ME")}, bstate)
+
+    {[{:link_state, 1, 5}], bstate} = feed_backend(bstate, peer)
+    assert :ok == LinkBackend.shutdown(bstate)
+    assert Link.state(peer) == :disconnected, "the peer got DISC (and answered UA)"
+  end
+
   test "abort (l2_bef func 3) sends DM and reports the QSO disconnected", %{
     bstate: bstate,
     peer: peer

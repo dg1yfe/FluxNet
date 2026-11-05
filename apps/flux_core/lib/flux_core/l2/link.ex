@@ -30,8 +30,10 @@ defmodule FluxCore.L2.Link do
   `notify_tx: true` `{:tx_status, backlog, flags}` whenever the send backlog
   (queued + unacknowledged I-frames) or the REJ/peer-busy flags change.
 
-  A link monitors its owner and stops when the owner ends (sending DM first if
-  it is connected), so no orphaned link keeps answering for its address.
+  A link monitors its owner and stops when the owner ends, so no orphaned link
+  keeps answering for its address; a link that is up sends DISC as it goes
+  (`terminate/3`). `disconnect_all/2` lets an owner close its links in order
+  before it stops.
 
   ## Config (`start_link/1` opts)
     * `:local` / `:remote` — `"CALL[-SSID]"` (required)
@@ -118,6 +120,12 @@ defmodule FluxCore.L2.Link do
   `{:disconnected, :abort}`.
   """
   def abort(link), do: :gen_statem.cast(link, :abort)
+
+  @doc """
+  Release the link locally and stop it: no frame is sent, the peer is not told
+  (FlexNet `l2_bef` func 6). Returns once the link has stopped.
+  """
+  def release(link), do: :gen_statem.stop(link, {:shutdown, :release}, 5_000)
   @doc "Feed a received on-air AX.25 frame (called by the channel)."
   def deliver(link, bytes) when is_binary(bytes), do: :gen_statem.cast(link, {:rx, bytes})
   def state(link), do: :gen_statem.call(link, :state)
@@ -153,6 +161,10 @@ defmodule FluxCore.L2.Link do
     # after its owner ended, a link stays attached in its channel and answers
     # the next SABM to its address with UA on its own.
     if data.owner != self(), do: Process.monitor(data.owner)
+    # Trap exits so terminate/3 runs when the owner (the start_link parent)
+    # shuts down: a link that is up then sends DISC instead of vanishing
+    # silently (Sulu's x64 test, X2: a stopped station left its peer polling).
+    Process.flag(:trap_exit, true)
 
     {:ok, :disconnected, data}
   end
@@ -593,9 +605,55 @@ defmodule FluxCore.L2.Link do
   defp put_state_data({:next_state, s, _, a}, d), do: {:next_state, s, d, a}
 
   # The owner ended: stop. A link that is up first tells the peer with DM.
-  defp owner_gone(data, up?) do
-    if up?, do: tx(data, Frame.dm(true))
-    {:stop, :normal, data}
+  defp owner_gone(data, _up?), do: {:stop, :normal, data}
+
+  @impl true
+  # Ending while up (the owner ended or shut down, a supervisor stopped us):
+  # tell the peer with one DISC. No wait for its UA here; an orderly owner
+  # waits with disconnect_all/2 first.
+  def terminate({:shutdown, :release}, _state, _data), do: :ok
+
+  def terminate(_reason, state, data) when state in [:connected, :timer_recovery] do
+    tx(data, Frame.disc(true))
+    :ok
+  end
+
+  def terminate(_reason, _state, _data), do: :ok
+
+  @doc """
+  For an owner that is shutting down: disconnect every given link that is up
+  and wait (at most `timeout_ms` in all) for their `{:disconnected, _}`
+  notifications, so the peers get DISC and can answer UA. Links that are not
+  up, or already gone, are skipped. Call it from the owner (it receives the
+  notifications).
+  """
+  def disconnect_all(links, timeout_ms \\ 2_000) do
+    up =
+      for link <- links, is_pid(link), up?(link) do
+        disconnect(link)
+        link
+      end
+
+    deadline = System.monotonic_time(:millisecond) + timeout_ms
+    await_disconnected(up, deadline)
+  end
+
+  defp up?(link) do
+    state(link) in [:connected, :timer_recovery]
+  catch
+    :exit, _ -> false
+  end
+
+  defp await_disconnected([], _deadline), do: :ok
+
+  defp await_disconnected(links, deadline) do
+    left = max(deadline - System.monotonic_time(:millisecond), 0)
+
+    receive do
+      {:l2, link, {:disconnected, _}} -> await_disconnected(List.delete(links, link), deadline)
+    after
+      left -> :timeout
+    end
   end
 
   # Queue a payload as I-frames of at most :paclen info bytes each (N1). The

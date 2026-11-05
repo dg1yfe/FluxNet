@@ -22,6 +22,8 @@ defmodule FluxChannel.FlexApi.Gateway do
 
   @impl true
   def init(opts) do
+    # so terminate/2 runs on a station stop: the backend closes its links
+    Process.flag(:trap_exit, true)
     exe = Keyword.fetch!(opts, :executable)
     mod = Keyword.fetch!(opts, :backend)
     {:ok, bstate} = mod.init(Keyword.get(opts, :backend_opts, []))
@@ -79,5 +81,11 @@ defmodule FluxChannel.FlexApi.Gateway do
     {push_bodies, bstate} = Dispatch.on_info(msg, s.mod, s.bstate)
     Enum.each(push_bodies, &Port.command(port, &1))
     {:noreply, %{s | bstate: bstate}}
+  end
+
+  @impl true
+  def terminate(_reason, %{mod: mod, bstate: bstate}) do
+    if function_exported?(mod, :shutdown, 1), do: mod.shutdown(bstate)
+    :ok
   end
 end
