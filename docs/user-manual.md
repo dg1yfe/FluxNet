@@ -640,6 +640,50 @@ marks the "has-been-repeated" bit and re-sends it. Marking that bit is what natu
 
 ---
 
+### 6.4 FlexNet apps and the `[flexapi]` profile
+
+The `[flexapi]` section runs the FlexNet-API shim (`flux_flexapi`), so that unmodified FlexNet apps
+(Paxon, flextalk, …) can use the station. Its `profile` decides where the shim's Windows objects
+(the shared memory, the mutexes, the events) live, and so which apps and sessions can find it.
+
+| `profile` | Object names | Original scheme | Who can attach |
+|---|---|---|---|
+| `"nt"` | `Global\`-prefixed, visible to all sessions | the 2002 kernel (`flexnet.dll`) | the 2002 `Flxapi32.dll`, which expects these names. **Required when the station runs as a Windows service** (session 0) |
+| `"legacy"` | bare, local to the station's own desktop session | the 2000 kernel (FLEXCTL) | apps in the **same** desktop session. The original **2000** `Flxapi32.dll` attaches only to this one |
+
+FluxNet's own `flxapi32.dll` (installed with "Support FlexNet apps") tries `nt`, then a legacy station
+in session 0 (`global-legacy`), then the local names. So it finds the station under either profile.
+
+**The norm is `nt`.** `legacy` is for old setups, such as a desktop station used with the original
+2000 `Flxapi32.dll`.
+
+**What the installer does:**
+- A service install ("Run as a Windows service") writes `profile = "nt"`. On an upgrade it also
+  switches an existing `[flexapi]` section to `"nt"` and logs the old line.
+- A tray-only install writes `profile = "legacy"`.
+- Unticking the service on a later upgrade does **not** switch the profile back.
+- Without a `profile` line, the station uses `"legacy"`.
+
+**Caveat: going from the service back to a tray/desktop station.**
+- A station started in a desktop session **without admin rights** cannot create the `Global\`
+  shared memory: outside session 0 that needs SeCreateGlobalPrivilege. This comes from the analysis
+  of Windows' namespace rules (`sidecar/flux_flexapi/README.md`) and is **not verified live**.
+- With `profile = "nt"` left in place, FlexNet apps then report "Kernel nicht geladen".
+- So when you stop using the service and run the station from the tray launcher or `start.bat`,
+  edit `station.toml` yourself:
+
+```toml
+[flexapi]
+executable = 'C:\Program Files\FluxNet\flux_flexapi.exe'
+profile = "legacy"
+```
+
+Going back to the service later, set `profile = "nt"` again (or let the installer do it by ticking
+"Run as a Windows service").
+
+Installer details, including the VirtualStore and `Home` handling: [`dist/README.md`](../dist/README.md)
+("Upgrading: the FlexNet-API shim and the service").
+
 ## 7. Running a node (the optional `flux_node` app)
 
 `flux_node` is FluxNet's optional **node / BBS personality** — the analogue of loading `FLXNOD32.DLL`

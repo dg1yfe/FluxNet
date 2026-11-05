@@ -172,7 +172,8 @@ FlexNet is detected) appends a `[flexapi]` section to `station.toml` so the stat
 runs the FlexNet-API server (`flux_flexapi.exe`). Without it a FlexNet app finds no
 server ("Kernel nicht geladen"). The profile is `nt` when the service component is
 also chosen (Global\ names, session 0) and `legacy` otherwise (the tray/desktop
-station, in your session). See `sidecar/flux_flexapi/README.md` for the namespace
+station, in your session). See [user manual §6.4](../docs/user-manual.md#64-flexnet-apps-and-the-flexapi-profile)
+for what the profiles mean, and `sidecar/flux_flexapi/README.md` for the namespace
 rules. An existing `[flexapi]` section is left untouched. The station-only default
 (no component) runs no shim.
 
@@ -182,9 +183,12 @@ On an upgrade, "Support FlexNet apps" starts ticked when the existing `station.t
 `[flexapi]` section. If you tick **"Run as a Windows service"**, the installer sets that section's
 `profile` to `"nt"`, the profile the service needs in session 0 (Global\ names). A fresh service
 install writes the same. It replaces a `profile` line that is not already `"nt"`, or adds one, and
-logs the old line in the installer's details. The rest of `station.toml` is left as it is. Going the
-other way (unticking the service on a later upgrade) leaves the profile alone. For a tray/desktop
-station set `profile = "legacy"` by hand, since a normal user cannot run the `nt` profile.
+logs the old line in the installer's details. The rest of `station.toml` is left as it is.
+
+Unticking the service on a later upgrade does **not** switch the profile back; `nt` is the norm. If
+you then run the station from the tray without admin rights, set `profile = "legacy"` in
+`station.toml` yourself, otherwise FlexNet apps report "Kernel nicht geladen". What the two profiles
+are, and the exact lines: [user manual §6.4](../docs/user-manual.md#64-flexnet-apps-and-the-flexapi-profile).
 
 #### FlexNet apps still loading the old `flxapi32.dll`
 
