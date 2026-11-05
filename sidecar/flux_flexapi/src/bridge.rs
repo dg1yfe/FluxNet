@@ -137,6 +137,16 @@ pub struct State {
     /// Incoming connects given a QSO number but not yet accepted or refused:
     /// qso -> the core's `ref`.
     pending_in: HashMap<u16, u16>,
+    /// QSOs from `l2_init_qso` that `l2_bef(1)` has not connected yet: qso ->
+    /// the request's mode byte.
+    pending_connect: HashMap<u16, u8>,
+    /// Released QSOs (`l2_bef(6)`, descriptor mode 0): the kernel's "torn
+    /// down" `QSO+8`; `l2_get_qnum` and `l2_stat` skip them.
+    torn_down: std::collections::HashSet<u16>,
+    /// Creation order of each QSO: the kernel's QSO list is newest first, and
+    /// `l2_get_qnum` returns the first match.
+    qso_seq: HashMap<u16, u64>,
+    seq: u64,
 }
 
 /// Monitor slots: up to 20 in flexnet.dll 2002 (29 bytes each at `0x1000ac80`).
@@ -203,10 +213,10 @@ struct HeardEntry {
 /// while it is full (`FUN_10007630`: `if (count < 100) malloc`).
 pub const MAX_HEARD: usize = 100;
 
-/// Heard entries older than `0x708` ticks (180 s at 100 ms) are dropped
-/// (`FUN_100063b0`). The kernel runs that sweep once per 6000-tick (10 min)
-/// statistics window; here they are dropped whenever the list is touched, so an
-/// old entry can go sooner than in the original.
+/// Heard entries are dropped `0x708` ticks (180 s at 100 ms) after they were
+/// last heard (`FUN_100063b0`). The kernel sweeps one port per 15 ticks, so each
+/// port about every 25 s (_inferred_ timing); here the list is aged whenever it
+/// is touched, so an entry can go up to that much sooner than in the original.
 pub const HEARD_MAX_AGE: Duration = Duration::from_secs(180);
 
 /// Number of listen slots: flexnet.dll's table `DAT_1000aee0` is 20 × 0x18 B
@@ -291,34 +301,73 @@ impl State {
     fn set_link_state(&mut self, qso: u16, st: u8) {
         self.link_state.insert(qso, st);
     }
-    fn open_qso(&mut self, qso: u16, d: &[u8]) {
-        let mut stored = [0u8; FRAME_DESC_LEN];
-        let n = d.len().min(FRAME_DESC_LEN);
-        stored[..n].copy_from_slice(&d[..n]);
-        self.qso_desc.insert(qso, stored);
-        // Like the original kernel, the QSO is "connecting" as soon as
-        // l2_init_qso returns; the core confirms (2) or reports the outcome.
-        self.link_state.insert(qso, link::CONNECTING);
-    }
-    /// A live QSO (connecting or later; low 3 bits of the state >= 2) whose peer
-    /// (+0x00) and own call (+0x07) equal the request's. The lowest qsonum wins.
-    /// Which bytes FLEXCTL's `l2_get_qnum_impl` compares (port? digis?) is
-    /// _TODO: verify_; this is the rule the spec calls obvious.
-    fn find_qso(&self, d: &[u8]) -> u16 {
-        let key = |x: &[u8]| -> Option<Vec<u8>> {
-            x.get(desc::PEER..desc::OWN + callsign::CALL_LEN)
-                .map(<[u8]>::to_vec)
+    /// `l2_init_qso_core` (2002 `FUN_100047e0`; analysis repo
+    /// `api-flxapi32-structs.md`, "Kernel semantics", `l2_init_qso`):
+    /// * port > 16, more than 8 digis, or `+0x0f > +0x0e` -> 0;
+    /// * a QSO matching the descriptor ([`State::find_qso`]) is reused (same
+    ///   number). The kernel reuses it when its `+9 == 0`, and otherwise
+    ///   releases it and opens a new one; what `+9` holds is not traced, so a
+    ///   matching QSO is reused here while it is not connecting or connected
+    ///   (state < 2), else a new one is opened (_TODO: verify_);
+    /// * new and reused QSOs start in `QSO[6] = 0` (`l2_stat(0)` = 0 until
+    ///   `l2_bef(1)` sends the SABM);
+    /// * descriptor `+0x11 == 0` releases the QSO at once: 0.
+    fn init_qso(&mut self, d: &[u8]) -> u16 {
+        if d.len() < FRAME_DESC_LEN
+            || d[desc::PORT] > 0x10
+            || d[desc::DIGI_COUNT] > 8
+            || d[desc::DIGI_INDEX] > d[desc::DIGI_COUNT]
+        {
+            return 0;
+        }
+        let found = self.find_qso(d);
+        let qso = if found != 0 && self.link_state.get(&found).copied().unwrap_or(0) & 7 < 2 {
+            found
+        } else {
+            let q = self.alloc_qso();
+            let mut stored = [0u8; FRAME_DESC_LEN];
+            stored.copy_from_slice(&d[..FRAME_DESC_LEN]);
+            self.qso_desc.insert(q, stored);
+            self.seq += 1;
+            self.qso_seq.insert(q, self.seq);
+            self.torn_down.remove(&q);
+            q
         };
-        let Some(want) = key(d) else { return 0 };
+        self.link_state.insert(qso, 0);
+        if d[desc::MODE] == 0 {
+            self.torn_down.insert(qso);
+            return 0;
+        }
+        qso
+    }
+    /// `l2_get_qnum`'s match rule (2002 `FUN_10004a60`, 2000 `0x404850`, the
+    /// same logic): the first QSO in the (newest-first) list that is not torn
+    /// down and has the request's port `+0x10`, digi count `+0x0e`, repeated
+    /// index `+0x0f`, peer `+0x00`, own call `+0x07` and every digi; calls
+    /// compare as in [`call_matches`]. The link state is not tested: a
+    /// disconnected QSO matches too. 0 if none.
+    fn find_qso(&self, d: &[u8]) -> u16 {
+        if d.len() < FRAME_DESC_LEN {
+            return 0;
+        }
+        let same = |s: &[u8; FRAME_DESC_LEN]| {
+            let n = d[desc::DIGI_COUNT] as usize;
+            let call = |off: usize| {
+                let a: [u8; 7] = s[off..off + 7].try_into().unwrap();
+                call_matches(&a, &d[off..off + 7])
+            };
+            s[desc::PORT] == d[desc::PORT]
+                && s[desc::DIGI_COUNT] == d[desc::DIGI_COUNT]
+                && s[desc::DIGI_INDEX] == d[desc::DIGI_INDEX]
+                && call(desc::PEER)
+                && call(desc::OWN)
+                && (0..n.min(desc::MAX_DIGIS)).all(|i| call(desc::DIGIS + 7 * i))
+        };
         self.qso_desc
             .iter()
-            .filter(|(q, stored)| {
-                self.link_state.get(q).is_some_and(|st| st & 0x07 >= 2)
-                    && key(&stored[..]).as_ref() == Some(&want)
-            })
-            .map(|(q, _)| *q)
-            .min()
-            .unwrap_or(0)
+            .filter(|(q, s)| !self.torn_down.contains(q) && same(s))
+            .max_by_key(|(q, _)| self.qso_seq.get(q).copied().unwrap_or(0))
+            .map_or(0, |(q, _)| *q)
     }
     fn set_ch_state(&mut self, chan: u8, st: u8) {
         self.ch_state.insert(chan, st);
@@ -417,10 +466,10 @@ impl State {
     // ---- heard list (l2_report_mh) ---------------------------------------------
 
     /// The RX parser's MHeard bookkeeping for one received frame
-    /// (`FUN_100056f0` -> `FUN_10007630(port, call, flag)`): the station it goes
-    /// to next is recorded with the report flag off (not for SABM, DISC or UI
-    /// frames; and with node mode off the parser's own-call exception never
-    /// applies), then the station it was heard from with the flag on.
+    /// (`FUN_100056f0` -> `FUN_10007630(port, call, flag)`): first the station
+    /// it goes to next, with the report flag off; for SABM, DISC and UI frames
+    /// that entry is not made at all (with node mode off the parser's own-call
+    /// exception never applies). Then the station it was heard from, flag on.
     fn record_heard(&mut self, port: u8, rx: &RxFrame, now: Instant) {
         let t = rx.frame_type;
         if ![frame_type::SABM, frame_type::DISC, frame_type::UI].contains(&t) {
@@ -544,13 +593,19 @@ impl State {
             Some(slot) if within_window(slot.sabm_poll, now) => {}
             _ => return false,
         }
-        let qso = self.alloc_qso();
-        self.qso_desc
-            .insert(qso, reply_descriptor(&rx_descriptor(port, rx)));
-        self.link_state.insert(qso, 0);
+        // l2_init_qso_core(reply descriptor, 1): reuses the QSO of an earlier
+        // connect with the same addresses
+        let mut d = reply_descriptor(&rx_descriptor(port, rx));
+        d[desc::MODE] = 1;
+        let qso = self.init_qso(&d);
+        if qso == 0 {
+            return false;
+        }
+        self.pending_connect.remove(&qso);
         self.pending_in.insert(qso, r);
-        if let Some(slot) = self.slot_mut(&rx.dest) {
-            slot.sabms.push_back(qso);
+        match self.slot_mut(&rx.dest) {
+            Some(slot) if !slot.sabms.contains(&qso) => slot.sabms.push_back(qso),
+            _ => {}
         }
         true
     }
@@ -666,8 +721,9 @@ pub mod events {
         CHANNEL_STATE,
         NODE_FRAME,
     ];
-    // Not created: "FlexNet Digi" (in Paxon's strings, opened elsewhere; type and
-    // role unknown, _TODO: verify_).
+    // "FlexNet Digi", in Paxon's strings, is not a kernel object: it is the
+    // display name of Paxon's pseudo-port for channel 0x10 (analysis repo
+    // api-conformance.md §4 row 20).
 }
 
 /// Platform hooks the reader fires after folding a push into the mirror: on
@@ -895,6 +951,35 @@ impl BridgedCore {
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap()
     }
+    /// `l2_bef(1)`'s connect: CONNECT = `{u16 qso LE; u8 port; u8 mode; u8
+    /// desc_mode; char own[]; NUL; char path[]}` from the descriptor the QSO
+    /// was set up with; the QSO is now connecting (2).
+    fn connect(&mut self, qso: u16) {
+        let (d, mode) = {
+            let mut st = self.lock();
+            if st.torn_down.contains(&qso) {
+                return;
+            }
+            let (Some(d), Some(mode)) = (
+                st.qso_desc.get(&qso).copied(),
+                st.pending_connect.remove(&qso),
+            ) else {
+                return;
+            };
+            st.link_state.insert(qso, link::CONNECTING);
+            (d, mode)
+        };
+        let path = decode_path(&d);
+        let own = callsign::decode(&d[desc::OWN..desc::OWN + callsign::CALL_LEN]);
+        let (port, desc_mode) = (d[desc::PORT], d[desc::MODE]);
+        let mut rest = qso.to_le_bytes().to_vec();
+        rest.extend_from_slice(&[port, mode, desc_mode]);
+        rest.extend_from_slice(own.trim().as_bytes());
+        rest.push(0);
+        rest.extend_from_slice(path.as_bytes());
+        self.emit(action::CONNECT, &rest);
+    }
+
     /// ACCEPT / REFUSE = `{u16 qso; u16 ref}`.
     fn emit_pending(&self, tag: u8, qso: u16, r: u16) {
         let mut b = qso.to_le_bytes().to_vec();
@@ -939,26 +1024,16 @@ impl CoreClient for BridgedCore {
     /// char path[]}`. `own` is the descriptor's `+0x07` (the app's chosen call and
     /// SSID); `mode` is the request byte (1 = connect, from `l2_fconnect`);
     /// `desc_mode` is `+0x11`. The core decides what to do with them.
+    /// `l2_init_qso` (0x16): set up (or reuse) the QSO per the kernel
+    /// ([`State::init_qso`]); nothing is sent yet. The connect itself (CONNECT
+    /// to the core, SABM on air) is `l2_bef(1)`, as in both kernels
+    /// (`l2_fconnect` = `l2_init_qso` + `l2_bef(1)`).
     fn init_qso(&mut self, d: &[u8], mode: u8) -> u16 {
-        let path = decode_path(d);
-        let own = d
-            .get(desc::OWN..desc::OWN + callsign::CALL_LEN)
-            .map(callsign::decode)
-            .unwrap_or_default();
-        let port = d.get(desc::PORT).copied().unwrap_or(0);
-        let desc_mode = d.get(desc::MODE).copied().unwrap_or(0);
-        let qso = {
-            let mut st = self.lock();
-            let qso = st.alloc_qso();
-            st.open_qso(qso, d);
-            qso
-        };
-        let mut rest = qso.to_le_bytes().to_vec();
-        rest.extend_from_slice(&[port, mode, desc_mode]);
-        rest.extend_from_slice(own.trim().as_bytes());
-        rest.push(0);
-        rest.extend_from_slice(path.as_bytes());
-        self.emit(action::CONNECT, &rest);
+        let mut st = self.lock();
+        let qso = st.init_qso(d);
+        if qso != 0 {
+            st.pending_connect.insert(qso, mode);
+        }
         qso
     }
 
@@ -966,8 +1041,7 @@ impl CoreClient for BridgedCore {
     /// (analysis repo `api-flxapi32-structs.md`, "`l2_bef` (0x19) funcs 1-6":
     /// `FUN_10004c50` + the FSM matrix, identical in FLEXCTL 2000 and
     /// flexnet.dll 2002):
-    /// * 1 = connect (SABM): already sent by our CONNECT on `l2_init_qso`, so a
-    ///   no-op here (`l2_fconnect` = init_qso + bef(1)).
+    /// * 1 = connect (SABM) -> CONNECT for a QSO set up by `l2_init_qso`.
     /// * 2 = accept an incoming connect (UA) -> ACCEPT, for a QSO from
     ///   `l2_get_sabm` that is still pending.
     /// * 3 = refuse/abort: DM -> DISCONNECT kind 1.
@@ -995,6 +1069,13 @@ impl CoreClient for BridgedCore {
             self.lock().pending_in.remove(&val);
             self.emit_pending(tag, val, r);
             return;
+        }
+        if func == 1 {
+            self.connect(val);
+            return;
+        }
+        if func == 6 {
+            self.lock().torn_down.insert(val);
         }
         let kind = match func {
             3 => disconnect::ABORT,
@@ -1095,29 +1176,38 @@ impl CoreClient for BridgedCore {
         }
     }
 
-    /// `l2_stat(func, val)` (0x1A), per the 2002 kernel's `FUN_10005510`:
-    /// * `func < 0x20`: a field of QSO `val`; 0 for a QSO that does not exist.
-    ///   - 0: `QSO[6] + (QSO[7] & 0x18)`, `| 0x40` with RX data queued. The
-    ///     `& 0x18` bits (REJ pending, peer busy) are not mirrored and read 0.
-    ///   - 10: 1 if the QSO's channel can take a frame now (`FUN_10008180`, the
-    ///     driver's channel-access state, == 0). FluxNet's channels queue frames
-    ///     at any time, so 1 (_inferred_ equivalent).
-    ///   - 1 (TX I-frames queued/unacked, `QSO+5`), 2 (`+0x24`), 3 (`+0x12`), 4/7
-    ///     (`+0x26`, SRTT), 5 (`+0x0f`), 6 (length of the oldest unacked frame),
-    ///     8 (`+0x16`), 9 (`+0x30`): link internals the mirror does not have;
-    ///     0 (_TODO_: func 1 comes with the TX buffer model).
-    /// * `func >= 0x20`: a field of channel `val`. 0x21 = the number of stations
-    ///   on the channel's heard list (`DAT_1000b142`, the count `FUN_10007630`
-    ///   keeps); 0x28 = `ch_state & 0x70`. The others (0x22-0x26 statistics,
-    ///   0x20/0x27/… the channel's link count) read 0 (_TODO_).
+    /// `l2_stat(func, val)` (0x1A), per the two-build selector table (analysis
+    /// repo `api-flxapi32-structs.md` §4; 2002 `FUN_10005510`, 2000
+    /// `l2_stat_impl`). Status = the value.
+    /// * `func < 0x20`: QSO `val`; 0 if it does not exist or is torn down.
+    ///   - 0: `QSO[6] + (QSO[7] & 0x18)`, `| 0x40` with RX data queued (the
+    ///     `& 0x18` bits, REJ pending / peer busy, are not mirrored: 0);
+    ///   - 2: the byte `l2_init_qso` sets to 2 (meaning undetermined; 2 here);
+    ///   - 6: length of the first queued RX I-frame (what `l2_get_i` returns);
+    ///   - 9: number of queued RX I-frames;
+    ///   - 10: 1 if the channel's transmitter path is free; FluxNet's channels
+    ///     queue frames at any time, so 1 (_inferred_ equivalent);
+    ///   - 1 (TX backlog), 3 (retransmits), 4/7 (SRTT), 5 (activity timer), 8
+    ///     (retries): link internals the mirror does not have yet: 0 (_TODO_; 1
+    ///     comes with the TX buffer model).
+    /// * `func >= 0x20`: channel `val`. 0x21 = entries in the heard list, 0x28 =
+    ///   `ch_state & 0x70`, 0x22-0x26 = the 10-minute statistics (not kept: 0),
+    ///   any other = the number of QSOs on the channel.
     fn stat(&mut self, func: u8, val: u16) -> u16 {
         let st = self.lock();
         if func < 0x20 {
-            if !st.qso_desc.contains_key(&val) && !st.link_state.contains_key(&val) {
+            let exists = st.qso_desc.contains_key(&val) || st.link_state.contains_key(&val);
+            if !exists || st.torn_down.contains(&val) {
                 return 0;
             }
+            let rx = st.rx.get(&val);
             return match func {
                 0 => st.link_stat(val),
+                2 => 2,
+                6 => rx
+                    .and_then(|q| q.front())
+                    .map_or(0, |(_, d)| d.len() as u16),
+                9 => rx.map_or(0, |q| q.len() as u16),
                 10 => 1,
                 _ => 0,
             };
@@ -1125,8 +1215,13 @@ impl CoreClient for BridgedCore {
         let chan = val as u8;
         match func {
             0x21 => st.heard.get(&chan).map_or(0, |l| l.len() as u16),
+            0x22..=0x26 => 0,
             0x28 => (st.ch_state(chan) & 0x70) as u16,
-            _ => 0,
+            _ => st
+                .qso_desc
+                .iter()
+                .filter(|(q, d)| d[desc::PORT] == chan && !st.torn_down.contains(q))
+                .count() as u16,
         }
     }
 
@@ -1730,34 +1825,58 @@ mod tests {
     }
 
     #[test]
-    fn init_qso_assigns_qso_locally_and_emits_connect_with_own_call() {
+    fn init_qso_sets_up_the_qso_and_bef_1_connects_with_the_own_call() {
         let (mut core, actions, _) = setup();
         let desc = build_descriptor(b"N0PAX-3", b"DB0ABC"); // port 0, +0x11 = 1
-        assert_eq!(core.init_qso(&desc, 1), 1);
-        assert_eq!(core.init_qso(&desc, 1), 2, "sidecar assigns QSO numbers");
+        let q = core.init_qso(&desc, 1);
+        assert_eq!(q, 1);
+        assert!(
+            actions.0.lock().unwrap().is_empty(),
+            "init_qso sends nothing"
+        );
+        assert_eq!(core.stat(0, q), 0, "QSO[6] = 0 until l2_bef(1)");
+        assert_eq!(core.init_qso(&desc, 1), 1, "the same addresses: reused");
+        core.bef(1, q);
+        core.bef(1, q); // no second CONNECT
         let sent = actions.0.lock().unwrap();
         // CONNECT = {qso u16 LE, port, mode, desc+0x11, own NUL, path}
         assert_eq!(
-            sent[0],
-            [
+            *sent,
+            vec![[
                 &[action::CONNECT, 1, 0, 0, 1, 1],
                 b"N0PAX-3\0DB0ABC".as_ref()
             ]
-            .concat()
+            .concat()]
         );
+        drop(sent);
+        assert_eq!(core.stat(0, q), link::CONNECTING as u16, "2 = SABM out");
+        // connecting: a new init_qso for the same addresses gets a new QSO
+        assert_eq!(core.init_qso(&desc, 1), 2);
     }
 
     #[test]
-    fn init_qso_carries_the_frame_descriptor_port() {
+    fn init_qso_carries_the_frame_descriptor_port_and_refuses_bad_ones() {
         let (mut core, actions, _) = setup();
         let mut desc = build_descriptor(b"N0PAX", b"DB0ABC");
         desc[desc::PORT] = 2; // app selected port 2 (Paxon sets desc[0x10] itself)
-        core.init_qso(&desc, 1);
-        let sent = actions.0.lock().unwrap();
+        let q = core.init_qso(&desc, 1);
+        core.bef(1, q);
         assert_eq!(
-            sent[0],
+            actions.0.lock().unwrap()[0],
             [&[action::CONNECT, 1, 0, 2, 1, 1], b"N0PAX\0DB0ABC".as_ref()].concat()
         );
+        // port > 16, +0x0f > +0x0e -> 0; descriptor mode 0 -> released, 0
+        let mut bad = desc;
+        bad[desc::PORT] = 17;
+        assert_eq!(core.init_qso(&bad, 1), 0);
+        let mut bad = desc;
+        bad[desc::DIGI_INDEX] = 1;
+        assert_eq!(core.init_qso(&bad, 1), 0);
+        let mut m0 = build_descriptor(b"N0PAX", b"DB0XYZ");
+        m0[desc::MODE] = 0;
+        assert_eq!(core.init_qso(&m0, 1), 0);
+        m0[desc::MODE] = 1;
+        assert_eq!(core.get_qnum(&m0), 0, "the released QSO is torn down");
     }
 
     #[test]
@@ -1987,9 +2106,10 @@ mod tests {
     // ---- l2_stat / l2_get_qnum / l2_get_f after l2_init_qso (M3, M4)
 
     #[test]
-    fn init_qso_reads_connecting_until_the_core_says_otherwise() {
+    fn the_link_state_follows_the_core_after_bef_1() {
         let (mut core, _, state) = setup();
         let q = core.init_qso(&build_descriptor(b"N0PAX-3", b"N0NOD"), 1);
+        core.bef(1, q);
         assert_eq!(core.stat(0, q), link::CONNECTING as u16, "2 = SABM out");
         state.lock().unwrap().set_link_state(q, link::CONNECTED);
         assert_eq!(core.stat(0, q), 5);
@@ -2004,6 +2124,21 @@ mod tests {
         assert_eq!(core.stat(10, q), 1, "TX ready (ipax polls it)");
         assert_eq!((core.stat(0, 99), core.stat(10, 99)), (0, 0), "no such QSO");
         assert_eq!(core.stat(1, q), 0, "TX queue count: not mirrored yet");
+        assert_eq!(core.stat(2, q), 2);
+        state.lock().unwrap().push_rx(q, 0xF0, b"abc");
+        state.lock().unwrap().push_rx(q, 0xF0, b"de");
+        assert_eq!(
+            (core.stat(6, q), core.stat(9, q)),
+            (3, 2),
+            "first RX length, count"
+        );
+        assert_eq!(
+            (core.stat(0x20, 0), core.stat(0x27, 1)),
+            (1, 0),
+            "QSOs per channel"
+        );
+        core.bef(6, q);
+        assert_eq!((core.stat(0, q), core.stat(0x20, 0)), (0, 0), "torn down");
         // channel selectors: 0x21 heard-list size, 0x28 ch_state & 0x70
         apply_push(&[push::CH_STATE, 1, 0x7F], &state);
         apply_push(
@@ -2022,17 +2157,36 @@ mod tests {
     }
 
     #[test]
-    fn get_qnum_finds_a_live_qso_by_peer_and_own_call() {
+    fn get_qnum_matches_port_digis_and_calls_in_any_state() {
         let (mut core, _, state) = setup();
-        let d3 = build_descriptor(b"N0PAX-3", b"N0NOD");
+        let d3 = build_descriptor(b"N0PAX-3", b"N0NOD via D1");
         assert_eq!(core.get_qnum(&d3), 0, "no QSO yet");
         let q = core.init_qso(&d3, 1);
-        assert_eq!(core.get_qnum(&d3), q);
-        // another own SSID or another peer is a different QSO
-        assert_eq!(core.get_qnum(&build_descriptor(b"N0PAX-4", b"N0NOD")), 0);
-        assert_eq!(core.get_qnum(&build_descriptor(b"N0PAX-3", b"N0XYZ")), 0);
-        // torn down -> gone
+        assert_eq!(core.get_qnum(&d3), q, "state 0 matches");
+        // every compared field: own SSID, peer, digi, digi count, +0x0f, port
+        for other in [
+            build_descriptor(b"N0PAX-4", b"N0NOD via D1"),
+            build_descriptor(b"N0PAX-3", b"N0XYZ via D1"),
+            build_descriptor(b"N0PAX-3", b"N0NOD via D2"),
+            build_descriptor(b"N0PAX-3", b"N0NOD"),
+            {
+                let mut d = d3;
+                d[desc::DIGI_INDEX] = 1;
+                d
+            },
+            {
+                let mut d = d3;
+                d[desc::PORT] = 1;
+                d
+            },
+        ] {
+            assert_eq!(core.get_qnum(&other), 0);
+        }
+        // disconnected still matches (Paxon: "Bestehendes QSO gefunden")
         state.lock().unwrap().set_link_state(q, link::DISCONNECTED);
+        assert_eq!(core.get_qnum(&d3), q);
+        // released (l2_bef 6) -> torn down, gone
+        core.bef(6, q);
         assert_eq!(core.get_qnum(&d3), 0);
     }
 

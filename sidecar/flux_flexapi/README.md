@@ -81,8 +81,8 @@ handles:
 | `FlexNet Node Frame` | never (node mode off). Bare name in both profiles |
 | `FlexNet Trace Data` | after each monitored frame, `PulseEvent` on a manual-reset event (as the 2002 kernel). Paxon waits on it (bare name); flxtrace polls |
 
-`FlexNet Digi`, also in Paxon's strings, is not created: its type and role are
-_TODO: verify_.
+`FlexNet Digi`, also in Paxon's strings, is not a kernel object: it is the name
+Paxon shows for its pseudo-port of channel 0x10.
 
 `FlexNet API Mutex` is created by the server as well (since this commit). Clients
 still `CreateMutexA` it, which then just opens the server's. So a client in
