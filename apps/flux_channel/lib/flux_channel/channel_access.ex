@@ -1,8 +1,9 @@
 defmodule FluxChannel.ChannelAccess do
   @moduledoc """
-  Host-side channel access, modelled on **FlexNet's kernel** (2002
-  `flexnet.dll`, analysis repo `l2-engine.md` "Channel access (L1)"). A pure
-  state machine; `FluxChannel.TxQueue` drives it for a transport.
+  Host-side channel access, modelled on **FlexNet's kernel** (analysis repo
+  `l2-engine.md` "Channel access (L1)"; addresses below are the 2002
+  `flexnet.dll`'s). A pure state machine; `FluxChannel.TxQueue` drives it for a
+  transport.
 
   FlexNet's kernel decides when a port may transmit. It is **not** KISS-style
   p-persistence (there is no P byte): it is **DCD-gated deferral with a random
@@ -15,15 +16,20 @@ defmodule FluxChannel.ChannelAccess do
     * the TX of the current burst has started but the modem shows DCD instead of
       our own PTT: back off (`ca_backoff`), deny;
     * the backoff timer runs;
-    * the burst is too long: `sent_bytes * (scale >>> 4) / 480 >= 0x6F`;
+    * the burst is too long: `sent_bytes * (scale >>> 4) / 480 > 0x6E`;
+    * the driver reports **calibrating** (`ch_state & 0x04`; no FluxNet
+      transport sends a calibration yet, so nothing sets it today);
     * (AS296 only, not in FlexNet: the modem says "not ready").
   Then **allow** on a duplex port, or when neither DCD nor "RX announced" is
-  set; otherwise set the backoff timer to the *busy wait* and deny.
+  set; otherwise set the backoff timer to the *busy wait*, clear the random
+  backoff flag, and deny.
 
   ## Timers (`ca_backoff` `0x10008020`, `ca_set_station_load` `0x100084e0`)
     * **slot** = the driver's TX delay in ms (`get_txdelay` x 10 ms);
-    * **base wait** = `scale * 6 + 1000` ms, at most 2550, and only once at
-      least one station has been heard on the port (else 0);
+    * **base wait** = `scale * 6 + 1000` ms, at most 2550. It is 0 only
+      **until the first station is heard** on the port; it does not drop back
+      to 0 when the heard list ages out (`ca_set_station_load` is only called
+      from the heard-list code);
     * **busy wait** = `slot * (n - 1)`, at most 2500, n = stations heard;
     * **backoff**: half duplex `slot * (1..4 random) + base`; duplex
       `slot * 2 + 100`. It also runs **after every own burst**, so a port waits
@@ -31,8 +37,13 @@ defmodule FluxChannel.ChannelAccess do
     * **scale** is the driver's cmd 0x0D: `6144 / (baud / 100)` for KISS and
       6PACK (so 64 at 9600 Bd: base 1384 ms); AS296 64 / 128 / 512 by mode.
       It is halved on a duplex port.
+    * **The random-backoff flag** (`+0x19`): the half-duplex backoff sets it.
+      While it is set, the backoff timer **pauses while DCD is up**
+      (`ca_tick`). A received frame clears it and shortens the remaining wait
+      to the busy wait, if that is shorter (`ca_on_rx_frame` `0x10008300`); the
+      gate's busy-wait path clears it too.
     * A frame received while our burst has just started backs off on a half
-      duplex port (`ca_on_rx_frame` `0x10008300`).
+      duplex port (`ca_on_rx_frame`, 2002 only).
 
   ## Heard stations (`l2_heard_station_add` `0x10007630`)
   Per port, by the 6-character call (SSID ignored), at most 100, each kept
@@ -41,20 +52,32 @@ defmodule FluxChannel.ChannelAccess do
   SABM, DISC and UI frames and our own calls, its next hop (the destination,
   or the first digi that has not repeated it).
 
-  ## Not modelled
-    * the kernel's flag `+0x19` (what sets it is unknown) and the pause of the
-      backoff timer it controls;
-    * the turn/PTT machine (DAMA master?) and the port mode bits other than
-      duplex (`l2-engine.md` open items).
+  ## Duplex
+  `:duplex` is the port's configured Full Duplex mode (FlexNet's `d`, bit
+  `0x80`). FlexNet also forces duplex, **in its channel-access copy of the mode
+  word only**, for a driver whose `ch_state` has bit `0x08` (IPX, LOOP, APPL);
+  `get_chmode` and FLEXCTL never show `d` for such a port. FluxNet has no such
+  driver behind channel access (AXUDP/AXIP do not use it), and its FlexNet-API
+  `get_chmode` is not derived from this module, so there is nothing to mirror.
 
-  _TODO: verify_: everything here is read from the **2002** kernel; the 2000
-  kernel's channel access is not analysed yet.
+  ## 2000 vs 2002
+  Both kernels share the design and the constants (gate, base and busy wait,
+  1-4 slots, `srand(0x1267)`, burst limit `0x6E`, the per-port queue). This
+  module follows the **2002** kernel where they differ (the DCD-at-burst-start
+  abandon, the RX backoff at burst start, the duplex post-burst wait, the
+  100 ms state-1 timeout): `l2-engine.md` "2000 FLEXCTL.EXE vs 2002
+  flexnet.dll". No 2000 profile is built.
+
+  ## Not modelled
+    * the turn/PTT machine (`s` turns, DAMA master `m`), DAMA-slave blocking and
+      the `u` refusal, and the other port mode bits (`l2-engine.md`).
   """
 
   import Bitwise
 
   @base_max 2550
   @busy_max 2500
+  # The gate denies once the burst load exceeds 0x6E (both kernels).
   @burst_limit 0x6F
   @heard_max 100
   @heard_ttl_ms 180_000
@@ -71,7 +94,14 @@ defmodule FluxChannel.ChannelAccess do
             ptt: false,
             rx_announced: false,
             busy: false,
+            calibrating: false,
             backoff_until: nil,
+            # +0x19: the running backoff is the random (half-duplex) one
+            rand_backoff: false,
+            # when the backoff timer was paused (DCD while rand_backoff), or nil
+            paused_at: nil,
+            # the base wait applies once any station has been heard
+            base_active: false,
             in_burst: false,
             burst_bytes: 0
 
@@ -112,19 +142,47 @@ defmodule FluxChannel.ChannelAccess do
   @spec set_txd(t(), non_neg_integer()) :: t()
   def set_txd(ca, txd), do: %{ca | slot_ms: 10 * txd}
 
-  @doc "Update the modem's channel state (`:dcd`, `:ptt`, `:rx_announced`, `:busy`)."
-  @spec update(t(), keyword()) :: t()
-  def update(ca, flags), do: struct(ca, Keyword.take(flags, [:dcd, :ptt, :rx_announced, :busy]))
+  @doc """
+  Update the modem's channel state (`:dcd`, `:ptt`, `:rx_announced`,
+  `:calibrating`, `:busy`) at monotonic time `now` (ms; it pauses or resumes
+  a random backoff on a DCD change).
+  """
+  @spec update(t(), keyword(), integer()) :: t()
+  def update(ca, flags, now) do
+    ca
+    |> struct(Keyword.take(flags, [:dcd, :ptt, :rx_announced, :calibrating, :busy]))
+    |> sync_pause(now)
+  end
+
+  # `ca_tick` counts the backoff down except while DCD is up during a random
+  # backoff (half duplex). Kept as an absolute deadline plus the pause start.
+  defp sync_pause(ca, now) do
+    pause? = ca.rand_backoff and ca.dcd and not ca.duplex and ca.backoff_until != nil
+
+    cond do
+      pause? and ca.paused_at == nil ->
+        %{ca | paused_at: now}
+
+      not pause? and ca.paused_at != nil ->
+        %{ca | backoff_until: ca.backoff_until + (now - ca.paused_at), paused_at: nil}
+
+      true ->
+        ca
+    end
+  end
+
+  # The backoff deadline as of `now` (a paused timer has not counted down).
+  defp deadline(%{backoff_until: nil}, _now), do: nil
+  defp deadline(%{paused_at: nil, backoff_until: t}, _now), do: t
+  defp deadline(%{paused_at: p, backoff_until: t}, now), do: t + (now - p)
 
   @doc "Stations heard on the port now."
   @spec heard_count(t(), integer()) :: non_neg_integer()
   def heard_count(ca, now), do: Enum.count(ca.heard, fn {_c, t} -> now - t < @heard_ttl_ms end)
 
-  @doc "Base wait in ms (0 until a station has been heard)."
-  @spec base_wait(t(), integer()) :: non_neg_integer()
-  def base_wait(ca, now) do
-    if heard_count(ca, now) == 0, do: 0, else: min(ca.scale * 6 + 1000, @base_max)
-  end
+  @doc "Base wait in ms (0 until the first station has been heard, then for good)."
+  @spec base_wait(t()) :: non_neg_integer()
+  def base_wait(ca), do: if(ca.base_active, do: min(ca.scale * 6 + 1000, @base_max), else: 0)
 
   @doc "Busy wait in ms."
   @spec busy_wait(t(), integer()) :: non_neg_integer()
@@ -138,7 +196,20 @@ defmodule FluxChannel.ChannelAccess do
   @spec on_rx(t(), FluxCore.AX25.Frame.t(), integer(), integer()) :: t()
   def on_rx(ca, frame, now, rand) do
     ca = ca |> heard(heard_from(frame), now) |> heard(next_hop(ca, frame), now)
+    ca = if ca.rand_backoff, do: shorten_to_busy_wait(ca, now), else: ca
     if ca.in_burst and not ca.duplex, do: backoff(ca, now, rand), else: ca
+  end
+
+  # +0x19 set: clear it and cut the remaining wait to the busy wait if shorter.
+  defp shorten_to_busy_wait(ca, now) do
+    left = (deadline(ca, now) || now) - now
+
+    %{
+      ca
+      | rand_backoff: false,
+        paused_at: nil,
+        backoff_until: now + min(max(left, 0), busy_wait(ca, now))
+    }
   end
 
   defp heard(ca, nil, _now), do: ca
@@ -147,7 +218,7 @@ defmodule FluxChannel.ChannelAccess do
     heard = ca.heard |> Map.reject(fn {_c, t} -> now - t >= @heard_ttl_ms end)
 
     if Map.has_key?(heard, call) or map_size(heard) < @heard_max,
-      do: %{ca | heard: Map.put(heard, call, now)},
+      do: %{ca | heard: Map.put(heard, call, now), base_active: true},
       else: %{ca | heard: heard}
   end
 
@@ -187,7 +258,7 @@ defmodule FluxChannel.ChannelAccess do
         ca = end_burst(ca, now, rand)
         {:wait, remaining(ca, now), ca}
 
-      ca.backoff_until != nil and now < ca.backoff_until ->
+      deadline(ca, now) != nil and now < deadline(ca, now) ->
         {:wait, remaining(ca, now), ca}
 
       burst_load(ca) >= @burst_limit ->
@@ -195,15 +266,17 @@ defmodule FluxChannel.ChannelAccess do
         ca = end_burst(ca, now, rand)
         {:wait, remaining(ca, now), ca}
 
-      ca.busy ->
+      ca.calibrating or ca.busy ->
         {:wait, @poll_ms, ca}
 
       ca.duplex or not (ca.dcd or ca.rx_announced) ->
-        {:ok, %{ca | backoff_until: nil}}
+        {:ok, %{ca | backoff_until: nil, rand_backoff: false, paused_at: nil}}
 
       true ->
         bw = busy_wait(ca, now)
-        {:wait, max(bw, @poll_ms), %{ca | backoff_until: now + bw}}
+
+        {:wait, max(bw, @poll_ms),
+         %{ca | backoff_until: now + bw, rand_backoff: false, paused_at: nil}}
     end
   end
 
@@ -221,16 +294,24 @@ defmodule FluxChannel.ChannelAccess do
   @doc "Start the backoff timer (`ca_backoff`)."
   @spec backoff(t(), integer(), integer()) :: t()
   def backoff(ca, now, rand) do
-    ms =
-      if ca.duplex,
-        do: ca.slot_ms * 2 + 100,
-        else: ca.slot_ms * (rem(abs(rand), 4) + 1) + base_wait(ca, now)
-
-    %{ca | backoff_until: now + ms}
+    if ca.duplex do
+      %{ca | backoff_until: now + ca.slot_ms * 2 + 100, rand_backoff: false, paused_at: nil}
+    else
+      ms = ca.slot_ms * (rem(abs(rand), 4) + 1) + base_wait(ca)
+      sync_pause(%{ca | backoff_until: now + ms, rand_backoff: true, paused_at: nil}, now)
+    end
   end
 
-  defp remaining(%{backoff_until: nil}, _now), do: @poll_ms
-  defp remaining(%{backoff_until: t}, now), do: max(t - now, 1)
+  # While paused, look again soon: DCD can drop at any time (a status update
+  # also drains the queue at once).
+  defp remaining(%{paused_at: p}, _now) when p != nil, do: @poll_ms
+
+  defp remaining(ca, now) do
+    case deadline(ca, now) do
+      nil -> @poll_ms
+      t -> max(t - now, 1)
+    end
+  end
 
   defp burst_load(ca), do: div(ca.burst_bytes * (ca.scale >>> 4), 480)
 end

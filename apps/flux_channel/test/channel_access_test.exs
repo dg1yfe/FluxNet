@@ -28,13 +28,13 @@ defmodule FluxChannel.ChannelAccessTest do
       assert CA.scale_for_baud(9600) == 64
       assert CA.scale_for_baud(1200) == 512
       ca = CA.new(baud: 9600)
-      assert CA.base_wait(ca, 0) == 0, "no station heard yet"
-      assert CA.base_wait(heard(ca, ["N0AAA"], 0), 0) == 1384
+      assert CA.base_wait(ca) == 0, "no station heard yet"
+      assert CA.base_wait(heard(ca, ["N0AAA"], 0)) == 1384
     end
 
     test "base wait is capped at 2550, busy wait at 2500" do
       ca = CA.new(scale: 512, txd: 100) |> heard(~w(A1 A2 A3 A4 A5), 0)
-      assert CA.base_wait(ca, 0) == 2550
+      assert CA.base_wait(ca) == 2550
       assert CA.busy_wait(ca, 0) == 2500
     end
 
@@ -49,7 +49,62 @@ defmodule FluxChannel.ChannelAccessTest do
     end
   end
 
+  describe "the random-backoff flag (+0x19)" do
+    test "the half-duplex backoff sets it; the duplex one does not" do
+      assert CA.backoff(CA.new(txd: 10), 0, 0).rand_backoff
+      refute CA.backoff(CA.new(txd: 10, duplex: true), 0, 0).rand_backoff
+    end
+
+    test "the backoff pauses while DCD is up and resumes after" do
+      # 100 ms slot, nothing heard: backoff 100 ms (rand 0), deadline 100.
+      ca = CA.backoff(CA.new(txd: 10), 0, 0)
+      assert ca.backoff_until == 100
+      # DCD for 300 ms from t = 50: the timer stands still.
+      ca = CA.update(ca, [dcd: true], 50)
+      assert {:wait, _, ca} = CA.permit(ca, 200, 0)
+      ca = CA.update(ca, [dcd: false], 350)
+      # 50 ms were left at t = 50, so the wait ends at 400.
+      assert ca.backoff_until == 400
+      assert {:wait, 50, _} = CA.permit(ca, 350, 0)
+      assert {:ok, _} = CA.permit(ca, 400, 0)
+    end
+
+    test "a duplex or non-random backoff does not pause" do
+      ca = CA.new(txd: 10, duplex: true) |> CA.backoff(0, 0) |> CA.update([dcd: true], 50)
+      assert ca.paused_at == nil
+    end
+
+    test "a received frame clears it and cuts the wait to the busy wait" do
+      # Two stations heard: busy wait = slot x 1 = 100; base active (1000).
+      ca = CA.new(txd: 10) |> heard(~w(N0AAA N0BBB), 0)
+      ca = CA.backoff(ca, 0, 3)
+      assert ca.backoff_until == 400 + 1000 and ca.rand_backoff
+      ca = CA.on_rx(ca, frame("N0AAA", "QST", :ui), 10, 0)
+      refute ca.rand_backoff
+      assert ca.backoff_until == 10 + 100
+      # Not lengthened when the busy wait is longer than what is left.
+      ca = CA.new(txd: 10) |> heard(~w(A1 A2 A3 A4), 0) |> CA.backoff(0, 0)
+      left = ca.backoff_until - 1000
+      assert CA.on_rx(ca, frame("A1", "QST", :ui), 1000, 0).backoff_until == 1000 + min(left, 300)
+    end
+
+    test "the gate's busy-wait path clears it" do
+      ca = CA.new(txd: 10) |> CA.backoff(0, 0)
+      ca = %{ca | backoff_until: nil} |> CA.update([dcd: true], 0)
+      assert {:wait, _, ca} = CA.permit(ca, 0, 0)
+      refute ca.rand_backoff
+    end
+  end
+
   describe "heard list" do
+    test "the base wait stays once a station has been heard, even after it ages out" do
+      ca = CA.new(baud: 9600) |> heard(["N0AAA"], 0)
+      assert CA.heard_count(ca, 200_000) == 0
+      assert CA.base_wait(ca) == 1384
+      # ... while the busy wait follows the live count.
+      assert CA.busy_wait(%{ca | slot_ms: 100}, 200_000) == 0
+    end
+
     test "by 6-character call, SSID ignored; ages out after 180 s" do
       ca = CA.new() |> heard(["N0AAA-1", "N0AAA-7"], 0)
       assert CA.heard_count(ca, 0) == 1
@@ -78,11 +133,15 @@ defmodule FluxChannel.ChannelAccessTest do
     end
 
     test "DCD or RX announced denies, with the busy wait; duplex skips the carrier test" do
-      ca = CA.new(txd: 10) |> heard(~w(N0AAA N0BBB), 0) |> CA.update(dcd: true)
+      ca = CA.new(txd: 10) |> heard(~w(N0AAA N0BBB), 0) |> CA.update([dcd: true], 0)
       assert {:wait, 100, ca} = CA.permit(ca, 0, 0)
       assert ca.backoff_until == 100
-      assert {:wait, _, _} = CA.new() |> CA.update(rx_announced: true) |> CA.permit(0, 0)
-      assert {:ok, _} = CA.new(duplex: true) |> CA.update(dcd: true) |> CA.permit(0, 0)
+      assert {:wait, _, _} = CA.new() |> CA.update([rx_announced: true], 0) |> CA.permit(0, 0)
+      assert {:ok, _} = CA.new(duplex: true) |> CA.update([dcd: true], 0) |> CA.permit(0, 0)
+    end
+
+    test "calibrating (ch_state & 0x04) denies" do
+      assert {:wait, _, _} = CA.new() |> CA.update([calibrating: true], 0) |> CA.permit(0, 0)
     end
 
     test "after a burst: half duplex waits slot x (1..4) + base; duplex slot x 2 + 100" do
@@ -99,12 +158,14 @@ defmodule FluxChannel.ChannelAccessTest do
     end
 
     test "foreign carrier during our burst abandons it and backs off" do
-      ca = CA.new(txd: 10) |> CA.sent(20) |> CA.update(dcd: true)
-      # Nothing heard: base 0, so 1 slot (100 ms) for rand 0.
-      assert {:wait, 100, ca} = CA.permit(ca, 0, 0)
+      ca = CA.new(txd: 10) |> CA.sent(20) |> CA.update([dcd: true], 0)
+      # Nothing heard: base 0, so 1 slot (100 ms) for rand 0. It is a random
+      # backoff and DCD is up, so it stands still (look again in 10 ms).
+      assert {:wait, 10, ca} = CA.permit(ca, 0, 0)
       refute ca.in_burst
+      assert ca.backoff_until == 100 and ca.paused_at == 0
       # Our own PTT with DCD is our own carrier: no abandon.
-      ca = CA.new(txd: 10) |> CA.sent(20) |> CA.update(dcd: true, ptt: true)
+      ca = CA.new(txd: 10) |> CA.sent(20) |> CA.update([dcd: true, ptt: true], 0)
       assert {:wait, _, ca} = CA.permit(ca, 0, 0)
       assert ca.in_burst
     end

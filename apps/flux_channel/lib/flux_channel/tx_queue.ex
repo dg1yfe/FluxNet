@@ -57,14 +57,14 @@ defmodule FluxChannel.TxQueue do
 
   @doc "Update the channel state without trying to send."
   @spec set_state(t(), keyword()) :: t()
-  def set_state(tq, flags), do: %{tq | ca: CA.update(tq.ca, flags)}
+  def set_state(tq, flags), do: %{tq | ca: CA.update(tq.ca, flags, now())}
 
   @doc "Frames waiting (including one in flight)."
   @spec len(t()) :: non_neg_integer()
   def len(tq), do: :queue.len(tq.q) + if(tq.in_flight, do: 1, else: 0)
 
   @spec update(t(), keyword(), send_fun()) :: t()
-  def update(tq, flags, send), do: drain(%{tq | ca: CA.update(tq.ca, flags)}, send)
+  def update(tq, flags, send), do: drain(%{tq | ca: CA.update(tq.ca, flags, now())}, send)
 
   @spec set_txd(t(), non_neg_integer()) :: t()
   def set_txd(tq, txd), do: %{tq | ca: CA.set_txd(tq.ca, txd)}
