@@ -41,6 +41,11 @@ defmodule FluxChannel.FlexApi.Gateway do
         [:binary, :exit_status, :hide, {:packet, 4}, {:env, env}]
       )
 
+    # Fill the sidecar's mirror with the port states and idents (then READY)
+    # before any client's ax_init, which no longer has to fetch them.
+    {push_bodies, bstate} = Dispatch.on_action(<<0x01>>, mod, bstate)
+    Enum.each(push_bodies, &Port.command(port, &1))
+
     schedule_route_refresh(refresh)
     {:ok, %{port: port, mod: mod, bstate: bstate, refresh: refresh}}
   end

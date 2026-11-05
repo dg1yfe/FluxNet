@@ -43,8 +43,8 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   (`l2_bef` 2 → `ACCEPT`), an `L2.Link` is started for the QSO and fed the
   SABM, so it answers UA and reports connected (5). A refusal (`l2_bef` 3 →
   `REFUSE`) sends DM (F = the SABM's P) and reports the QSO disconnected (1).
-  Connects nobody accepts are dropped at the next `ax_init`, or when more than
-  64 are pending (oldest first).
+  Connects nobody accepts are dropped when more than 64 are pending (oldest
+  first).
   """
   @behaviour FluxChannel.FlexApi.Backend
 
@@ -119,12 +119,13 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   @impl true
   # ax_init: report every port up so the client's ch_state(N) reads "operational",
   # and give each its get_ident text.
-  # The sidecar resets its mirror (listen slots too) on ax_init, so connects
-  # still pending here can never be accepted any more: drop them.
+  # INIT: sent by the Gateway when the shim starts, and by the sidecar if an
+  # ax_init comes before that arrived. It changes nothing (the original's
+  # ax_init resets nothing either); it only (re)sends the port states + idents.
   def handle_action(:init, state) do
     up = for {id, _} <- state.ports, do: {:ch_state, id, @ch_up}
     idents = for {id, text} <- state.idents, do: {:ident, id, text}
-    {up ++ idents, %{state | pending_in: %{}, pending_keys: %{}}}
+    {up ++ idents, state}
   end
 
   def handle_action({:connect, qso, port, path, meta}, state) do

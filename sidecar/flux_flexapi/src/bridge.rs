@@ -81,6 +81,8 @@ pub mod push {
     /// station's calls that no link answers. `ref` names it in ACCEPT/REFUSE; a
     /// repeated SABM from the same peer comes with the same `ref`.
     pub const INCOMING: u8 = 0x87;
+    /// `{}`: the port states and idents (CH_STATE, IDENT) before it are complete.
+    pub const READY: u8 = 0x88;
 }
 
 const DEFAULT_PID: u8 = 0xF0;
@@ -113,6 +115,8 @@ pub struct State {
     rx: HashMap<u16, VecDeque<(u8, Vec<u8>)>>,
     link_state: HashMap<u16, u8>,
     ch_state: HashMap<u8, u8>,
+    /// The core has sent its initial port states and idents (READY push).
+    ready: bool,
     /// Per-client monitor slots ([`MonitorSlot`]), keyed by the caller's `req_pid`.
     monitors: Vec<MonitorSlot>,
     routes: Vec<Route>,
@@ -249,9 +253,6 @@ impl State {
     fn alloc_qso(&mut self) -> u16 {
         self.next_qso += 1;
         self.next_qso
-    }
-    fn reset(&mut self) {
-        *self = State::default();
     }
     fn push_rx(&mut self, qso: u16, pid: u8, data: &[u8]) {
         self.rx
@@ -739,6 +740,10 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
             }
             None => PushKind::Other, // not a decodable AX.25 frame, or too long
         },
+        push::READY => {
+            st.ready = true;
+            PushKind::Other
+        }
         push::IDENT if !rest.is_empty() => {
             let text = rest[1..].split(|&b| b == 0).next().unwrap_or(&[]);
             st.idents.insert(rest[0], text.to_vec());
@@ -796,6 +801,8 @@ pub struct BridgedCore {
     started: std::time::Instant,
     /// `req_pid` of the request being served (keys the monitor slots).
     caller: u32,
+    /// How long `ax_init` waits for the core's READY (default 2 s).
+    pub ready_wait: Duration,
 }
 
 impl BridgedCore {
@@ -805,6 +812,7 @@ impl BridgedCore {
             state,
             started: std::time::Instant::now(),
             caller: 0,
+            ready_wait: Duration::from_secs(2),
         }
     }
     fn emit(&self, tag: u8, rest: &[u8]) {
@@ -825,9 +833,24 @@ impl BridgedCore {
 }
 
 impl CoreClient for BridgedCore {
+    /// `ax_init` (0x36). The 2002 kernel's case 0x36 only returns its
+    /// "kernel running" flag (`status = DAT_1000ac70`, written only by
+    /// `kernel_init` / `kernel_main_loop`): it resets nothing, so one app's
+    /// `ax_init` never touches another app's QSOs, queues or slots. Here the
+    /// mirror is left alone too. The core sends the port states and idents when
+    /// the shim starts, followed by READY; an `ax_init` that comes before READY
+    /// asks again (INIT) and waits for it (at most [`BridgedCore::ready_wait`]),
+    /// so the app's first `ch_active`/`ch_state`/`get_ident` see the ports
+    /// (Paxon test report 2026-11-05 #2, S2: `ch_active` read 0 right after
+    /// `ax_init`).
     fn ax_init(&mut self) -> u8 {
-        self.lock().reset();
-        self.emit(action::INIT, &[]);
+        if !self.lock().ready {
+            self.emit(action::INIT, &[]);
+            let deadline = Instant::now() + self.ready_wait;
+            while !self.lock().ready && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
         1
     }
 
@@ -2215,6 +2238,63 @@ mod tests {
             .expire_slots(t0 + Duration::from_secs(11));
         assert_eq!(refused, vec![(1, 5)]);
         assert!(state.lock().unwrap().slots.is_empty(), "slot freed");
+    }
+
+    // ---- ax_init (0x36): non-destructive, waits for the core's port states
+
+    #[test]
+    fn ax_init_of_a_second_client_leaves_the_first_ones_state_alone() {
+        let (mut core, actions, state) = setup();
+        let mut stream = frame(&[push::CH_STATE, 0, 1]);
+        stream.extend(frame(b"\x85\x00KISS\0"));
+        stream.extend(frame(&[push::READY]));
+        run_reader(Cursor::new(stream), state.clone(), &NoNotify);
+
+        // client 1: ax_init, a QSO with data queued, a monitor slot
+        core.set_caller(1);
+        assert_eq!(core.ax_init(), 1);
+        core.set_monitor(&[0xFF, 0xFF, 0, 3, 0]);
+        let q = core.init_qso(&build_descriptor(b"DB0ME", b"DB0PR"), 1);
+        state.lock().unwrap().set_link_state(q, link::CONNECTED);
+        state.lock().unwrap().push_rx(q, 0xF0, b"for client 1");
+
+        // client 2 starts
+        core.set_caller(2);
+        assert_eq!(core.ax_init(), 1);
+        assert_eq!(core.ch_active(0), 1, "ports known");
+
+        core.set_caller(1);
+        assert_eq!(core.stat(0, q), (link::CONNECTED | 0x40) as u16);
+        assert_eq!(core.get_i(q), Some((0xF0, b"for client 1".to_vec())));
+        assert!(core.chk_monitor(), "client 1's monitor slot survives");
+        assert_eq!(core.get_f(q)[0x00..0x07], callsign::encode("DB0PR"));
+        assert!(
+            !actions.0.lock().unwrap().contains(&vec![action::INIT]),
+            "READY was in: no INIT needed"
+        );
+    }
+
+    #[test]
+    fn ax_init_before_ready_asks_the_core_and_waits_for_the_ports() {
+        let (mut core, actions, state) = setup();
+        let feeder = {
+            let state = state.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                let mut stream = frame(&[push::CH_STATE, 3, 1]);
+                stream.extend(frame(&[push::READY]));
+                run_reader(Cursor::new(stream), state, &NoNotify);
+            })
+        };
+        assert_eq!(core.ax_init(), 1);
+        assert_eq!(core.ch_active(3), 1, "port state in before ax_init replied");
+        assert_eq!(*actions.0.lock().unwrap(), vec![vec![action::INIT]]);
+        feeder.join().unwrap();
+
+        // no core answer at all: ax_init still replies, after the bounded wait
+        let (mut core, _, _) = setup();
+        core.ready_wait = Duration::from_millis(20);
+        assert_eq!(core.ax_init(), 1);
     }
 
     #[test]

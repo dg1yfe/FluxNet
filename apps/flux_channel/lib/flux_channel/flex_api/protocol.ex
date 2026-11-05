@@ -36,6 +36,7 @@ defmodule FluxChannel.FlexApi.Protocol do
   @p_ident 0x85
   @p_rx_frame 0x86
   @p_incoming 0x87
+  @p_ready 0x88
 
   @typedoc "A decoded action from the sidecar."
   @type action ::
@@ -62,6 +63,7 @@ defmodule FluxChannel.FlexApi.Protocol do
           | {:ident, chan :: byte(), text :: binary()}
           | {:rx_frame, port :: byte(), ax25 :: binary()}
           | {:incoming, ref :: non_neg_integer(), port :: byte(), ax25 :: binary()}
+          | :ready
           | {:routes,
              [{dest :: String.t(), neighbour :: String.t(), metric :: byte(), type :: byte()}]}
 
@@ -150,6 +152,10 @@ defmodule FluxChannel.FlexApi.Protocol do
   # calls that no link answers; the sidecar queues it in a listen slot.
   def encode_push({:incoming, ref, port, data}),
     do: <<@p_incoming, ref::little-16, port, data::binary>>
+
+  # READY = {}: the port states and idents pushed before it are complete; the
+  # sidecar's ax_init waits for it (Dispatch appends it to every INIT's pushes).
+  def encode_push(:ready), do: <<@p_ready>>
 
   # Routes: repeated [dest\0][neighbour\0][metric][type]; a neighbour "#N" = port N.
   def encode_push({:routes, routes}) do

@@ -480,7 +480,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
   } do
     alias FluxChannel.FlexApi.Dispatch
 
-    {[<<0x82, 0, 1>>, <<0x85, 0, "BUSCHANNEL", 0>>], bstate} =
+    {[<<0x82, 0, 1>>, <<0x85, 0, "BUSCHANNEL", 0>>, <<0x88>>], bstate} =
       Dispatch.on_action(<<0x01>>, LinkBackend, bstate)
 
     connect = <<0x10, 1::little-16, 0, 1, 1, "DB0ME\0DB0PR">>
@@ -493,6 +493,38 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
 
     {[], bstate} = Dispatch.on_action(<<0x14, 1::little-16, 0>>, LinkBackend, bstate)
     assert {[<<0x81, 1::little-16, 1>>], _} = dispatch_next(bstate, peer)
+  end
+
+  @tag :tmp_dir
+  test "the Gateway fills the sidecar mirror at start: port states, idents, READY", %{
+    tmp_dir: dir
+  } do
+    # a stand-in sidecar that records everything the core writes to it
+    out = Path.join(dir, "stdin.bin")
+    exe = Path.join(dir, "fake_sidecar")
+    File.write!(exe, "#!/bin/sh\nexec cat > \"#{out}\"\n")
+    File.chmod!(exe, 0o755)
+    {:ok, bus} = SharedBus.start_link()
+    {:ok, ch} = BusChannel.start_link(bus: bus)
+
+    {:ok, gw} =
+      FluxChannel.FlexApi.Gateway.start_link(
+        executable: exe,
+        backend: LinkBackend,
+        backend_opts: [channel: {BusChannel, ch}, local: "DB0ME"]
+      )
+
+    want = [<<0x82, 0, 1>>, <<0x85, 0, "BUSCHANNEL", 0>>, <<0x88>>]
+    framed = for b <- want, into: <<>>, do: <<byte_size(b)::32, b::binary>>
+
+    assert Enum.any?(1..100, fn _ ->
+             Process.sleep(20)
+             File.read(out) == {:ok, framed}
+           end),
+           "sent before any client could ax_init: #{inspect(File.read(out))}"
+
+    Process.unlink(gw)
+    Process.exit(gw, :kill)
   end
 
   defp dispatch_next(bstate, peer) do

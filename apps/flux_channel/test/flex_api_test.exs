@@ -50,6 +50,7 @@ defmodule FluxChannel.FlexApiTest do
       assert <<0x83, 2, 1, "mon">> = Protocol.encode_push({:monitor, 2, :tx, "mon"})
       assert <<0x86, 3, "ax25">> = Protocol.encode_push({:rx_frame, 3, "ax25"})
       assert <<0x87, 2, 1, 4, "sabm">> = Protocol.encode_push({:incoming, 0x0102, 4, "sabm"})
+      assert <<0x88>> = Protocol.encode_push(:ready)
 
       assert <<0x84, "DB0FBB\0#0\0", 5, 2>> =
                Protocol.encode_push({:routes, [{"DB0FBB", "#0", 5, 2}]})
@@ -76,8 +77,10 @@ defmodule FluxChannel.FlexApiTest do
       assert pushes == [<<0x80, 42::little-16, 0xF0, "hello">>]
     end
 
-    test "init and monitor_set produce no pushes", %{state: state} do
-      assert {[], _} = Dispatch.on_action(<<0x01>>, LoopbackBackend, state)
+    test "init yields only READY (loopback has no ports), monitor_set nothing", %{state: state} do
+      assert {[<<0x88>>], _} = Dispatch.on_action(<<0x01>>, LoopbackBackend, state),
+             "INIT's pushes end with READY"
+
       assert {[], _} = Dispatch.on_action(<<0x17, 1>>, LoopbackBackend, state)
     end
 
