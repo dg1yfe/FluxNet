@@ -225,26 +225,24 @@ defmodule FluxNode.IntegrationTest do
     :ok = BusChannel.monitor(user_ch, self())
     Link.send_data(user, "HELP\r")
     await_data(user, "C(onnect)")
-    sizes = i_frame_sizes(300)
+    {sizes, text} = i_frames(300)
+    refute text =~ "\n", "the node's text ends lines with CR only (X3)"
+    assert text =~ "\r"
     assert sizes != [] and Enum.all?(sizes, &(&1 <= 256)), inspect(sizes)
     assert Enum.sum(sizes) > 256, "the reply is longer than one frame"
   end
 
-  defp i_frame_sizes(quiet_ms, acc \\ []) do
+  # the received I-frames' sizes and their text
+  defp i_frames(quiet_ms, acc \\ []) do
     receive do
-      {:ax25_monitor, %Frame{type: :i, info: info}} ->
-        i_frame_sizes(quiet_ms, [byte_size(info) | acc])
-
-      {:ax25_monitor, _} ->
-        i_frame_sizes(quiet_ms, acc)
-
-      {:ax25_monitor_tx, _} ->
-        i_frame_sizes(quiet_ms, acc)
-
-      {:l2, _, _} ->
-        i_frame_sizes(quiet_ms, acc)
+      {:ax25_monitor, %Frame{type: :i, info: info}} -> i_frames(quiet_ms, [info | acc])
+      {:ax25_monitor, _} -> i_frames(quiet_ms, acc)
+      {:ax25_monitor_tx, _} -> i_frames(quiet_ms, acc)
+      {:l2, _, _} -> i_frames(quiet_ms, acc)
     after
-      quiet_ms -> Enum.reverse(acc)
+      quiet_ms ->
+        infos = Enum.reverse(acc)
+        {Enum.map(infos, &byte_size/1), Enum.join(infos)}
     end
   end
 

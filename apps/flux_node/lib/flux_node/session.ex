@@ -167,11 +167,16 @@ defmodule FluxNode.Session do
   defp mheard_list(%{mheard: nil}), do: []
   defp mheard_list(%{mheard: mh}), do: MHeard.list(mh)
 
-  defp send_line(s, text), do: Link.send_data(s.user, text)
+  defp send_line(s, text), do: Link.send_data(s.user, to_cr(text))
 
   # send `text` then the command prompt
   defp reply(s, text) do
-    Link.send_data(s.user, text <> "=> ")
+    Link.send_data(s.user, to_cr(text) <> "=> ")
     s
   end
+
+  # Packet terminals end lines with CR (the original kernel's l2_puts maps \n to
+  # \r too). Text built with LF (heredocs, e.g. HELP) ran together in Paxon
+  # (Sulu's x64 test, X3). Only the node's own text: relayed data is untouched.
+  defp to_cr(text), do: text |> String.replace("\r\n", "\r") |> String.replace("\n", "\r")
 end
