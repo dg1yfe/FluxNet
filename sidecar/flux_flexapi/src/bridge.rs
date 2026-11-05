@@ -320,12 +320,6 @@ impl State {
             .min()
             .unwrap_or(0)
     }
-    fn qso_desc(&self, qso: u16) -> [u8; FRAME_DESC_LEN] {
-        self.qso_desc
-            .get(&qso)
-            .copied()
-            .unwrap_or([0u8; FRAME_DESC_LEN])
-    }
     fn set_ch_state(&mut self, chan: u8, st: u8) {
         self.ch_state.insert(chan, st);
     }
@@ -1056,8 +1050,8 @@ impl CoreClient for BridgedCore {
         self.lock().drain_rx(qso)
     }
 
-    fn get_f(&mut self, qso: u16) -> [u8; FRAME_DESC_LEN] {
-        self.lock().qso_desc(qso)
+    fn get_f(&mut self, qso: u16) -> Option<[u8; FRAME_DESC_LEN]> {
+        self.lock().qso_desc.get(&qso).copied()
     }
 
     fn get_qnum(&mut self, d: &[u8]) -> u16 {
@@ -1105,12 +1099,38 @@ impl CoreClient for BridgedCore {
         }
     }
 
+    /// `l2_stat(func, val)` (0x1A), per the 2002 kernel's `FUN_10005510`:
+    /// * `func < 0x20`: a field of QSO `val`; 0 for a QSO that does not exist.
+    ///   - 0: `QSO[6] + (QSO[7] & 0x18)`, `| 0x40` with RX data queued. The
+    ///     `& 0x18` bits (REJ pending, peer busy) are not mirrored and read 0.
+    ///   - 10: 1 if the QSO's channel can take a frame now (`FUN_10008180`, the
+    ///     driver's channel-access state, == 0). FluxNet's channels queue frames
+    ///     at any time, so 1 (_inferred_ equivalent).
+    ///   - 1 (TX I-frames queued/unacked, `QSO+5`), 2 (`+0x24`), 3 (`+0x12`), 4/7
+    ///     (`+0x26`, SRTT), 5 (`+0x0f`), 6 (length of the oldest unacked frame),
+    ///     8 (`+0x16`), 9 (`+0x30`): link internals the mirror does not have;
+    ///     0 (_TODO_: func 1 comes with the TX buffer model).
+    /// * `func >= 0x20`: a field of channel `val`. 0x21 = the number of stations
+    ///   on the channel's heard list (`DAT_1000b142`, the count `FUN_10007630`
+    ///   keeps); 0x28 = `ch_state & 0x70`. The others (0x22-0x26 statistics,
+    ///   0x20/0x27/… the channel's link count) read 0 (_TODO_).
     fn stat(&mut self, func: u8, val: u16) -> u16 {
-        // func 0 = link status for QSO `val` (verified: QSO[6] | 0x40-if-data).
-        if func == 0 {
-            self.lock().link_stat(val)
-        } else {
-            0
+        let st = self.lock();
+        if func < 0x20 {
+            if !st.qso_desc.contains_key(&val) && !st.link_state.contains_key(&val) {
+                return 0;
+            }
+            return match func {
+                0 => st.link_stat(val),
+                10 => 1,
+                _ => 0,
+            };
+        }
+        let chan = val as u8;
+        match func {
+            0x21 => st.heard.get(&chan).map_or(0, |l| l.len() as u16),
+            0x28 => (st.ch_state(chan) & 0x70) as u16,
+            _ => 0,
         }
     }
 
@@ -1839,6 +1859,30 @@ mod tests {
     }
 
     #[test]
+    fn l2_stat_selectors_for_qsos_and_channels() {
+        let (mut core, _, state) = setup();
+        let q = core.init_qso(&build_descriptor(b"DB0ME", b"DB0PR"), 1);
+        assert_eq!(core.stat(10, q), 1, "TX ready (ipax polls it)");
+        assert_eq!((core.stat(0, 99), core.stat(10, 99)), (0, 0), "no such QSO");
+        assert_eq!(core.stat(1, q), 0, "TX queue count: not mirrored yet");
+        // channel selectors: 0x21 heard-list size, 0x28 ch_state & 0x70
+        apply_push(&[push::CH_STATE, 1, 0x7F], &state);
+        apply_push(
+            &rx_frame_push(1, &ax25(&["CQ", "DB0PR"], 0, 0x03, Some(0xF0), b"")),
+            &state,
+        );
+        apply_push(
+            &rx_frame_push(1, &ax25(&["CQ", "DB0XY"], 0, 0x03, Some(0xF0), b"")),
+            &state,
+        );
+        assert_eq!((core.stat(0x21, 1), core.stat(0x28, 1)), (2, 0x70));
+        assert_eq!(core.stat(0x21, 0), 0);
+        // through the dispatcher: status = the value
+        let r = crate::dispatch::dispatch(crate::protocol::cmd::L2_STAT, &[0x21, 1, 0], &mut core);
+        assert_eq!((r.status, &r.data[..2]), (2, &[2u8, 0][..]));
+    }
+
+    #[test]
     fn get_qnum_finds_a_live_qso_by_peer_and_own_call() {
         let (mut core, _, state) = setup();
         let d3 = build_descriptor(b"N0PAX-3", b"N0NOD");
@@ -1858,8 +1902,10 @@ mod tests {
         let (mut core, _, _) = setup();
         let d = build_descriptor(b"N0PAX-3", b"N0NOD via DB0ABC-1");
         let q = core.init_qso(&d, 1);
-        assert_eq!(core.get_f(q), d);
-        assert_eq!(core.get_f(99), [0u8; FRAME_DESC_LEN], "unknown QSO");
+        assert_eq!(core.get_f(q), Some(d));
+        assert_eq!(core.get_f(99), None, "unknown QSO");
+        let r = crate::dispatch::dispatch(crate::protocol::cmd::L2_GET_F, &[99, 0], &mut core);
+        assert_eq!((r.status, r.data.len()), (0, 0), "status 0: no such QSO");
     }
 
     #[test]
@@ -2254,7 +2300,7 @@ mod tests {
         assert_eq!(notify.connect_request.get(), 0);
         // the first poll registers the call; nothing pending -> status 0
         let r = get_sabm(&mut core);
-        assert_eq!((r.status, r.data.len()), (crate::protocol::STATUS_FAIL, 0));
+        assert_eq!((r.status, r.data), (0, vec![0; 4]), "status = qso = 0");
 
         // the peer repeats its SABM (same ref): one Connect Request, one QSO
         let mut stream = frame(&incoming_push(9, 0, &sabm));
@@ -2273,7 +2319,7 @@ mod tests {
         );
 
         // what the app shows (l2_get_f) and its state before accepting
-        let d = core.get_f(qso);
+        let d = core.get_f(qso).unwrap();
         assert_eq!(callsign::decode(&d[0x00..0x07]), "DB0PR");
         assert_eq!(callsign::decode(&d[0x07..0x0e]), "DB0ME-3");
         assert_eq!(core.stat(0, qso), 0, "QSO[6] = 0 until accepted");
@@ -2380,7 +2426,10 @@ mod tests {
         assert_eq!(core.stat(0, q), (link::CONNECTED | 0x40) as u16);
         assert_eq!(core.get_i(q), Some((0xF0, b"for client 1".to_vec())));
         assert!(core.chk_monitor(), "client 1's monitor slot survives");
-        assert_eq!(core.get_f(q)[0x00..0x07], callsign::encode("DB0PR"));
+        assert_eq!(
+            core.get_f(q).unwrap()[0x00..0x07],
+            callsign::encode("DB0PR")
+        );
         assert!(
             !actions.0.lock().unwrap().contains(&vec![action::INIT]),
             "READY was in: no INIT needed"
@@ -2655,21 +2704,26 @@ mod tests {
         use crate::protocol::cmd;
         let (mut core, _actions, _state) = setup();
 
-        assert_eq!(dispatch(cmd::SET_TXDELAY, &[0, 30], &mut core).status, 1);
-        assert_eq!(dispatch(cmd::GET_TXDELAY, &[0], &mut core).data, vec![30]);
+        let r = dispatch(cmd::SET_TXDELAY, &[0, 30], &mut core);
+        assert!(r.keep_status, "void: status untouched");
+        let r = dispatch(cmd::GET_TXDELAY, &[0], &mut core);
+        assert_eq!(
+            (r.status, r.data),
+            (30, vec![30, 0, 0, 0]),
+            "status = the value"
+        );
         // an untouched channel/param reads 0 (get_chmode is a u16)
-        assert_eq!(dispatch(cmd::GET_CHMODE, &[0], &mut core).data, vec![0, 0]);
+        assert_eq!(dispatch(cmd::GET_CHMODE, &[0], &mut core).status, 0);
         // set_chmode {u8 chan; u16 mode; u16 baud} -> u8 1; both read back
         let r = dispatch(cmd::SET_CHMODE, &[2, 0x34, 0x12, 0x80, 0x25], &mut core);
-        assert_eq!((r.status, r.data), (1, vec![1]));
+        assert_eq!(r.status, 1);
+        let r = dispatch(cmd::GET_CHMODE, &[2], &mut core);
         assert_eq!(
-            dispatch(cmd::GET_CHMODE, &[2], &mut core).data,
-            vec![0x34, 0x12]
+            (r.status, &r.data[..2]),
+            (0x1234, &[0x34u8, 0x12][..]),
+            "u16"
         );
-        assert_eq!(
-            dispatch(cmd::GET_CHBAUD, &[2], &mut core).data,
-            9600u16.to_le_bytes()
-        );
+        assert_eq!(dispatch(cmd::GET_CHBAUD, &[2], &mut core).status, 9600);
         assert_eq!(
             dispatch(cmd::SET_CHMODE, &[16, 0, 0, 0, 0], &mut core).status,
             0
@@ -2693,7 +2747,7 @@ mod tests {
             &dispatch(cmd::GET_MC, &[], &mut core).data[..7],
             b"DB0ME \x31"
         );
-        assert_eq!(dispatch(cmd::SET_MC, b"DB0", &mut core).status, 0, "short");
+        assert!(dispatch(cmd::SET_MC, b"DB0", &mut core).keep_status, "void");
 
         dispatch(cmd::L2_SET_LINK, &[3, 0, 9, 0], &mut core);
         assert_eq!(
@@ -2701,9 +2755,9 @@ mod tests {
             vec![vec![action::SET_LINK, 3, 0, 9, 0]]
         );
 
-        assert_eq!(dispatch(cmd::L1_INIT, &[], &mut core).data, vec![0]);
+        assert_eq!(dispatch(cmd::L1_INIT, &[], &mut core).status, 0);
         apply_push(&[push::CH_STATE, 1, 8], &state);
-        assert_eq!(dispatch(cmd::L1_INIT, &[], &mut core).data, vec![1]);
+        assert_eq!(dispatch(cmd::L1_INIT, &[], &mut core).status, 1);
     }
 
     #[test]

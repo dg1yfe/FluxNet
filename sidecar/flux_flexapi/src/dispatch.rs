@@ -2,11 +2,10 @@
 //! call the [`CoreClient`], and encode the reply. Pure and cross-platform, so it
 //! is unit-tested on any host without Windows or a live core.
 //!
-//! Request/reply struct shapes are from `api-flxapi32-structs.md`. Commands whose
-//! *record* internals are not yet mapped (`l2_get_i` 320 B, `get_ident` 20 B,
-//! `l2_get_monitor` 406 B, the 96-B FRAME descriptor) return a correctly-sized
-//! record so the client's read path works; filling those records with real data
-//! is tracked as the next step (needs the record-layout RE).
+//! Request/reply struct shapes are from the analysis repo's
+//! `api-flxapi32-structs.md` and `api-conformance.md`, and from the 2002
+//! kernel's `api_server_thread`. How a reply's `status` is set is described
+//! at [`Reply`].
 
 use crate::core::CoreClient;
 use crate::protocol::{cmd, param, u16_at, FRAME_DESC_LEN, STATUS_FAIL, STATUS_OK};
@@ -23,29 +22,58 @@ pub const REC_REPORT_MH_LEN: usize = 0x14;
 pub const REC_GET_MC_LEN: usize = 40;
 
 /// A dispatched reply: the mailbox `status` dword plus the reply data-area bytes.
+///
+/// How the original kernel answers (2002 `api_server_thread`, 2000 FLEXCTL; the
+/// analysis repo's `api-conformance.md` §5.5): every request gets the echo
+/// fields and `cmd` cleared, but `status` is written only by the handlers that
+/// return something.
+/// * Scalar results: `status` = the value itself, and the same dword is the
+///   reply's first 4 bytes ([`Reply::value`]); so a 0 result is status 0.
+/// * Pointer results (records): status = the pointer, 0 = none
+///   ([`Reply::ok`] / [`Reply::fail`]).
+/// * Void handlers, and opcodes with **no case** at all, never touch `status`
+///   or the reply area: the client sees the previous command's status and
+///   reply bytes ([`Reply::keep`]). The shim does exactly that, rather than
+///   inventing a status, so a client gets what it got from the original.
 pub struct Reply {
     pub status: u32,
     pub data: Vec<u8>,
+    /// Leave `status` (and the reply area) as the previous command left them.
+    pub keep_status: bool,
 }
 
 impl Reply {
+    /// A record: status 1 (the original's non-null pointer) and the bytes.
     fn ok(data: Vec<u8>) -> Self {
         Self {
             status: STATUS_OK,
             data,
+            keep_status: false,
         }
     }
-    fn ok_empty() -> Self {
-        Self {
-            status: STATUS_OK,
-            data: Vec::new(),
-        }
-    }
-    /// Unsupported/malformed request: status 0 reads as failure to the client.
+    /// No record / malformed request: status 0, nothing written.
     fn fail() -> Self {
         Self {
             status: STATUS_FAIL,
             data: Vec::new(),
+            keep_status: false,
+        }
+    }
+    /// A scalar result as the kernel returns it: `status` = `v` and the reply's
+    /// first dword = `v` (the client reads its 1, 2 or 4 bytes of it).
+    fn value(v: u32) -> Self {
+        Self {
+            status: v,
+            data: v.to_le_bytes().to_vec(),
+            keep_status: false,
+        }
+    }
+    /// A void handler or an opcode without a case: status and reply untouched.
+    fn keep() -> Self {
+        Self {
+            status: 0,
+            data: Vec::new(),
+            keep_status: true,
         }
     }
 }
@@ -69,17 +97,21 @@ pub fn serve_request(mailbox: &mut [u8], core: &mut dyn CoreClient) -> bool {
     core.tick();
     let reply = dispatch((cmd & 0xFF) as u8, &request, core);
     mb.write_reply(&reply.data);
-    mb.complete(reply.status);
+    if reply.keep_status {
+        mb.complete_keep_status();
+    } else {
+        mb.complete(reply.status);
+    }
     true
 }
 
 /// Decode one command from its request bytes, drive the core, and produce the reply.
 pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
     match command {
-        cmd::AX_INIT => Reply::ok(vec![core.ax_init()]),
+        cmd::AX_INIT => Reply::value(core.ax_init() as u32),
         cmd::AX_EXIT => {
             core.ax_exit();
-            Reply::ok_empty()
+            Reply::keep()
         }
         // l2_version: () -> NUL-terminated kernel version string.
         cmd::L2_VERSION => Reply::ok(core.l2_version()),
@@ -100,21 +132,20 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             if req.len() < FRAME_DESC_LEN + 1 {
                 return Reply::fail();
             }
-            let qso = core.init_qso(&req[..FRAME_DESC_LEN], req[FRAME_DESC_LEN]);
-            Reply::ok(qso.to_le_bytes().to_vec())
+            Reply::value(core.init_qso(&req[..FRAME_DESC_LEN], req[FRAME_DESC_LEN]) as u32)
         }
 
         // l2_bef: {u8 func; u16 val}
         cmd::L2_BEF => {
             let func = req.first().copied().unwrap_or(0);
             core.bef(func, u16_at(req, 1).unwrap_or(0));
-            Reply::ok_empty()
+            Reply::keep()
         }
 
         // l2_ialloc: {u16 qso; u16 len} -> u8 ok
         cmd::L2_IALLOC => {
             let (qso, len) = (u16_at(req, 0).unwrap_or(0), u16_at(req, 2).unwrap_or(0));
-            Reply::ok(vec![core.ialloc(qso, len) as u8])
+            Reply::value(core.ialloc(qso, len) as u32)
         }
 
         // l2_send_frame: {u16 qso; rec: {u16 len; u8 PID; info[len]}} — the same
@@ -124,15 +155,17 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         cmd::L2_SEND_FRAME => {
             let qso = u16_at(req, 0).unwrap_or(0);
             let (Some(len), Some(&pid)) = (u16_at(req, 2), req.get(4)) else {
-                return Reply::fail();
+                return Reply::keep();
             };
             let info = req.get(5..).unwrap_or(&[]);
             let info = &info[..(len as usize).min(info.len())];
-            let digis = core.get_f(qso)[crate::bridge::desc::DIGI_COUNT];
+            let digis = core
+                .get_f(qso)
+                .map_or(0, |d| d[crate::bridge::desc::DIGI_COUNT]);
             if fits_on_air(digis, info.len()) {
                 core.send_frame(qso, pid, info);
             }
-            Reply::ok_empty()
+            Reply::keep()
         }
 
         // l2_tx_frame: {FRAME desc[96]; u8 payload[]} -> u8 ok
@@ -146,14 +179,14 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             let payload = &req[FRAME_DESC_LEN..end];
             let ok = fits_on_air(req[crate::bridge::desc::DIGI_COUNT], payload.len())
                 && core.tx_frame(&req[..FRAME_DESC_LEN], payload);
-            Reply::ok(vec![ok as u8])
+            Reply::value(ok as u32)
         }
 
         // l2_puts: {u16 qso; char str[]}
         cmd::L2_PUTS => {
             let qso = u16_at(req, 0).unwrap_or(0);
             core.puts(qso, req.get(2..).unwrap_or(&[]));
-            Reply::ok_empty()
+            Reply::keep()
         }
 
         // l2_get_i: {u16 qso} -> 320-byte record {u16 len; u8 PID; u8 info[]}
@@ -167,29 +200,24 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             }
         }
 
-        // l2_get_f: {u16 qso} -> 96-byte FRAME descriptor
-        cmd::L2_GET_F => {
-            let qso = u16_at(req, 0).unwrap_or(0);
-            Reply::ok(core.get_f(qso).to_vec())
-        }
+        // l2_get_f: {u16 qso} -> 96-byte FRAME descriptor; status = the QSO's
+        // descriptor pointer, 0 for a QSO that does not exist (FUN_100056c0).
+        cmd::L2_GET_F => match core.get_f(u16_at(req, 0).unwrap_or(0)) {
+            Some(d) => Reply::ok(d.to_vec()),
+            None => Reply::fail(),
+        },
 
         // l2_get_qnum: {u8 desc[96]} -> u16 qso
         cmd::L2_GET_QNUM => {
             if req.len() < FRAME_DESC_LEN {
                 return Reply::fail();
             }
-            Reply::ok(core.get_qnum(&req[..FRAME_DESC_LEN]).to_le_bytes().to_vec())
+            Reply::value(core.get_qnum(&req[..FRAME_DESC_LEN]) as u32)
         }
-
-        // l2_check_path: char "<src> <dst>"[512] -> u16
-        cmd::L2_CHECK_PATH => Reply::ok(core.check_path(&cstr(req)).to_le_bytes().to_vec()),
 
         // l2_get_sabm: char callsign -> u16 qso. The original's case 5 sets
         // status = the qso, so "none" is status 0 (the client then returns 0).
-        cmd::L2_GET_SABM => match core.get_sabm(cstr_bytes(req)) {
-            0 => Reply::fail(),
-            qso => Reply::ok(qso.to_le_bytes().to_vec()),
-        },
+        cmd::L2_GET_SABM => Reply::value(core.get_sabm(cstr_bytes(req)) as u32),
 
         // l2_get_ui: char callsign -> 396-byte record {RX FRAME desc; payload @0x60}
         // (bridge::ui_record), or status 0 and no data when none is queued (the
@@ -202,13 +230,12 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // l2_stat: {u8 func; u16 val} -> u16
         cmd::L2_STAT => {
             let func = req.first().copied().unwrap_or(0);
-            let r = core.stat(func, u16_at(req, 1).unwrap_or(0));
-            Reply::ok(r.to_le_bytes().to_vec())
+            Reply::value(core.stat(func, u16_at(req, 1).unwrap_or(0)) as u32)
         }
 
         // ch_state / ch_active: {u8 chan} -> u8
-        cmd::CH_STATE => Reply::ok(vec![core.ch_state(req.first().copied().unwrap_or(0))]),
-        cmd::CH_ACTIVE => Reply::ok(vec![core.ch_active(req.first().copied().unwrap_or(0))]),
+        cmd::CH_STATE => Reply::value(core.ch_state(req.first().copied().unwrap_or(0)) as u32),
+        cmd::CH_ACTIVE => Reply::value(core.ch_active(req.first().copied().unwrap_or(0)) as u32),
 
         // get_ident: {u8 chan} -> 20-byte record
         cmd::GET_IDENT => Reply::ok(core.get_ident(req.first().copied().unwrap_or(0)).to_vec()),
@@ -219,15 +246,15 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // the u16 mode word DAT_1000c680[chan].
         cmd::GET_CHMODE => {
             let chan = req.first().copied().unwrap_or(0);
-            Reply::ok(core.param_get(chan, param::CHMODE).to_le_bytes().to_vec())
+            Reply::value(core.param_get(chan, param::CHMODE) as u32)
         }
         cmd::GET_TXDELAY => {
             let chan = req.first().copied().unwrap_or(0);
-            Reply::ok(vec![core.param_get(chan, param::TXDELAY) as u8])
+            Reply::value(core.param_get(chan, param::TXDELAY) as u8 as u32)
         }
         cmd::GET_CHBAUD => {
             let chan = req.first().copied().unwrap_or(0);
-            Reply::ok(core.param_get(chan, param::CHBAUD).to_le_bytes().to_vec())
+            Reply::value(core.param_get(chan, param::CHBAUD) as u32)
         }
         // set_chmode: {u8 chan; u16 mode@1; u16 baud@3} -> u8 (2002 case 0x1f:
         // FUN_10003f90(chan, mode, baud) stores the mode word, hands both to the
@@ -238,9 +265,9 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
             (Some(chan), Some(mode), Some(baud)) if chan < 0x10 => {
                 core.param_set(chan, param::CHMODE, mode);
                 core.param_set(chan, param::CHBAUD, baud);
-                Reply::ok(vec![1])
+                Reply::value(1)
             }
-            _ => Reply::fail(),
+            _ => Reply::value(0),
         },
         cmd::SET_TXDELAY => {
             let chan = req.first().copied().unwrap_or(0);
@@ -249,16 +276,16 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
                 param::TXDELAY,
                 req.get(1).copied().unwrap_or(0) as u16,
             );
-            Reply::ok_empty()
+            Reply::keep()
         }
-        cmd::CALIBRATE => Reply::ok_empty(),
+        cmd::CALIBRATE => Reply::keep(),
 
         // l2_set_monitor: u8 cfg[13] (the caller's filter) -> u8 ok (1 = the
         // caller has a monitor slot)
-        cmd::L2_SET_MONITOR => Reply::ok(vec![core.set_monitor(req) as u8]),
+        cmd::L2_SET_MONITOR => Reply::value(core.set_monitor(req) as u32),
         // l2_chk_monitor: () -> u8, 1 = the caller still has a monitor slot (not
         // "data waiting")
-        cmd::L2_CHK_MONITOR => Reply::ok(vec![core.chk_monitor() as u8]),
+        cmd::L2_CHK_MONITOR => Reply::value(core.chk_monitor() as u32),
         // l2_get_monitor: () -> the caller's oldest trace record (FRAME header +
         // payload, bridge::trace_record) padded to the 406 bytes the client
         // reads, dequeued; status 0 with no data when nothing is queued.
@@ -268,46 +295,45 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         },
         cmd::L2_CLR_MONITOR => {
             core.clr_monitor();
-            Reply::ok_empty()
+            Reply::keep()
         }
 
         // l2_send_char: {u16 qso; u8 ch} -> one byte on the link (link PID)
         cmd::L2_SEND_CHAR => match (u16_at(req, 0), req.get(2)) {
             (Some(qso), Some(&ch)) => {
                 core.send_frame(qso, 0, &[ch]);
-                Reply::ok_empty()
+                Reply::keep()
             }
-            _ => Reply::fail(),
+            _ => Reply::keep(),
         },
 
         // l2_set_pid: {u16 qso; u8 pid}
         cmd::L2_SET_PID => match (u16_at(req, 0), req.get(2)) {
             (Some(qso), Some(&pid)) => {
                 core.set_pid(qso, pid);
-                Reply::ok_empty()
+                Reply::keep()
             }
-            _ => Reply::fail(),
+            _ => Reply::keep(),
         },
 
         // l2_resp_dm: FRAME desc[96] (in a 512-byte buffer) -> DM to it
         cmd::L2_RESP_DM => {
-            if req.len() < FRAME_DESC_LEN {
-                return Reply::fail();
+            if req.len() >= FRAME_DESC_LEN {
+                core.resp_dm(&req[..FRAME_DESC_LEN]);
             }
-            core.resp_dm(&req[..FRAME_DESC_LEN]);
-            Reply::ok_empty()
+            Reply::keep()
         }
 
         // get_tic: () -> u16
-        cmd::GET_TIC => Reply::ok(core.get_tic().to_le_bytes().to_vec()),
+        cmd::GET_TIC => Reply::value(core.get_tic() as u32),
 
         // appl_watchdog ({u16}) and l2_ack_monitor (()): neither kernel has a
         // case for them (flexnet.dll 2002 api_server_thread jumps from case 0x0d
         // to 0x0f and from 0x12 to 0x14; FLEXCTL 2000's table sends 0x13 to the
-        // default). So: no side effects, status 0. The client ignores the status
-        // of these void calls; l2_get_monitor (0x12) already dequeues, and the
-        // client's own record cache is what l2_ack_monitor clears.
-        cmd::APPL_WATCHDOG | cmd::L2_ACK_MONITOR => Reply::fail(),
+        // default). So: no side effects, status untouched (see Reply). The
+        // client ignores the status of these void calls; l2_get_monitor (0x12)
+        // already dequeues, and l2_ack_monitor clears the client's own cache.
+        cmd::APPL_WATCHDOG | cmd::L2_ACK_MONITOR => Reply::keep(),
 
         // get_stat: {u8 chan; u8 del} -> 40 bytes = the channel driver's 10 x u32
         // statistics (driver cmd 0x0B; field meanings are per driver, not known).
@@ -324,7 +350,7 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         }
 
         // chused: {u8 chan} -> u8
-        cmd::CHUSED => Reply::ok(vec![core.chused(req.first().copied().unwrap_or(0))]),
+        cmd::CHUSED => Reply::value(core.chused(req.first().copied().unwrap_or(0)) as u32),
 
         // l2_report_mh: {u8 port} -> the next newly heard station's 7-byte
         // call. flexnet.dll's case 0x2f copies exactly 7 bytes (dword + u16 + u8)
@@ -342,10 +368,7 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // check_node: status 0, no data = "no node module" (FLEXCTL: status =
         // node_flag). Explicit on purpose: status 1 would put every client into
         // node mode, where l2_fconnect refuses unless desc[0x10] == 0x10.
-        cmd::CHECK_NODE => Reply {
-            status: STATUS_FAIL,
-            data: Vec::new(),
-        },
+        cmd::CHECK_NODE => Reply::value(0),
 
         // get_mc (0x38): () -> the 7-byte "mc" call; set_mc (0x39): {call[7]}.
         // 2002 kernel: case 0x38 copies DAT_1000c668 (dword + u16 + u8) to the
@@ -360,9 +383,9 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         cmd::SET_MC => match req.get(..7) {
             Some(call) => {
                 core.set_mc_call(call.try_into().expect("7 bytes"));
-                Reply::ok_empty()
+                Reply::keep()
             }
-            None => Reply::fail(),
+            None => Reply::keep(),
         },
 
         // l2_set_link (0x35): {u16 a; u16 b} -> none. Cross-connect two QSOs
@@ -370,28 +393,36 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         cmd::L2_SET_LINK => match (u16_at(req, 0), u16_at(req, 2)) {
             (Some(a), Some(b)) => {
                 core.set_link(a, b);
-                Reply::ok_empty()
+                Reply::keep()
             }
-            _ => Reply::fail(),
+            _ => Reply::keep(),
         },
 
         // l1_init (0x29): () -> u8. The 2002 kernel re-initialises every channel
         // driver (FUN_10008350) and returns the OR of their ch_active bytes.
         // FluxNet's channels are run by the station, so this only reports the
         // OR of ch_active over channels 0..16 (the re-init is not done).
-        cmd::L1_INIT => Reply::ok(vec![(0..=16u8).fold(0, |a, c| a | core.ch_active(c))]),
+        cmd::L1_INIT => Reply::value((0..=16u8).fold(0, |a, c| a | core.ch_active(c)) as u32),
 
         // Status 0 on purpose:
         // * 0x02 version: both kernels answer status 0 on the NT path (NT
         //   clients must not use it; api-flxapi32-structs.md server §1).
         // * 0x2e nodpl: the node module's frame queue; FluxNet reports node mode
         //   off (check_node = 0), so there is never a node frame.
-        // * 0x28 drvsegs: 0 on NT (export table).
-        cmd::VERSION | cmd::NODPL | cmd::DRVSEGS => Reply::fail(),
+        cmd::VERSION | cmd::NODPL => Reply::fail(),
 
-        // Any other command: status 0 rather than a bogus success. The list of
-        // opcodes without a handler, and why, is in the README ("Status").
-        _ => Reply::fail(),
+        // Cases the 2002 kernel has, with a result FluxNet does not produce yet
+        // (README "Opcode coverage"): status 0.
+        cmd::L1_ZCH | cmd::L1_SCALE | cmd::CDRV | cmd::CFG_INFO | cmd::CHHCFG | cmd::DOK => {
+            Reply::fail()
+        }
+
+        // Everything else is an opcode with no case in the 2002 kernel (04 l2_check_path,
+        // 06, 0e, 13, 28 drvsegs, 2d, 30-34, 3f, > 0x40) or a case that writes no
+        // status (37 l1_sp, 40 set_nc: node mode is off, nothing to store): the
+        // original leaves status and the reply area as the previous command left
+        // them, and so does the shim (see Reply).
+        _ => Reply::keep(),
     }
 }
 
@@ -439,11 +470,6 @@ fn split_cstr(b: &[u8]) -> (&[u8], &[u8]) {
     }
 }
 
-/// Extract a C string (up to the first NUL, else the whole slice) as UTF-8-lossy.
-fn cstr(req: &[u8]) -> String {
-    String::from_utf8_lossy(cstr_bytes(req)).into_owned()
-}
-
 /// The bytes of a C string: up to the first NUL, else the whole slice.
 fn cstr_bytes(req: &[u8]) -> &[u8] {
     let end = req.iter().position(|&b| b == 0).unwrap_or(req.len());
@@ -460,8 +486,11 @@ mod tests {
     fn ax_init_reports_ok_and_marks_core() {
         let mut core = MockCore::default();
         let r = dispatch(cmd::AX_INIT, &[], &mut core);
-        assert_eq!(r.status, STATUS_OK);
-        assert_eq!(r.data, vec![1]);
+        assert_eq!(
+            (r.status, r.data),
+            (1, vec![1, 0, 0, 0]),
+            "status = the result"
+        );
         assert!(core.initialized);
     }
 
@@ -472,10 +501,13 @@ mod tests {
         let mut req = vec![0u8; FRAME_DESC_LEN];
         req.push(1); // mode
         let r = dispatch(cmd::L2_INIT_QSO, &req, &mut core);
-        assert_eq!(r.status, STATUS_OK);
-        assert_eq!(r.data, 1u16.to_le_bytes(), "first QSO number");
+        assert_eq!(
+            (r.status, &r.data[..2]),
+            (1, &[1u8, 0][..]),
+            "first QSO number"
+        );
         let r2 = dispatch(cmd::L2_BEF, &[1, 0, 0], &mut core);
-        assert_eq!(r2.status, STATUS_OK);
+        assert!(r2.keep_status, "void: no status written");
     }
 
     #[test]
@@ -483,7 +515,7 @@ mod tests {
         let mut core = MockCore::default();
         // Paxon's request: qso 1, record {len 5, PID F0, "HELP\r"}
         let r = dispatch(cmd::L2_SEND_FRAME, b"\x01\x00\x05\x00\xF0HELP\r", &mut core);
-        assert_eq!(r.status, STATUS_OK);
+        assert!(r.keep_status);
         assert_eq!(
             core.sent,
             vec![(1u16, b"\xF0HELP\r".to_vec())],
@@ -543,7 +575,7 @@ mod tests {
     #[test]
     fn chk_monitor_reports_availability() {
         let mut core = MockCore::default();
-        assert_eq!(dispatch(cmd::L2_CHK_MONITOR, &[], &mut core).data, vec![0]);
+        assert_eq!(dispatch(cmd::L2_CHK_MONITOR, &[], &mut core).status, 0);
     }
 
     #[test]
@@ -590,26 +622,21 @@ mod tests {
     #[test]
     fn simple_opcodes_decode_their_requests() {
         let mut core = MockCore::default();
-        // l2_send_char {u16 qso; u8 ch}
-        assert_eq!(
-            dispatch(cmd::L2_SEND_CHAR, &[3, 0, b'x'], &mut core).status,
-            STATUS_OK
-        );
+        // l2_send_char {u16 qso; u8 ch}: void, status untouched
+        assert!(dispatch(cmd::L2_SEND_CHAR, &[3, 0, b'x'], &mut core).keep_status);
         assert_eq!(
             core.sent,
             vec![(3u16, vec![0, b'x'])],
             "pid 0 = link PID, one byte"
         );
-        assert_eq!(
-            dispatch(cmd::L2_SEND_CHAR, &[3, 0], &mut core).status,
-            STATUS_FAIL
-        );
-        // get_tic u16; appl_watchdog / l2_ack_monitor: no case in either
-        // kernel -> status 0, nothing done; get_stat 40 B
-        assert_eq!(dispatch(cmd::GET_TIC, &[], &mut core).data.len(), 2);
+        dispatch(cmd::L2_SEND_CHAR, &[3, 0], &mut core);
+        assert_eq!(core.sent.len(), 1, "short request: nothing sent");
+        // get_tic: status = the tick (+ the same dword); appl_watchdog /
+        // l2_ack_monitor: no case in either kernel -> status untouched
+        assert_eq!(dispatch(cmd::GET_TIC, &[], &mut core).data.len(), 4);
         for c in [cmd::APPL_WATCHDOG, cmd::L2_ACK_MONITOR] {
             let r = dispatch(c, &[0, 0], &mut core);
-            assert_eq!((r.status, r.data.len()), (STATUS_FAIL, 0));
+            assert!(r.keep_status && r.data.is_empty(), "cmd {c:#x}");
         }
         assert_eq!(
             dispatch(cmd::GET_STAT, &[0, 0], &mut core).data,
@@ -623,15 +650,43 @@ mod tests {
             dispatch(cmd::L2_REPORT_MH, &[0], &mut core).status,
             STATUS_FAIL
         );
-        // malformed set_pid / resp_dm
-        assert_eq!(
-            dispatch(cmd::L2_SET_PID, &[1], &mut core).status,
-            STATUS_FAIL
-        );
-        assert_eq!(
-            dispatch(cmd::L2_RESP_DM, &[0; 10], &mut core).status,
-            STATUS_FAIL
-        );
+        // malformed set_pid / resp_dm: void, status untouched, nothing done
+        assert!(dispatch(cmd::L2_SET_PID, &[1], &mut core).keep_status);
+        assert!(dispatch(cmd::L2_RESP_DM, &[0; 10], &mut core).keep_status);
+    }
+
+    #[test]
+    fn void_and_no_case_opcodes_leave_the_previous_status() {
+        use crate::mailbox::{MailboxView, MAILBOX_SIZE};
+        let mut core = MockCore::default();
+        let mut buf = vec![0u8; MAILBOX_SIZE];
+        let mut call = |buf: &mut Vec<u8>, c: u8, req: &[u8]| {
+            {
+                let mut mb = MailboxView::new(buf);
+                mb.set_req_pid(7);
+                mb.set_cmd(c as u32);
+                buf[24..24 + req.len()].copy_from_slice(req);
+            }
+            assert!(serve_request(buf, &mut core));
+            let mb = MailboxView::new(buf);
+            assert_eq!((mb.ack_pid(), mb.cmd_echo(), mb.cmd()), (7, c as u32, 0));
+            (mb.status(), buf[624..628].to_vec())
+        };
+        // a scalar: status = the value, the reply dword too
+        assert_eq!(call(&mut buf, cmd::AX_INIT, &[]), (1, vec![1, 0, 0, 0]));
+        // void (l2_bef) and no case (l2_check_path 0x04, 0x06, 0x30): the status
+        // and reply bytes are the previous command's
+        for (c, req) in [
+            (cmd::L2_BEF, &[7u8, 1, 0][..]),
+            (0x04, b"A\0B\0"),
+            (0x06, &[]),
+            (0x30, &[]),
+        ] {
+            assert_eq!(call(&mut buf, c, req), (1, vec![1, 0, 0, 0]), "cmd {c:#x}");
+        }
+        // a status-0 result, then a void command: still 0
+        assert_eq!(call(&mut buf, cmd::CHECK_NODE, &[]).0, 0);
+        assert_eq!(call(&mut buf, cmd::L2_PUTS, &[1, 0, b'x', 0]).0, 0);
     }
 
     #[test]
@@ -644,7 +699,7 @@ mod tests {
             req.extend(std::iter::repeat_n(b'x', len));
             let mut core = MockCore::default();
             let r = dispatch(cmd::L2_TX_FRAME, &req, &mut core);
-            assert_eq!(r.data, vec![ok], "UI with {len} bytes");
+            assert_eq!(r.status, ok as u32, "UI with {len} bytes");
             assert_eq!(core.sent.len(), ok as usize);
         }
         // two digis cost 14 bytes
@@ -653,8 +708,8 @@ mod tests {
         req[0x1e..0x20].copy_from_slice(&346u16.to_le_bytes());
         req.extend(std::iter::repeat_n(b'x', 346));
         assert_eq!(
-            dispatch(cmd::L2_TX_FRAME, &req, &mut MockCore::default()).data,
-            vec![0]
+            dispatch(cmd::L2_TX_FRAME, &req, &mut MockCore::default()).status,
+            0
         );
         // l2_send_frame (I, the QSO's digis: none in the mock): 359 sent, 360 dropped
         let mut core = MockCore::default();
@@ -663,10 +718,7 @@ mod tests {
             r.extend_from_slice(&len.to_le_bytes());
             r.push(0xF0);
             r.extend(std::iter::repeat_n(b'y', len as usize));
-            assert_eq!(
-                dispatch(cmd::L2_SEND_FRAME, &r, &mut core).status,
-                STATUS_OK
-            );
+            assert!(dispatch(cmd::L2_SEND_FRAME, &r, &mut core).keep_status);
         }
         assert_eq!(core.sent.len(), 1);
         assert_eq!(core.sent[0].1.len(), 1 + 359);
@@ -687,7 +739,7 @@ mod tests {
         // put every client into node mode.
         let mut core = MockCore::default();
         let r = dispatch(cmd::CHECK_NODE, &[], &mut core);
-        assert_eq!((r.status, r.data.len()), (STATUS_FAIL, 0));
+        assert_eq!((r.status, r.data), (STATUS_FAIL, vec![0; 4]));
     }
 
     #[test]

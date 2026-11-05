@@ -56,6 +56,12 @@ pub mod cmd {
     pub const NODPL: u8 = 0x2E;
     pub const L2_SET_LINK: u8 = 0x35;
     pub const GET_MC: u8 = 0x38;
+    pub const L1_ZCH: u8 = 0x2A;
+    pub const L1_SCALE: u8 = 0x2C;
+    pub const CDRV: u8 = 0x3A;
+    pub const CFG_INFO: u8 = 0x3B;
+    pub const CHHCFG: u8 = 0x3D;
+    pub const DOK: u8 = 0x3E;
     pub const SET_MC: u8 = 0x39;
 }
 

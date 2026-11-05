@@ -123,6 +123,17 @@ impl<'a> MailboxView<'a> {
         self.set_status(status);
         self.set_cmd(0); // server clears cmd to signal completion
     }
+
+    /// Server: finish a request whose handler writes no status (a void handler
+    /// or an opcode without a case): echo the ids/cmd and clear `cmd`, but leave
+    /// `status` as the previous command set it, as both original kernels do.
+    pub fn complete_keep_status(&mut self) {
+        let pid = self.req_pid();
+        let cmd = self.cmd();
+        self.set_ack_pid(pid);
+        self.set_cmd_echo(cmd);
+        self.set_cmd(0);
+    }
 }
 
 #[cfg(test)]

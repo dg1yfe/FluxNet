@@ -38,7 +38,8 @@ pub trait CoreClient {
     /// Poll one received I-frame record for a QSO (320-byte record, or None).
     /// The next received I-frame of `qso`: `(PID, info)`.
     fn get_i(&mut self, qso: u16) -> Option<(u8, Vec<u8>)>;
-    fn get_f(&mut self, qso: u16) -> [u8; FRAME_DESC_LEN];
+    /// The QSO's FRAME descriptor, None if there is no such QSO.
+    fn get_f(&mut self, qso: u16) -> Option<[u8; FRAME_DESC_LEN]>;
     fn get_qnum(&mut self, desc: &[u8]) -> u16;
     fn check_path(&mut self, spec: &str) -> u16;
     /// Poll for an incoming connect (SABM) to `call`; returns QSO number or 0.
@@ -136,8 +137,8 @@ impl CoreClient for MockCore {
     fn get_i(&mut self, _qso: u16) -> Option<(u8, Vec<u8>)> {
         None
     }
-    fn get_f(&mut self, _qso: u16) -> [u8; FRAME_DESC_LEN] {
-        [0u8; FRAME_DESC_LEN]
+    fn get_f(&mut self, _qso: u16) -> Option<[u8; FRAME_DESC_LEN]> {
+        Some([0u8; FRAME_DESC_LEN])
     }
     fn get_qnum(&mut self, _desc: &[u8]) -> u16 {
         0
