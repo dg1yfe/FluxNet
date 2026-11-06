@@ -4,8 +4,9 @@ version = "0.1.0"
 edition = "2021"
 description = """
 FluxNet IP-over-AX.25 TUN sidecar: moves IPv4 datagrams between an OS TUN \
-device and the FluxNet core over stdin/stdout (`packet: 4`). Phase 1: a Linux \
-backend on a persistent TUN device (no root at run time).
+device and the FluxNet core over stdin/stdout (`packet: 4`). Linux: a persistent \
+TUN device (no root at run time); macOS: a utun from the setuid helper; Windows: \
+Wintun in the service.
 """
 license = "BSD-3-Clause"
 publish = false
@@ -14,14 +15,21 @@ publish = false
 name = "flux_tun"
 path = "src/main.rs"
 
+[[bin]]
+name = "flux_tun_helper"
+path = "src/bin/flux_tun_helper.rs"
+
 [lib]
 name = "flux_tun"
 path = "src/lib.rs"
 
 # The Linux backend is our own minimal one (open /dev/net/tun + TUNSETIFF via
-# libc); a TUN crate may replace it once the candidates are evaluated.
+# libc). macOS (utun) and Windows (Wintun) use tun-rs (Apache-2.0), pinned.
 [dependencies]
 libc = "0.2"
+
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+tun-rs = "=2.8.11"
 
 [profile.release]
 opt-level = "s"

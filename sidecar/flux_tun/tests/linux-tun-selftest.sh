@@ -31,4 +31,4 @@ trap 'cleanup; rm -rf "$tmp"' EXIT
 install -m 0755 "$exe" "$tmp/flux_tun"
 install -m 0644 "$here/tun_driver.py" "$tmp/tun_driver.py"
 chmod 0755 "$tmp"
-runuser -u "$user" -- python3 -I "$tmp/tun_driver.py" "$tmp/flux_tun" "$dev" fxroot0
+runuser -u "$user" -- python3 -I "$tmp/tun_driver.py" linux "$tmp/flux_tun" "$dev" fxroot0

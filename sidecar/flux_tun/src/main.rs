@@ -91,7 +91,12 @@ fn main() {
             Ev::Bad(e) => {
                 let _ = out_tx.send(Out::Log(Level::Error, format!("bad message: {e}")));
             }
-            Ev::In(In::Config { name, mtu }) => {
+            Ev::In(In::Config {
+                name,
+                mtu,
+                addrs,
+                routes,
+            }) => {
                 if dev.is_some() {
                     let _ = out_tx.send(Out::Log(
                         Level::Warning,
@@ -99,9 +104,16 @@ fn main() {
                     ));
                     continue;
                 }
-                match tun::open(&name) {
+                let setup = tun::Setup {
+                    name,
+                    mtu,
+                    addrs,
+                    routes,
+                };
+                match tun::open(&setup) {
                     Ok(t) => {
                         let t: Arc<Box<dyn tun::Tun>> = Arc::new(t);
+                        let name = t.name();
                         let have = t.mtu();
                         if have.is_some_and(|m| m != mtu as u32) {
                             let _ = out_tx.send(Out::Log(

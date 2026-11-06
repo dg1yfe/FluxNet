@@ -1,0 +1,35 @@
+name: ip-macos
+
+# flux_tun's macOS backend on a real utun: the setuid helper creates it from a
+# root-owned config and passes the descriptor to the unprivileged sidecar.
+# macOS runners bill at 10x (see ci.yml), so this runs only when the TUN
+# sidecar changes, or by hand.
+on:
+  push:
+    paths: ["sidecar/flux_tun/**", ".github/workflows/ip-macos.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: ip-macos-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  utun:
+    name: ip over ax.25 (macos, real utun)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test and build flux_tun
+        run: |
+          cargo test --manifest-path sidecar/flux_tun/Cargo.toml
+          cargo build --release --manifest-path sidecar/flux_tun/Cargo.toml
+
+      - name: flux_tun utun self-test
+        run: sudo bash sidecar/flux_tun/tests/macos-utun-selftest.sh sidecar/flux_tun/target/release/flux_tun sidecar/flux_tun/target/release/flux_tun_helper "$USER"

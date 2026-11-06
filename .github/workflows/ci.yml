@@ -117,3 +117,24 @@ jobs:
         run: |
           sudo bash test/ip/netns-two-stations.sh _build/prod/rel/fluxnet sidecar/flux_tun/target/release/flux_tun "$USER" ui
           sudo bash test/ip/netns-two-stations.sh _build/prod/rel/fluxnet sidecar/flux_tun/target/release/flux_tun "$USER" vc
+
+  # flux_tun's Windows backend on a real Wintun adapter (the runner is admin, as
+  # the Windows service is SYSTEM). wintun.dll is fetched at test time and
+  # checked against its published SHA-256; it is never committed.
+  ip-windows:
+    name: ip over ax.25 (windows, real Wintun)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Test and build flux_tun
+        run: |
+          cargo test --manifest-path sidecar/flux_tun/Cargo.toml
+          cargo build --release --manifest-path sidecar/flux_tun/Cargo.toml
+
+      - name: flux_tun Wintun self-test
+        shell: pwsh
+        run: ./sidecar/flux_tun/tests/windows-wintun-selftest.ps1 sidecar/flux_tun/target/release/flux_tun.exe
