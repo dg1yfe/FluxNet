@@ -193,6 +193,8 @@ n2     = 4                 # max retransmission attempts before giving up
 | `host_routes` | `[ip]` | list of prefixes | `[]` | Windows: prefixes routed to the Wintun adapter (§5.7). Linux and macOS set routes at install. |
 | `prefix`, `note` | `[[ip.learn]]`, `[[ip.routed]]` | string | learn: 44.0.0.0/9 + 44.128.0.0/10; routed: none | Where routes may be learned; what may be forwarded (§5.7). |
 | `vc_all`, `vc_idle`, `vc_queue`, `vc_max`, `vc_accept` | `[ip]` | bool / s / s / count / bool | `false`, `180`, `59`, `100`, `true` | Connected-mode IP links, as FlexNet/32 (§5.7). |
+| `vc_mode` | `[ip]` | `"tcp"` / `"all"` / `"all_but_udp"` | `"tcp"` | What a `vc` route carries over its link (`vc_all = true` means `"all"`; `"all_but_udp"` is the older FlexNet/32's rule) (§5.7). |
+| `flexnet_identical` | `[ip]` | bool | `false` | FlexNet/32's own behaviour where FluxNet deviates on purpose ([FD-14](decisions.md)); read the warning in §5.7 first. |
 | `vc_retry`, `vc_queue_max` | `[ip]` | s / count | `0`, `0` (off) | FluxNet additions: connect hold-off, per-destination queue cap (§5.7). |
 | `dest`, `via`, `digis`, `port`, `mode`, `vj` | `[[ip.route]]` | see §5.7 | `vj`: `false` | IP routes: destination → AX.25 station (§5.7); `vj` compresses TCP toward it. |
 | `vj_auto` | `[ip]` | bool | `false` | Compress toward a station once VJ from it has arrived, as FlexNet/32 always does (§5.7). |
@@ -606,8 +608,8 @@ datagrams between it and the radio ports.
   (with `[ip] vj_auto = true`) VJ from that station has already been received. FlexNet/32 itself
   always does the second; FluxNet leaves it off by default. The compressor itself follows
   FlexNet/32's rules (slot handling, which header changes force an uncompressed packet, when the
-  connection number is sent); one FlexNet/32 behaviour around TCP retransmissions is not
-  implemented yet. A FlexNet/32 peer likewise compresses
+  connection number is sent). FlexNet/32's suppression of TCP retransmissions on links is
+  available only with `flexnet_identical` (below). A FlexNet/32 peer likewise compresses
   toward you only if its route to you enables VJ, or after it has received VJ from you.
 - **IP links** behave as FlexNet/32's do:
   - A link opens when the first datagram for it arrives and is shared by all destinations behind
@@ -690,6 +692,7 @@ tun     = "fluxnet0"
 # executable = "/opt/fluxnet/flux_tun"   # default: next to the release
 # connected mode (routes with mode = "vc"):
 # vc_all    = false             # true: every protocol over the link, not only TCP
+# vc_mode   = "tcp"             # or "all" (= vc_all), or "all_but_udp" (the older FlexNet/32)
 # vc_idle   = 180               # s with no I-frame either way before an IP link is closed
 # vc_queue  = 59                # s a datagram may wait for its link to come up
 # vc_max    = 100               # IP links at most
@@ -737,6 +740,28 @@ The web console's **IP** page (`/ip`) shows the gateway (IP callsign, host addre
 state), the route table (configured and learned entries), the IP links and the datagrams waiting
 for one, the learn and routed tables, the counters and the connected-mode settings. It is
 read-only for now; editing the tables comes later.
+
+**`flexnet_identical` (default off).** FluxNet deviates from FlexNet/32's IP over AX.25 in a few
+deliberate points, for courtesy on the channel and for TCP's sake ([FD-14](decisions.md)).
+`[ip] flexnet_identical = true` switches FlexNet/32's behaviour back on for all of them:
+- **Reconnects are not paced:** after a failed or refused connect, the next connect starts on the
+  very next service pass while datagrams younger than 59 s wait for that station. A station that
+  answers with DM gets a new connect after every round trip.
+- **TCP retransmissions are suppressed on links.** Within 45 s of the last segment of a TCP
+  connection passed on, a segment is dropped without being sent if its sequence number is lower
+  than that segment's, or if it has the same flags, sequence number, acknowledgement number (with
+  ACK) and urgent pointer (with URG) and is not longer. Counted as `tcp_dup_suppressed`.
+- **MTU 1500, DF cleared:** the default `mtu` becomes 1500 (set the TUN device to match), and the
+  host's datagrams that carry only Don't-Fragment lose it, so they are fragmented to 256 bytes on
+  air instead of being refused with ICMP.
+- **All IP options are copied into every fragment** (RFC 791 copies only some).
+
+> **Warning: TCP suffers in this mode.** The retransmission drop also removes TCP's duplicate
+> ACKs (fast retransmit stops working), its window updates and its own retransmissions while the
+> 45 s window lasts, so a lost segment can stall a connection; and when a connection's sequence
+> numbers wrap around 2³², every segment looks "lower" and the connection stalls for 45 s. Use it
+> only when FluxNet must behave exactly like FlexNet/32, for example to compare the two side by
+> side.
 
 ## 6. Running as an always-on service
 
