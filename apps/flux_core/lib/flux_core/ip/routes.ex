@@ -11,9 +11,16 @@ defmodule FluxCore.IP.Routes do
     (a /32, in the mode it arrived in), as the original does, but only for
     sources inside the **learn table** (`[[ip.learn]]`; default 44.0.0.0/9 and
     44.128.0.0/10, the AMPRNet blocks; 44.192.0.0/10 is no longer AMPRNet).
-    FluxNet's choice: a learned host route never overrides a configured route
-    that covers the address; learning fills gaps and refreshes learned entries.
-  * At most `max_learned` learned entries; the least recently used goes first.
+    Configured routes are the original's "permanent" entries: learning never
+    overwrites them. FluxNet's choice: a learned host route is also not added
+    under a configured route that covers the address; learning fills gaps and
+    refreshes learned entries.
+  * Learned entries do not age, as in the original (where only placeholder
+    entries are evicted, oldest first; FluxNet has none). FluxNet keeps at
+    most `max_learned` learned entries and drops the least recently used
+    beyond that, a safety limit of its own.
+  * For later runtime-edited ("manual") entries: the original's learning
+    overwrites them.
   """
   alias FluxCore.AX25.Address
   alias FluxCore.IP.Prefix

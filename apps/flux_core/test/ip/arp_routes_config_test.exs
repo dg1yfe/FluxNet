@@ -169,6 +169,17 @@ defmodule FluxCore.IP.ArpRoutesConfigTest do
       assert length(c.warnings) == 2
     end
 
+    test "connected-mode defaults are the original's; FluxNet's additions are off" do
+      c = Config.parse(%{})
+
+      assert {c.vc_all, c.vc_idle, c.vc_queue, c.vc_max, c.vc_accept} ==
+               {false, 180, 59, 100, true}
+
+      assert {c.vc_retry, c.vc_queue_max} == {0, 0}
+      c = Config.parse(%{"vc_max" => 5, "vc_retry" => 30, "vc_queue_max" => 10})
+      assert {c.vc_max, c.vc_retry, c.vc_queue_max} == {5, 30, 10}
+    end
+
     test "through FluxCore.Config" do
       cfg = FluxCore.Config.from_map(%{"ip" => %{"address" => "44.0.0.1", "call" => "N0CALL-10"}})
       assert %Config{call: "N0CALL-10"} = cfg.ip

@@ -10,10 +10,12 @@ defmodule FluxCore.IP.Config do
       mtu       = 256
       tun       = "fluxnet0"            # the persistent TUN device (Linux)
       vc_all    = false                 # a "vc" route carries all protocols, not only TCP
-      vc_idle   = 600                   # s: disconnect an idle IP link
-      vc_retry  = 60                    # s: after a failed connect, drop instead of retrying
+      vc_idle   = 180                   # s without I-frames either way: close the link
       vc_queue  = 59                    # s: datagrams waiting for a link expire
+      vc_max    = 100                   # IP links at most
       vc_accept = true                  # accept incoming IP links
+      vc_retry  = 0                     # FluxNet: s between connect attempts (0: every pass)
+      vc_queue_max = 0                  # FluxNet: datagrams per destination queue (0: no cap)
       # executable = "/opt/fluxnet/flux_tun"
 
       [[ip.learn]]                      # where reverse-path learning may happen
@@ -46,9 +48,11 @@ defmodule FluxCore.IP.Config do
             forwarding: false,
             tun: "fluxnet0",
             vc_all: false,
-            vc_idle: 600,
-            vc_retry: 60,
+            vc_idle: 180,
+            vc_retry: 0,
             vc_queue: 59,
+            vc_max: 100,
+            vc_queue_max: 0,
             vc_accept: true,
             executable: nil,
             learn: nil,
@@ -76,9 +80,11 @@ defmodule FluxCore.IP.Config do
       mtu: int(m["mtu"], 256),
       forwarding: m["forwarding"] == true,
       vc_all: m["vc_all"] == true,
-      vc_idle: int(m["vc_idle"], 600),
-      vc_retry: int(m["vc_retry"], 60),
+      vc_idle: int(m["vc_idle"], 180),
+      vc_retry: int(m["vc_retry"], 0),
       vc_queue: int(m["vc_queue"], 59),
+      vc_max: int(m["vc_max"], 100),
+      vc_queue_max: int(m["vc_queue_max"], 0),
       vc_accept: m["vc_accept"] != false,
       tun: str(m["tun"]) || "fluxnet0",
       executable: str(m["executable"]),
