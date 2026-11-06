@@ -689,8 +689,10 @@ prefix = "44.130.0.0/16"
 note   = "DL"
 ```
 
-The web console will show the route, learn and routed tables and the counters (and later let you
-edit the tables).
+The web console's **IP** page (`/ip`) shows the gateway (IP callsign, host addresses, TUN
+state), the route table (configured and learned entries), the IP links and the datagrams waiting
+for one, the learn and routed tables, the counters and the connected-mode settings. It is
+read-only for now; editing the tables comes later.
 
 ## 6. Running as an always-on service
 
