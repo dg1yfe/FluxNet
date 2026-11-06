@@ -602,7 +602,10 @@ datagrams between it and the radio ports.
   `0x06`/`0x07`) from a peer is always decompressed. FluxNet compresses TCP toward a station only
   when you ask for it, using FlexNet/32's rule: the route to that station has `vj = true`, or
   (with `[ip] vj_auto = true`) VJ from that station has already been received. FlexNet/32 itself
-  always does the second; FluxNet leaves it off by default. A FlexNet/32 peer likewise compresses
+  always does the second; FluxNet leaves it off by default. The compressor itself follows
+  FlexNet/32's rules (slot handling, which header changes force an uncompressed packet, when the
+  connection number is sent); one FlexNet/32 behaviour around TCP retransmissions is not
+  implemented yet. A FlexNet/32 peer likewise compresses
   toward you only if its route to you enables VJ, or after it has received VJ from you.
 - **IP links** behave as FlexNet/32's do:
   - A link opens when the first datagram for it arrives and is shared by all destinations behind
