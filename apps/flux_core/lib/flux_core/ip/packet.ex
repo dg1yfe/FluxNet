@@ -80,6 +80,25 @@ defmodule FluxCore.IP.Packet do
   def ipv4?(_), do: false
 
   @doc """
+  A datagram whose flags/fragment field is exactly Don't-Fragment (no MF, no
+  offset) with DF cleared and the header checksum redone; any other datagram
+  as it is.
+  """
+  @spec clear_df_only(binary()) :: binary()
+  def clear_df_only(
+        <<4::4, ihl::4, a::binary-5, 0x4000::16, ttlp::binary-2, _sum::16, rest::binary>>
+      )
+      when ihl >= 5 do
+    hl = ihl * 4
+    <<tail::binary-size(^hl - 12), data::binary>> = rest
+    hdr0 = <<4::4, ihl::4, a::binary, 0::16, ttlp::binary, 0::16, tail::binary>>
+    <<pre::binary-10, 0::16, post::binary>> = hdr0
+    pre <> <<checksum(hdr0)::16>> <> post <> data
+  end
+
+  def clear_df_only(dgram), do: dgram
+
+  @doc """
   Build a header (`header_bytes` replaced) with new total length, flags/offset
   and a fresh checksum, from `h`'s other fields and its option bytes `opts`.
   """

@@ -17,13 +17,26 @@ defmodule FluxCore.IP.VJEncode do
   4. Compressed (`0x06`) when the slot is not new, the shape matches, the
      flags are ACK-class (ACK set; SYN, FIN, RST clear), VJ is on and the slot
      is not marked for re-sync, and the deltas allow it.
-  5. Otherwise the header is stored (freshness now + 45 s) and: ACK-class
+  5. Otherwise the header is stored and: ACK-class
      with VJ on gives `0x07` (the IP protocol byte carries the slot) and
      clears the re-sync mark; anything else `0xCC`, marking the slot for
      re-sync. RFC 1144's own uncompressed cases (an urgent pointer change
      without URG, an ack or sequence delta over 65535, nothing changed
      without new data, a collision with SPECIAL_I `0x0B` / SPECIAL_D `0x0F`)
      go `0x07` too.
+
+  With `drop_retransmissions: true` (FlexNet/32's behaviour, FluxNet's
+  `flexnet_identical`; FD-14), a TCP segment of a live slot of the same shape
+  is dropped (`:drop`), whatever the flags and the VJ setting, within 45 s of
+  the last segment of that connection passed on, if its sequence number is
+  lower than the stored one (unsigned), or if its flags, sequence number,
+  acknowledgement number (with ACK) and urgent pointer (with URG) equal the
+  stored ones and its IP length is not above the stored one. The slot is then
+  marked for re-sync; its stored header and 45 s window stay as they were.
+
+  Every segment passed on (0x06, 0x07 or a TCP 0xCC from step 5) stores its
+  header and opens a 45 s window for that connection, used only by the
+  retransmission drop.
 
   The compressed form: the change byte, the slot when it is not the one at
   the head of the LRU list on entry (the last one looked up), the TCP
@@ -60,19 +73,41 @@ defmodule FluxCore.IP.VJEncode do
   Compress `dgram` for a link; `on?` is the VJ gate for its peer, `now` a
   millisecond clock, `own` the host's own IPv4 addresses (integers).
   """
-  @spec compress(t(), binary(), boolean(), integer(), [non_neg_integer()]) ::
-          {0x06 | 0x07 | 0xCC, binary(), t()}
-  def compress(st, dgram, on?, now, own \\ []) do
+  @spec compress(t(), binary(), boolean(), integer(), [non_neg_integer()], keyword()) ::
+          {0x06 | 0x07 | 0xCC, binary(), t()} | {:drop, t()}
+  def compress(st, dgram, on?, now, own \\ [], opts \\ []) do
     case parts(dgram) do
       nil -> {0xCC, dgram, st}
-      p -> tcp(st, p, dgram, on?, now, own)
+      p -> tcp(st, p, dgram, on?, now, own, Keyword.get(opts, :drop_retransmissions, false))
     end
   end
 
-  defp tcp(st, p, dgram, on?, now, own) do
+  defp tcp(st, p, dgram, on?, now, own, drop?) do
     head = List.first(st.order)
     {id, old} = lookup(st, p.key, now)
     st = touch(st, id, p.key, old, now)
+
+    if drop? and retransmission?(old, p, now),
+      do: {:drop, put_in(st.slots[id].resync, true)},
+      else: pass(st, id, head, old, p, dgram, on?, now, own)
+  end
+
+  # Within the 45 s window of a live slot of the same shape: a lower sequence
+  # number, or the same flags/seq/ack (ACK)/urgent pointer (URG) with an IP
+  # length not above the stored one.
+  defp retransmission?(%{hdr: hdr, fresh: fresh}, p, now) when is_binary(hdr) do
+    o = fields(hdr)
+
+    now <= fresh and same_shape?(hdr, p) and
+      (p.seq < o.seq or
+         (p.flags == o.flags and p.seq == o.seq and
+            ((p.flags &&& 0x10) == 0 or p.ack == o.ack) and
+            ((p.flags &&& @tcp_urg) == 0 or p.urp == o.urp) and p.total <= o.total))
+  end
+
+  defp retransmission?(_old, _p, _now), do: false
+
+  defp pass(st, id, head, old, p, dgram, on?, now, own) do
     ack_class? = (p.flags &&& 0x17) == 0x10
 
     attempt =
@@ -84,7 +119,7 @@ defmodule FluxCore.IP.VJEncode do
       end
 
     case attempt do
-      {:ok, changes, deltas} -> compressed(st, id, head, p, changes, deltas, dgram)
+      {:ok, changes, deltas} -> compressed(st, id, head, p, changes, deltas, dgram, now)
       _ -> uncompressed(st, id, p, dgram, ack_class? and on?, now)
     end
   end
@@ -120,12 +155,13 @@ defmodule FluxCore.IP.VJEncode do
     end
   end
 
-  defp compressed(st, id, head, p, changes, deltas, dgram) do
+  defp compressed(st, id, head, p, changes, deltas, dgram, now) do
     changes = if (p.flags &&& @tcp_psh) != 0, do: changes ||| @p, else: changes
     {changes, cid} = if head == id, do: {changes, <<>>}, else: {changes ||| @c, <<id>>}
     data = binary_part(dgram, p.hlen, byte_size(dgram) - p.hlen)
     out = <<changes>> <> cid <> <<p.tcsum::16>> <> deltas <> data
-    {0x06, out, put_in(st.slots[id].hdr, p.hdr)}
+    slot = %{Map.fetch!(st.slots, id) | hdr: p.hdr, fresh: now + @fresh_ms}
+    {0x06, out, put_in(st.slots[id], slot)}
   end
 
   # The change mask and the encoded deltas, or :uncompressed.

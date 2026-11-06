@@ -7,10 +7,13 @@ defmodule FluxCore.IP.Config do
       address   = "44.130.63.47"        # the host side (TUN); or addresses = [...]
       call      = "N0CALL-10"           # IP callsign (default: mycall)
       port      = 0                     # default AX.25 port
-      mtu       = 256
+      mtu       = 256                   # 1500 by default with flexnet_identical
       tun       = "fluxnet0"            # the persistent TUN device (Linux); adapter name (Windows)
       host_routes = ["44.130.0.0/16"]   # Windows: prefixes routed to the adapter
       vc_all    = false                 # a "vc" route carries all protocols, not only TCP
+      vc_mode   = "tcp"                 # what a "vc" route carries connected: "tcp" | "all" |
+                                        #   "all_but_udp" (the older FlexNet/32); vc_all = "all"
+      flexnet_identical = false         # the original's behaviour where FluxNet deviates (FD-14)
       vc_idle   = 180                   # s without I-frames either way: close the link
       vc_queue  = 59                    # s: datagrams waiting for a link expire
       vc_max    = 100                   # IP links at most
@@ -51,6 +54,8 @@ defmodule FluxCore.IP.Config do
             forwarding: false,
             tun: "fluxnet0",
             vc_all: false,
+            vc_mode: :tcp,
+            flexnet_identical: false,
             vc_idle: 180,
             vc_retry: 0,
             vc_queue: 59,
@@ -77,15 +82,19 @@ defmodule FluxCore.IP.Config do
     {routed, w3} = prefix_table(m, "routed", [])
     {routes, w4} = routes(Map.get(m, "route", []))
     {host_routes, w5} = host_routes(Map.get(m, "host_routes", []))
+    identical = m["flexnet_identical"] == true
+    {vc_mode, w6} = vc_mode(m)
 
     %__MODULE__{
       enabled: Map.get(m, "enabled", true) == true,
       addresses: addrs,
       call: str(m["call"]),
       port: int(m["port"], 0),
-      mtu: int(m["mtu"], 256),
+      mtu: int(m["mtu"], if(identical, do: 1500, else: 256)),
       forwarding: m["forwarding"] == true,
-      vc_all: m["vc_all"] == true,
+      vc_all: vc_mode == :all,
+      vc_mode: vc_mode,
+      flexnet_identical: identical,
       vc_idle: int(m["vc_idle"], 180),
       vc_retry: int(m["vc_retry"], 0),
       vc_queue: int(m["vc_queue"], 59),
@@ -99,8 +108,30 @@ defmodule FluxCore.IP.Config do
       learn: learn,
       routed: routed,
       routes: routes,
-      warnings: w1 ++ w2 ++ w3 ++ w4 ++ w5
+      warnings: w1 ++ w2 ++ w3 ++ w4 ++ w5 ++ w6
     }
+  end
+
+  defp vc_mode(m) do
+    case {m["vc_mode"], m["vc_all"] == true} do
+      {nil, true} ->
+        {:all, []}
+
+      {nil, false} ->
+        {:tcp, []}
+
+      {"tcp", _} ->
+        {:tcp, []}
+
+      {"all", _} ->
+        {:all, []}
+
+      {"all_but_udp", _} ->
+        {:all_but_udp, []}
+
+      {other, _} ->
+        {:tcp, ["[ip] vc_mode #{inspect(other)}: expected \"tcp\", \"all\" or \"all_but_udp\""]}
+    end
   end
 
   defp host_routes(list) when is_list(list) do

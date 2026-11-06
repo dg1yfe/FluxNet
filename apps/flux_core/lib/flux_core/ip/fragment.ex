@@ -6,8 +6,9 @@ defmodule FluxCore.IP.Fragment do
   fragment can be fragmented again), offsets accumulated from the original's.
 
   Options: only options with the "copied" flag (bit 0x80 of the type) go into
-  the fragments after the first, as RFC 791 says (the original copies all of
-  them; for datagrams without options both are the same).
+  the fragments after the first, as RFC 791 says. With `copy_all_options:
+  true` every fragment gets all of them, as the original does (for datagrams
+  without options both are the same).
   """
   alias FluxCore.IP.Packet
 
@@ -15,20 +16,20 @@ defmodule FluxCore.IP.Fragment do
   `{:ok, [datagram]}` (one element if it already fits), `{:error, :df}` if it
   needs fragmenting but has DF set, or `{:error, reason}` for a bad datagram.
   """
-  @spec fragment(binary(), pos_integer()) :: {:ok, [binary()]} | {:error, atom()}
-  def fragment(datagram, max \\ 256) do
+  @spec fragment(binary(), pos_integer(), keyword()) :: {:ok, [binary()]} | {:error, atom()}
+  def fragment(datagram, max \\ 256, opts \\ []) do
     with {:ok, h, payload} <- Packet.parse(datagram) do
       cond do
         h.total_length <= max -> {:ok, [binary_part(datagram, 0, h.total_length)]}
         h.df -> {:error, :df}
-        true -> split(h, payload, max)
+        true -> split(h, payload, max, Keyword.get(opts, :copy_all_options, false))
       end
     end
   end
 
-  defp split(h, payload, max) do
+  defp split(h, payload, max, copy_all?) do
     first_opts = Packet.options(h)
-    later_opts = copied_options(first_opts)
+    later_opts = if copy_all?, do: first_opts, else: copied_options(first_opts)
 
     if max - 20 - byte_size(first_opts) < 8 or max - 20 - byte_size(later_opts) < 8 do
       {:error, :too_small}
