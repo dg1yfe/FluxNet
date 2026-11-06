@@ -191,7 +191,8 @@ n2     = 4                 # max retransmission attempts before giving up
 | `mode`, `txd9600`, `txd4800`, `txd1200`, `pid`, `usb_serial`, `hid_path`, `executable`, `refuse_on_flexnet` | `[[port]]` (`type = "as296"`) | see §5.5 | `0`, `12`, `16`, `25`, `0x0296`, —, —, next to the release, `false` | The AS296 modem (§5.5). |
 | `address`/`addresses`, `call`, `port`, `mtu`, `tun`, `executable` | `[ip]` | see §5.7 | —, mycall, `0`, `256`, `"fluxnet0"`, next to the release | IP over AX.25 (§5.7). |
 | `prefix`, `note` | `[[ip.learn]]`, `[[ip.routed]]` | string | learn: 44.0.0.0/9 + 44.128.0.0/10; routed: none | Where routes may be learned; what may be forwarded (§5.7). |
-| `vc_all`, `vc_idle`, `vc_retry`, `vc_queue`, `vc_accept` | `[ip]` | bool / s / s / s / bool | `false`, `600`, `60`, `59`, `true` | Connected-mode IP links (§5.7). |
+| `vc_all`, `vc_idle`, `vc_queue`, `vc_max`, `vc_accept` | `[ip]` | bool / s / s / count / bool | `false`, `180`, `59`, `100`, `true` | Connected-mode IP links, as FlexNet/32 (§5.7). |
+| `vc_retry`, `vc_queue_max` | `[ip]` | s / count | `0`, `0` (off) | FluxNet additions: connect hold-off, per-destination queue cap (§5.7). |
 | `dest`, `via`, `digis`, `port`, `mode` | `[[ip.route]]` | see §5.7 | — | IP routes: destination → AX.25 station (§5.7). |
 | `t1` | `[timing]` | integer (ms) | `3000` | Base retransmit/ack timer. |
 | `t3` | `[timing]` | integer (ms) | `180000` | Idle keepalive timer (3 minutes). |
@@ -578,32 +579,47 @@ datagrams between it and the radio ports.
   digipeaters, port). Datagrams over 256 bytes are fragmented per RFC 791 into pieces of at most
   256 bytes, as FlexNet/32 does. A datagram with Don't-Fragment set that is too big is dropped,
   and your computer gets ICMP "fragmentation needed" (3/4, next-hop MTU 256).
-- **From the radio:** UI frames to the IP callsign carrying IP are checked; those for your
+- **From the radio:** UI frames to the IP callsign or to `QST` carrying IP or ARP are used, as
+  FlexNet/32 does (anything else is ignored); IP datagrams are checked, and those for your
   computer's address go to the TUN (fragments as they are: your computer reassembles them).
   Others are dropped (forwarding is a later phase).
 - **Learning:** a datagram received from a station teaches "this source IP is reached via that
   callsign", as FlexNet/32 does, but only inside the **learn table** below. A route you configured
-  always wins over a learned one.
+  always wins over a learned one and is never overwritten (FlexNet/32's "permanent" entries).
+  Learned routes do not age, as in FlexNet/32; FluxNet keeps at most 1000 of them and drops the
+  least recently used beyond that (a FluxNet safety limit).
 - **ARP:** requests for your computer's address (sent to the IP callsign or to `QST`) are answered
   with a correct reply. Replies from FlexNet/32 carry garbage in their "target hardware address";
   FluxNet never reads that field. FluxNet sends no ARP requests in this release (neither does
   FlexNet).
 - **Connected mode** (a route with `mode = "vc"`): **TCP** to that destination goes over an AX.25
   link to the route's station instead of UI frames; other protocols still go UI unless you set
-  `vc_all = true`. FlexNet/32 makes the same split. A datagram over 256 bytes is not
+  `vc_all = true`. FlexNet/32 makes the same split, and only such datagrams open a link. (Older
+  FlexNet/32 versions sent everything except UDP over links.) A datagram over 256 bytes is not
   fragmented on a link: it is cut into PID `0x08` segments (the scheme FlexNet/32 uses, equal-sized
   pieces) and put back together at the other end. Van Jacobson compressed TCP/IP (RFC 1144, PIDs
   `0x06`/`0x07`) from a peer is decompressed. FluxNet does not compress. A FlexNet/32 peer compresses toward
   you only if its route to you enables VJ, or after it has received VJ from you, which FluxNet
   never sends.
-- **IP links**, FluxNet's own rules (_TODO: verify_ against FlexNet/32, not yet measured). A link
-  opens when the first datagram for it arrives. It is shared by all destinations behind that
-  station. Datagrams wait for the link to come up for up to `vc_queue` seconds (at most 64 of
-  them). The link closes after `vc_idle` seconds without traffic. If the connect fails, datagrams
-  for that station are dropped for `vc_retry` seconds before it tries again. Incoming links to the IP callsign
-  are accepted (`vc_accept`), and routes are learned from them in mode `vc`. If the IP callsign
-  falls inside the node's SSID range, the node answers those connects instead; give IP its own
-  SSID.
+- **IP links** behave as FlexNet/32's do:
+  - A link opens when the first datagram for it arrives and is shared by all destinations behind
+    that station (the full callsign with SSID). There are at most `vc_max` (100) links; beyond
+    that no new link opens (datagrams wait) and incoming connects are refused with DM.
+  - Datagrams waiting for a link are queued **per destination route** and age out after
+    `vc_queue` (59) seconds; a retransmitted TCP segment replaces its queued copy.
+  - A failed connect is tried again on the next housekeeping pass (every 5 s) for as long as
+    datagrams are queued, and given up when they have aged out.
+  - A link closes after `vc_idle` (180) seconds with no I-frame received and nothing sent; that
+    disconnect discards anything still unsent. More than 3 I-frames in a row with an unknown PID
+    also close it.
+  - Incoming links are accepted on the IP callsign only (`vc_accept`), and a datagram received
+    over a link teaches its source as a `vc` route over that link. If the IP callsign falls
+    inside the node's SSID range, the node answers those connects instead; give IP its own SSID.
+  - FluxNet additions, off by default: `vc_retry` (seconds to wait between connect attempts to
+    the same station) and `vc_queue_max` (datagrams per destination queue).
+  - Not yet checked against FlexNet/32 (_TODO: verify_): the housekeeping interval, and exactly
+    which fields make two TCP segments duplicates (FluxNet: addresses, ports, sequence number,
+    length).
 - **IPv6** is not carried (AX.25 has no PID for it): it is dropped and counted.
 
 **Set up the TUN device (once, as root).** The station runs without root: it attaches to a
@@ -632,11 +648,12 @@ tun     = "fluxnet0"
 # executable = "/opt/fluxnet/flux_tun"   # default: next to the release
 # connected mode (routes with mode = "vc"):
 # vc_all    = false             # true: every protocol over the link, not only TCP
-# vc_idle   = 600               # s without traffic before an IP link is disconnected
-# vc_retry  = 60                # s to drop datagrams for a station after a failed connect
-# vc_queue  = 59                # s a datagram may wait for its link to come up (59 follows
-                                #   FlexNet/32's queue ageing; its unit there: _TODO: verify_)
+# vc_idle   = 180               # s with no I-frame either way before an IP link is closed
+# vc_queue  = 59                # s a datagram may wait for its link to come up
+# vc_max    = 100               # IP links at most
 # vc_accept = true              # accept incoming links to the IP callsign
+# vc_retry  = 0                 # FluxNet: s between connect attempts to a station (0: every pass)
+# vc_queue_max = 0              # FluxNet: datagrams per destination queue (0: no cap)
 
 [[ip.route]]
 dest  = "44.130.20.78"          # an address, a prefix like "44.130.20.0/24", or "default"
