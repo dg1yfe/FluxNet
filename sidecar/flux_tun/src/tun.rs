@@ -355,14 +355,24 @@ mod imp {
             .description("FluxNet IP over AX.25")
             .wintun_file(dll.to_string_lossy().into_owned())
             .ipv4(Ipv4Addr::from(first), 32u8, None)
-            .mtu(setup.mtu)
             .build_sync()
             .map_err(|e| {
-                format!(
-                    "create Wintun adapter {:?}: {e} (needs the Windows service / admin rights)",
-                    setup.name
-                )
+                // ERROR_ACCESS_DENIED: not elevated / not the service
+                let hint = if e.raw_os_error() == Some(5) {
+                    " (needs the Windows service / admin rights)"
+                } else {
+                    ""
+                };
+                format!("create Wintun adapter {:?}: {e}{hint}", setup.name)
             })?;
+        // The IPv4 MTU only: tun-rs's `mtu()` sets the IPv6 one as well, and
+        // Windows refuses an IPv6 MTU below 1280 ("The parameter is
+        // incorrect"); IPv6 is never carried anyway. If Windows refuses this
+        // IPv4 value too, the adapter keeps its MTU and the station is told
+        // (the MTU check in main.rs logs the difference).
+        if let Err(e) = dev.set_mtu(setup.mtu) {
+            eprintln!("flux_tun: set the adapter's IPv4 MTU to {}: {e}", setup.mtu);
+        }
         for &(a, _) in &setup.addrs[1..] {
             dev.add_address_v4(Ipv4Addr::from(a), 32u8)
                 .map_err(|e| format!("add address {}: {e}", Ipv4Addr::from(a)))?;
