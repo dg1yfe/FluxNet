@@ -25,6 +25,7 @@ defmodule FluxWeb.DashboardLive do
         <h1>FluxNet Console</h1>
         <nav class="nav">
           <a href="/" class="active">Dashboard</a>
+          <a href="/ip">IP</a>
           <a href="/trace">Trace</a>
         </nav>
       </header>

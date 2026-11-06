@@ -71,6 +71,7 @@ defmodule FluxWeb.TraceLive do
         <h1>FluxNet Console</h1>
         <nav class="nav">
           <a href="/">Dashboard</a>
+          <a href="/ip">IP</a>
           <a href="/trace" class="active">Trace</a>
         </nav>
       </header>

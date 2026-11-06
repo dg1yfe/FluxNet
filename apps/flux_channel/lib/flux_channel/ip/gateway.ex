@@ -89,7 +89,11 @@ defmodule FluxChannel.IP.Gateway do
     GenServer.start_link(__MODULE__, opts, gen_opts)
   end
 
-  @doc "Routes and counters, for the web console."
+  @doc """
+  The gateway's state for the web console: `call`, `addresses`, `tun`
+  (state), `tun_stats`, `stats` (counters), `settings`, `routes`, `learn`,
+  `routed`, `vcs` (IP links) and `queues` (datagrams waiting for a link).
+  """
   def info(gw), do: GenServer.call(gw, :info)
 
   # ---- GenServer ---------------------------------------------------------------
@@ -208,6 +212,18 @@ defmodule FluxChannel.IP.Gateway do
        tun_stats: s.tun_stats,
        stats: s.stats,
        learn: Enum.map(s.routes.learn, &%{prefix: Prefix.format(&1.prefix), note: &1.note}),
+       routed: Enum.map(s.ip.routed, &%{prefix: Prefix.format(&1.prefix), note: &1.note}),
+       settings:
+         Map.take(s.ip, [
+           :mtu,
+           :vc_all,
+           :vc_idle,
+           :vc_queue,
+           :vc_max,
+           :vc_accept,
+           :vc_retry,
+           :vc_queue_max
+         ]),
        vcs:
          for {{port, peer} = k, v} <- s.vcs do
            %{port: port, peer: peer, state: v.state, queued: queued_for(s, k)}

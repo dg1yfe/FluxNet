@@ -25,6 +25,16 @@ defmodule FluxWeb.Source.Station do
     }
   end
 
+  @impl true
+  def ip do
+    case Process.whereis(FluxStation.IP) do
+      nil -> nil
+      pid -> apply(FluxChannel.IP.Gateway, :info, [pid])
+    end
+  catch
+    :exit, _ -> nil
+  end
+
   # Live station channels by port id (FluxStation.Channel0, Channel1, …).
   defp station_channels do
     for i <- 0..31,
