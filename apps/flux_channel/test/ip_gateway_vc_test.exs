@@ -223,6 +223,33 @@ defmodule FluxChannel.IP.GatewayVCTest do
     assert [%Frame{pid: 0xCC}] = i_frames()
   end
 
+  test "VJ slots die with the link: after a new link the first segment goes uncompressed again",
+       s do
+    {gwa, _gwb} =
+      pair(s, %{
+        "route" => [%{"dest" => "44.0.0.2", "via" => "N0BBB-10", "mode" => "vc", "vj" => true}]
+      })
+
+    watch(s.chb)
+    d1 = tcp(1, 1000, 1, 0x10, 512, "0123456789")
+    d2 = tcp(2, 1010, 1, 0x10, 512, "abcde")
+    send(gwa, {:from_tun, d1})
+    assert_receive {:host_b, ^d1}, 3_000
+    send(gwa, {:from_tun, d2})
+    assert_receive {:host_b, ^d2}, 3_000
+    assert Enum.map(i_frames(), & &1.pid) == [0x07, 0x06]
+
+    [%{link: link}] = :sys.get_state(gwa).vcs |> Map.values()
+    Link.disconnect(link)
+    Process.sleep(300)
+    assert Gateway.info(gwa).vcs == []
+
+    d3 = tcp(3, 1015, 1, 0x10, 512, "xyz")
+    send(gwa, {:from_tun, d3})
+    assert_receive {:host_b, ^d3}, 3_000
+    assert Enum.map(i_frames(), & &1.pid) == [0x07]
+  end
+
   test "vj_auto = true: once VJ from a peer decodes, TCP back to it is compressed too", s do
     {gwa, gwb} =
       pair(

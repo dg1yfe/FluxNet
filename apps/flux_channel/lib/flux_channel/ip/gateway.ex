@@ -588,12 +588,13 @@ defmodule FluxChannel.IP.Gateway do
     end
   end
 
-  # One datagram over a link: VJ-compressed when the gate is open, then as
+  # One datagram over a link: through the compressor (always, so its slots stay
+  # current; it compresses only when the gate is open), then as
   # I-fields of at most 256 bytes (0x08 segments of the compressed bytes if
   # longer).
   defp vc_tx(v, dgram, route_vj, s) do
     on? = route_vj == true or (s.ip.vj_auto and v.vj_peer)
-    {pid, bytes, vjtx} = VJEncode.compress(v.vjtx, dgram, on?)
+    {pid, bytes, vjtx} = VJEncode.compress(v.vjtx, dgram, on?, now(), s.ip.addresses)
     for {p, info} <- Segment.segment(bytes, pid), do: Link.send_data(v.link, info, p)
     {%{v | vjtx: vjtx}, if(pid == @pid_ip, do: s, else: bump(s, vj_compressed: 1))}
   end
