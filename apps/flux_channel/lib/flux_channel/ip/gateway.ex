@@ -361,8 +361,15 @@ defmodule FluxChannel.IP.Gateway do
     end
   end
 
+  # The ICMP error comes from the datagram's destination: the host drops
+  # packets that claim one of its own addresses as their source (Linux takes
+  # them for martians), and the radio side has no address of its own.
   defp icmp_to_host(original, type, code, rest, s) do
-    src = List.first(s.ip.addresses) || 0
+    src =
+      case Packet.parse(original) do
+        {:ok, h, _} -> h.dst
+        _ -> 0
+      end
 
     case Packet.icmp_error(original, type, code, src, rest) do
       nil -> s

@@ -77,7 +77,7 @@ defmodule FluxChannel.IP.GatewayTest do
     routes = Gateway.info(s.gwb).routes
     assert [%{dest: "44.0.0.1/32", via: "N0AAA-10", kind: :learned}] = routes
     i = Gateway.info(s.gwa)
-    assert i.routed == [] and i.settings.vc_max == 100 and i.settings.mtu == 256
+    assert i.routed == [] and i.settings.vc_max == 100 and i.settings.mtu == 576
   end
 
   test "a big datagram goes as RFC 791 fragments of at most 256 bytes; the host gets them as they are",
@@ -110,10 +110,11 @@ defmodule FluxChannel.IP.GatewayTest do
     send(s.gwa, {:from_tun, d})
     assert_receive {:host_a, icmp}, 1_000
 
-    assert {:ok, %{protocol: 1, dst: dst}, <<3, 4, _::16, 0::16, 256::16, _::binary>>} =
+    assert {:ok, %{protocol: 1, src: src, dst: dst}, <<3, 4, _::16, 0::16, 256::16, _::binary>>} =
              Packet.parse(icmp)
 
-    assert dst == a("44.0.0.1")
+    # to the host, from the unreachable destination (never from the host's own address)
+    assert {dst, src} == {a("44.0.0.1"), a("44.0.0.2")}
     refute_receive {:host_b, _}, 200
   end
 
