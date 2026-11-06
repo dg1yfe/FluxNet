@@ -54,7 +54,7 @@ ip -n nsb link set vb up
 setup_tun() { # ns dev addr peer
   ip -n "$1" tuntap add dev "$2" mode tun user "$user"
   ip -n "$1" addr add "$3/32" dev "$2"
-  ip -n "$1" link set "$2" mtu 256 up
+  ip -n "$1" link set "$2" mtu 576 up
   ip -n "$1" route add "$4/32" dev "$2"
   ip netns exec "$1" sysctl -qw "net.ipv6.conf.$2.disable_ipv6=1" || true
 }
@@ -94,6 +94,31 @@ vc_all     = $vc_all
 TOML
 chmod 0644 "$work"/*.toml
 
+as_station() { # ns name cmd...: run a command as the station's user, with its env
+  local ns=$1 name=$2; shift 2
+  ip netns exec "$ns" runuser -u "$user" -- env HOME="$work/$name-data" \
+    FLUXNET_CONFIG="$work/$name.toml" FLUXNET_DATA="$work/$name-data" \
+    RELEASE_COOKIE=ipnetns "$@"
+}
+
+# A gateway counter, read from the running station over the release's rpc.
+counter() { # ns name key
+  as_station "$1" "$2" "$rel/bin/fluxnet" rpc \
+    "IO.puts(FluxChannel.IP.Gateway.info(FluxStation.IP).stats[:$3])" | tail -n 1
+}
+
+# On failure: both gateways' counters and the kernel's view of the path.
+diagnose() {
+  for st in "nsa a" "nsb b"; do
+    set -- $st
+    echo "--- $2: gateway counters"
+    as_station "$1" "$2" "$rel/bin/fluxnet" rpc \
+      "IO.puts(inspect(FluxChannel.IP.Gateway.info(FluxStation.IP).stats))" 2>&1 | tail -n 2 || true
+  done
+  ip netns exec nsa ip route get 44.0.0.2 || true
+  tail -n 40 "$work"/a.log "$work"/b.log
+}
+
 start() { # ns name
   mkdir -p "$work/$2-data"
   chown "$user" "$work/$2-data"
@@ -118,4 +143,49 @@ fi
 if [ "$mode" = vc ] && ! grep -q "IP link to N0BBB-10 up" "$work/a.log"; then
   echo "vc mode: the ping did not go over an AX.25 link"; tail -n 40 "$work"/a.log; exit 1
 fi
+
+# Datagrams above 256 bytes from the host (TUN MTU 576): RFC 791 fragments of
+# at most 256 bytes on a UI route, 0x08 segments on a link. Default ping sets
+# DF, so the UI route first answers ICMP "fragmentation needed" (256) and the
+# kernel then sends without DF (its PMTU floor is 552).
+if ! ip netns exec nsa ping -c 4 -s 400 -W 10 44.0.0.2; then
+  echo "ping -s 400 failed"; diagnose; exit 1
+fi
+
+# TCP with the host's own segment sizes (MSS 536): 20000 bytes from A to B.
+ip netns exec nsb python3 -I -c '
+import socket, hashlib, sys
+s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.bind(("44.0.0.2", 7777)); s.listen(1); s.settimeout(60)
+c, _ = s.accept(); c.settimeout(60); buf = b""
+while True:
+    d = c.recv(65536)
+    if not d: break
+    buf += d
+open(sys.argv[1], "w").write("%d %s" % (len(buf), hashlib.sha256(buf).hexdigest()))
+' "$work/tcp.out" &
+srv=$!
+sleep 1
+ip netns exec nsa python3 -I -c '
+import socket
+s = socket.create_connection(("44.0.0.2", 7777), timeout=60)
+s.sendall(bytes(range(256)) * 78 + bytes(32)); s.close()
+'
+wait "$srv"
+want="20000 $(python3 -I -c 'import hashlib; print(hashlib.sha256(bytes(range(256)) * 78 + bytes(32)).hexdigest())')"
+if [ "$(cat "$work/tcp.out")" != "$want" ]; then
+  echo "TCP transfer: got '$(cat "$work/tcp.out" 2>/dev/null)', want '$want'"
+  tail -n 40 "$work"/a.log "$work"/b.log; exit 1
+fi
+echo "TCP: 20000 bytes A -> B intact"
+
+# Did the big datagrams really take the fragmenting / segmenting path?
+if [ "$mode" = ui ]; then
+  n=$(counter nsa a fragments)
+  echo "A's gateway: $n RFC 791 fragments sent"
+else
+  n=$(counter nsb b vc_reassembled)
+  echo "B's gateway: $n datagrams reassembled from 0x08 segments"
+fi
+case "$n" in ''|*[!0-9]*|0) echo "expected a positive count, got '$n'"; exit 1 ;; esac
 echo "IP over AX.25 between two stations ($mode mode): OK"
