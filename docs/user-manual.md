@@ -193,7 +193,8 @@ n2     = 4                 # max retransmission attempts before giving up
 | `prefix`, `note` | `[[ip.learn]]`, `[[ip.routed]]` | string | learn: 44.0.0.0/9 + 44.128.0.0/10; routed: none | Where routes may be learned; what may be forwarded (§5.7). |
 | `vc_all`, `vc_idle`, `vc_queue`, `vc_max`, `vc_accept` | `[ip]` | bool / s / s / count / bool | `false`, `180`, `59`, `100`, `true` | Connected-mode IP links, as FlexNet/32 (§5.7). |
 | `vc_retry`, `vc_queue_max` | `[ip]` | s / count | `0`, `0` (off) | FluxNet additions: connect hold-off, per-destination queue cap (§5.7). |
-| `dest`, `via`, `digis`, `port`, `mode` | `[[ip.route]]` | see §5.7 | — | IP routes: destination → AX.25 station (§5.7). |
+| `dest`, `via`, `digis`, `port`, `mode`, `vj` | `[[ip.route]]` | see §5.7 | `vj`: `false` | IP routes: destination → AX.25 station (§5.7); `vj` compresses TCP toward it. |
+| `vj_auto` | `[ip]` | bool | `false` | Compress toward a station once VJ from it has arrived, as FlexNet/32 always does (§5.7). |
 | `t1` | `[timing]` | integer (ms) | `3000` | Base retransmit/ack timer. |
 | `t3` | `[timing]` | integer (ms) | `180000` | Idle keepalive timer (3 minutes). |
 | `t1_max` | `[timing]` | integer (ms) | `30000` | Upper bound on the adaptive RTO. |
@@ -598,9 +599,11 @@ datagrams between it and the radio ports.
   FlexNet/32 versions sent everything except UDP over links.) A datagram over 256 bytes is not
   fragmented on a link: it is cut into PID `0x08` segments (the scheme FlexNet/32 uses, equal-sized
   pieces) and put back together at the other end. Van Jacobson compressed TCP/IP (RFC 1144, PIDs
-  `0x06`/`0x07`) from a peer is decompressed. FluxNet does not compress. A FlexNet/32 peer compresses toward
-  you only if its route to you enables VJ, or after it has received VJ from you, which FluxNet
-  never sends.
+  `0x06`/`0x07`) from a peer is always decompressed. FluxNet compresses TCP toward a station only
+  when you ask for it, using FlexNet/32's rule: the route to that station has `vj = true`, or
+  (with `[ip] vj_auto = true`) VJ from that station has already been received. FlexNet/32 itself
+  always does the second; FluxNet leaves it off by default. A FlexNet/32 peer likewise compresses
+  toward you only if its route to you enables VJ, or after it has received VJ from you.
 - **IP links** behave as FlexNet/32's do:
   - A link opens when the first datagram for it arrives and is shared by all destinations behind
     that station (the full callsign with SSID). There are at most `vc_max` (100) links; beyond
@@ -656,6 +659,7 @@ tun     = "fluxnet0"
 # vc_accept = true              # accept incoming links to the IP callsign
 # vc_retry  = 0                 # FluxNet: s between connect attempts to a station (0: every pass)
 # vc_queue_max = 0              # FluxNet: datagrams per destination queue (0: no cap)
+# vj_auto   = false             # compress toward a station once its VJ arrives (FlexNet/32 does)
 
 [[ip.route]]
 dest  = "44.130.20.78"          # an address, a prefix like "44.130.20.0/24", or "default"
@@ -663,6 +667,7 @@ via   = "DB0BM-8"               # the station that fronts it
 digis = ["DB0TTM"]
 port  = 0
 mode  = "ui"                    # "ui" (datagram) or "vc" (connected: TCP over an AX.25 link)
+# vj  = true                    # vc: VJ-compress TCP toward this station
 
 [[ip.route]]
 dest = "default"                # everything else, like FlexNet's 0.0.0.0 entry
