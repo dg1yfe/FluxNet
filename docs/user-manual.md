@@ -606,20 +606,20 @@ datagrams between it and the radio ports.
     that station (the full callsign with SSID). There are at most `vc_max` (100) links; beyond
     that no new link opens (datagrams wait) and incoming connects are refused with DM.
   - Datagrams waiting for a link are queued **per destination route** and age out after
-    `vc_queue` (59) seconds; a retransmitted TCP segment replaces its queued copy.
-  - A failed connect is tried again on the next housekeeping pass (every 5 s) for as long as
-    datagrams are queued, and given up when they have aged out.
+    `vc_queue` (59) seconds. A retransmitted TCP segment goes to the back of the queue and its
+    older copy is dropped (same IP header shape, length and source; same ports, sequence number
+    and flags, PSH aside; never when URG is set).
+  - The gateway services everything in one pass, on every event and at least every 50 ms. A
+    failed connect is tried again on the next pass for as long as datagrams are queued, and given
+    up when they have aged out.
   - A link closes after `vc_idle` (180) seconds with no I-frame received and nothing sent; that
-    disconnect discards anything still unsent. More than 3 I-frames in a row with an unknown PID
-    also close it.
+    disconnect discards anything still unsent. The 4th I-frame in a row whose PID is not IP, ARP,
+    VJ or a segment closes it the same way (an empty or oversized I-frame is not counted).
   - Incoming links are accepted on the IP callsign only (`vc_accept`), and a datagram received
     over a link teaches its source as a `vc` route over that link. If the IP callsign falls
     inside the node's SSID range, the node answers those connects instead; give IP its own SSID.
   - FluxNet additions, off by default: `vc_retry` (seconds to wait between connect attempts to
     the same station) and `vc_queue_max` (datagrams per destination queue).
-  - Not yet checked against FlexNet/32 (_TODO: verify_): the housekeeping interval, and exactly
-    which fields make two TCP segments duplicates (FluxNet: addresses, ports, sequence number,
-    length).
 - **IPv6** is not carried (AX.25 has no PID for it): it is dropped and counted.
 
 **Set up the TUN device (once, as root).** The station runs without root: it attaches to a
