@@ -10,7 +10,9 @@ defmodule FluxChannel.IP.Gateway do
     as FlexNet/32 does. With DF set and too big: dropped, and ICMP 3/4
     (RFC 792, next-hop MTU 256 per RFC 1191) goes back to the host.
   * **Connected mode:** a route in mode `vc` carries **TCP** over an AX.25
-    link to its station (all protocols with `vc_all = true`; others go UI),
+    link to its station (others go UI; `vc_mode = "all"` / `vc_all = true`
+    carries everything, `"all_but_udp"` everything but UDP as the older
+    original did),
     as FlexNet/32 does; only such datagrams open a link. (An older FlexNet/32
     sent everything except UDP connected; a later compatibility profile may
     offer that.) A datagram over 256 bytes is segmented
@@ -66,6 +68,12 @@ defmodule FluxChannel.IP.Gateway do
     garbage). The sender is learned (inside the learn table), which FlexNet
     does not do. FluxNet sends no ARP requests in this phase.
   * IPv6 never reaches the radio: the sidecar drops and counts it.
+
+  **`flexnet_identical`** (FD-14, default off) restores the original where
+  FluxNet deviates on purpose: reconnects on the very next pass (no pacing);
+  the retransmission drop on links (`FluxCore.IP.VJEncode`, counted as
+  `tcp_dup_suppressed`); DF cleared on the host's DF-only datagrams (MTU
+  1500); all IP options copied into every fragment.
 
   Options: `:ip` (`%FluxCore.IP.Config{}`), `:call` (the IP callsign),
   `:channels` (`[%{port_id, mod, channel}]`), `:tun` (`{:port, executable}`,
@@ -194,7 +202,8 @@ defmodule FluxChannel.IP.Gateway do
          vc_segments_rx: 0,
          vc_reassembled: 0,
          vj_decoded: 0,
-         vj_compressed: 0
+         vj_compressed: 0,
+         tcp_dup_suppressed: 0
        }
      }}
   end
@@ -238,7 +247,8 @@ defmodule FluxChannel.IP.Gateway do
        settings:
          Map.take(s.ip, [
            :mtu,
-           :vc_all,
+           :vc_mode,
+           :flexnet_identical,
            :vc_idle,
            :vc_queue,
            :vc_max,
@@ -314,9 +324,13 @@ defmodule FluxChannel.IP.Gateway do
 
   # ---- host -> radio -------------------------------------------------------------
   defp from_host(ip, s) do
+    # flexnet_identical: the host's datagrams that carry only DF lose it (the
+    # original's MTU is 1500, fragmenting to 256 on air)
+    ip = if s.ip.flexnet_identical, do: Packet.clear_df_only(ip), else: ip
+
     with {:ok, h, _} <- Packet.parse(ip),
          {:route, %{} = r} <- {:route, Routes.lookup(s.routes, h.dst)} do
-      if r.mode == :vc and (h.protocol == 6 or s.ip.vc_all),
+      if r.mode == :vc and connected?(h.protocol, s.ip.vc_mode),
         do: vc_send(binary_part(ip, 0, h.total_length), r, s),
         else: ui_send(ip, r, s)
     else
@@ -325,8 +339,15 @@ defmodule FluxChannel.IP.Gateway do
     end
   end
 
+  # What a vc route carries over its link: TCP (FlexNet/32), everything, or
+  # everything but UDP (the older FlexNet/32).
+  defp connected?(6, _mode), do: true
+  defp connected?(_proto, :all), do: true
+  defp connected?(proto, :all_but_udp), do: proto != 17
+  defp connected?(_proto, _mode), do: false
+
   defp ui_send(ip, r, s) do
-    case Fragment.fragment(ip, @mtu_ax25) do
+    case Fragment.fragment(ip, @mtu_ax25, copy_all_options: s.ip.flexnet_identical) do
       {:ok, frags} ->
         Enum.each(frags, &send_ui(&1, @pid_ip, r.via, r.digis, r.port, s))
 
@@ -452,7 +473,7 @@ defmodule FluxChannel.IP.Gateway do
     case Map.get(s.vcs, key) do
       %{state: :up} = v ->
         {v, s} = vc_tx(v, dgram, r.vj, s)
-        put_in(s.vcs[key], %{v | last: now()}) |> bump(to_radio: 1)
+        put_in(s.vcs[key], %{v | last: now()})
 
       %{} ->
         enqueue(s, r, key, dgram)
@@ -595,9 +616,17 @@ defmodule FluxChannel.IP.Gateway do
   # longer).
   defp vc_tx(v, dgram, route_vj, s) do
     on? = route_vj == true or (s.ip.vj_auto and v.vj_peer)
-    {pid, bytes, vjtx} = VJEncode.compress(v.vjtx, dgram, on?, now(), s.ip.addresses)
-    for {p, info} <- Segment.segment(bytes, pid), do: Link.send_data(v.link, info, p)
-    {%{v | vjtx: vjtx}, if(pid == @pid_ip, do: s, else: bump(s, vj_compressed: 1))}
+    drop = [drop_retransmissions: s.ip.flexnet_identical]
+
+    case VJEncode.compress(v.vjtx, dgram, on?, now(), s.ip.addresses, drop) do
+      {:drop, vjtx} ->
+        {%{v | vjtx: vjtx}, bump(s, tcp_dup_suppressed: 1)}
+
+      {pid, bytes, vjtx} ->
+        for {p, info} <- Segment.segment(bytes, pid), do: Link.send_data(v.link, info, p)
+        s = bump(s, to_radio: 1)
+        {%{v | vjtx: vjtx}, if(pid == @pid_ip, do: s, else: bump(s, vj_compressed: 1))}
+    end
   end
 
   # An incoming SABM to the IP callsign that no link of ours answers yet.
@@ -658,7 +687,6 @@ defmodule FluxChannel.IP.Gateway do
 
     %{s | queues: Map.new(rest), failed: Map.delete(s.failed, key)}
     |> put_in([:vcs, key], %{v | state: :up, last: now()})
-    |> bump(to_radio: length(items))
   end
 
   defp vc_event(key, v, {:disconnected, reason}, s) do
@@ -666,7 +694,9 @@ defmodule FluxChannel.IP.Gateway do
       if v.state == :connecting and reason != :remote do
         Logger.info("[ip] IP link to #{elem(key, 1)} failed (#{inspect(reason)})")
         s = bump(s, vc_failed: 1)
-        hold = max(s.reconnect_ms, s.ip.vc_retry * 1000)
+        # flexnet_identical: the original's next-pass reconnect, unpaced (FD-14)
+        pace = if s.ip.flexnet_identical, do: 0, else: s.reconnect_ms
+        hold = max(pace, s.ip.vc_retry * 1000)
         %{s | failed: Map.put(s.failed, key, now() + hold)}
       else
         s

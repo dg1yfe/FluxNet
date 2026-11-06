@@ -395,6 +395,93 @@ defmodule FluxChannel.IP.GatewayVCTest do
     assert Gateway.info(gwa).stats.vc_connects == sabms
   end
 
+  describe "flexnet_identical" do
+    test "reconnects to a DM-answering peer on every pass (no pacing)", s do
+      gwa =
+        gateway(
+          %{
+            "address" => "44.0.0.1",
+            "flexnet_identical" => true,
+            "route" => [%{"dest" => "44.0.0.2", "via" => "N0BBB-10", "mode" => "vc"}]
+          },
+          "N0AAA-10",
+          s.cha,
+          :host_a,
+          reconnect_ms: 500
+        )
+
+      _gwb = gateway(%{"address" => "44.0.0.2", "vc_max" => 0}, "N0BBB-10", s.chb, :host_b)
+      Process.sleep(50)
+      watch(s.chb)
+      send(gwa, {:from_tun, tcp(8, 1, 0, 0x02, 512, "")})
+      Process.sleep(1_200)
+      # paced it would be 2-3 in this time
+      assert count_sabms() > 5
+    end
+
+    test "a retransmitted TCP segment on a link is suppressed and counted", s do
+      {gwa, _gwb} = pair(s, %{"flexnet_identical" => true})
+      watch(s.chb)
+      d = tcp(1, 1000, 1, 0x10, 512, "0123456789")
+      send(gwa, {:from_tun, d})
+      # identical mode also clears the host's DF-only flag
+      sent = FluxCore.IP.Packet.clear_df_only(d)
+      assert sent != d
+      assert_receive {:host_b, ^sent}, 3_000
+      send(gwa, {:from_tun, tcp(2, 1000, 1, 0x10, 512, "0123456789")})
+      refute_receive {:host_b, _}, 500
+      assert Gateway.info(gwa).stats.tcp_dup_suppressed == 1
+      assert [%Frame{pid: 0xCC}] = i_frames()
+    end
+
+    test "without it the same segment is passed on", s do
+      {gwa, _gwb} = pair(s)
+      d = tcp(1, 1000, 1, 0x10, 512, "0123456789")
+      send(gwa, {:from_tun, d})
+      assert_receive {:host_b, ^d}, 3_000
+      d2 = tcp(2, 1000, 1, 0x10, 512, "0123456789")
+      send(gwa, {:from_tun, d2})
+      assert_receive {:host_b, ^d2}, 3_000
+      assert Gateway.info(gwa).stats.tcp_dup_suppressed == 0
+    end
+
+    test "the host's DF-only datagram is fragmented to 256 instead of ICMP 3/4", s do
+      gwa =
+        gateway(
+          %{
+            "address" => "44.0.0.1",
+            "flexnet_identical" => true,
+            "route" => [%{"dest" => "44.0.0.2", "via" => "N0BBB-10"}]
+          },
+          "N0AAA-10",
+          s.cha,
+          :host_a
+        )
+
+      _gwb = gateway(%{"address" => "44.0.0.2"}, "N0BBB-10", s.chb, :host_b)
+      Process.sleep(50)
+      d = ip(17, a("44.0.0.1"), a("44.0.0.2"), :binary.copy("x", 400))
+      send(gwa, {:from_tun, d})
+      assert_receive {:host_b, f1}, 2_000
+      assert_receive {:host_b, _f2}, 2_000
+      assert byte_size(f1) <= 256
+      refute_receive {:host_a, _}, 200
+    end
+  end
+
+  test "vc_mode all_but_udp: ICMP over the link, UDP as UI", s do
+    {gwa, _} = pair(s, %{"vc_mode" => "all_but_udp"})
+    watch(s.chb)
+    icmp = ip(1, a("44.0.0.1"), a("44.0.0.2"), <<8, 0, 0, 0, 0, 0, 0, 0>>)
+    send(gwa, {:from_tun, icmp})
+    assert_receive {:host_b, ^icmp}, 3_000
+    assert [%Frame{pid: 0xCC}] = i_frames()
+    udp = ip(17, a("44.0.0.1"), a("44.0.0.2"), "u")
+    send(gwa, {:from_tun, udp})
+    assert_receive {:host_b, ^udp}, 2_000
+    assert_receive {:ax25_monitor, %Frame{type: :ui, pid: 0xCC}}, 1_000
+  end
+
   defp count_sabms(n \\ 0) do
     receive do
       {:ax25_monitor, %Frame{type: :sabm}} -> count_sabms(n + 1)
