@@ -189,7 +189,7 @@ n2     = 4                 # max retransmission attempts before giving up
 | `duplex` | `[[port]]` | boolean | `false` | KISS serial / `6pack` / `as296`: FlexNet's duplex port mode — no carrier sense, short backoff (§5.6). |
 | `channel_access` | `[[port]]` | `"flexnet"` / `"none"` | `"flexnet"` (KISS serial) | `"none"` writes KISS-serial frames at once, without the post-burst wait (§5.6). |
 | `mode`, `txd9600`, `txd4800`, `txd1200`, `pid`, `usb_serial`, `hid_path`, `executable`, `refuse_on_flexnet` | `[[port]]` (`type = "as296"`) | see §5.5 | `0`, `12`, `16`, `25`, `0x0296`, —, —, next to the release, `false` | The AS296 modem (§5.5). |
-| `address`/`addresses`, `call`, `port`, `mtu`, `tun`, `executable` | `[ip]` | see §5.7 | —, mycall, `0`, `256`, `"fluxnet0"`, next to the release | IP over AX.25 (§5.7). |
+| `address`/`addresses`, `call`, `port`, `mtu`, `tun`, `executable` | `[ip]` | see §5.7 | —, mycall, `0`, `576` (1500 with `flexnet_identical`), `"fluxnet0"`, next to the release | IP over AX.25 (§5.7). |
 | `host_routes` | `[ip]` | list of prefixes | `[]` | Windows: prefixes routed to the Wintun adapter (§5.7). Linux and macOS set routes at install. |
 | `prefix`, `note` | `[[ip.learn]]`, `[[ip.routed]]` | string | learn: 44.0.0.0/9 + 44.128.0.0/10; routed: none | Where routes may be learned; what may be forwarded (§5.7). |
 | `vc_all`, `vc_idle`, `vc_queue`, `vc_max`, `vc_accept` | `[ip]` | bool / s / s / count / bool | `false`, `180`, `59`, `100`, `true` | Connected-mode IP links, as FlexNet/32 (§5.7). |
@@ -583,7 +583,17 @@ datagrams between it and the radio ports.
 - **To the radio:** the route table picks the station that fronts the destination (callsign,
   digipeaters, port). Datagrams over 256 bytes are fragmented per RFC 791 into pieces of at most
   256 bytes, as FlexNet/32 does. A datagram with Don't-Fragment set that is too big is dropped,
-  and your computer gets ICMP "fragmentation needed" (3/4, next-hop MTU 256).
+  and your computer gets ICMP "fragmentation needed" (3/4, next-hop MTU 256). That ICMP message
+  carries the unreachable destination as its source address (your computer would discard one that
+  claims its own address). Most systems will not go below a path MTU of 552–576 and then send
+  without Don't-Fragment, so FluxNet fragments those datagrams.
+- **The host's MTU is 576**, the smallest MTU every IP host must accept (RFC 791), set on the
+  TUN device (Linux), in the helper's file (macOS) or on the adapter (Windows, which refuses
+  anything smaller). A TCP segment then carries up to 536 bytes, and FluxNet cuts larger
+  datagrams for the radio: RFC 791 fragments of at most 256 bytes on a UI route, PID `0x08`
+  segments on a link. 256 would mean 216-byte TCP segments (too small to be efficient) and is
+  refused by Windows; FlexNet/32 itself presents an MTU of 1500 (`flexnet_identical`,
+  [FD-14](decisions.md)).
 - **From the radio:** UI frames to the IP callsign or to `QST` carrying IP or ARP are used, as
   FlexNet/32 does (anything else is ignored); IP datagrams are checked, and those for your
   computer's address go to the TUN (fragments as they are: your computer reassembles them).
@@ -641,7 +651,7 @@ because changing them needs privileges.
 ```sh
 ip tuntap add dev fluxnet0 mode tun user fluxnet      # owned by the user that runs FluxNet
 ip addr add 44.130.63.47/32 dev fluxnet0               # your AMPRNet address
-ip link set fluxnet0 mtu 256 up
+ip link set fluxnet0 mtu 576 up                        # = [ip] mtu (the RFC 791 minimum)
 ip route add 44.130.0.0/16 dev fluxnet0                # what goes over the radio
 sysctl -w net.ipv6.conf.fluxnet0.disable_ipv6=1
 ```
@@ -661,7 +671,7 @@ sudo chown root:staff flux_tun_helper && sudo chmod 4750 flux_tun_helper   # sta
 sudo mkdir -p /etc/fluxnet
 sudo tee /etc/fluxnet/tun.conf >/dev/null <<'CONF'
 address = 44.130.63.47      # your AMPRNet address
-mtu     = 256
+mtu     = 576
 route   = 44.130.0.0/16     # what goes over the radio; one line per prefix
 CONF
 ```
@@ -687,7 +697,7 @@ host_routes = ["44.130.0.0/16"]
 address = "44.130.63.47"        # your computer's address on the TUN (or addresses = [...])
 call    = "N0CALL-10"           # the IP callsign (default: mycall); keep it apart from the node's SSIDs
 port    = 0                     # default radio port
-mtu     = 256                   # must match the TUN device's MTU
+mtu     = 576                   # must match the TUN device's MTU (default 576)
 tun     = "fluxnet0"
 # executable = "/opt/fluxnet/flux_tun"   # default: next to the release
 # connected mode (routes with mode = "vc"):

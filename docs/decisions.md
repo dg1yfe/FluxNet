@@ -202,6 +202,9 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
     the unpaced reconnect and the duplicate drop. The same switch also restores the original's
     other non-standard IP behaviours: an MTU of 1500 toward the host with Don't-Fragment cleared on
     the host's datagrams that carry only that flag, and all IP options copied into every fragment.
+  - The host side's MTU is **576** by default, the RFC 791 minimum every host accepts (and the
+    smallest Windows allows on an adapter); FluxNet fragments (UI) or segments (`0x08`, links)
+    for the 256-byte AX.25 frames. The original presents 1500, which `flexnet_identical` keeps.
 - **Consequences:** By default FluxNet is courteous on air and transparent to TCP, and it differs
   from the original only in these documented points. A station that must behave exactly like
   FlexNet/32 (for example to compare the two side by side) sets `flexnet_identical`, with the TCP
