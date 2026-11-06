@@ -73,7 +73,7 @@ class Sidecar:
             raise SystemExit("flux_tun closed its stdout")
         return m
 
-    def config(self, name, mtu=256, addrs=(), routes=()):
+    def config(self, name, mtu=576, addrs=(), routes=()):
         body = bytes([1, len(name)]) + name.encode() + struct.pack("!H", mtu)
         if addrs or routes:
             body += bytes([len(addrs)]) + b"".join(bytes(a) + bytes([32]) for a in addrs)
@@ -174,10 +174,12 @@ def macos(exe, refuse=None):
 
 def windows(exe, name):
     s = Sidecar(exe)
-    s.config(name, 256, [HOST], [(FAR, 32)])
+    s.config(name, 576, [HOST], [(FAR, 32)])
     st, info = state(s)
     assert st == 1, f"Wintun failed: {info}"
     print("up:", info)
+    # the adapter must really have MTU 576 (not Wintun's default 65535)
+    assert "(MTU 576)" in info, f"adapter MTU is not 576: {info}"
     expect_host_datagram(s)
     expect_echo_reply(s)
     assert s.close() == 0, "flux_tun did not exit cleanly on stdin EOF"

@@ -8,7 +8,7 @@
 //! ```text
 //! address = 44.130.63.47     # the host's address on the utun (required)
 //! peer    = 44.130.63.47     # the point-to-point peer (default: the address)
-//! mtu     = 256              # default 256
+//! mtu     = 576              # default 576 (the RFC 791 minimum)
 //! route   = 44.130.0.0/16    # a prefix to send to the radio; repeat as needed
 //! ```
 
@@ -28,7 +28,7 @@ pub const PATH: &str = "/etc/fluxnet/tun.conf";
 pub fn parse(text: &str) -> Result<HelperConf, String> {
     let mut address = None;
     let mut peer = None;
-    let mut mtu = 256u16;
+    let mut mtu = 576u16;
     let mut routes = Vec::new();
     for (i, raw) in text.lines().enumerate() {
         let line = raw.split('#').next().unwrap_or("").trim();

@@ -9,7 +9,7 @@ core spawns it as an Erlang Port and talks to it over stdin/stdout; it exits whe
 |---|---|---|
 | Linux | done | our own minimal backend: open `/dev/net/tun`, `TUNSETIFF` with `IFF_TUN \| IFF_NO_PI` (one bare IP packet per read/write), via `libc`. It attaches to a **persistent** device owned by the FluxNet user, so it needs no root or capability at run time |
 | macOS | done | `tun-rs` on a `utun`. Creating one needs root, so the **setuid helper `flux_tun_helper`** creates it, sets it up from the root-owned `/etc/fluxnet/tun.conf`, passes the descriptor back over a Unix socket (`SCM_RIGHTS`) and exits; `flux_tun` adopts it (`tun-rs` strips and adds the 4-byte address-family header) |
-| Windows | done | `tun-rs` on a **Wintun** adapter, in the Windows service (SYSTEM may create adapters). The adapter gets `[ip] address` (as /32) and on-link routes for `[ip] host_routes` from the CONFIG message; they last as long as `flux_tun` runs |
+| Windows | done | `tun-rs` on a **Wintun** adapter, in the Windows service (SYSTEM may create adapters). The adapter gets `[ip] address` (as /32), the IPv4 MTU from CONFIG (576 by default; Windows refuses less, and an MTU that does not take is an error, never Wintun's 65535) and on-link routes for `[ip] host_routes`; they last as long as `flux_tun` runs |
 
 The backends sit behind the `tun::Tun` trait. `tun-rs` (Apache-2.0) is pinned and used on macOS
 and Windows only; the Linux build depends on `libc` alone.
@@ -18,7 +18,7 @@ and Windows only; the Linux build depends on `libc` alone.
 ```sh
 ip tuntap add dev fluxnet0 mode tun user fluxnet      # persistent, owned by the station's user
 ip addr add 44.130.63.47/32 dev fluxnet0               # the host's AMPRNet address
-ip link set fluxnet0 mtu 256 up
+ip link set fluxnet0 mtu 576 up                        # RFC 791 minimum; FluxNet fragments to 256
 ip route add 44.130.0.0/16 dev fluxnet0                # what goes to the radio (never all of 44/8)
 sysctl -w net.ipv6.conf.fluxnet0.disable_ipv6=1        # no IPv6 over AX.25
 ```
@@ -38,7 +38,7 @@ sudo chmod 4750 flux_tun_helper            # setuid root, runnable by that group
 sudo mkdir -p /etc/fluxnet
 sudo tee /etc/fluxnet/tun.conf >/dev/null <<'CONF'
 address = 44.130.63.47      # the host's AMPRNet address
-mtu     = 256
+mtu     = 576
 route   = 44.130.0.0/16     # what goes to the radio (repeat per prefix; never all of 44/8)
 CONF
 sudo chmod 0644 /etc/fluxnet/tun.conf      # root-owned, writable by root only (checked)

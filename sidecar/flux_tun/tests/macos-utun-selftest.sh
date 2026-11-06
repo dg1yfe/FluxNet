@@ -2,7 +2,7 @@
 # Real-utun self-test of flux_tun's macOS backend (run with sudo; CI and
 # local). As an installed station would be set up:
 #   1. the setuid helper, root-owned, mode 4750, group of the test user;
-#   2. /etc/fluxnet/tun.conf, root-owned: 10.250.0.1 <-> 10.250.0.2, MTU 256;
+#   2. /etc/fluxnet/tun.conf, root-owned: 10.250.0.1 <-> 10.250.0.2, MTU 576;
 #   3. as the user: flux_tun asks the helper for the utun, adopts the passed
 #      descriptor, gets the OS's echo reply to an injected echo request, and
 #      reads a datagram the host sends to 10.250.0.2;
@@ -34,7 +34,7 @@ cat >"$conf" <<CONF
 # flux_tun self-test
 address = 10.250.0.1
 peer    = 10.250.0.2
-mtu     = 256
+mtu     = 576
 CONF
 chown root:wheel "$conf" && chmod 0644 "$conf"
 

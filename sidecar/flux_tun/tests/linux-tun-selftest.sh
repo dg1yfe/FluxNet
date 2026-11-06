@@ -2,7 +2,7 @@
 # Real-TUN self-test of flux_tun's Linux backend (needs root to set up, then
 # runs flux_tun as an unprivileged user, as an installed station would):
 #   1. create a persistent TUN owned by that user (what the installer does),
-#      give it 10.250.0.1/30, MTU 256, up;
+#      give it 10.250.0.1/30, MTU 576, up;
 #   2. as the user: spawn flux_tun, attach (CONFIG), inject an ICMP echo request
 #      from 10.250.0.2 to 10.250.0.1 (PACKET), and expect the kernel's echo
 #      reply back as a PACKET — the device is attached with no privilege.
@@ -19,7 +19,7 @@ cleanup
 
 ip tuntap add dev "$dev" mode tun user "$user"
 ip addr add 10.250.0.1/30 dev "$dev"
-ip link set "$dev" mtu 256 up
+ip link set "$dev" mtu 576 up
 sysctl -qw "net.ipv6.conf.$dev.disable_ipv6=1" 2>/dev/null || true
 # a device owned by root, for the refusal case
 ip tuntap add dev fxroot0 mode tun user root

@@ -367,11 +367,19 @@ mod imp {
             })?;
         // The IPv4 MTU only: tun-rs's `mtu()` sets the IPv6 one as well, and
         // Windows refuses an IPv6 MTU below 1280 ("The parameter is
-        // incorrect"); IPv6 is never carried anyway. If Windows refuses this
-        // IPv4 value too, the adapter keeps its MTU and the station is told
-        // (the MTU check in main.rs logs the difference).
-        if let Err(e) = dev.set_mtu(setup.mtu) {
-            eprintln!("flux_tun: set the adapter's IPv4 MTU to {}: {e}", setup.mtu);
+        // incorrect"); IPv6 is never carried anyway. Windows also refuses
+        // IPv4 MTUs below 576. The MTU must take: an adapter left at Wintun's
+        // 65535 would hand the station datagrams it has to refuse.
+        dev.set_mtu(setup.mtu).map_err(|e| {
+            format!(
+                "set the adapter's IPv4 MTU to {}: {e} (Windows accepts 576 or more)",
+                setup.mtu
+            )
+        })?;
+        match dev.mtu() {
+            Ok(m) if m == setup.mtu => {}
+            Ok(m) => return Err(format!("the adapter's IPv4 MTU is {m}, not {}", setup.mtu)),
+            Err(e) => return Err(format!("read the adapter's IPv4 MTU: {e}")),
         }
         for &(a, _) in &setup.addrs[1..] {
             dev.add_address_v4(Ipv4Addr::from(a), 32u8)

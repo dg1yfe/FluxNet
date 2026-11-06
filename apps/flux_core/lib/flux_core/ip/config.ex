@@ -7,7 +7,7 @@ defmodule FluxCore.IP.Config do
       address   = "44.130.63.47"        # the host side (TUN); or addresses = [...]
       call      = "N0CALL-10"           # IP callsign (default: mycall)
       port      = 0                     # default AX.25 port
-      mtu       = 256                   # 1500 by default with flexnet_identical
+      mtu       = 576                   # host side (RFC 791 minimum); 1500 with flexnet_identical
       tun       = "fluxnet0"            # the persistent TUN device (Linux); adapter name (Windows)
       host_routes = ["44.130.0.0/16"]   # Windows: prefixes routed to the adapter
       vc_all    = false                 # a "vc" route carries all protocols, not only TCP
@@ -50,7 +50,7 @@ defmodule FluxCore.IP.Config do
             addresses: [],
             call: nil,
             port: 0,
-            mtu: 256,
+            mtu: 576,
             forwarding: false,
             tun: "fluxnet0",
             vc_all: false,
@@ -90,7 +90,7 @@ defmodule FluxCore.IP.Config do
       addresses: addrs,
       call: str(m["call"]),
       port: int(m["port"], 0),
-      mtu: int(m["mtu"], if(identical, do: 1500, else: 256)),
+      mtu: int(m["mtu"], if(identical, do: 1500, else: 576)),
       forwarding: m["forwarding"] == true,
       vc_all: vc_mode == :all,
       vc_mode: vc_mode,

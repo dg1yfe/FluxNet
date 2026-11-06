@@ -122,7 +122,7 @@ defmodule FluxCore.IP.ArpRoutesConfigTest do
   describe "[ip] config" do
     test "defaults: AMPRNet learn table, no routed prefixes" do
       c = Config.parse(%{"address" => "44.130.63.47"})
-      assert c.enabled and c.addresses == [a("44.130.63.47")] and c.mtu == 256
+      assert c.enabled and c.addresses == [a("44.130.63.47")] and c.mtu == 576
       assert Enum.map(c.learn, &Prefix.format(&1.prefix)) == ["44.0.0.0/9", "44.128.0.0/10"]
       assert c.routed == []
       assert Config.parse(nil) == nil
