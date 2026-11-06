@@ -181,6 +181,13 @@ defmodule FluxCore.IP.ArpRoutesConfigTest do
       assert {c.vc_max, c.vc_retry, c.vc_queue_max} == {5, 30, 10}
     end
 
+    test "host_routes" do
+      c = Config.parse(%{"host_routes" => ["44.130.0.0/16", "nope"]})
+      assert Enum.map(c.host_routes, &Prefix.format/1) == ["44.130.0.0/16"]
+      assert [w] = c.warnings
+      assert w =~ "host_routes"
+    end
+
     test "through FluxCore.Config" do
       cfg = FluxCore.Config.from_map(%{"ip" => %{"address" => "44.0.0.1", "call" => "N0CALL-10"}})
       assert %Config{call: "N0CALL-10"} = cfg.ip

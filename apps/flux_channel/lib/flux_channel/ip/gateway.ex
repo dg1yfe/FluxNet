@@ -127,7 +127,7 @@ defmodule FluxChannel.IP.Gateway do
       case Keyword.get(opts, :tun) do
         {:port, exe} when is_binary(exe) ->
           if File.exists?(exe) do
-            {:port, FluxChannel.IP.Tun.open(exe, ip.tun, ip.mtu)}
+            {:port, FluxChannel.IP.Tun.open(exe, ip.tun, ip.mtu, ip.addresses, ip.host_routes)}
           else
             Logger.error("[ip] flux_tun #{inspect(exe)} not found; no host side")
             nil

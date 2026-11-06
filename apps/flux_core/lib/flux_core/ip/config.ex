@@ -8,7 +8,8 @@ defmodule FluxCore.IP.Config do
       call      = "N0CALL-10"           # IP callsign (default: mycall)
       port      = 0                     # default AX.25 port
       mtu       = 256
-      tun       = "fluxnet0"            # the persistent TUN device (Linux)
+      tun       = "fluxnet0"            # the persistent TUN device (Linux); adapter name (Windows)
+      host_routes = ["44.130.0.0/16"]   # Windows: prefixes routed to the adapter
       vc_all    = false                 # a "vc" route carries all protocols, not only TCP
       vc_idle   = 180                   # s without I-frames either way: close the link
       vc_queue  = 59                    # s: datagrams waiting for a link expire
@@ -58,6 +59,7 @@ defmodule FluxCore.IP.Config do
             vj_auto: false,
             vc_accept: true,
             executable: nil,
+            host_routes: [],
             learn: nil,
             routed: [],
             routes: [],
@@ -74,6 +76,7 @@ defmodule FluxCore.IP.Config do
     {learn, w2} = prefix_table(m, "learn", Routes.default_learn())
     {routed, w3} = prefix_table(m, "routed", [])
     {routes, w4} = routes(Map.get(m, "route", []))
+    {host_routes, w5} = host_routes(Map.get(m, "host_routes", []))
 
     %__MODULE__{
       enabled: Map.get(m, "enabled", true) == true,
@@ -92,12 +95,24 @@ defmodule FluxCore.IP.Config do
       vc_accept: m["vc_accept"] != false,
       tun: str(m["tun"]) || "fluxnet0",
       executable: str(m["executable"]),
+      host_routes: host_routes,
       learn: learn,
       routed: routed,
       routes: routes,
-      warnings: w1 ++ w2 ++ w3 ++ w4
+      warnings: w1 ++ w2 ++ w3 ++ w4 ++ w5
     }
   end
+
+  defp host_routes(list) when is_list(list) do
+    Enum.reduce(list, {[], []}, fn p, {ok, w} ->
+      case Prefix.parse(to_string(p)) do
+        {:ok, pr} -> {ok ++ [pr], w}
+        :error -> {ok, w ++ ["[ip] host_routes entry #{inspect(p)} is not an IPv4 prefix"]}
+      end
+    end)
+  end
+
+  defp host_routes(other), do: {[], ["[ip] host_routes must be a list, got #{inspect(other)}"]}
 
   defp addresses(m) do
     list = List.wrap(m["addresses"] || m["address"] || [])
