@@ -1,30 +1,41 @@
 defmodule FluxCore.IP.VJEncode do
   @moduledoc """
-  Van Jacobson TCP/IP header **compression** (RFC 1144 `sl_compress_tcp`), per
-  link, the counterpart of `FluxCore.IP.VJ`. `compress/3` returns the PID and
+  Van Jacobson TCP/IP header **compression** (RFC 1144), per link, the
+  counterpart of `FluxCore.IP.VJ`, as FlexNet/32 compresses. It runs on every
+  datagram sent on a link, whatever the VJ setting, so that the slots are
+  current when compression is switched on. `compress/5` returns the PID and
   the bytes to send:
 
-  * `0xCC`, the datagram as it is: not TCP, shorter than 40 bytes, a
-    fragment, flags other than a plain ACK (any of SYN, FIN, RST set, or ACK
-    clear), or compression off for this peer. If that connection already has
-    a slot, the slot is marked for re-sync, as FlexNet/32 does.
-  * `0x07`, uncompressed TCP (the IP protocol byte carries the slot): a new
-    connection, a changed header shape (IP version/IHL/TOS, flags/fragment
-    field, TTL/protocol, IP or TCP options, TCP data offset), an urgent
-    pointer change without URG, an ack or sequence jump over 65535, a
-    re-sync, or a case RFC 1144 sends uncompressed (nothing changed and no
-    new data; deltas that collide with SPECIAL_I/SPECIAL_D).
-  * `0x06`, compressed: the change byte, the slot when it differs from the
-    last one sent, the TCP checksum, the deltas in the order U W A S I
-    (1..255 in one byte, else `0 hi lo`), then the data. SPECIAL_I and
-    SPECIAL_D stand for the echoed-interactive and unidirectional-data cases.
+  1. Not TCP, shorter than 40 bytes, or a fragment: `0xCC`, no slot touched.
+  2. The slot for the connection (both addresses, both ports), least recently
+     used of 16 reused. Every lookup moves it to the head of the LRU list and
+     sets its expiry to now + 300 s; an expired, new or reused slot counts as
+     new.
+  3. The header shape (IP word 0, TTL/protocol, TCP data offset, IP and TCP
+     options; unlike RFC 1144 not the flags/fragment word) must match the
+     slot's.
+  4. Compressed (`0x06`) when the slot is not new, the shape matches, the
+     flags are ACK-class (ACK set; SYN, FIN, RST clear), VJ is on and the slot
+     is not marked for re-sync, and the deltas allow it.
+  5. Otherwise the header is stored (freshness now + 45 s) and: ACK-class
+     with VJ on gives `0x07` (the IP protocol byte carries the slot) and
+     clears the re-sync mark; anything else `0xCC`, marking the slot for
+     re-sync. RFC 1144's own uncompressed cases (an urgent pointer change
+     without URG, an ack or sequence delta over 65535, nothing changed
+     without new data, a collision with SPECIAL_I `0x0B` / SPECIAL_D `0x0F`)
+     go `0x07` too.
 
-  Up to 16 slots per link, the least recently used is reused, keyed by both
-  addresses and both ports.
+  The compressed form: the change byte, the slot when it is not the one at
+  the head of the LRU list on entry (the last one looked up), the TCP
+  checksum, the deltas U W A S I (1..255 in one byte, else `0 hi lo`), the
+  data. No IP-ID delta when the datagram's source is one of the host's own
+  addresses (the decoder then assumes ID + 1). Slots live with their link.
   """
   import Bitwise
 
   @max_slots 16
+  @slot_life_ms 300_000
+  @fresh_ms 45_000
   @c 0x40
   @i 0x20
   @p 0x10
@@ -37,62 +48,88 @@ defmodule FluxCore.IP.VJEncode do
   @tcp_urg 0x20
   @tcp_psh 0x08
 
-  # slots: id => %{key, hdr, resync}; order: ids, most recently used first
-  defstruct slots: %{}, order: [], last: nil
+  # slots: id => %{key, hdr, resync, expires, fresh}; order: ids, most
+  # recently looked up first
+  defstruct slots: %{}, order: []
   @type t :: %__MODULE__{}
 
   @spec new() :: t()
   def new, do: %__MODULE__{}
 
-  @doc "Compress `dgram` toward a peer for which compression is `on?`."
-  @spec compress(t(), binary(), boolean()) :: {0x06 | 0x07 | 0xCC, binary(), t()}
-  def compress(st, dgram, on?) do
+  @doc """
+  Compress `dgram` for a link; `on?` is the VJ gate for its peer, `now` a
+  millisecond clock, `own` the host's own IPv4 addresses (integers).
+  """
+  @spec compress(t(), binary(), boolean(), integer(), [non_neg_integer()]) ::
+          {0x06 | 0x07 | 0xCC, binary(), t()}
+  def compress(st, dgram, on?, now, own \\ []) do
     case parts(dgram) do
-      nil ->
-        {0xCC, dgram, st}
-
-      p ->
-        cond do
-          (p.flags &&& 0x17) != 0x10 or not on? -> {0xCC, dgram, resync(st, p.key)}
-          true -> tcp(st, p, dgram)
-        end
+      nil -> {0xCC, dgram, st}
+      p -> tcp(st, p, dgram, on?, now, own)
     end
   end
 
-  defp tcp(st, p, dgram) do
-    case find(st, p.key) do
-      nil ->
-        uncompressed(st, lru_slot(st), p, dgram)
+  defp tcp(st, p, dgram, on?, now, own) do
+    head = List.first(st.order)
+    {id, old} = lookup(st, p.key, now)
+    st = touch(st, id, p.key, old, now)
+    ack_class? = (p.flags &&& 0x17) == 0x10
 
-      id ->
-        slot = Map.fetch!(st.slots, id)
+    attempt =
+      with %{} <- old,
+           true <- ack_class? and on? and not old.resync,
+           true <- same_shape?(old.hdr, p),
+           {:ok, changes, deltas} <- changes(old.hdr, p, p.src not in own) do
+        {:ok, changes, deltas}
+      end
 
-        with false <- slot.resync,
-             true <- same_shape?(slot.hdr, p),
-             {:ok, changes, deltas} <- changes(slot.hdr, p) do
-          compressed(st, id, p, changes, deltas, dgram)
-        else
-          _ -> uncompressed(st, id, p, dgram)
-        end
+    case attempt do
+      {:ok, changes, deltas} -> compressed(st, id, head, p, changes, deltas, dgram)
+      _ -> uncompressed(st, id, p, dgram, ack_class? and on?, now)
     end
   end
 
-  defp uncompressed(st, id, p, dgram) do
-    <<pre::binary-9, _proto, rest::binary>> = dgram
-    st = store(st, id, p)
-    {0x07, pre <> <<id>> <> rest, %{st | last: id}}
+  # The slot for `key`: {id, its state} when live, {id, nil} when new
+  # (unknown, expired or the reused least recently used one).
+  defp lookup(st, key, now) do
+    case Enum.find(st.slots, fn {_id, s} -> s.key == key end) do
+      {id, s} -> if s.expires > now, do: {id, s}, else: {id, nil}
+      nil -> {lru_slot(st), nil}
+    end
   end
 
-  defp compressed(st, id, p, changes, deltas, dgram) do
+  defp touch(st, id, key, old, now) do
+    slot =
+      (old || %{key: key, hdr: nil, resync: false, fresh: 0})
+      |> Map.put(:expires, now + @slot_life_ms)
+
+    %{st | slots: Map.put(st.slots, id, slot), order: [id | List.delete(st.order, id)]}
+  end
+
+  # The uncompressed block: store the header; 0x07 for ACK-class with VJ on,
+  # else 0xCC and a re-sync mark.
+  defp uncompressed(st, id, p, dgram, send07?, now) do
+    slot = %{Map.fetch!(st.slots, id) | hdr: p.hdr, fresh: now + @fresh_ms, resync: not send07?}
+    st = put_in(st.slots[id], slot)
+
+    if send07? do
+      <<pre::binary-9, _proto, rest::binary>> = dgram
+      {0x07, pre <> <<id>> <> rest, st}
+    else
+      {0xCC, dgram, st}
+    end
+  end
+
+  defp compressed(st, id, head, p, changes, deltas, dgram) do
     changes = if (p.flags &&& @tcp_psh) != 0, do: changes ||| @p, else: changes
-    {changes, cid} = if st.last == id, do: {changes, <<>>}, else: {changes ||| @c, <<id>>}
+    {changes, cid} = if head == id, do: {changes, <<>>}, else: {changes ||| @c, <<id>>}
     data = binary_part(dgram, p.hlen, byte_size(dgram) - p.hlen)
     out = <<changes>> <> cid <> <<p.tcsum::16>> <> deltas <> data
-    {0x06, out, %{store(st, id, p) | last: id}}
+    {0x06, out, put_in(st.slots[id].hdr, p.hdr)}
   end
 
   # The change mask and the encoded deltas, or :uncompressed.
-  defp changes(old_hdr, p) do
+  defp changes(old_hdr, p, id_delta?) do
     o = fields(old_hdr)
 
     with {:ok, c, d} <- urgent(o, p),
@@ -102,7 +139,7 @@ defmodule FluxCore.IP.VJEncode do
          {:ok, c, d} <- special(c, d, p, o) do
       did = p.id - o.id &&& 0xFFFF
 
-      if did != 1,
+      if did != 1 and id_delta?,
         do: {:ok, c ||| @i, d <> encz(did)},
         else: {:ok, c, d}
     else
@@ -167,11 +204,12 @@ defmodule FluxCore.IP.VJEncode do
   defp encz(0), do: <<0, 0::16>>
   defp encz(v), do: enc(v)
 
+  # IP word 0, TTL/protocol, TCP data offset, options; not the flags word.
   defp same_shape?(old, p) do
-    <<w0::16, _::binary-4, ff::16, ttlp::16, _::binary>> = old
+    <<w0::16, _::binary-4, _ff::16, ttlp::16, _::binary>> = old
     o = fields(old)
 
-    w0 == p.w0 and ff == p.ff and ttlp == p.ttlp and o.doff == p.doff and o.hlen == p.hlen and
+    w0 == p.w0 and ttlp == p.ttlp and o.doff == p.doff and o.hlen == p.hlen and
       binary_part(old, 20, o.iphl - 20) == binary_part(p.hdr, 20, p.iphl - 20) and
       binary_part(old, o.iphl + 20, o.doff * 4 - 20) ==
         binary_part(p.hdr, p.iphl + 20, p.doff * 4 - 20)
@@ -195,7 +233,6 @@ defmodule FluxCore.IP.VJEncode do
       Map.merge(f, %{
         hdr: hdr,
         w0: w0,
-        ff: ff,
         ttlp: ttlp,
         key: {f.src, f.dst, f.sport, f.dport},
         seq_delta_eq?: fn o ->
@@ -235,28 +272,9 @@ defmodule FluxCore.IP.VJEncode do
     }
   end
 
-  defp find(st, key) do
-    Enum.find_value(st.slots, fn {id, s} -> if s.key == key, do: id end)
-  end
-
   defp lru_slot(st) do
     if map_size(st.slots) < @max_slots,
       do: Enum.find(0..(@max_slots - 1), &(not Map.has_key?(st.slots, &1))),
       else: List.last(st.order)
-  end
-
-  defp store(st, id, p) do
-    %{
-      st
-      | slots: Map.put(st.slots, id, %{key: p.key, hdr: p.hdr, resync: false}),
-        order: [id | List.delete(st.order, id)]
-    }
-  end
-
-  defp resync(st, key) do
-    case find(st, key) do
-      nil -> st
-      id -> put_in(st.slots[id].resync, true)
-    end
   end
 end
