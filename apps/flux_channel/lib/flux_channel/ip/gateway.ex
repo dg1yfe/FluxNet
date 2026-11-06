@@ -16,9 +16,11 @@ defmodule FluxChannel.IP.Gateway do
     offer that.) A datagram over 256 bytes is segmented
     with PID `0x08` in the original's even split (`FluxCore.IP.Segment`);
     received `0x08` segments are reassembled, and Van Jacobson frames (PID
-    `0x06`/`0x07`) are decompressed (`FluxCore.IP.VJ`). FluxNet sends no VJ:
-    FlexNet/32 compresses toward a peer only when its route to that peer
-    enables VJ or once VJ from that peer has decoded.
+    `0x06`/`0x07`) are decompressed (`FluxCore.IP.VJ`). Compression toward a
+    peer (`FluxCore.IP.VJEncode`) follows FlexNet/32's gate: on when the
+    route to that peer has `vj = true`, or once VJ from that peer has
+    decoded; FluxNet takes that second path only with `[ip] vj_auto = true`
+    (off by default), so it never compresses unless configured to.
     Link management follows the original:
     - one link per station (full callsign with SSID), at most `vc_max` (100)
       links; beyond that no new link is opened (datagrams stay queued) and
@@ -77,7 +79,7 @@ defmodule FluxChannel.IP.Gateway do
   require Logger
 
   alias FluxCore.AX25.{Address, Frame}
-  alias FluxCore.IP.{ARP, Fragment, Packet, Prefix, Routes, Segment, VJ}
+  alias FluxCore.IP.{ARP, Fragment, Packet, Prefix, Routes, Segment, VJ, VJEncode}
   alias FluxCore.L2.Link
 
   @pid_ip 0xCC
@@ -190,7 +192,8 @@ defmodule FluxChannel.IP.Gateway do
          vc_bad_pid_close: 0,
          vc_segments_rx: 0,
          vc_reassembled: 0,
-         vj_decoded: 0
+         vj_decoded: 0,
+         vj_compressed: 0
        }
      }}
   end
@@ -240,7 +243,8 @@ defmodule FluxChannel.IP.Gateway do
            :vc_max,
            :vc_accept,
            :vc_retry,
-           :vc_queue_max
+           :vc_queue_max,
+           :vj_auto
          ]),
        vcs:
          for {{port, peer} = k, v} <- s.vcs do
@@ -445,8 +449,8 @@ defmodule FluxChannel.IP.Gateway do
     key = vc_key(r.port, r.via)
 
     case Map.get(s.vcs, key) do
-      %{state: :up, link: link} = v ->
-        send_fields(link, dgram)
+      %{state: :up} = v ->
+        {v, s} = vc_tx(v, dgram, r.vj, s)
         put_in(s.vcs[key], %{v | last: now()}) |> bump(to_radio: 1)
 
       %{} ->
@@ -554,6 +558,8 @@ defmodule FluxChannel.IP.Gateway do
       path: path,
       bad_pids: 0,
       vj: VJ.new(),
+      vjtx: VJEncode.new(),
+      vj_peer: false,
       seg: Segment.new_rx()
     }
 
@@ -582,9 +588,14 @@ defmodule FluxChannel.IP.Gateway do
     end
   end
 
-  # One datagram as I-fields, each <= 256 bytes (0x08 segments if longer).
-  defp send_fields(link, dgram) do
-    for {pid, info} <- Segment.segment(dgram, @pid_ip), do: Link.send_data(link, info, pid)
+  # One datagram over a link: VJ-compressed when the gate is open, then as
+  # I-fields of at most 256 bytes (0x08 segments of the compressed bytes if
+  # longer).
+  defp vc_tx(v, dgram, route_vj, s) do
+    on? = route_vj == true or (s.ip.vj_auto and v.vj_peer)
+    {pid, bytes, vjtx} = VJEncode.compress(v.vjtx, dgram, on?)
+    for {p, info} <- Segment.segment(bytes, pid), do: Link.send_data(v.link, info, p)
+    {%{v | vjtx: vjtx}, if(pid == @pid_ip, do: s, else: bump(s, vj_compressed: 1))}
   end
 
   # An incoming SABM to the IP callsign that no link of ours answers yet.
@@ -637,9 +648,11 @@ defmodule FluxChannel.IP.Gateway do
     {mine, rest} = Enum.split_with(s.queues, fn {_dest, q} -> q.key == key end)
 
     items =
-      mine |> Enum.flat_map(fn {_, q} -> q.items end) |> Enum.sort_by(fn {at, _, _} -> at end)
+      mine
+      |> Enum.flat_map(fn {_, q} -> Enum.map(q.items, &{&1, q.route.vj}) end)
+      |> Enum.sort_by(fn {{at, _, _}, _} -> at end)
 
-    for {_, d, _} <- items, do: send_fields(v.link, d)
+    {v, s} = Enum.reduce(items, {v, s}, fn {{_, d, _}, vj}, {v, s} -> vc_tx(v, d, vj, s) end)
 
     %{s | queues: Map.new(rest), failed: Map.delete(s.failed, key)}
     |> put_in([:vcs, key], %{v | state: :up, last: now()})
@@ -681,15 +694,21 @@ defmodule FluxChannel.IP.Gateway do
 
   defp vc_rx(key, v, @pid_vj_c, info, peer, s) do
     case VJ.compressed(v.vj, info) do
-      {:ok, d, vj} -> vc_datagram(key, %{v | vj: vj}, d, peer, bump(s, vj_decoded: 1))
-      {:error, _, vj} -> put_in(s.vcs[key], %{v | vj: vj}) |> bump(bad: 1)
+      {:ok, d, vj} ->
+        vc_datagram(key, %{v | vj: vj, vj_peer: true}, d, peer, bump(s, vj_decoded: 1))
+
+      {:error, _, vj} ->
+        put_in(s.vcs[key], %{v | vj: vj}) |> bump(bad: 1)
     end
   end
 
   defp vc_rx(key, v, @pid_vj_u, info, peer, s) do
     case VJ.uncompressed(v.vj, info) do
-      {:ok, d, vj} -> vc_datagram(key, %{v | vj: vj}, d, peer, bump(s, vj_decoded: 1))
-      {:error, _, vj} -> put_in(s.vcs[key], %{v | vj: vj}) |> bump(bad: 1)
+      {:ok, d, vj} ->
+        vc_datagram(key, %{v | vj: vj, vj_peer: true}, d, peer, bump(s, vj_decoded: 1))
+
+      {:error, _, vj} ->
+        put_in(s.vcs[key], %{v | vj: vj}) |> bump(bad: 1)
     end
   end
 

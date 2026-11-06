@@ -191,6 +191,62 @@ defmodule FluxChannel.IP.GatewayVCTest do
     )
   end
 
+  # B's answer to A: TCP 23 -> 1024
+  defp tcp_back(id, seq, data) do
+    t = <<23::16, 1024::16, seq::32, 1::32, 5::4, 0::4, 0x10, 512::16, 0::16, 0::16>>
+    ip(6, a("44.0.0.2"), a("44.0.0.1"), t <> data, id)
+  end
+
+  test "vj = true on the route: TCP toward that station goes VJ-compressed (0x07, then 0x06)",
+       s do
+    {gwa, gwb} =
+      pair(s, %{
+        "route" => [%{"dest" => "44.0.0.2", "via" => "N0BBB-10", "mode" => "vc", "vj" => true}]
+      })
+
+    watch(s.chb)
+    d1 = tcp(1, 1000, 1, 0x10, 512, "0123456789")
+    d2 = tcp(2, 1010, 1, 0x10, 512, "abcde")
+    send(gwa, {:from_tun, d1})
+    assert_receive {:host_b, ^d1}, 3_000
+    send(gwa, {:from_tun, d2})
+    assert_receive {:host_b, ^d2}, 3_000
+    assert Enum.map(i_frames(), & &1.pid) == [0x07, 0x06]
+    assert Gateway.info(gwa).stats.vj_compressed == 2
+    assert Gateway.info(gwb).stats.vj_decoded == 2
+
+    # B's learned route back has no vj flag and vj_auto is off: B answers uncompressed
+    watch(s.cha)
+    r = tcp_back(1, 1, "ok")
+    send(gwb, {:from_tun, r})
+    assert_receive {:host_a, ^r}, 3_000
+    assert [%Frame{pid: 0xCC}] = i_frames()
+  end
+
+  test "vj_auto = true: once VJ from a peer decodes, TCP back to it is compressed too", s do
+    {gwa, gwb} =
+      pair(
+        s,
+        %{
+          "route" => [%{"dest" => "44.0.0.2", "via" => "N0BBB-10", "mode" => "vc", "vj" => true}]
+        },
+        %{"vj_auto" => true}
+      )
+
+    d1 = tcp(1, 1000, 1, 0x10, 512, "0123456789")
+    send(gwa, {:from_tun, d1})
+    assert_receive {:host_b, ^d1}, 3_000
+    watch(s.cha)
+    r1 = tcp_back(1, 1, "ok")
+    r2 = tcp_back(2, 3, "more")
+    send(gwb, {:from_tun, r1})
+    assert_receive {:host_a, ^r1}, 3_000
+    send(gwb, {:from_tun, r2})
+    assert_receive {:host_a, ^r2}, 3_000
+    assert Enum.map(i_frames(), & &1.pid) == [0x07, 0x06]
+    assert Gateway.info(gwb).stats.vj_compressed == 2
+  end
+
   test "a failed connect is retried on the next pass while datagrams are queued, until they age out",
        s do
     # vc_queue 2 s; housekeeping every 300 ms; T1 200 ms, N2 2: an attempt fails in about 1 s
