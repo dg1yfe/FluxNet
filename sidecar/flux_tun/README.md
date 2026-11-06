@@ -87,7 +87,7 @@ for it.
   installs the helper setuid root and a test `/etc/fluxnet/tun.conf` (it refuses to run if one
   exists), then as the user gets the echo reply through a real utun and reads a datagram the host
   sends into it; a group-writable config must make the helper refuse. CI: the `ip-macos`
-  workflow, only when `sidecar/flux_tun/` changes (macOS runners are expensive).
+  workflow, started by hand only (`gh workflow run ip-macos.yml`; macOS runners are expensive).
 - `tests/windows-wintun-selftest.ps1 <flux_tun.exe>` (Windows, elevated): fetches and
   hash-checks `wintun.dll`, then gets the echo reply and the host's datagram through a real Wintun
   adapter. CI: the `ip-windows` job.

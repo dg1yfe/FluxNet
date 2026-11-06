@@ -2,11 +2,9 @@ name: ip-macos
 
 # flux_tun's macOS backend on a real utun: the setuid helper creates it from a
 # root-owned config and passes the descriptor to the unprivileged sidecar.
-# macOS runners bill at 10x (see ci.yml), so this runs only when the TUN
-# sidecar changes, or by hand.
+# macOS runners bill at 10x (see ci.yml), so this runs only when started by
+# hand (Actions -> ip-macos -> Run workflow, or `gh workflow run ip-macos.yml`).
 on:
-  push:
-    paths: ["sidecar/flux_tun/**", ".github/workflows/ip-macos.yml"]
   workflow_dispatch:
 
 concurrency:
