@@ -40,10 +40,12 @@ echo "==> flux_as296 (AATiS AS296 USB modem sidecar)"
 cargo build --release --manifest-path sidecar/flux_as296/Cargo.toml >/dev/null
 cp sidecar/flux_as296/target/release/flux_as296 "$OUT/flux_as296"
 
-if [ "$OS" = linux ]; then
-  echo "==> flux_tun (IP over AX.25 TUN sidecar, Linux)"
-  cargo build --release --manifest-path sidecar/flux_tun/Cargo.toml >/dev/null
-  cp sidecar/flux_tun/target/release/flux_tun "$OUT/flux_tun"
+echo "==> flux_tun (IP over AX.25 TUN sidecar)"
+cargo build --release --manifest-path sidecar/flux_tun/Cargo.toml >/dev/null
+cp sidecar/flux_tun/target/release/flux_tun "$OUT/flux_tun"
+if [ "$OS" = macos ]; then
+  # The utun helper: the operator makes it setuid root (README, user manual).
+  cp sidecar/flux_tun/target/release/flux_tun_helper "$OUT/flux_tun_helper"
 fi
 
 echo "==> config, run scripts, service template, docs"

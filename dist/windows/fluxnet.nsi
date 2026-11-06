@@ -215,6 +215,7 @@ Section "FluxNet (required)" SEC_CORE
   nsExec::ExecToLog 'taskkill /F /T /IM flux_launcher.exe'
   nsExec::ExecToLog 'taskkill /F /IM flux_flexapi.exe'
   nsExec::ExecToLog 'taskkill /F /IM flux_as296.exe'
+  nsExec::ExecToLog 'taskkill /F /IM flux_tun.exe'
   !insertmacro KillUnder "$INSTDIR"
   Sleep 1500
 
@@ -536,6 +537,9 @@ Section "Uninstall"
   Delete "$INSTDIR\flux_launcher.exe"
   Delete "$INSTDIR\flux_flexapi.exe"
   Delete "$INSTDIR\flux_as296.exe"
+  Delete "$INSTDIR\flux_tun.exe"
+  Delete "$INSTDIR\wintun.dll"
+  Delete "$INSTDIR\wintun-LICENSE.txt"
   Delete "$INSTDIR\flxapi32.dll"
   Delete "$INSTDIR\start.bat"
   Delete "$INSTDIR\stop.bat"

@@ -26,8 +26,10 @@ Contents
   flux_rawfd      AXIP raw-socket helper (only if built; needs elevated privileges)
   flux_as296      AATiS AS296 USB modem sidecar (spawned by an as296 [[port]]; on
                   Linux it needs a udev rule, see the user manual)
-  flux_tun        IP-over-AX.25 TUN sidecar (Linux; spawned by an [ip] section;
-                  needs a persistent TUN device, see the user manual)
+  flux_tun        IP-over-AX.25 TUN sidecar (spawned by an [ip] section; Linux:
+                  needs a persistent TUN device; see the user manual)
+  flux_tun_helper macOS only: creates the utun for flux_tun; make it setuid root
+                  and write /etc/fluxnet/tun.conf (see the user manual)
   THIRD-PARTY-NOTICES.md   licences of bundled third-party code
   service/        system-service install templates
   VERSION         build stamp (version / os / arch / date)

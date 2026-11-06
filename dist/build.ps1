@@ -46,7 +46,7 @@ foreach ($dll in 'VCRUNTIME140.dll', 'VCRUNTIME140_1.dll', 'MSVCP140.dll') {
   else { Write-Warning "MSVC runtime '$dll' not found in System32 — bundle may need the VC++ redist on the target" }
 }
 
-Write-Host '==> sidecars (flux_launcher, flux_flexapi, flux_as296)'
+Write-Host '==> sidecars (flux_launcher, flux_flexapi, flux_as296, flux_tun)'
 # Statically link the CRT so the standalone exes need no Visual C++ redistributable
 # (the installer stays prerequisite-free). Scoped to the sidecars — the NIF above
 # is already built, and a cdylib should not force a static CRT.
@@ -58,6 +58,22 @@ cargo build --release --manifest-path sidecar\flux_as296\Cargo.toml | Out-Null
 Copy-Item sidecar\flux_launcher\target\release\flux_launcher.exe "$out\"
 Copy-Item sidecar\flux_flexapi\target\release\flux_flexapi.exe    "$out\"
 Copy-Item sidecar\flux_as296\target\release\flux_as296.exe        "$out\"
+
+Write-Host '==> flux_tun (IP over AX.25, Wintun) + wintun.dll'
+cargo build --release --manifest-path sidecar\flux_tun\Cargo.toml | Out-Null
+Copy-Item sidecar\flux_tun\target\release\flux_tun.exe "$out\"
+# The prebuilt, signed Wintun DLL (WireGuard LLC; never committed): fetched and
+# checked against the SHA-256 published on wintun.net, shipped with its licence.
+$wintunSha = '07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51'
+$wintunZip = Join-Path $env:TEMP 'wintun-0.14.1.zip'
+Invoke-WebRequest 'https://www.wintun.net/builds/wintun-0.14.1.zip' -OutFile $wintunZip
+$got = (Get-FileHash $wintunZip -Algorithm SHA256).Hash.ToLower()
+if ($got -ne $wintunSha) { throw "wintun-0.14.1.zip has SHA-256 $got, expected $wintunSha" }
+$wintunDir = Join-Path $env:TEMP 'wintun-0.14.1'
+Expand-Archive $wintunZip -DestinationPath $wintunDir -Force
+$wintunArch = if ($arch -eq 'arm64') { 'arm64' } else { 'amd64' }
+Copy-Item (Join-Path $wintunDir "wintun\bin\$wintunArch\wintun.dll") "$out\"
+Copy-Item (Join-Path $wintunDir 'wintun\LICENSE.txt') "$out\wintun-LICENSE.txt"
 
 Write-Host '==> clean-room Flxapi32.dll (32-bit client shim for FlexNet apps, e.g. Paxon)'
 # Must be 32-bit: it is LoadLibrary'd into 32-bit client apps (Paxon/flextalk/FLEXCTL).

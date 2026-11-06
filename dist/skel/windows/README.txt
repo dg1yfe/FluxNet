@@ -38,6 +38,9 @@ Contents
   flux_flexapi.exe    FlexNet-API compatibility shim (spawned by the station)
   flux_as296.exe      AATiS AS296 USB modem sidecar (spawned by an as296 [[port]];
                       do not run FlexNet's as296.dll at the same time)
+  flux_tun.exe        IP-over-AX.25 sidecar (spawned by an [ip] section; creates a
+                      Wintun adapter, so only in the Windows service)
+  wintun.dll          Wintun driver DLL by WireGuard LLC (licence: wintun-LICENSE.txt)
   THIRD-PARTY-NOTICES.md   licences of bundled third-party code
   station.toml        your config (edit this)
   start.bat stop.bat console.bat   run scripts
