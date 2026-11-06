@@ -611,7 +611,9 @@ datagrams between it and the radio ports.
     and flags, PSH aside; never when URG is set).
   - The gateway services everything in one pass, on every event and at least every 50 ms. A
     failed connect is tried again on the next pass for as long as datagrams are queued, and given
-    up when they have aged out.
+    up when they have aged out. FluxNet paces those attempts to at most one per T1 (3 s by
+    default), so a station that answers with DM is not flooded with connects; only one attempt
+    runs at a time (_TODO: verify_ the original's attempt rate).
   - A link closes after `vc_idle` (180) seconds with no I-frame received and nothing sent; that
     disconnect discards anything still unsent. The 4th I-frame in a row whose PID is not IP, ARP,
     VJ or a segment closes it the same way (an empty or oversized I-frame is not counted).

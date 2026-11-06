@@ -288,6 +288,39 @@ defmodule FluxChannel.IP.GatewayVCTest do
     assert Gateway.info(gwa).stats.vc_failed >= 1
   end
 
+  test "reconnects to a peer that answers DM are paced to one per reconnect_ms", s do
+    gwa =
+      gateway(
+        %{
+          "address" => "44.0.0.1",
+          "route" => [%{"dest" => "44.0.0.2", "via" => "N0BBB-10", "mode" => "vc"}]
+        },
+        "N0AAA-10",
+        s.cha,
+        :host_a,
+        reconnect_ms: 500
+      )
+
+    _gwb = gateway(%{"address" => "44.0.0.2", "vc_max" => 0}, "N0BBB-10", s.chb, :host_b)
+    Process.sleep(50)
+    watch(s.chb)
+    send(gwa, {:from_tun, tcp(8, 1, 0, 0x02, 512, "")})
+    Process.sleep(1_200)
+    sabms = count_sabms()
+    # at 0, ~0.5 s and ~1.0 s; unpaced it would be one per DM round trip (dozens)
+    assert sabms in 2..3, "#{sabms} SABMs"
+    assert Gateway.info(gwa).stats.vc_connects == sabms
+  end
+
+  defp count_sabms(n \\ 0) do
+    receive do
+      {:ax25_monitor, %Frame{type: :sabm}} -> count_sabms(n + 1)
+      {:ax25_monitor, _} -> count_sabms(n)
+    after
+      0 -> n
+    end
+  end
+
   test "more than 3 consecutive I-frames with an unknown PID close the link", s do
     {_gwa, gwb} = pair(s)
 

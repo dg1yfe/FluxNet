@@ -34,8 +34,12 @@ defmodule FluxChannel.IP.Gateway do
     - everything runs in one service pass, as in the original: on every
       event and at least every 50 ms; a failed connect is retried on the
       next pass while datagrams are still queued, until they age out.
-      `vc_retry` (seconds, 0 = off, the default) is a FluxNet hold-off
-      between attempts;
+      FluxNet paces those retries to one per T1 (`:reconnect_ms`, default
+      the link T1), so a peer that answers DM at once does not get a SABM
+      per round trip (_TODO: verify_ the original's rate); one attempt runs
+      at a time, and a silent peer is paced by the link's own T1/N2.
+      `vc_retry` (seconds, 0 = off, the default) is a longer FluxNet
+      hold-off between attempts;
     - a link with no I-frame received and nothing sent for `vc_idle` (180 s)
       is closed with a disconnect that discards unsent data; a link that is
       no longer connected is dropped;
@@ -65,7 +69,8 @@ defmodule FluxChannel.IP.Gateway do
   `{:fake, pid}` for tests — the pid gets `{:to_tun, ip}` and the gateway
   takes `{:from_tun, ip}` — or `nil`), `:link_opts` (L2 timing for VC
   links: `t1`, `t3`, `t1_max`, `n2`), `:node` (`%{call, ssid_lo, ssid_hi}`
-  of the station's node, or `nil`), `:tick_ms` (service pass period, 50 ms),
+  of the station's node, or `nil`), `:tick_ms` (service pass period, 50 ms), `:reconnect_ms` (least time
+  between connect attempts to one station; default the link T1, 3 s),
   `:name`.
   """
   use GenServer
@@ -83,6 +88,8 @@ defmodule FluxChannel.IP.Gateway do
   @pid_vj_u 0x07
   # The service pass: on every event and at least this often.
   @tick_ms 50
+  # The L2 default T1, the reconnect pace when the link options name none.
+  @default_t1 3_000
   # The PIDs an IP link carries; more than @max_bad_pids others in a row close it.
   @link_pids [0xCC, 0xCD, 0x06, 0x07, 0x08]
   @max_bad_pids 3
@@ -147,6 +154,12 @@ defmodule FluxChannel.IP.Gateway do
        ip: ip,
        link_opts: Keyword.get(opts, :link_opts, []),
        tick_ms: tick_ms,
+       reconnect_ms:
+         Keyword.get(
+           opts,
+           :reconnect_ms,
+           Keyword.get(Keyword.get(opts, :link_opts, []), :t1, @default_t1)
+         ),
        accept_in: ip.vc_accept and not node_call?,
        vcs: %{},
        links: %{},
@@ -638,10 +651,8 @@ defmodule FluxChannel.IP.Gateway do
       if v.state == :connecting and reason != :remote do
         Logger.info("[ip] IP link to #{elem(key, 1)} failed (#{inspect(reason)})")
         s = bump(s, vc_failed: 1)
-
-        if s.ip.vc_retry > 0,
-          do: %{s | failed: Map.put(s.failed, key, now() + s.ip.vc_retry * 1000)},
-          else: s
+        hold = max(s.reconnect_ms, s.ip.vc_retry * 1000)
+        %{s | failed: Map.put(s.failed, key, now() + hold)}
       else
         s
       end
