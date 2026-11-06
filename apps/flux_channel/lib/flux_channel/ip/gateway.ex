@@ -11,21 +11,41 @@ defmodule FluxChannel.IP.Gateway do
     (RFC 792, next-hop MTU 256 per RFC 1191) goes back to the host.
   * **Connected mode:** a route in mode `vc` carries **TCP** over an AX.25
     link to its station (all protocols with `vc_all = true`; others go UI),
-    as FlexNet/32's mode rule does. A datagram over 256 bytes is segmented
+    as FlexNet/32 does; only such datagrams open a link. (An older FlexNet/32
+    sent everything except UDP connected; a later compatibility profile may
+    offer that.) A datagram over 256 bytes is segmented
     with PID `0x08` in the original's even split (`FluxCore.IP.Segment`);
     received `0x08` segments are reassembled, and Van Jacobson frames (PID
     `0x06`/`0x07`) are decompressed (`FluxCore.IP.VJ`). FluxNet sends no VJ:
     FlexNet/32 compresses toward a peer only when its route to that peer
     enables VJ or once VJ from that peer has decoded.
-    Link management is FluxNet's own (_TODO: verify_ against the original):
-    connect on demand, reuse per station, datagrams wait for the link up to
-    `vc_queue` seconds, idle disconnect after `vc_idle` seconds, a failed
-    connect makes datagrams for that station drop for `vc_retry` seconds,
-    incoming links to the IP callsign are accepted with `vc_accept`, unless
-    that callsign is inside the node's SSID range (the node answers those
-    connects; give IP its own SSID to use connected mode with a node).
-  * **Radio → host:** UI frames to the IP callsign (all digis repeated), PID
-    `0xCC`: the header is checked, the source is learned (inside the learn
+    Link management follows the original:
+    - one link per station (full callsign with SSID), at most `vc_max` (100)
+      links; beyond that no new link is opened (datagrams stay queued) and
+      incoming connects are refused with DM;
+    - datagrams waiting for a link are queued **per destination route**,
+      bounded by age only (`vc_queue`, 59 s); a duplicate TCP segment
+      replaces its queued copy. `vc_queue_max` (off by default) is a FluxNet
+      safety cap per destination;
+    - a failed connect is retried on the next housekeeping pass while
+      datagrams are still queued, until they age out. `vc_retry` (seconds,
+      0 = off, the default) is a FluxNet hold-off between attempts;
+    - a link with no I-frame received and nothing sent for `vc_idle` (180 s)
+      is closed with a disconnect that discards unsent data; a link that is
+      no longer connected is dropped;
+    - more than 3 consecutive I-frames with an unknown PID close the link;
+    - a datagram received over a link teaches its source as a learned `vc`
+      route over that link;
+    - incoming links are accepted on the IP callsign only (`vc_accept`),
+      and not when that callsign is inside the node's SSID range (the node
+      answers those connects; give IP its own SSID to use connected mode
+      with a node).
+    _TODO: verify_ against the original: the housekeeping interval (5 s
+    here), which fields make two TCP segments duplicates (here: addresses,
+    ports, sequence number and length), and whether a replaced copy keeps
+    the old copy's age.
+  * **Radio → host:** UI frames to the IP callsign or `QST` (all digis
+    repeated), PID `0xCC`; only IP and ARP UI frames are used: the header is checked, the source is learned (inside the learn
     table), and datagrams for one of the host's addresses go to the TUN as
     they are (fragments included: the host reassembles). Forwarding between
     radio ports is off in this phase; other datagrams are dropped and counted.
@@ -58,8 +78,9 @@ defmodule FluxChannel.IP.Gateway do
   @pid_vj_c 0x06
   @pid_vj_u 0x07
   @tick_ms 5_000
-  # A VC's datagram queue holds at most this many.
-  @vc_queue_max 64
+  # The PIDs an IP link carries; more than @max_bad_pids others in a row close it.
+  @link_pids [0xCC, 0xCD, 0x06, 0x07, 0x08]
+  @max_bad_pids 3
   # A stalled 0x08 reassembly is dropped after this long (FluxNet hardening).
   @seg_stale_ms 60_000
 
@@ -120,6 +141,7 @@ defmodule FluxChannel.IP.Gateway do
        accept_in: ip.vc_accept and not node_call?,
        vcs: %{},
        links: %{},
+       queues: %{},
        failed: %{},
        call: call,
        channels: Map.new(channels, &{&1.port_id, &1}),
@@ -140,6 +162,10 @@ defmodule FluxChannel.IP.Gateway do
          vc_connects: 0,
          vc_failed: 0,
          vc_dropped: 0,
+         vc_replaced: 0,
+         vc_at_limit: 0,
+         vc_refused: 0,
+         vc_bad_pid_close: 0,
          vc_segments_rx: 0,
          vc_reassembled: 0,
          vj_decoded: 0
@@ -183,8 +209,12 @@ defmodule FluxChannel.IP.Gateway do
        stats: s.stats,
        learn: Enum.map(s.routes.learn, &%{prefix: Prefix.format(&1.prefix), note: &1.note}),
        vcs:
-         for {{port, peer}, v} <- s.vcs do
-           %{port: port, peer: peer, state: v.state, queued: length(v.queue)}
+         for {{port, peer} = k, v} <- s.vcs do
+           %{port: port, peer: peer, state: v.state, queued: queued_for(s, k)}
+         end,
+       queues:
+         for {dest, q} <- s.queues do
+           %{dest: Prefix.format(dest), peer: elem(q.key, 1), queued: length(q.items)}
          end,
        routes:
          for e <- Routes.entries(s.routes) do
@@ -308,9 +338,7 @@ defmodule FluxChannel.IP.Gateway do
   # Every digipeater has repeated it: it reached us, not a digi on the way.
   defp arrived?(%Frame{digis: d}), do: Enum.all?(d, &Address.repeated?/1)
 
-  defp for_us?(%Frame{dest: d}, @pid_ip, s), do: Address.same?(d, s.call)
-
-  defp for_us?(%Frame{dest: d}, @pid_arp, s),
+  defp for_us?(%Frame{dest: d}, _pid, s),
     do: Address.same?(d, s.call) or String.upcase(d.call) == "QST"
 
   # The path back: the digis in reverse order, not repeated.
@@ -381,43 +409,101 @@ defmodule FluxChannel.IP.Gateway do
 
   defp vc_send(dgram, r, s) do
     key = vc_key(r.port, r.via)
-    t = now()
 
     case Map.get(s.vcs, key) do
       %{state: :up, link: link} = v ->
         send_fields(link, dgram)
-        put_in(s.vcs[key], %{v | last: t}) |> bump(to_radio: 1)
+        put_in(s.vcs[key], %{v | last: now()}) |> bump(to_radio: 1)
 
-      %{} = v ->
-        q = Enum.take(v.queue ++ [{t, dgram}], -@vc_queue_max)
-        put_in(s.vcs[key], %{v | queue: q})
+      %{} ->
+        enqueue(s, r, key, dgram)
 
       nil ->
-        if (until = Map.get(s.failed, key)) && until > t do
-          bump(s, vc_dropped: 1)
-        else
-          case open_link(r.port, r.via, r.digis, s) do
-            {:ok, link, s} ->
-              Link.connect(link)
-              v = new_vc(link, :connecting, [{t, dgram}], r.digis)
+        s |> enqueue(r, key, dgram) |> connect(key, r.port, r.via, r.digis)
+    end
+  end
 
-              %{s | vcs: Map.put(s.vcs, key, v), links: Map.put(s.links, link, key)}
-              |> bump(vc_connects: 1)
+  # Open a link to `key` unless the link limit or a FluxNet hold-off says no.
+  defp connect(s, key, port, via, digis) do
+    cond do
+      Map.has_key?(s.vcs, key) ->
+        s
 
-            :error ->
-              bump(s, no_route: 1)
-          end
+      map_size(s.vcs) >= s.ip.vc_max ->
+        bump(s, vc_at_limit: 1)
+
+      (until = Map.get(s.failed, key)) && until > now() ->
+        s
+
+      true ->
+        case open_link(port, via, digis, s) do
+          {:ok, link, s} ->
+            Link.connect(link)
+            v = new_vc(link, :connecting, digis)
+
+            %{s | vcs: Map.put(s.vcs, key, v), links: Map.put(s.links, link, key)}
+            |> bump(vc_connects: 1)
+
+          :error ->
+            bump(s, no_route: 1)
         end
     end
   end
 
-  defp new_vc(link, state, queue, path),
+  # The queue of datagrams waiting for a link, per destination route.
+  defp enqueue(s, r, key, dgram) do
+    t = now()
+    q = Map.get(s.queues, r.prefix, %{key: key, route: r, items: []})
+    {items, replaced} = put_item(q.items, {t, dgram, dup_key(dgram)})
+
+    items =
+      if s.ip.vc_queue_max > 0 and length(items) > s.ip.vc_queue_max,
+        do: Enum.drop(items, length(items) - s.ip.vc_queue_max),
+        else: items
+
+    dropped = length(q.items) + if(replaced, do: 0, else: 1) - length(items)
+    q = %{q | key: key, route: r, items: items}
+
+    %{s | queues: Map.put(s.queues, r.prefix, q)}
+    |> bump(vc_replaced: if(replaced, do: 1, else: 0), vc_dropped: dropped)
+  end
+
+  # A duplicate TCP segment replaces its queued copy; anything else is appended.
+  defp put_item(items, {_t, _d, nil} = item), do: {items ++ [item], false}
+
+  defp put_item(items, {_t, _d, dk} = item) do
+    case Enum.find_index(items, fn {_, _, k} -> k == dk end) do
+      nil -> {items ++ [item], false}
+      i -> {List.replace_at(items, i, item), true}
+    end
+  end
+
+  # TCP: addresses, ports, sequence number and length identify a retransmission.
+  defp dup_key(dgram) do
+    case Packet.parse(dgram) do
+      {:ok, %{protocol: 6, offset: 0} = h, <<sp::16, dp::16, seq::32, _::binary>>} ->
+        {h.src, h.dst, sp, dp, seq, h.total_length}
+
+      _ ->
+        nil
+    end
+  end
+
+  defp queued_for(s, key),
+    do:
+      s.queues
+      |> Map.values()
+      |> Enum.filter(&(&1.key == key))
+      |> Enum.map(&length(&1.items))
+      |> Enum.sum()
+
+  defp new_vc(link, state, path),
     do: %{
       link: link,
       state: state,
-      queue: queue,
       last: now(),
       path: path,
+      bad_pids: 0,
       vj: VJ.new(),
       seg: Segment.new_rx()
     }
@@ -456,20 +542,36 @@ defmodule FluxChannel.IP.Gateway do
   defp incoming_link(%Frame{} = f, port, s) do
     key = vc_key(port, f.src)
 
-    if s.accept_in and arrived?(f) and Address.same?(f.dest, s.call) and
-         not Map.has_key?(s.vcs, key) do
-      case open_link(port, plain(f.src), reply_path(f), s) do
-        {:ok, link, s} ->
-          # The link answers the SABM itself (UA, path from the SABM's digis).
-          Link.deliver(link, Frame.encode(f))
-          v = new_vc(link, :connecting, [], reply_path(f))
-          %{s | vcs: Map.put(s.vcs, key, v), links: Map.put(s.links, link, key)}
+    cond do
+      not (s.accept_in and arrived?(f) and Address.same?(f.dest, s.call)) ->
+        s
 
-        :error ->
-          s
-      end
-    else
-      s
+      Map.has_key?(s.vcs, key) ->
+        s
+
+      map_size(s.vcs) >= s.ip.vc_max ->
+        dm = %Frame{Frame.dm(f.pf) | dest: plain(f.src), src: s.call, digis: reply_path(f)}
+        send_frame(port, Frame.encode(dm), s)
+        bump(s, vc_refused: 1)
+
+      true ->
+        case open_link(port, plain(f.src), reply_path(f), s) do
+          {:ok, link, s} ->
+            # The link answers the SABM itself (UA, path from the SABM's digis).
+            Link.deliver(link, Frame.encode(f))
+            v = new_vc(link, :connecting, reply_path(f))
+            %{s | vcs: Map.put(s.vcs, key, v), links: Map.put(s.links, link, key)}
+
+          :error ->
+            s
+        end
+    end
+  end
+
+  defp send_frame(port, bytes, s) do
+    case Map.get(s.channels, port) do
+      %{mod: mod, channel: ch} -> mod.send_frame(ch, bytes)
+      nil -> :ok
     end
   end
 
@@ -482,24 +584,30 @@ defmodule FluxChannel.IP.Gateway do
 
   defp vc_event(key, v, :connected, s) do
     Logger.info("[ip] IP link to #{elem(key, 1)} up")
-    t = now()
-    max_age = s.ip.vc_queue * 1000
-    {fresh, old} = Enum.split_with(v.queue, fn {at, _} -> t - at <= max_age end)
-    for {_, d} <- fresh, do: send_fields(v.link, d)
+    s = age_queues(s)
+    {mine, rest} = Enum.split_with(s.queues, fn {_dest, q} -> q.key == key end)
 
-    put_in(s.vcs[key], %{v | state: :up, queue: [], last: t})
-    |> bump(to_radio: length(fresh), vc_dropped: length(old))
+    items =
+      mine |> Enum.flat_map(fn {_, q} -> q.items end) |> Enum.sort_by(fn {at, _, _} -> at end)
+
+    for {_, d, _} <- items, do: send_fields(v.link, d)
+
+    %{s | queues: Map.new(rest), failed: Map.delete(s.failed, key)}
+    |> put_in([:vcs, key], %{v | state: :up, last: now()})
+    |> bump(to_radio: length(items))
   end
 
   defp vc_event(key, v, {:disconnected, reason}, s) do
     s =
       if v.state == :connecting and reason != :remote do
         Logger.info("[ip] IP link to #{elem(key, 1)} failed (#{inspect(reason)})")
+        s = bump(s, vc_failed: 1)
 
-        %{s | failed: Map.put(s.failed, key, now() + s.ip.vc_retry * 1000)}
-        |> bump(vc_failed: 1, vc_dropped: length(v.queue))
+        if s.ip.vc_retry > 0,
+          do: %{s | failed: Map.put(s.failed, key, now() + s.ip.vc_retry * 1000)},
+          else: s
       else
-        bump(s, vc_dropped: length(v.queue))
+        s
       end
 
     drop_vc(key, v, s)
@@ -508,7 +616,12 @@ defmodule FluxChannel.IP.Gateway do
   defp vc_event(key, v, {:data, info, pid}, s) do
     v = %{v | last: now()}
     {_port, peer} = key
-    vc_rx(key, v, pid, info, Address.parse(peer), s)
+
+    if pid in @link_pids do
+      vc_rx(key, %{v | bad_pids: 0}, pid, info, Address.parse(peer), s)
+    else
+      bad_pid(key, %{v | bad_pids: v.bad_pids + 1}, s)
+    end
   end
 
   defp vc_event(_key, _v, _event, s), do: s
@@ -566,7 +679,20 @@ defmodule FluxChannel.IP.Gateway do
     end
   end
 
-  defp vc_rx(key, v, _pid, _info, _peer, s), do: put_in(s.vcs[key], v)
+  defp vc_rx(key, v, _pid, _info, _peer, s), do: bad_pid(key, %{v | bad_pids: v.bad_pids + 1}, s)
+
+  defp bad_pid(key, v, s) do
+    if v.bad_pids > @max_bad_pids do
+      Logger.info(
+        "[ip] IP link to #{elem(key, 1)}: #{v.bad_pids} frames with unknown PIDs, closing"
+      )
+
+      Link.disconnect(v.link)
+      put_in(s.vcs[key], %{v | bad_pids: 0}) |> bump(vc_bad_pid_close: 1)
+    else
+      put_in(s.vcs[key], v)
+    end
+  end
 
   defp vc_datagram(key, v, dgram, peer, s) do
     {port, _} = key
@@ -587,19 +713,40 @@ defmodule FluxChannel.IP.Gateway do
     %{s | vcs: Map.delete(s.vcs, key), links: Map.delete(s.links, v.link)}
   end
 
-  # Idle links are disconnected; stalled reassemblies dropped; failures forgotten.
+  # The housekeeping pass: queued datagrams age out; destinations still waiting
+  # get a link (again); idle links are closed, discarding unsent data; stalled
+  # reassemblies are dropped.
   defp tick(s) do
     t = now()
     idle = s.ip.vc_idle * 1000
+    s = age_queues(s)
+
+    s =
+      Enum.reduce(s.queues, s, fn {_dest, q}, s ->
+        connect(s, q.key, q.route.port, q.route.via, q.route.digis)
+      end)
 
     vcs =
       Map.new(s.vcs, fn {k, v} ->
-        if v.state == :up and t - v.last > idle, do: Link.disconnect(v.link)
+        if v.state == :up and t - v.last > idle, do: Link.disconnect(v.link, :discard)
         v = if Segment.stale?(v.seg, t - @seg_stale_ms), do: %{v | seg: Segment.new_rx()}, else: v
         {k, v}
       end)
 
     %{s | vcs: vcs, failed: Map.reject(s.failed, fn {_k, until} -> until <= t end)}
+  end
+
+  defp age_queues(s) do
+    oldest = now() - s.ip.vc_queue * 1000
+
+    {queues, dropped} =
+      Enum.reduce(s.queues, {%{}, 0}, fn {dest, q}, {acc, n} ->
+        {keep, old} = Enum.split_with(q.items, fn {at, _, _} -> at >= oldest end)
+        acc = if keep == [], do: acc, else: Map.put(acc, dest, %{q | items: keep})
+        {acc, n + length(old)}
+      end)
+
+    %{s | queues: queues} |> bump(vc_dropped: dropped)
   end
 
   # ---- helpers -----------------------------------------------------------------

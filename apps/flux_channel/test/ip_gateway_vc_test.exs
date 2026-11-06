@@ -171,28 +171,138 @@ defmodule FluxChannel.IP.GatewayVCTest do
     assert Gateway.info(gwb).stats.vj_decoded == 2
   end
 
-  test "a failed connect drops datagrams for that station for vc_retry seconds", s do
-    gwa =
-      gateway(
+  # A station whose routes point at N0NONE, which never answers.
+  defp lonely(s, extra, opts \\ []) do
+    gateway(
+      Map.merge(
         %{
           "address" => "44.0.0.1",
-          "vc_retry" => 60,
-          "route" => [%{"dest" => "44.0.0.9", "via" => "N0NONE", "mode" => "vc"}]
+          "route" => [
+            %{"dest" => "44.0.0.9", "via" => "N0NONE", "mode" => "vc"},
+            %{"dest" => "44.0.0.2", "via" => "N0BBB-10", "mode" => "vc"}
+          ]
         },
-        "N0AAA-10",
-        s.cha,
-        :host_a
+        extra
+      ),
+      "N0AAA-10",
+      s.cha,
+      :host_a,
+      opts
+    )
+  end
+
+  test "a failed connect is retried on the next pass while datagrams are queued, until they age out",
+       s do
+    # vc_queue 2 s; housekeeping every 300 ms; T1 200 ms, N2 2: an attempt fails in about 1 s
+    gwa = lonely(s, %{"vc_queue" => 2}, tick_ms: 300)
+    send(gwa, {:from_tun, ip(6, a("44.0.0.1"), a("44.0.0.9"), <<0::160>>)})
+    Process.sleep(2_800)
+    st = Gateway.info(gwa).stats
+    assert st.vc_connects >= 2
+    assert st.vc_failed >= 1
+    Process.sleep(1_500)
+    i = Gateway.info(gwa)
+    assert i.queues == [] and i.stats.vc_dropped == 1
+    n = i.stats.vc_connects
+    Process.sleep(1_500)
+    assert Gateway.info(gwa).stats.vc_connects == n
+  end
+
+  test "vc_retry (a FluxNet hold-off): no new attempt for that long after a failure", s do
+    gwa = lonely(s, %{"vc_retry" => 60}, tick_ms: 300)
+    send(gwa, {:from_tun, ip(6, a("44.0.0.1"), a("44.0.0.9"), <<0::160>>)})
+    Process.sleep(2_500)
+    st = Gateway.info(gwa).stats
+    assert {st.vc_connects, st.vc_failed} == {1, 1}
+    assert [%{dest: "44.0.0.9/32", queued: 1}] = Gateway.info(gwa).queues
+  end
+
+  test "the queue is per destination route; a duplicate TCP segment replaces its queued copy",
+       s do
+    gwa = lonely(s, %{})
+    seg = fn seq -> ip(6, a("44.0.0.1"), a("44.0.0.9"), <<1024::16, 23::16, seq::32, 0::96>>) end
+    for d <- [seg.(1), seg.(2), seg.(1)], do: send(gwa, {:from_tun, d})
+    Process.sleep(50)
+    i = Gateway.info(gwa)
+    assert [%{dest: "44.0.0.9/32", peer: "N0NONE", queued: 2}] = i.queues
+    assert i.stats.vc_replaced == 1
+    assert [%{peer: "N0NONE", state: :connecting, queued: 2}] = i.vcs
+  end
+
+  test "vc_queue_max (a FluxNet cap, off by default) drops the oldest", s do
+    gwa = lonely(s, %{"vc_queue_max" => 2})
+    for n <- 1..3, do: send(gwa, {:from_tun, tcp(n, n, 0, 0x02, 512, "")})
+    Process.sleep(50)
+    # 44.0.0.2 via N0BBB-10: B is not running here, so they wait
+    i = Gateway.info(gwa)
+    assert [%{dest: "44.0.0.2/32", queued: 2}] = i.queues
+    assert i.stats.vc_dropped == 1
+  end
+
+  test "at most vc_max links: no new link beyond it; the datagrams wait", s do
+    gwa = lonely(s, %{"vc_max" => 1})
+    send(gwa, {:from_tun, ip(6, a("44.0.0.1"), a("44.0.0.9"), <<0::160>>)})
+    send(gwa, {:from_tun, tcp(5, 1, 0, 0x02, 512, "")})
+    Process.sleep(50)
+    i = Gateway.info(gwa)
+    assert [%{peer: "N0NONE"}] = i.vcs
+    assert i.stats.vc_at_limit == 1
+    assert Enum.any?(i.queues, &(&1.peer == "N0BBB-10"))
+  end
+
+  test "an incoming connect beyond vc_max is refused with DM", s do
+    {gwa, gwb} = pair(s, %{}, %{"vc_max" => 0})
+    watch(s.cha)
+    send(gwa, {:from_tun, tcp(6, 1, 0, 0x02, 512, "")})
+    assert_receive {:ax25_monitor, %Frame{type: :dm} = dm}, 2_000
+    assert {dm.src.call, dm.dest.call} == {"N0BBB", "N0AAA"}
+    Process.sleep(100)
+    assert Gateway.info(gwb).stats.vc_refused == 1
+    assert Gateway.info(gwa).stats.vc_failed == 1
+  end
+
+  test "more than 3 consecutive I-frames with an unknown PID close the link", s do
+    {_gwa, gwb} = pair(s)
+
+    {:ok, link} =
+      Link.start_link(
+        [
+          local: "N0XYZ-1",
+          remote: "N0BBB-10",
+          tx: &AXUDP.send_frame(s.cha, &1),
+          owner: self(),
+          data_pid: true
+        ] ++ @fast
       )
 
-    d = ip(6, a("44.0.0.1"), a("44.0.0.9"), <<0::160>>)
-    send(gwa, {:from_tun, d})
-    # T1 200 ms, N2 2: the link gives up within about a second
-    Process.sleep(1_500)
-    send(gwa, {:from_tun, d})
-    Process.sleep(50)
-    st = Gateway.info(gwa).stats
-    assert {st.vc_connects, st.vc_failed, st.vc_dropped} == {1, 1, 2}
-    assert Gateway.info(gwa).vcs == []
+    :ok = AXUDP.attach(s.cha, "N0XYZ-1", "N0BBB-10", link)
+    Link.connect(link)
+    assert_receive {:l2, ^link, :connected}, 2_000
+
+    # three, then a datagram: the count starts again
+    for _ <- 1..3, do: Link.send_data(link, "?", 0xF0)
+    d = tcp(7, 1, 0, 0x10, 512, "")
+    Link.send_data(link, d, 0xCC)
+    assert_receive {:host_b, ^d}, 2_000
+    for _ <- 1..3, do: Link.send_data(link, "?", 0xF0)
+    refute_receive {:l2, ^link, {:disconnected, _}}, 500
+    Link.send_data(link, "?", 0xF0)
+    assert_receive {:l2, ^link, {:disconnected, _}}, 3_000
+    assert Gateway.info(gwb).stats.vc_bad_pid_close == 1
+  end
+
+  test "UI frames to QST carrying IP are taken too", s do
+    {_gwa, _gwb} = pair(s)
+    d = ip(17, a("44.0.0.1"), a("44.0.0.2"), "qst")
+
+    f = %Frame{
+      Frame.ui(d, 0xCC)
+      | dest: FluxCore.AX25.Address.parse("QST"),
+        src: FluxCore.AX25.Address.parse("N0XYZ-1")
+    }
+
+    AXUDP.send_frame(s.cha, Frame.encode(f))
+    assert_receive {:host_b, ^d}, 2_000
   end
 
   test "an idle link is disconnected after vc_idle seconds", s do
