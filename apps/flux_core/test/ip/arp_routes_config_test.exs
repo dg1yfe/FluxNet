@@ -175,7 +175,8 @@ defmodule FluxCore.IP.ArpRoutesConfigTest do
       assert {c.vc_all, c.vc_idle, c.vc_queue, c.vc_max, c.vc_accept} ==
                {false, 180, 59, 100, true}
 
-      assert {c.vc_retry, c.vc_queue_max} == {0, 0}
+      assert {c.vc_retry, c.vc_queue_max, c.vj_auto} == {0, 0, false}
+      assert Config.parse(%{"vj_auto" => true}).vj_auto
       c = Config.parse(%{"vc_max" => 5, "vc_retry" => 30, "vc_queue_max" => 10})
       assert {c.vc_max, c.vc_retry, c.vc_queue_max} == {5, 30, 10}
     end

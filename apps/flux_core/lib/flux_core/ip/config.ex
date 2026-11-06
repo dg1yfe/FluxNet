@@ -16,6 +16,7 @@ defmodule FluxCore.IP.Config do
       vc_accept = true                  # accept incoming IP links
       vc_retry  = 0                     # FluxNet: s between connect attempts (0: every pass)
       vc_queue_max = 0                  # FluxNet: datagrams per destination queue (0: no cap)
+      vj_auto   = false                 # compress toward a peer once its VJ decodes (FlexNet/32 does)
       # executable = "/opt/fluxnet/flux_tun"
 
       [[ip.learn]]                      # where reverse-path learning may happen
@@ -31,6 +32,7 @@ defmodule FluxCore.IP.Config do
       digis = ["DB0TTM"]
       port  = 0
       mode  = "ui"                      # "ui" | "vc"
+      vj    = false                     # vc: VJ-compress TCP toward this station
 
   `[[ip.learn]]` absent: the built-in AMPRNet defaults (44.0.0.0/9,
   44.128.0.0/10). `learn = []`: learn nowhere. `[[ip.routed]]` has the same
@@ -53,6 +55,7 @@ defmodule FluxCore.IP.Config do
             vc_queue: 59,
             vc_max: 100,
             vc_queue_max: 0,
+            vj_auto: false,
             vc_accept: true,
             executable: nil,
             learn: nil,
@@ -85,6 +88,7 @@ defmodule FluxCore.IP.Config do
       vc_queue: int(m["vc_queue"], 59),
       vc_max: int(m["vc_max"], 100),
       vc_queue_max: int(m["vc_queue_max"], 0),
+      vj_auto: m["vj_auto"] == true,
       vc_accept: m["vc_accept"] != false,
       tun: str(m["tun"]) || "fluxnet0",
       executable: str(m["executable"]),
