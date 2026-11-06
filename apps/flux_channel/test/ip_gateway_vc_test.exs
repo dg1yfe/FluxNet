@@ -229,6 +229,33 @@ defmodule FluxChannel.IP.GatewayVCTest do
     assert [%{peer: "N0NONE", state: :connecting, queued: 2}] = i.vcs
   end
 
+  test "duplicates as the original compares them: PSH and the ack ignored, URG never, the copy goes to the back",
+       s do
+    gwa = lonely(s, %{})
+    # TCP 1024 -> 23: seq, ack, flags
+    seg = fn seq, ack, flags, id ->
+      t = <<1024::16, 23::16, seq::32, ack::32, 5::4, 0::4, flags, 512::16, 0::16, 0::16>>
+      ip(6, a("44.0.0.1"), a("44.0.0.9"), t, id)
+    end
+
+    first = seg.(1, 0, 0x10, 1)
+    other = seg.(2, 0, 0x10, 2)
+    # PSH added, another ack and IP ID: still the same segment
+    again = seg.(1, 99, 0x18, 3)
+    urg = seg.(2, 0, 0x30, 4)
+    for d <- [first, other, again, urg], do: send(gwa, {:from_tun, d})
+    Process.sleep(50)
+    i = Gateway.info(gwa)
+    assert [%{queued: 3}] = i.queues
+    assert i.stats.vc_replaced == 1
+    # the survivor is the new copy, at the back
+    assert :sys.get_state(gwa).queues
+           |> Map.values()
+           |> hd()
+           |> Map.fetch!(:items)
+           |> Enum.map(&elem(&1, 1)) == [other, again, urg]
+  end
+
   test "vc_queue_max (a FluxNet cap, off by default) drops the oldest", s do
     gwa = lonely(s, %{"vc_queue_max" => 2})
     for n <- 1..3, do: send(gwa, {:from_tun, tcp(n, n, 0, 0x02, 512, "")})
@@ -257,8 +284,8 @@ defmodule FluxChannel.IP.GatewayVCTest do
     assert_receive {:ax25_monitor, %Frame{type: :dm} = dm}, 2_000
     assert {dm.src.call, dm.dest.call} == {"N0BBB", "N0AAA"}
     Process.sleep(100)
-    assert Gateway.info(gwb).stats.vc_refused == 1
-    assert Gateway.info(gwa).stats.vc_failed == 1
+    assert Gateway.info(gwb).stats.vc_refused >= 1
+    assert Gateway.info(gwa).stats.vc_failed >= 1
   end
 
   test "more than 3 consecutive I-frames with an unknown PID close the link", s do
@@ -358,7 +385,7 @@ defmodule FluxChannel.IP.GatewayVCTest do
       Process.sleep(50)
       send(gwa, {:from_tun, tcp(4, 1, 0, 0x02, 512, "")})
       refute_receive {:host_b, _}, 1_500
-      assert Gateway.info(gwa).stats.vc_failed == 1
+      assert Gateway.info(gwa).stats.vc_failed >= 1
       assert Gateway.info(gwb).vcs == []
     end
   end

@@ -24,26 +24,30 @@ defmodule FluxChannel.IP.Gateway do
       links; beyond that no new link is opened (datagrams stay queued) and
       incoming connects are refused with DM;
     - datagrams waiting for a link are queued **per destination route**,
-      bounded by age only (`vc_queue`, 59 s); a duplicate TCP segment
-      replaces its queued copy. `vc_queue_max` (off by default) is a FluxNet
-      safety cap per destination;
-    - a failed connect is retried on the next housekeeping pass while
-      datagrams are still queued, until they age out. `vc_retry` (seconds,
-      0 = off, the default) is a FluxNet hold-off between attempts;
+      bounded by age only (`vc_queue`, 59 s). A retransmitted TCP segment
+      goes to the back of the queue with the current time and its older
+      copy is removed; segments match on IP version/IHL, TOS, total
+      length, flags/fragment field and source, and TCP ports, data offset,
+      sequence number and flags (PSH ignored), never when the new one has
+      URG set. `vc_queue_max` (off by default) is a FluxNet safety cap per
+      destination;
+    - everything runs in one service pass, as in the original: on every
+      event and at least every 50 ms; a failed connect is retried on the
+      next pass while datagrams are still queued, until they age out.
+      `vc_retry` (seconds, 0 = off, the default) is a FluxNet hold-off
+      between attempts;
     - a link with no I-frame received and nothing sent for `vc_idle` (180 s)
       is closed with a disconnect that discards unsent data; a link that is
       no longer connected is dropped;
-    - more than 3 consecutive I-frames with an unknown PID close the link;
+    - the 4th consecutive I-frame with a PID other than IP, ARP, VJ or
+      segment closes the link, discarding unsent data; an empty I-frame or
+      one of 1515 bytes or more only resets the segment reassembly;
     - a datagram received over a link teaches its source as a learned `vc`
       route over that link;
     - incoming links are accepted on the IP callsign only (`vc_accept`),
       and not when that callsign is inside the node's SSID range (the node
       answers those connects; give IP its own SSID to use connected mode
       with a node).
-    _TODO: verify_ against the original: the housekeeping interval (5 s
-    here), which fields make two TCP segments duplicates (here: addresses,
-    ports, sequence number and length), and whether a replaced copy keeps
-    the old copy's age.
   * **Radio → host:** UI frames to the IP callsign or `QST` (all digis
     repeated), PID `0xCC`; only IP and ARP UI frames are used: the header is checked, the source is learned (inside the learn
     table), and datagrams for one of the host's addresses go to the TUN as
@@ -61,7 +65,7 @@ defmodule FluxChannel.IP.Gateway do
   `{:fake, pid}` for tests — the pid gets `{:to_tun, ip}` and the gateway
   takes `{:from_tun, ip}` — or `nil`), `:link_opts` (L2 timing for VC
   links: `t1`, `t3`, `t1_max`, `n2`), `:node` (`%{call, ssid_lo, ssid_hi}`
-  of the station's node, or `nil`), `:tick_ms` (housekeeping period, 5 s),
+  of the station's node, or `nil`), `:tick_ms` (service pass period, 50 ms),
   `:name`.
   """
   use GenServer
@@ -77,7 +81,8 @@ defmodule FluxChannel.IP.Gateway do
   @pid_seg 0x08
   @pid_vj_c 0x06
   @pid_vj_u 0x07
-  @tick_ms 5_000
+  # The service pass: on every event and at least this often.
+  @tick_ms 50
   # The PIDs an IP link carries; more than @max_bad_pids others in a row close it.
   @link_pids [0xCC, 0xCD, 0x06, 0x07, 0x08]
   @max_bad_pids 3
@@ -435,18 +440,18 @@ defmodule FluxChannel.IP.Gateway do
         enqueue(s, r, key, dgram)
 
       nil ->
-        s |> enqueue(r, key, dgram) |> connect(key, r.port, r.via, r.digis)
+        s |> enqueue(r, key, dgram) |> connect(key, r.port, r.via, r.digis, true)
     end
   end
 
   # Open a link to `key` unless the link limit or a FluxNet hold-off says no.
-  defp connect(s, key, port, via, digis) do
+  defp connect(s, key, port, via, digis, count_limit \\ false) do
     cond do
       Map.has_key?(s.vcs, key) ->
         s
 
       map_size(s.vcs) >= s.ip.vc_max ->
-        bump(s, vc_at_limit: 1)
+        if count_limit, do: bump(s, vc_at_limit: 1), else: s
 
       (until = Map.get(s.failed, key)) && until > now() ->
         s
@@ -484,26 +489,41 @@ defmodule FluxChannel.IP.Gateway do
     |> bump(vc_replaced: if(replaced, do: 1, else: 0), vc_dropped: dropped)
   end
 
-  # A duplicate TCP segment replaces its queued copy; anything else is appended.
+  # Every datagram goes to the back; a retransmitted TCP segment's older copy
+  # (the first match) is removed.
   defp put_item(items, {_t, _d, nil} = item), do: {items ++ [item], false}
 
   defp put_item(items, {_t, _d, dk} = item) do
     case Enum.find_index(items, fn {_, _, k} -> k == dk end) do
       nil -> {items ++ [item], false}
-      i -> {List.replace_at(items, i, item), true}
+      i -> {List.delete_at(items, i) ++ [item], true}
     end
   end
 
-  # TCP: addresses, ports, sequence number and length identify a retransmission.
-  defp dup_key(dgram) do
-    case Packet.parse(dgram) do
-      {:ok, %{protocol: 6, offset: 0} = h, <<sp::16, dp::16, seq::32, _::binary>>} ->
-        {h.src, h.dst, sp, dp, seq, h.total_length}
+  # What makes two TCP segments the same, as the original compares them: IP
+  # version/IHL, TOS, total length, flags/fragment field, source (the
+  # destination is the queue's); TCP ports, data offset, sequence number and
+  # flags without PSH. Not the ack, window, IP ID or checksums. A segment with
+  # URG set never matches.
+  @tcp_psh 0x08
+  @tcp_urg 0x20
+  defp dup_key(<<vihl, tos, len::16, _id::16, ff::16, _ttl, 6, _sum::16, src::32, _::binary>> = d) do
+    hl = Bitwise.band(vihl, 0x0F) * 4
+
+    case d do
+      <<_::binary-size(^hl), sp::16, dp::16, seq::32, _ack::32, off::4, _::4, flags, _::binary>> ->
+        if Bitwise.band(flags, @tcp_urg) != 0,
+          do: nil,
+          else:
+            {vihl, tos, len, ff, src, sp, dp, off, seq,
+             Bitwise.band(flags, Bitwise.bnot(@tcp_psh))}
 
       _ ->
         nil
     end
   end
+
+  defp dup_key(_), do: nil
 
   defp queued_for(s, key),
     do:
@@ -629,6 +649,10 @@ defmodule FluxChannel.IP.Gateway do
     drop_vc(key, v, s)
   end
 
+  defp vc_event(key, v, {:data, info, _pid}, s)
+       when byte_size(info) == 0 or byte_size(info) >= 1515,
+       do: put_in(s.vcs[key], %{v | last: now(), seg: Segment.new_rx()})
+
   defp vc_event(key, v, {:data, info, pid}, s) do
     v = %{v | last: now()}
     {_port, peer} = key
@@ -703,7 +727,7 @@ defmodule FluxChannel.IP.Gateway do
         "[ip] IP link to #{elem(key, 1)}: #{v.bad_pids} frames with unknown PIDs, closing"
       )
 
-      Link.disconnect(v.link)
+      Link.disconnect(v.link, :discard)
       put_in(s.vcs[key], %{v | bad_pids: 0}) |> bump(vc_bad_pid_close: 1)
     else
       put_in(s.vcs[key], v)
