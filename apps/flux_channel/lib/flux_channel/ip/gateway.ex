@@ -38,8 +38,9 @@ defmodule FluxChannel.IP.Gateway do
       next pass while datagrams are still queued, until they age out.
       FluxNet paces those retries to one per T1 (`:reconnect_ms`, default
       the link T1), so a peer that answers DM at once does not get a SABM
-      per round trip (_TODO: verify_ the original's rate); one attempt runs
-      at a time, and a silent peer is paced by the link's own T1/N2.
+      per round trip; the original reconnects on the very next pass, which
+      `flexnet_identical` restores (FD-14). One attempt runs at a time, and
+      a silent peer is paced by the link's own T1/N2.
       `vc_retry` (seconds, 0 = off, the default) is a longer FluxNet
       hold-off between attempts;
     - a link with no I-frame received and nothing sent for `vc_idle` (180 s)

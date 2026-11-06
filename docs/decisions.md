@@ -181,3 +181,30 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   - The clean-room boundary (FD-6) is unchanged.
   - The [compatibility matrix](compatibility.md) lists these features as ⏳ Planned until they pass
     that verification, and the roadmap is [architecture.md](architecture.md) §10.
+
+## FD-14 — IP over AX.25: deliberate deviations, restorable with `flexnet_identical`
+- **Status:** Accepted (2026-11-06).
+- **Context:** FluxNet's IP over AX.25 follows FlexNet/32's behaviour (FD-13). Two of the
+  original's behaviours, though, harm the shared channel or the TCP connections that use it:
+  - After a failed connect, or one the peer refused with DM, the original connects again on its
+    next service pass (tens of milliseconds) for as long as datagrams wait for that station (up to
+    59 s). A station that answers with DM at once gets a new connect after every round trip.
+  - On connected-mode links the original suppresses TCP segments it takes for duplicates: within
+    45 s of the last segment it passed on for that connection, a segment with a lower sequence
+    number, or with the same flags, sequence number, acknowledgement number (with ACK) and urgent
+    pointer (with URG) and an IP length not above the last one, is dropped without being sent.
+    That also drops TCP's duplicate ACKs and window updates, holds back retransmissions, and stalls
+    a connection for up to 45 s when its sequence numbers wrap.
+- **Decision:**
+  - FluxNet paces reconnects to at most one attempt per T1 (the link timing), with one attempt at a
+    time, and passes every TCP segment on. These are FluxNet's defaults.
+  - `[ip] flexnet_identical = true` (default `false`) restores the original's behaviour for both:
+    the unpaced reconnect and the duplicate drop. The same switch also restores the original's
+    other non-standard IP behaviours: an MTU of 1500 toward the host with Don't-Fragment cleared on
+    the host's datagrams that carry only that flag, and all IP options copied into every fragment.
+- **Consequences:** By default FluxNet is courteous on air and transparent to TCP, and it differs
+  from the original only in these documented points. A station that must behave exactly like
+  FlexNet/32 (for example to compare the two side by side) sets `flexnet_identical`, with the TCP
+  consequences above. The [user manual](user-manual.md) §5.7 and the
+  [compatibility matrix](compatibility.md) refer here.
+
