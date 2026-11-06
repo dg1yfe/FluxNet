@@ -190,6 +190,7 @@ n2     = 4                 # max retransmission attempts before giving up
 | `channel_access` | `[[port]]` | `"flexnet"` / `"none"` | `"flexnet"` (KISS serial) | `"none"` writes KISS-serial frames at once, without the post-burst wait (§5.6). |
 | `mode`, `txd9600`, `txd4800`, `txd1200`, `pid`, `usb_serial`, `hid_path`, `executable`, `refuse_on_flexnet` | `[[port]]` (`type = "as296"`) | see §5.5 | `0`, `12`, `16`, `25`, `0x0296`, —, —, next to the release, `false` | The AS296 modem (§5.5). |
 | `address`/`addresses`, `call`, `port`, `mtu`, `tun`, `executable` | `[ip]` | see §5.7 | —, mycall, `0`, `256`, `"fluxnet0"`, next to the release | IP over AX.25 (§5.7). |
+| `host_routes` | `[ip]` | list of prefixes | `[]` | Windows: prefixes routed to the Wintun adapter (§5.7). Linux and macOS set routes at install. |
 | `prefix`, `note` | `[[ip.learn]]`, `[[ip.routed]]` | string | learn: 44.0.0.0/9 + 44.128.0.0/10; routed: none | Where routes may be learned; what may be forwarded (§5.7). |
 | `vc_all`, `vc_idle`, `vc_queue`, `vc_max`, `vc_accept` | `[ip]` | bool / s / s / count / bool | `false`, `180`, `59`, `100`, `true` | Connected-mode IP links, as FlexNet/32 (§5.7). |
 | `vc_retry`, `vc_queue_max` | `[ip]` | s / count | `0`, `0` (off) | FluxNet additions: connect hold-off, per-destination queue cap (§5.7). |
@@ -572,8 +573,9 @@ IP datagrams go out as AX.25 frames with PID `0xCC` (RFC 1226), and AX.25 ARP (P
 answered. Your computer sees an ordinary network interface (a TUN device); the station moves the
 datagrams between it and the radio ports.
 
-> **This release:** Linux only; datagram (UI) and connected (VC) mode; no forwarding between
-> radio ports. macOS (`utun`) and Windows (Wintun, in the Windows service) follow.
+> **This release:** Linux (a persistent TUN device), macOS (a `utun` from a setuid helper) and
+> Windows (a Wintun adapter, in the Windows service only); datagram (UI) and connected (VC) mode;
+> no forwarding between radio ports.
 
 **What it does**
 - **To the radio:** the route table picks the station that fronts the destination (callsign,
@@ -631,7 +633,7 @@ datagrams between it and the radio ports.
     the same station) and `vc_queue_max` (datagrams per destination queue).
 - **IPv6** is not carried (AX.25 has no PID for it): it is dropped and counted.
 
-**Set up the TUN device (once, as root).** The station runs without root: it attaches to a
+**Linux: set up the TUN device (once, as root).** The station runs without root: it attaches to a
 persistent TUN device that belongs to the station's user. Address, MTU and routes are set here,
 because changing them needs privileges.
 ```sh
@@ -645,6 +647,37 @@ Route only the AMPRNet prefixes you reach by radio. **Never route all of 44.0.0.
 44.192.0.0/10 is no longer AMPRNet (it was sold in 2019) and is ordinary Internet space now.
 To keep the device across reboots, use your distribution's network configuration (for example a
 systemd-networkd `.netdev` with `[Tun] User=fluxnet`, plus a `.network` file).
+
+**macOS: install the helper (once, as root).** macOS creates a `utun` device only for root, so the
+bundle carries a small helper, `flux_tun_helper`, that creates it, sets its address, MTU and routes,
+hands it to the station and exits. The station itself runs as your user. The helper reads its
+settings only from `/etc/fluxnet/tun.conf`, which must belong to root and be writable by root only,
+so whoever may run it cannot route anything else into the device:
+```sh
+cd /path/to/the/bundle
+sudo chown root:staff flux_tun_helper && sudo chmod 4750 flux_tun_helper   # staff: your user's group
+sudo mkdir -p /etc/fluxnet
+sudo tee /etc/fluxnet/tun.conf >/dev/null <<'CONF'
+address = 44.130.63.47      # your AMPRNet address
+mtu     = 256
+route   = 44.130.0.0/16     # what goes over the radio; one line per prefix
+CONF
+```
+The same rule as on Linux: never `route = 44.0.0.0/8`. On macOS `[ip] tun` is not used; the
+device is named `utunN` by the system and is gone when the station stops. If you want a dedicated
+group instead of `staff`, create one and put the station's user in it.
+
+**Windows: the service creates a Wintun adapter.** Only the Windows service (it runs as SYSTEM)
+may create network adapters, so IP over AX.25 works when FluxNet runs as the service, not when you
+start it by hand as a normal user. The installer ships `wintun.dll` (by WireGuard LLC, licence in
+`wintun-LICENSE.txt`). Name the adapter with `tun`, and list what goes over the radio in
+`host_routes`; the adapter gets your `address` and these routes each time the station starts:
+```toml
+[ip]
+address     = "44.130.63.47"
+tun         = "FluxNet"
+host_routes = ["44.130.0.0/16"]
+```
 
 **Configure the station**
 ```toml
