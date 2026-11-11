@@ -21,17 +21,16 @@ defmodule FluxCore.IP.Config do
       vc_retry  = 0                     # FluxNet: s between connect attempts (0: every pass)
       vc_queue_max = 0                  # FluxNet: datagrams per destination queue (0: no cap)
       vj_auto   = false                 # compress toward a peer once its VJ decodes (FlexNet/32 does)
-      # executable = "/opt/fluxnet/flux_tun"
-
-      [[ip.learn]]                      # where reverse-path learning may happen
-      prefix = "44.0.0.0/9"
-      note   = "AMPRNet"
-
       forwarding = false                # forward radio -> radio inside [[ip.routed]]
       deliver_from_permanent = false    # not forwarded, but the sender has a configured
                                         #   route: hand it to the host (as FlexNet/32)
       icmp_rate  = 1                    # ICMP errors per second per destination (0: no limit;
       icmp_burst = 3                    #   flexnet_identical: 0)
+      # executable = "/opt/fluxnet/flux_tun"
+
+      [[ip.learn]]                      # where reverse-path learning may happen
+      prefix = "44.0.0.0/9"
+      note   = "AMPRNet"
 
       [[ip.routed]]                     # the forwarding scope: destinations forwarded radio <-> radio
       prefix = "44.130.0.0/16"

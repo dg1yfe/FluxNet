@@ -230,7 +230,8 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
     with ICMP 3/1. `flexnet_identical` restores the original (TTL only, sent back).
   - ICMP errors are rate-limited per destination (token bucket, `icmp_rate` 1/s, `icmp_burst` 3;
     0 = no limit, the `flexnet_identical` default) and are never sent about a zero, loopback,
-    multicast or broadcast source or to a multicast or broadcast destination.
+    multicast or broadcast source or to a multicast or broadcast destination (`flexnet_identical`
+    lifts that filter too).
   - After `vc_queue` (59 s) without any route, ICMP 3/1 goes to the sender (silent with
     `flexnet_identical`).
   - Not copied: forwarding broadcast destinations, ICMP 3/1 for foreign datagrams while forwarding

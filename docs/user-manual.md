@@ -72,8 +72,10 @@ radio owns the RF.
 > interactive terminal and the always-on daemon are implemented and verified end-to-end against
 > Direwolf 1.8.1. Five transports work — **KISS over TCP and serial**, **AXUDP** and **AXIP** (AX.25
 > over UDP / raw IP; AXIP is **Unix-only** — on Windows use AXUDP, see [§5.4](#54-axudp-and-6pack)),
-> and **6PACK** over serial — all selectable from the config. The L3 router engine
-> and its on-air
+> and **6PACK** over serial — all selectable from the config — plus the **AATiS AS296** USB modem
+> ([§5.5](#55-the-aatis-as296-usb-modem-and-the-as607)). **IP over AX.25** (datagram and connected
+> mode, forwarding off by default) is described in [§5.7](#57-ip-over-ax25-tcpip-over-the-radio).
+> The L3 router engine and its on-air
 > neighbour exchange, plus the optional node, are implemented and covered by tests. A few pieces are
 > not yet wired — they are called out honestly in [§5.4](#54-axudp-and-6pack) and
 > [§7](#7-running-a-node-the-optional-flux_node-app).
@@ -191,7 +193,8 @@ n2     = 4                 # max retransmission attempts before giving up
 | `mode`, `txd9600`, `txd4800`, `txd1200`, `pid`, `usb_serial`, `hid_path`, `executable`, `refuse_on_flexnet` | `[[port]]` (`type = "as296"`) | see §5.5 | `0`, `12`, `16`, `25`, `0x0296`, —, —, next to the release, `false` | The AS296 modem (§5.5). |
 | `address`/`addresses`, `call`, `port`, `mtu`, `tun`, `executable` | `[ip]` | see §5.7 | —, mycall, `0`, `576` (1500 with `flexnet_identical`), `"fluxnet0"`, next to the release | IP over AX.25 (§5.7). |
 | `host_routes` | `[ip]` | list of prefixes | `[]` | Windows: prefixes routed to the Wintun adapter (§5.7). Linux and macOS set routes at install. |
-| `prefix`, `note` | `[[ip.learn]]`, `[[ip.routed]]` | string | learn: 44.0.0.0/9 + 44.128.0.0/10; routed: none | Where routes may be learned; what may be forwarded (§5.7). |
+| `prefix`, `note` | `[[ip.learn]]`, `[[ip.routed]]` | string | both: 44.0.0.0/9 + 44.128.0.0/10 (`learn = []` / `routed = []`: none) | Where routes may be learned; what may be forwarded (§5.7). |
+| `forwarding`, `deliver_from_permanent`, `icmp_rate`, `icmp_burst` | `[ip]` | bool / bool / per s / count | `false`, `false`, `1` (`0` = no limit; `0` with `flexnet_identical`), `3` | Forwarding radio to radio and its ICMP errors ([FD-15](decisions.md), §5.7). |
 | `vc_all`, `vc_idle`, `vc_queue`, `vc_max`, `vc_accept` | `[ip]` | bool / s / s / count / bool | `false`, `180`, `59`, `100`, `true` | Connected-mode IP links, as FlexNet/32 (§5.7). |
 | `vc_mode` | `[ip]` | `"tcp"` / `"all"` / `"all_but_udp"` | `"tcp"` | What a `vc` route carries over its link (`vc_all = true` means `"all"`; `"all_but_udp"` is the older FlexNet/32's rule) (§5.7). |
 | `flexnet_identical` | `[ip]` | bool | `false` | FlexNet/32's own behaviour where FluxNet deviates on purpose ([FD-14](decisions.md)); read the warning in §5.7 first. |
@@ -754,7 +757,7 @@ the outgoing link uses it. FluxNet differs from FlexNet/32 in these points ([FD-
 - **ICMP errors are rate-limited** per destination: `icmp_rate` per second (1), bursts of
   `icmp_burst` (3); `icmp_rate = 0` is no limit (the default with `flexnet_identical`). No error
   ever goes about a datagram from a zero, loopback, multicast or broadcast source or to a multicast
-  or broadcast destination.
+  or broadcast destination (except with `flexnet_identical`).
 - **No silent black hole:** a datagram that has waited `vc_queue` (59) seconds without any route
   (not even a default) is dropped with ICMP 3/1 to its sender; FlexNet/32 drops it silently. A
   route learned in the meantime still takes it.
@@ -796,6 +799,10 @@ deliberate points, for courtesy on the channel and for TCP's sake ([FD-14](decis
   host's datagrams that carry only Don't-Fragment lose it, so they are fragmented to 256 bytes on
   air instead of being refused with ICMP.
 - **All IP options are copied into every fragment** (RFC 791 copies only some).
+- **Forwarding as FlexNet/32 forwards** (when `forwarding` is on): no loop guard, no ICMP 3/1 for
+  datagrams that waited 59 s without a route, ICMP errors not rate-limited (`icmp_rate` defaults to
+  0) and sent about any source. The scope (`[[ip.routed]]`) and `deliver_from_permanent` stay as
+  configured.
 
 > **Warning: TCP suffers in this mode.** The retransmission drop also removes TCP's duplicate
 > ACKs (fast retransmit stops working), its window updates and its own retransmissions while the

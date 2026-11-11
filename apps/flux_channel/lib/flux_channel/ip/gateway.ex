@@ -60,8 +60,9 @@ defmodule FluxChannel.IP.Gateway do
   * **Radio → host:** UI frames to the IP callsign or `QST` (all digis
     repeated), PID `0xCC`; only IP and ARP UI frames are used: the header is checked, the source is learned (inside the learn
     table), and datagrams for one of the host's addresses go to the TUN as
-    they are (fragments included: the host reassembles). Forwarding between
-    radio ports is off in this phase; other datagrams are dropped and counted.
+    they are (fragments included: the host reassembles). Others are forwarded
+    when `forwarding` is on and the destination is inside `[[ip.routed]]`
+    (FD-15); otherwise they are dropped and counted.
   * **ARP (PID `0xCD`)**, to the IP callsign or `QST`: requests for one of the
     host's addresses are answered (op 1 → 2; op 3 for our callsign → 4), as
     FlexNet/32 does; the THA of a received reply is never read (FlexNet's is
@@ -73,7 +74,11 @@ defmodule FluxChannel.IP.Gateway do
   FluxNet deviates on purpose: reconnects on the very next pass (no pacing);
   the retransmission drop on links (`FluxCore.IP.VJEncode`, counted as
   `tcp_dup_suppressed`); DF cleared on the host's DF-only datagrams (MTU
-  1500); all IP options copied into every fragment.
+  1500); all IP options copied into every fragment. For forwarding (FD-15) it
+  also restores the original's: no loop guard (a datagram may go back to the
+  neighbour it came from), no ICMP 3/1 for datagrams that expire without a
+  route, no ICMP rate limit by default (`icmp_rate` 0) and ICMP errors about
+  any source or destination.
 
   Options: `:ip` (`%FluxCore.IP.Config{}`), `:call` (the IP callsign),
   `:channels` (`[%{port_id, mod, channel}]`), `:tun` (`{:port, executable}`,
