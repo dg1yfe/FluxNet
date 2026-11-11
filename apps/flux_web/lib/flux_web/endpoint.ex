@@ -21,7 +21,7 @@ defmodule FluxWeb.Endpoint do
     gzip: false,
     only: ["phoenix_live_view.min.js"]
 
-  plug Plug.Static, at: "/assets", from: :flux_web, gzip: false, only: ["app.css", "app.js"]
+  plug Plug.Static, at: "/assets", from: :flux_web, gzip: false, only: ["app.css", "app.js", "favicon.svg", "favicon.png", "apple-touch-icon.png"]
 
   plug Plug.Session, @session_options
   plug FluxWeb.Router

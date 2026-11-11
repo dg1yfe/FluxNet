@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.svg" alt="FluxNet logo" width="160"></p>
+
 # FluxNet
 
 **A modern, cross-platform AX.25 packet-radio stack — bridging packet radio's past to the present.**

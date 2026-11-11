@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>FluxNet</title>
+  <!-- Flux-capacitor logo: three neon spokes 120° apart on a navy disc.
+       Same geometry as the tray-launcher icon (spoke radius 0.33, ends at 90°/210°/330°),
+       redrawn as vectors with a crisp disc edge and a smaller core. -->
+  <defs>
+    <radialGradient id="disc" cx="50%" cy="44%" r="58%">
+      <stop offset="0" stop-color="#0e2142"/>
+      <stop offset="1" stop-color="#050b1a"/>
+    </radialGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="22" result="wide"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="7" result="near"/>
+      <feMerge>
+        <feMergeNode in="wide"/>
+        <feMergeNode in="near"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <circle cx="512" cy="512" r="492" fill="url(#disc)"/>
+  <circle cx="512" cy="512" r="476" fill="none" stroke="#38d8ff" stroke-opacity="0.5" stroke-width="6"/>
+
+  <!-- neon tubes -->
+  <g filter="url(#glow)" fill="#38d8ff" stroke="#38d8ff" stroke-width="30" stroke-linecap="round">
+    <line x1="512" y1="512" x2="512" y2="850"/>
+    <line x1="512" y1="512" x2="219.3" y2="343"/>
+    <line x1="512" y1="512" x2="804.7" y2="343"/>
+    <circle cx="512" cy="850" r="26" stroke="none"/>
+    <circle cx="219.3" cy="343" r="26" stroke="none"/>
+    <circle cx="804.7" cy="343" r="26" stroke="none"/>
+    <circle cx="512" cy="512" r="44" stroke="none"/>
+  </g>
+
+  <!-- hot white cores -->
+  <g fill="#effcff" stroke="#effcff" stroke-width="9" stroke-linecap="round">
+    <line x1="512" y1="512" x2="512" y2="850"/>
+    <line x1="512" y1="512" x2="219.3" y2="343"/>
+    <line x1="512" y1="512" x2="804.7" y2="343"/>
+    <circle cx="512" cy="850" r="14" stroke="none"/>
+    <circle cx="219.3" cy="343" r="14" stroke="none"/>
+    <circle cx="804.7" cy="343" r="14" stroke="none"/>
+    <circle cx="512" cy="512" r="24" stroke="none"/>
+  </g>
+</svg>
