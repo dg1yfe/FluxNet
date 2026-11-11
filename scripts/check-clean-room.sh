@@ -6,7 +6,8 @@
 # Fails if a tracked text file contains:
 #   * decompiler labels:          FUN_xxxxxx, DAT_xxxxxx, LAB_xxxxxx, PTR_..._xxxxxx
 #   * code/data addresses of the original images: 0x100xxxxx, 0x0040xxxx, 0x40xxxx
-#   * names an analyst gave to internal routines (ca_tick, l2_timer_tick, *_impl, …)
+#   * generic shapes of names an analyst gives internal routines (*_impl, drv_*, g_*);
+#     the specific names are in the external denylist (below), not in this repo
 #   * internal (non-interface) struct offsets: "QSO+0x..", "QSO[6]", "LCB+.."
 #   * references to the analysis project: its doc names (api-flxapi32*, l2-engine.md,
 #     channel-*.md, …), qemu/test-reports, "analysis repo/commit/project",
@@ -18,8 +19,24 @@
 # constants. Genuine false positives go in scripts/clean-room-allowlist.txt
 # (format and rules in that file).
 #
-# Usage: scripts/check-clean-room.sh      (from anywhere inside the repo)
+# Optionally also an external denylist of identifiers that must not appear
+# (one per line, '#' comments; matched case-sensitively as whole words). The
+# list is kept outside this repository; without one the guard runs as above.
+#
+# Usage: scripts/check-clean-room.sh [--denylist <file>]   (from anywhere inside the repo)
+#        CLEAN_ROOM_DENYLIST=<file> scripts/check-clean-room.sh
 set -euo pipefail
+deny=${CLEAN_ROOM_DENYLIST:-}
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --denylist) deny=${2:?--denylist needs a file}; shift 2 ;;
+    *) echo "usage: $0 [--denylist <file>]" >&2; exit 2 ;;
+  esac
+done
+if [ -n "$deny" ]; then
+  [ -f "$deny" ] || { echo "clean-room: denylist $deny not found" >&2; exit 2; }
+  deny=$(cd "$(dirname "$deny")" && pwd)/$(basename "$deny")
+fi
 cd "$(git rev-parse --show-toplevel)"
 allow=scripts/clean-room-allowlist.txt
 
@@ -33,13 +50,8 @@ patterns=(
   "${B}0x100[0-9a-fA-F]{5}${E}"
   "${B}0x0040[0-9a-fA-F]{4}${E}"
   "${B}0x40[0-9a-fA-F]{4}${E}"
-  'ca_(tx_permitted|backoff|tick|on_rx_frame|set_station_load|send_or_queue|init_port|init_all_ports|load_txdelays|set_ptt_mode|burst_load)'
-  'l2_(timer_tick|init_qso_core|link_release|heard_station_add|rx_frame_dispatch|rx_frame_core|port_set_mode|refuse_dama_master|port_turn)'
   '[a-z0-9]+_impl([^A-Za-z0-9_]|$)'
-  'ax25_rx_parse|kernel_main_loop|api_server_thread|api_client_free_by_pid|api_ipc_init|channel_state_poll|per_loop_service|rmnc_crc_update'
   "${B}drv_[a-z_]+"
-  'sixpack_(tx_commit|rx_parse|init_channel|emit_byte)|kiss_(tx_frame|emit_byte|rx_poll)'
-  'as296_(reader_thread|send_config_report|find_and_open|kiss_rx_parse|kiss_put_escaped|close_device|load_hid_dll|save_registry|dlgproc|record_error|msgbox_error)'
   "${B}g_[a-z][A-Za-z0-9_]+"
   '(QSO|LCB) ?(\+ ?|\[)(0x[0-9a-fA-F]+|[0-9]+)'
   'api-flxapi32|api-conformance|api-commands|l2-engine|core-flexnet-dll|gateway-ipc|data-formats|router-axr|hw-as296|driver-linux-as296'
@@ -78,6 +90,23 @@ for pat in "${patterns[@]}"; do
     fail=1
   done < <(git grep -I -n -E -e "$pat" || true)
 done
+
+# The external denylist: whole-word, case-sensitive, over the same files.
+if [ -n "$deny" ]; then
+  words=$(mktemp)
+  trap 'rm -f "$words"' EXIT
+  sed -e 's/#.*//' -e 's/[[:space:]]//g' "$deny" | grep -v '^$' >"$words" || true
+  if [ -s "$words" ]; then
+    while IFS= read -r hit; do
+      file=${hit%%:*}; rest=${hit#*:}; line=${rest#*:}
+      [ "$file" = "$allow" ] && continue
+      excused "$file" "$line" && continue
+      echo "clean-room (denylist): $file:${rest%%:*}: $line" | cut -c1-220
+      fail=1
+    done < <(git grep -I -n -w -F -f "$words" || true)
+  fi
+  echo "clean-room: denylist $(wc -l <"$words" | tr -d ' ') identifiers checked"
+fi
 
 if [ $fail -ne 0 ]; then
   echo "clean-room: FAILED (see scripts/check-clean-room.sh; false positives go in $allow)" >&2
