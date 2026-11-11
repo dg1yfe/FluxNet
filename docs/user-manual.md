@@ -577,7 +577,7 @@ datagrams between it and the radio ports.
 
 > **This release:** Linux (a persistent TUN device), macOS (a `utun` from a setuid helper) and
 > Windows (a Wintun adapter, in the Windows service only); datagram (UI) and connected (VC) mode;
-> no forwarding between radio ports.
+> forwarding between radio stations (off by default).
 
 **What it does**
 - **To the radio:** the route table picks the station that fronts the destination (callsign,
@@ -597,7 +597,7 @@ datagrams between it and the radio ports.
 - **From the radio:** UI frames to the IP callsign or to `QST` carrying IP or ARP are used, as
   FlexNet/32 does (anything else is ignored); IP datagrams are checked, and those for your
   computer's address go to the TUN (fragments as they are: your computer reassembles them).
-  Others are dropped (forwarding is a later phase).
+  Others are forwarded (when forwarding is on, see below) or dropped.
 - **Learning:** a datagram received from a station teaches "this source IP is reached via that
   callsign", as FlexNet/32 does, but only inside the **learn table** below. A route you configured
   always wins over a learned one and is never overwritten (FlexNet/32's "permanent" entries).
@@ -738,13 +738,44 @@ note   = "AMPRNet"
 Add or remove entries as you like; once you list any, only your list counts. `learn = []` (inside
 `[ip]`) means "learn nowhere".
 
-**The routed table** — the prefixes the station will forward between radio ports once forwarding
-is available (a later phase). It has the same shape and is empty by default:
+**Forwarding (radio to radio)**, off by default. With `forwarding = true` the station passes on
+datagrams it receives over the radio that are not for your computer, as FlexNet/32 does: the TTL
+goes down by one (at 1 the datagram is dropped and the sender gets ICMP "time exceeded", 11/0),
+the route table picks the next station (any port, UI or a link, with DF on a UI route answered by
+ICMP 3/4), fragments are passed on as fragments, and VJ is undone on the way in and redone only if
+the outgoing link uses it. FluxNet differs from FlexNet/32 in these points ([FD-15](decisions.md)):
+- **Only destinations in the forwarding scope** (`[[ip.routed]]`) are forwarded. It has the same
+  shape as the learn table and the same defaults, 44.0.0.0/9 and 44.128.0.0/10; `routed = []`
+  forwards nowhere. FlexNet/32 forwards all of 44.0.0.0/8, which includes space that is no longer
+  AMPRNet.
+- **Never back to where it came from:** a datagram whose next hop is the station it arrived from
+  (same port, same callsign) is dropped and the sender gets ICMP 3/1. FlexNet/32 sends it back and
+  relies on the TTL (`flexnet_identical` does the same).
+- **ICMP errors are rate-limited** per destination: `icmp_rate` per second (1), bursts of
+  `icmp_burst` (3); `icmp_rate = 0` is no limit (the default with `flexnet_identical`). No error
+  ever goes about a datagram from a zero, loopback, multicast or broadcast source or to a multicast
+  or broadcast destination.
+- **No silent black hole:** a datagram that has waited `vc_queue` (59) seconds without any route
+  (not even a default) is dropped with ICMP 3/1 to its sender; FlexNet/32 drops it silently. A
+  route learned in the meantime still takes it.
+- **The permanent-sender hand-off** is its own option, `deliver_from_permanent = true` (off by
+  default): a datagram that is not forwarded, from a sender covered by one of your configured
+  routes (not the default), goes to your computer. FlexNet/32 always does this, which makes your
+  computer a gateway for those stations.
+
 ```toml
-[[ip.routed]]
+[ip]
+forwarding = true
+# deliver_from_permanent = false
+# icmp_rate = 1
+# icmp_burst = 3
+
+[[ip.routed]]                   # the forwarding scope; without entries: 44.0.0.0/9 + 44.128.0.0/10
 prefix = "44.130.0.0/16"
 note   = "DL"
 ```
+Counters on the console's IP page: `forwarded`, `ttl_expired`, `loop_dropped`, `unrouted_expired`,
+`permanent_to_host`, `icmp_sent`, `icmp_limited`.
 
 The web console's **IP** page (`/ip`) shows the gateway (IP callsign, host addresses, TUN
 state), the route table (configured and learned entries), the IP links and the datagrams waiting

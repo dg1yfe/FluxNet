@@ -211,3 +211,31 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   consequences above. The [user manual](user-manual.md) §5.7 and the
   [compatibility matrix](compatibility.md) refer here.
 
+## FD-15 — IP forwarding: FlexNet/32's decision, with a scope, a loop guard and polite ICMP
+- **Status:** Accepted (2026-11-11).
+- **Context:** FlexNet/32 forwards IP received over the radio when forwarding is switched on: TTL
+  down by one, ICMP 11/0 at the end of the TTL, the route table picks the next station, ICMP 3/4
+  for DF on a UI route. Some of its rules harm the network: it forwards every destination in
+  44.0.0.0/8 (part of which is no longer AMPRNet); it sends a datagram back to the station it came
+  from; its ICMP errors are not rate-limited and go about any source; a datagram with no route waits
+  59 s and vanishes without an error; and a station with a configured ("permanent") route can use
+  the host as a gateway even with forwarding off. An older version also forwarded broadcast
+  destinations and answered every foreign datagram with ICMP 3/1 while forwarding was off.
+- **Decision:** FluxNet implements FlexNet/32's forwarding decision, with these deviations:
+  - `forwarding` is a config switch, default off.
+  - Only destinations inside a configurable scope, `[[ip.routed]]` (default 44.0.0.0/9 and
+    44.128.0.0/10, the learn table's defaults), are forwarded.
+  - The permanent-sender hand-off is a separate option, `deliver_from_permanent`, default off.
+  - Loop guard: a next hop equal to the arriving neighbour (port and callsign) drops the datagram
+    with ICMP 3/1. `flexnet_identical` restores the original (TTL only, sent back).
+  - ICMP errors are rate-limited per destination (token bucket, `icmp_rate` 1/s, `icmp_burst` 3;
+    0 = no limit, the `flexnet_identical` default) and are never sent about a zero, loopback,
+    multicast or broadcast source or to a multicast or broadcast destination.
+  - After `vc_queue` (59 s) without any route, ICMP 3/1 goes to the sender (silent with
+    `flexnet_identical`).
+  - Not copied: forwarding broadcast destinations, ICMP 3/1 for foreign datagrams while forwarding
+    is off, and the original's loss of the buffer of each TTL-expired datagram.
+- **Consequences:** Forwarding stays inside AMPRNet space by default, cannot loop between two
+  neighbours, and tells senders about dead ends at a bounded rate. The [user manual](user-manual.md)
+  §5.7 documents the switches; the [compatibility matrix](compatibility.md) refers here.
+
