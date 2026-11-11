@@ -199,7 +199,7 @@ n2     = 4                 # max retransmission attempts before giving up
 | `vc_mode` | `[ip]` | `"tcp"` / `"all"` / `"all_but_udp"` | `"tcp"` | What a `vc` route carries over its link (`vc_all = true` means `"all"`; `"all_but_udp"` is the older FlexNet/32's rule) (§5.7). |
 | `flexnet_identical` | `[ip]` | bool | `false` | FlexNet/32's own behaviour where FluxNet deviates on purpose ([FD-14](decisions.md)); read the warning in §5.7 first. |
 | `vc_retry`, `vc_queue_max` | `[ip]` | s / count | `0`, `0` (off) | FluxNet additions: connect hold-off, per-destination queue cap (§5.7). |
-| `dest`, `via`, `digis`, `port`, `mode`, `vj` | `[[ip.route]]` | see §5.7 | `vj`: `false` | IP routes: destination → AX.25 station (§5.7); `vj` compresses TCP toward it. |
+| `dest`, `via`, `digis`, `port`, `mode`, `vj`, `kind` | `[[ip.route]]` | see §5.7 | `vj`: `false`; `kind`: `"permanent"` | IP routes: destination → AX.25 station (§5.7); `vj` compresses TCP toward it; `kind = "manual"` lets learning replace the route. |
 | `vj_auto` | `[ip]` | bool | `false` | Compress toward a station once VJ from it has arrived, as FlexNet/32 always does (§5.7). |
 | `t1` | `[timing]` | integer (ms) | `3000` | Base retransmit/ack timer. |
 | `t3` | `[timing]` | integer (ms) | `180000` | Idle keepalive timer (3 minutes). |
@@ -601,7 +601,10 @@ datagrams between it and the radio ports.
   Others are forwarded (when forwarding is on, see below) or dropped.
 - **Learning:** a datagram received from a station teaches "this source IP is reached via that
   callsign", as FlexNet/32 does, but only inside the **learn table** below. A route you configured
-  always wins over a learned one and is never overwritten (FlexNet/32's "permanent" entries).
+  is **permanent** by default (FlexNet/32's permanent entries): it always wins over a learned one
+  and is never overwritten. With `kind = "manual"` it is only a starting point (FlexNet/32's manual
+  entries): what the station learns from received traffic replaces it, as it updates a learned
+  route.
   Learned routes do not age, as in FlexNet/32; FluxNet keeps at most 1000 of them and drops the
   least recently used beyond that (a FluxNet safety limit).
 - **ARP:** requests for your computer's address (sent to the IP callsign or to `QST`) are answered
@@ -719,6 +722,7 @@ digis = ["DB0TTM"]
 port  = 0
 mode  = "ui"                    # "ui" (datagram) or "vc" (connected: TCP over an AX.25 link)
 # vj  = true                    # vc: VJ-compress TCP toward this station
+# kind = "permanent"            # or "manual": learning from received traffic may replace it
 
 [[ip.route]]
 dest = "default"                # everything else, like FlexNet's 0.0.0.0 entry
@@ -760,8 +764,8 @@ the outgoing link uses it. FluxNet differs from FlexNet/32 in these points ([FD-
   (not even a default) is dropped with ICMP 3/1 to its sender; FlexNet/32 drops it silently. A
   route learned in the meantime still takes it.
 - **The permanent-sender hand-off** is its own option, `deliver_from_permanent = true` (off by
-  default): a datagram that is not forwarded, from a sender covered by one of your configured
-  routes (not the default), goes to your computer. FlexNet/32 always does this, which makes your
+  default): a datagram that is not forwarded, from a sender covered by one of your permanent
+  configured routes (not the default; manual routes do not count), goes to your computer. FlexNet/32 always does this, which makes your
   computer a gateway for those stations.
 
 ```toml

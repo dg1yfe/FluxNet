@@ -187,6 +187,13 @@ defmodule FluxChannel.IP.ForwardTest do
     refute_receive {:host, _}, 300
   end
 
+  test "the hand-off counts permanent routes only, not manual ones", s do
+    route_a = %{"dest" => "44.1.1.1", "via" => "N0AAA-1", "kind" => "manual"}
+    gateway(s, %{"route" => [route_a], "deliver_from_permanent" => true})
+    from(s, "N0AAA-1", udp("44.1.1.1", "10.0.0.1"))
+    refute_receive {:host, _}, 300
+  end
+
   test "deliver_from_permanent is off by default", s do
     gateway(s, %{"route" => [%{"dest" => "44.1.1.1", "via" => "N0AAA-1"}]})
     from(s, "N0AAA-1", udp("44.1.1.1", "10.0.0.1"))

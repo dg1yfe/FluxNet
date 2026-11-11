@@ -553,7 +553,7 @@ defmodule FluxChannel.IP.Gateway do
   # The sender's address is covered by a configured route other than the default.
   defp permanent?(s, ip) do
     case Routes.lookup(s.routes, ip) do
-      %{kind: :static, prefix: {_, len}} when len > 0 -> true
+      %{kind: :permanent, prefix: {_, len}} when len > 0 -> true
       _ -> false
     end
   end

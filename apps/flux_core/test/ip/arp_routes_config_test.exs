@@ -146,6 +146,38 @@ defmodule FluxCore.IP.ArpRoutesConfigTest do
       assert Config.parse(%{"learn" => []}).learn == []
     end
 
+    test "route kind: permanent by default, manual, an unknown one warns and is permanent" do
+      c =
+        Config.parse(%{
+          "route" => [
+            %{"dest" => "44.1.0.0/16", "via" => "A"},
+            %{"dest" => "44.2.0.0/16", "via" => "B", "kind" => "manual"},
+            %{"dest" => "44.3.0.0/16", "via" => "C", "kind" => "fixed"}
+          ]
+        })
+
+      assert Enum.map(c.routes, & &1.kind) == [:permanent, :manual, :permanent]
+      assert [w] = c.warnings
+      assert w =~ "kind"
+    end
+
+    test "learning replaces a manual route, never a permanent one" do
+      t =
+        Routes.new([
+          %{prefix: {a("44.1.1.1"), 32}, via: Address.parse("OLD"), kind: :manual},
+          %{prefix: {a("44.2.2.2"), 32}, via: Address.parse("OLD"), kind: :permanent},
+          %{prefix: {a("44.3.0.0"), 16}, via: Address.parse("OLD"), kind: :manual}
+        ])
+
+      learn = fn t, ip -> Routes.learn(t, a(ip), Address.parse("NEW"), [], 0, :ui, 1) end
+      t = t |> learn.("44.1.1.1") |> learn.("44.2.2.2") |> learn.("44.3.3.3")
+      via = fn ip -> Address.to_string(Routes.lookup(t, a(ip)).via) end
+      assert {via.("44.1.1.1"), via.("44.2.2.2"), via.("44.3.3.3")} == {"NEW", "OLD", "NEW"}
+      assert Routes.lookup(t, a("44.1.1.1")).kind == :learned
+      # the manual prefix still serves the rest of its range
+      assert via.("44.3.9.9") == "OLD"
+    end
+
     test "routes with dest/via/digis/port/mode; bad ones become warnings" do
       c =
         Config.parse(%{

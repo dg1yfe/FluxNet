@@ -41,6 +41,7 @@ defmodule FluxCore.IP.Config do
       digis = ["DB0TTM"]
       port  = 0
       mode  = "ui"                      # "ui" | "vc"
+      kind  = "permanent"               # or "manual": learning may replace it
       vj    = false                     # vc: VJ-compress TCP toward this station
 
   `[[ip.learn]]` absent: the built-in AMPRNet defaults (44.0.0.0/9,
@@ -191,7 +192,7 @@ defmodule FluxCore.IP.Config do
   defp routes(list) when is_list(list) do
     Enum.reduce(list, {[], []}, fn r, {ok, w} ->
       case route(r) do
-        {:ok, e} -> {ok ++ [e], w}
+        {:ok, e} -> {ok ++ [Map.delete(e, :warnings)], w ++ e.warnings}
         {:error, why} -> {ok, w ++ ["[[ip.route]] #{inspect(r)}: #{why}"]}
       end
     end)
@@ -203,8 +204,12 @@ defmodule FluxCore.IP.Config do
     with {:ok, p} <- dest(r["dest"]),
          via when is_binary(via) and via != "" <- r["via"] || {:error, "no via"},
          {:ok, mode} <- mode(r["mode"]) do
+      {kind, w} = route_kind(r["kind"])
+
       {:ok,
        %{
+         kind: kind,
+         warnings: w,
          prefix: p,
          via: Address.parse(via),
          digis: for(d <- List.wrap(Map.get(r, "digis", [])), is_binary(d), do: Address.parse(d)),
@@ -219,6 +224,19 @@ defmodule FluxCore.IP.Config do
   end
 
   defp route(_), do: {:error, "not a table"}
+
+  # "permanent" (the default): learning never replaces it; "manual": a starting
+  # entry that learning may replace.
+  defp route_kind(nil), do: {:permanent, []}
+  defp route_kind("permanent"), do: {:permanent, []}
+  defp route_kind("manual"), do: {:manual, []}
+
+  defp route_kind(other),
+    do:
+      {:permanent,
+       [
+         "[[ip.route]] kind #{inspect(other)}: expected \"permanent\" or \"manual\"; using permanent"
+       ]}
 
   defp dest("default"), do: {:ok, {0, 0}}
   defp dest(d) when is_binary(d), do: with(:error <- Prefix.parse(d), do: {:error, "bad dest"})

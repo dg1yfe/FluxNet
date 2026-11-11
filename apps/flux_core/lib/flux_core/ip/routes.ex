@@ -11,16 +11,16 @@ defmodule FluxCore.IP.Routes do
     (a /32, in the mode it arrived in), as the original does, but only for
     sources inside the **learn table** (`[[ip.learn]]`; default 44.0.0.0/9 and
     44.128.0.0/10, the AMPRNet blocks; 44.192.0.0/10 is no longer AMPRNet).
-    Configured routes are the original's "permanent" entries: learning never
-    overwrites them. FluxNet's choice: a learned host route is also not added
-    under a configured route that covers the address; learning fills gaps and
-    refreshes learned entries.
+    Configured routes are `kind = "permanent"` by default, the original's
+    permanent entries: learning never overwrites them, and (FluxNet's choice)
+    no learned host route is added under one that covers the address.
+    `kind = "manual"` routes are the original's manual entries: a starting
+    point that learning replaces (and adds host routes under) like learned
+    ones. Learning fills gaps and refreshes learned entries.
   * Learned entries do not age, as in the original (where only placeholder
     entries are evicted, oldest first; FluxNet has none). FluxNet keeps at
     most `max_learned` learned entries and drops the least recently used
     beyond that, a safety limit of its own.
-  * For later runtime-edited ("manual") entries: the original's learning
-    overwrites them.
   """
   alias FluxCore.AX25.Address
   alias FluxCore.IP.Prefix
@@ -39,7 +39,7 @@ defmodule FluxCore.IP.Routes do
           port: non_neg_integer(),
           mode: :ui | :vc,
           vj: boolean(),
-          kind: :static | :learned,
+          kind: :permanent | :manual | :learned,
           used_at: integer()
         }
   @type t :: %__MODULE__{}
@@ -47,14 +47,18 @@ defmodule FluxCore.IP.Routes do
   @doc "The built-in learn table (used when the config has no `[[ip.learn]]`)."
   def default_learn, do: @default_learn
 
-  @doc "A table from configured routes (`kind: :static`) and a learn table."
+  @doc """
+  A table from configured routes and a learn table. A configured route is
+  `:permanent` (the default; learning never replaces it) or `:manual` (a
+  starting entry that learning replaces like a learned one).
+  """
   @spec new([map()], [map()] | nil, keyword()) :: t()
   def new(routes, learn \\ nil, opts \\ []) do
     entries =
       for r <- routes, into: %{} do
         {r.prefix,
          Map.merge(%{digis: [], port: 0, mode: :ui, vj: false, used_at: 0}, r)
-         |> Map.put(:kind, :static)}
+         |> Map.put(:kind, Map.get(r, :kind, :permanent))}
       end
 
     %__MODULE__{
@@ -96,7 +100,7 @@ defmodule FluxCore.IP.Routes do
     covered? =
       t.entries
       |> Map.values()
-      |> Enum.any?(&(&1.kind == :static and Prefix.member?(&1.prefix, ip)))
+      |> Enum.any?(&(&1.kind == :permanent and Prefix.member?(&1.prefix, ip)))
 
     if covered? or not learnable?(t, ip) do
       t

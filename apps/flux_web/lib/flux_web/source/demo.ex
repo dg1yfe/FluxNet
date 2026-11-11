@@ -40,9 +40,9 @@ defmodule FluxWeb.Source.Demo do
         vc_queue_max: 0
       },
       routes: [
-        %{dest: "44.130.20.78/32", via: "DB0BM-8", digis: ["DB0TTM"], port: 0, mode: :vc, kind: :static},
+        %{dest: "44.130.20.78/32", via: "DB0BM-8", digis: ["DB0TTM"], port: 0, mode: :vc, kind: :permanent},
         %{dest: "44.130.20.5/32", via: "DL2XYZ", digis: [], port: 0, mode: :ui, kind: :learned},
-        %{dest: "0.0.0.0/0", via: "DB0GW-10", digis: [], port: 0, mode: :ui, kind: :static}
+        %{dest: "0.0.0.0/0", via: "DB0GW-10", digis: [], port: 0, mode: :ui, kind: :permanent}
       ],
       learn: [%{prefix: "44.0.0.0/9", note: "AMPRNet"}, %{prefix: "44.128.0.0/10", note: "AMPRNet"}],
       routed: [],

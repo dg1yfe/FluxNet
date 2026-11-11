@@ -231,7 +231,9 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   - `forwarding` is a config switch, default off.
   - Only destinations inside a configurable scope, `[[ip.routed]]` (default 44.0.0.0/9 and
     44.128.0.0/10, the learn table's defaults), are forwarded.
-  - The permanent-sender hand-off is a separate option, `deliver_from_permanent`, default off.
+  - The permanent-sender hand-off is a separate option, `deliver_from_permanent`, default off, and
+    applies to permanent routes only (`[[ip.route]] kind = "permanent"`, the default), never to
+    manual or learned ones.
   - Loop guard: a next hop equal to the arriving neighbour (port and callsign) drops the datagram
     with ICMP 3/1. `flexnet_identical` restores the original (TTL only, sent back).
   - ICMP errors are rate-limited per destination (token bucket, `icmp_rate` 1/s, `icmp_burst` 3;
