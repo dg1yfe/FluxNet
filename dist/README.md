@@ -27,6 +27,10 @@ fluxnet/            the BEAM daemon (station + web console): Erlang runtime + fl
 station.toml        your config (edit this)
 start  stop  console   relocatable run scripts  (./start runs it, foreground)
 flux_rawfd          AXIP raw-socket helper (only if AXIP is used; needs privileges)
+flux_as296          AATiS AS296 USB modem sidecar (only for an as296 port)
+flux_tun            IP over AX.25 TUN sidecar (only with [ip])
+flux_tun_helper     macOS only: the setuid utun helper (user manual §5.7)
+THIRD-PARTY-NOTICES.md
 service/            systemd unit / launchd plist + install notes (always-on)
 README.txt          quickstart for the target machine
 VERSION             build stamp (version / os / arch / date)
@@ -41,6 +45,11 @@ shell). For always-on, install the unit in `service/`.
 fluxnet\            the BEAM daemon (station + web console): Erlang runtime + flux_native NIF
 flux_launcher.exe   double-click launcher — starts the station hidden + tray icon
 flux_flexapi.exe    FlexNet-API compatibility shim (spawned by the station)
+flxapi32.dll        FluxNet's own 32-bit client DLL for FlexNet apps
+flux_as296.exe      AATiS AS296 USB modem sidecar (only for an as296 port)
+flux_tun.exe        IP over AX.25 TUN sidecar (Wintun; works in the service only)
+wintun.dll  wintun-LICENSE.txt   WireGuard's Wintun driver DLL and its licence
+THIRD-PARTY-NOTICES.md
 station.toml        your config (edit this)
 start.bat  stop.bat  console.bat   run scripts
 service\            Windows-service (erlsrv) install notes (always-on)

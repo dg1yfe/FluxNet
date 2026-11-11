@@ -5,8 +5,14 @@ on one another, the runtime process tree, and how a frame flows in and out. For 
 shaped this way (the Elixir/OTP + Rust rationale, the native-boundary policy, the clean-room note),
 see [architecture.md](architecture.md); for the decisions, [decisions.md](decisions.md).
 
-FluxNet is a `mix` **umbrella** of five apps. The engine is Elixir/OTP; a small Rust NIF crate holds
+FluxNet is a `mix` **umbrella** of seven apps (`flux_core`, `flux_native`, `flux_channel`, `flux_client`,
+`flux_station`, `flux_node`, `flux_web`). The engine is Elixir/OTP; a small Rust NIF crate holds
 the byte-exact hot paths. Nothing depends on an OS-provided AX.25 stack.
+
+> **Coverage note:** the maps below do not yet draw the later parts: IP over AX.25 (`FluxCore.IP`,
+> `FluxChannel.IP.Gateway`, the `flux_tun` sidecar), the AS296 channel (`flux_as296`), the FlexNet-API
+> shim (`flux_flexapi`, `flxapi32`), host channel access (`ChannelAccess`, `TxQueue`) and the web
+> console (`flux_web`). The status matrix (§11) lists them.
 
 ## 1. Layers & apps
 
@@ -317,9 +323,10 @@ reserved for the future Windows legacy-client compat shim and any DSP modem.
 | **Node/BBS personality** (optional app) | `flux_node` (`Listener/Session/Commands/MHeard`) | ✅ SSID-range demux, command shell, CONNECT→relay, FIND flood/relay, MHeard (tested) |
 | L3 legacy wire-compat | `L3.Protocol.FlexNet` | ✅ bit-exact PID-`0xCE` inter-node grammar + `FIND`/`FlexNet-Search` frame; two nodes converge over a real link (tested) |
 | FIND flood + node auto-start | `FluxNode.Listener`, `FluxStation` `[node]` | ✅ `FIND`/`FlexNet-Search` flood/answer/relay; node auto-starts (router + FlexNet neighbours + `FluxNode`) from a `[node]` config section (tested) |
-| AXUDP/AXIP, 6PACK, IP-over-AX | — | ⏳ planned |
-| Windows legacy-client compat sidecar | `sidecar/win_compat` | ⏳ planned |
-| Hardware modems (soundcard/USB/parallel) | — | ⏳ planned |
+| AXUDP/AXIP, 6PACK | `AXUDP`, `AXIP` (+ `flux_rawfd`), `SixPack` | ✅ (6PACK hardware-untested) |
+| IP-over-AX | `FluxCore.IP`, `FluxChannel.IP.Gateway`, `flux_tun` | ◐ (see [compatibility.md](compatibility.md)) |
+| Windows legacy-client compat sidecar | `sidecar/flux_flexapi`, `sidecar/flxapi32` | ◐ awaiting on-Windows validation |
+| Hardware modems | `FluxChannel.AS296` + `flux_as296` (AS296 USB) | ◐ AS296; soundcard/parallel ⏳ planned |
 
 ## 12. Where to look
 

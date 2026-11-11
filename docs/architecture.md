@@ -68,8 +68,8 @@ as an isolated sidecar. Everything else is idiomatic Elixir.
 
 ```
                       ┌──────────────────────────────────────────────┐
-   legacy 32-bit ───▶ │  win_compat sidecar (Rust, Windows only)      │
-   client apps        │  shared-memory IPC  ⇄  local socket           │
+   legacy 32-bit ───▶ │  flux_flexapi sidecar (Rust, Windows only)    │
+   client apps        │  shared-memory IPC  ⇄  Erlang Port (stdio)    │
                       └───────────────────────┬──────────────────────┘
                                                │
    modern clients ───▶ flux_client (CLI/API) ──┤
@@ -101,8 +101,8 @@ as an isolated sidecar. Everything else is idiomatic Elixir.
 - **`flux_client`** — a reference terminal + CLI over the core API (a modern `flextalk`).
 - **`sidecar/flux_rawfd`** (Rust) — the privileged fd-passing helper: opens the AXIP raw socket and
   hands its fd to the unprivileged core (FD-12); the only component that needs `CAP_NET_RAW`/root.
-- **`sidecar/win_compat`** (Rust, Windows only) — the legacy-client compatibility surface (§7),
-  isolated in its own process.
+- **`sidecar/flux_flexapi`** (Rust, Windows only) — the legacy-client compatibility surface (§7),
+  isolated in its own process; **`sidecar/flxapi32`** is FluxNet's own client-side `flxapi32.dll`.
 
 ## 4. The L2 engine
 
@@ -202,9 +202,10 @@ On Windows, legacy 32-bit packet-radio clients talk to their kernel through a **
 shared-memory RPC** (a named shared-memory region + request/reply events + a lock). FluxNet can serve
 that same contract so **unmodified legacy clients run on the FluxNet core**.
 
-- It is an **isolated Rust sidecar** (`sidecar/win_compat`) — it owns the Windows named objects, does
+- It is an **isolated Rust sidecar** (`sidecar/flux_flexapi`) — it owns the Windows named objects, does
   the fiddly platform FFI, and handles input from *untrusted external client processes*, so it must
-  not share fate with the core (per §6). It bridges to `flux_core` over a local socket.
+  not share fate with the core (per §6). The core runs it as a supervised Erlang Port and talks to it
+  over stdin/stdout (`FluxChannel.FlexApi.Gateway`).
 - A **64-bit core can serve 32-bit clients**: Windows named kernel objects are bitness-agnostic and
   the shared record is a fixed-offset byte layout with no pointers crossing the boundary.
 - This is expressed strictly as an **interoperability contract** (what two programs must agree on to
@@ -252,8 +253,11 @@ that same contract so **unmodified legacy clients run on the FluxNet core**.
 5. ✅ **More channels: AXUDP** (`gen_udp`, port 93), **AXIP** (raw `:socket`, IP proto 93), and **6PACK**
    over serial (`SixPack.Serial` + `sixpack_encode/decode` NIFs) — all selectable from `station.toml`.
    *(AXIP needs `CAP_NET_RAW`/root for the raw socket; 6PACK not yet driven by physical TNC hardware.)*
-6. ⏳ IP-over-AX.25 (TUN interface).
-7. ⏳ Windows legacy-client compatibility sidecar.
+6. ◐ **IP-over-AX.25** (TUN interface: the `flux_tun` sidecar on Linux, macOS and Windows) — datagram
+   and connected mode, forwarding radio to radio (FD-14, FD-15). *(The `IPR.FPR` import and a live
+   comparison with the original remain; see [compatibility.md](compatibility.md).)*
+7. ◐ Windows legacy-client compatibility sidecar (`flux_flexapi` + `flxapi32`) — implemented, awaiting
+   on-Windows validation ([compatibility.md](compatibility.md)).
 8. ⏳ Hardware modems (soundcard/DSP, then USB/parallel) behind the channel contract.
 9. ✅ **Bit-exact legacy inter-node wire-compat** — `L3.Protocol.FlexNet` speaks the FlexNet PID-`0xCE`
    ASCII routing grammar (selectable per neighbour, two nodes converge over a real link) **and the

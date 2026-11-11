@@ -163,7 +163,8 @@ loopback, no radio required. Reproduce it with [`integration/direwolf/`](integra
   kernel driver, no dependency on any OS-provided AX.25 stack.
 - **Channels** for talking to the radio: **KISS** (over serial and TCP — Direwolf, soundmodems,
   hardware TNCs), **AXUDP** and **AXIP** (internet-linked nodes), and **6PACK** (over serial to a
-  6PACK-compatible TNC) — all selectable from the station config; hardware modems later.
+  6PACK-compatible TNC), and the **AATiS AS296** USB modem — all selectable from the station config;
+  other hardware modems later.
 - On Windows, an optional **compatibility surface** that lets unmodified legacy 32-bit packet-radio
   client applications run on top of the FluxNet core.
 
@@ -178,19 +179,30 @@ node that must stay on the air. Rust handles pure hot paths (CRC, framing, calls
 and the Windows compatibility shim as an isolated sidecar. See
 [`docs/architecture.md`](docs/architecture.md).
 
-## Repository layout (target)
+## Repository layout
 
 ```
 fluxnet/
   README.md            this file
-  docs/                architecture, decisions (ADRs), protocol notes
+  docs/                user manual, architecture, stack, decisions (FD-*), compatibility
   apps/                Elixir umbrella apps:
-    flux_core/           OTP: L2 gen_statem, L3 router, link supervision, service lifecycle
-    flux_native/         Rust NIFs (rustler): CRC-16/X-25, callsign codec, AX.25/KISS framer
-    flux_channel/        channel behaviour + KISS(serial/TCP), AXUDP/AXIP drivers
+    flux_core/           OTP: L2 gen_statem, L3 router, IP over AX.25 core, config, store
+    flux_native/         Rust NIFs (rustler): CRC-16/X-25, callsign codec, AX.25/KISS framer, 6PACK
+    flux_channel/        channel behaviour + KISS (serial/TCP), AXUDP/AXIP, 6PACK, AS296, IP gateway
     flux_client/         reference terminal + CLI (a modern flextalk)
-  sidecar/
-    win_compat/          Rust (Windows only): legacy-client compatibility daemon
+    flux_station/        the always-on daemon / service
+    flux_node/           the optional node/BBS personality
+    flux_web/            the web console
+  sidecar/             Rust helpers, each its own process:
+    flux_rawfd/          privileged fd-passing helper for AXIP raw sockets (FD-12)
+    flux_tun/            the TUN sidecar for IP over AX.25 (Linux, macOS, Windows)
+    flux_as296/          the AATiS AS296 USB modem
+    flux_flexapi/        Windows: the FlexNet-API shim (legacy-client compatibility server)
+    flxapi32/            Windows: FluxNet's own client-side flxapi32.dll
+    flux_launcher/       Windows: the tray launcher
+  deploy/              systemd, launchd and Windows service files
+  dist/                bundles and the Windows installer
+  integration/         live interop runs (Direwolf)
   test/
     vectors/             golden input→output vectors (protocol facts) = the acceptance gate
 ```
