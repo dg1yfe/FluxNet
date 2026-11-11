@@ -199,14 +199,20 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   - FluxNet paces reconnects to at most one attempt per T1 (the link timing), with one attempt at a
     time, and passes every TCP segment on. These are FluxNet's defaults.
   - `[ip] flexnet_identical = true` (default `false`) restores the original's behaviour for both:
-    the unpaced reconnect and the duplicate drop. The same switch also restores the original's
-    other non-standard IP behaviours: an MTU of 1500 toward the host with Don't-Fragment cleared on
+    the unpaced reconnect and the duplicate drop. The same switch also restores most of the
+    original's other non-standard IP behaviours (one exception follows): an MTU of 1500 toward the host with Don't-Fragment cleared on
     the host's datagrams that carry only that flag, and all IP options copied into every fragment.
   - The host side's MTU is **576** by default, the RFC 791 minimum every host accepts (and the
     smallest Windows allows on an adapter); FluxNet fragments (UI) or segments (`0x08`, links)
     for the 256-byte AX.25 frames. The original presents 1500, which `flexnet_identical` keeps.
+  - **Not restored, even with `flexnet_identical`:** FluxNet sends the ICMP errors it addresses to
+    the host with the offending datagram's destination as their source address. The original sends
+    these from the station's own address, the address the host itself uses, and the host discards a
+    packet that claims its own address as source (a "martian"). Copying that would only make the
+    errors (and path-MTU discovery) fail.
 - **Consequences:** By default FluxNet is courteous on air and transparent to TCP, and it differs
-  from the original only in these documented points. A station that must behave exactly like
+  from the original only in these documented points. `flexnet_identical` restores all of them
+  except the ICMP source address above. A station that must behave exactly like
   FlexNet/32 (for example to compare the two side by side) sets `flexnet_identical`, with the TCP
   consequences above. The [user manual](user-manual.md) §5.7 and the
   [compatibility matrix](compatibility.md) refer here.
@@ -231,7 +237,8 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   - ICMP errors are rate-limited per destination (token bucket, `icmp_rate` 1/s, `icmp_burst` 3;
     0 = no limit, the `flexnet_identical` default) and are never sent about a zero, loopback,
     multicast or broadcast source or to a multicast or broadcast destination (`flexnet_identical`
-    lifts that filter too).
+    lifts that filter too). Their source address toward the host follows FD-14 and is not
+    restored.
   - After `vc_queue` (59 s) without any route, ICMP 3/1 goes to the sender (silent with
     `flexnet_identical`).
   - Not copied: forwarding broadcast destinations, ICMP 3/1 for foreign datagrams while forwarding
@@ -240,3 +247,25 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   neighbours, and tells senders about dead ends at a bounded rate. The [user manual](user-manual.md)
   §5.7 documents the switches; the [compatibility matrix](compatibility.md) refers here.
 
+
+## FD-16 — Host-side TUN backends for IP over AX.25
+- **Status:** Accepted (2026-11-12).
+- **Context:** IP over AX.25 (FD-13, FD-14) needs a virtual IP interface on the host. Creating or
+  configuring one needs privileges on every platform, and the FluxNet core must stay unprivileged
+  (FD-4, FD-12).
+- **Decision:** one `flux_tun` sidecar with one layer-3 backend per platform. The core sees the same
+  IP packets everywhere.
+  - **Linux:** FluxNet's own TUN device. A **persistent** device is created at install, owned by the
+    station's user, with address, MTU and routes set there. The station attaches to it at run time
+    without root.
+  - **macOS:** a `utun` device, which only root can create. A small **root-owned setuid helper**
+    creates it, sets address, MTU and routes, hands it to the station and exits. The helper reads its
+    settings only from `/etc/fluxnet/tun.conf` (root-owned, writable by root only), so whoever may
+    run it cannot route anything else into the device.
+  - **Windows:** a **Wintun** adapter, created by the **Windows service only** (it runs as SYSTEM;
+    creating adapters needs that). The official signed `wintun.dll` is shipped with its licence.
+  - **MTU 576 on all platforms**: the RFC 791 minimum every host accepts and the smallest Windows
+    allows. FluxNet fragments or segments for the 256-byte AX.25 frames (FD-14).
+- **Consequences:** IP over AX.25 works on all three platforms with the core unprivileged. On Linux
+  and macOS the device and its routes are an install-time step. On Windows it works only when
+  FluxNet runs as the service. The [user manual](user-manual.md) §5.7 has the setup.

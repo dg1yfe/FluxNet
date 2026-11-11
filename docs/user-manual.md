@@ -567,8 +567,6 @@ its rate, so this setting is the only source, as in FlexNet (its channel's `Baud
 importer carries it over). The default 1200 is FluxNet's own: FlexNet has none and disables a 6PACK
 channel without a rate, and the importer skips such a channel.
 
-> These rules are read from the **2002** FlexNet kernel. The 2000 kernel has not been compared yet.
-
 ---
 
 ### 5.7 IP over AX.25 (TCP/IP over the radio)
@@ -787,7 +785,8 @@ read-only for now; editing the tables comes later.
 
 **`flexnet_identical` (default off).** FluxNet deviates from FlexNet/32's IP over AX.25 in a few
 deliberate points, for courtesy on the channel and for TCP's sake ([FD-14](decisions.md)).
-`[ip] flexnet_identical = true` switches FlexNet/32's behaviour back on for all of them:
+`[ip] flexnet_identical = true` switches FlexNet/32's behaviour back on for all of them but one
+(the last item):
 - **Reconnects are not paced:** after a failed or refused connect, the next connect starts on the
   very next service pass while datagrams younger than 59 s wait for that station. A station that
   answers with DM gets a new connect after every round trip.
@@ -803,6 +802,10 @@ deliberate points, for courtesy on the channel and for TCP's sake ([FD-14](decis
   datagrams that waited 59 s without a route, ICMP errors not rate-limited (`icmp_rate` defaults to
   0) and sent about any source. The scope (`[[ip.routed]]`) and `deliver_from_permanent` stay as
   configured.
+- **Not restored: the source address of ICMP errors to your computer.** FluxNet uses the
+  offending datagram's destination. FlexNet/32 sends these from the station's own address, which
+  your computer discards as a packet claiming its own address, so this stays FluxNet's way in
+  both modes.
 
 > **Warning: TCP suffers in this mode.** The retransmission drop also removes TCP's duplicate
 > ACKs (fast retransmit stops working), its window updates and its own retransmissions while the
