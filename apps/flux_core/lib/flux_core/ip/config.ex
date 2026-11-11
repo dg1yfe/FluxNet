@@ -27,7 +27,13 @@ defmodule FluxCore.IP.Config do
       prefix = "44.0.0.0/9"
       note   = "AMPRNet"
 
-      [[ip.routed]]                     # prefixes forwarded radio <-> radio (later phase)
+      forwarding = false                # forward radio -> radio inside [[ip.routed]]
+      deliver_from_permanent = false    # not forwarded, but the sender has a configured
+                                        #   route: hand it to the host (as FlexNet/32)
+      icmp_rate  = 1                    # ICMP errors per second per destination (0: no limit;
+      icmp_burst = 3                    #   flexnet_identical: 0)
+
+      [[ip.routed]]                     # the forwarding scope: destinations forwarded radio <-> radio
       prefix = "44.130.0.0/16"
 
       [[ip.route]]
@@ -40,7 +46,8 @@ defmodule FluxCore.IP.Config do
 
   `[[ip.learn]]` absent: the built-in AMPRNet defaults (44.0.0.0/9,
   44.128.0.0/10). `learn = []`: learn nowhere. `[[ip.routed]]` has the same
-  shape and defaults to empty. Invalid entries are dropped and listed in
+  shape and the same defaults: the destinations that may be forwarded from
+  the radio to the radio; `routed = []` forwards nowhere. Invalid entries are dropped and listed in
   `:warnings`.
   """
   alias FluxCore.AX25.Address
@@ -67,6 +74,9 @@ defmodule FluxCore.IP.Config do
             host_routes: [],
             learn: nil,
             routed: [],
+            deliver_from_permanent: false,
+            icmp_rate: 1,
+            icmp_burst: 3,
             routes: [],
             warnings: []
 
@@ -79,7 +89,7 @@ defmodule FluxCore.IP.Config do
   def parse(m) when is_map(m) do
     {addrs, w1} = addresses(m)
     {learn, w2} = prefix_table(m, "learn", Routes.default_learn())
-    {routed, w3} = prefix_table(m, "routed", [])
+    {routed, w3} = prefix_table(m, "routed", Routes.default_learn())
     {routes, w4} = routes(Map.get(m, "route", []))
     {host_routes, w5} = host_routes(Map.get(m, "host_routes", []))
     identical = m["flexnet_identical"] == true
@@ -107,6 +117,9 @@ defmodule FluxCore.IP.Config do
       host_routes: host_routes,
       learn: learn,
       routed: routed,
+      deliver_from_permanent: m["deliver_from_permanent"] == true,
+      icmp_rate: num(m["icmp_rate"], if(identical, do: 0, else: 1)),
+      icmp_burst: int(m["icmp_burst"], 3),
       routes: routes,
       warnings: w1 ++ w2 ++ w3 ++ w4 ++ w5 ++ w6
     }
@@ -222,4 +235,7 @@ defmodule FluxCore.IP.Config do
 
   defp int(n, _d) when is_integer(n) and n >= 0, do: n
   defp int(_, d), do: d
+
+  defp num(n, _d) when is_number(n) and n >= 0, do: n
+  defp num(_, d), do: d
 end

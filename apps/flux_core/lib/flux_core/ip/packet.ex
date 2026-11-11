@@ -130,30 +130,77 @@ defmodule FluxCore.IP.Packet do
   An ICMP error (RFC 792) about the datagram `original` (its bytes): type,
   code, the 4 bytes after the checksum (`rest`, e.g. RFC 1191's next-hop MTU for
   3/4), and the first `quote` bytes of the original. From `src` to the
-  original's source, TTL 64. `nil` where RFC 792 forbids an error: the
-  original is not a first fragment, or it is itself an ICMP error.
+  original's source. `nil` where no error may be sent: the original is not a
+  first fragment, is shorter than its header + 8 bytes, or is itself an ICMP
+  error (only types 0, 8 and 13-16 may draw one).
+
+  Options: `ttl:` (64), `copy_id:` / `copy_tos:` (take the original's IP ID /
+  TOS; default 0), `rfc1812: true` also refuses errors about datagrams from a
+  zero, loopback, multicast or broadcast source or to a multicast or
+  broadcast destination.
   """
-  @spec icmp_error(binary(), byte(), byte(), FluxCore.IP.Prefix.addr(), binary(), pos_integer()) ::
-          binary() | nil
-  def icmp_error(original, type, code, src, rest \\ <<0::32>>, quote \\ 28) do
+  @spec icmp_error(
+          binary(),
+          byte(),
+          byte(),
+          FluxCore.IP.Prefix.addr(),
+          binary(),
+          pos_integer(),
+          keyword()
+        ) :: binary() | nil
+  def icmp_error(original, type, code, src, rest \\ <<0::32>>, quote \\ 28, opts \\ []) do
     with {:ok, h, payload} <- parse(original),
          true <- h.offset == 0,
-         true <- not icmp_error?(h, payload) do
+         true <- byte_size(payload) >= 8,
+         true <- not icmp_error?(h, payload),
+         true <- not (Keyword.get(opts, :rfc1812, false) and odd_addresses?(h)) do
       quoted = binary_part(original, 0, min(byte_size(original), max(quote, h.ihl * 4 + 8)))
       body = <<type, code, 0::16>> <> rest <> quoted
       <<t, c, _::16, more::binary>> = body
       icmp = <<t, c, checksum(body)::16>> <> more
-      hdr = %{h | tos: 0, id: 0, ttl: 64, protocol: @proto_icmp, src: src, dst: h.src}
+
+      hdr = %{
+        h
+        | tos: if(opts[:copy_tos], do: h.tos, else: 0),
+          id: if(opts[:copy_id], do: h.id, else: 0),
+          ttl: Keyword.get(opts, :ttl, 64),
+          protocol: @proto_icmp,
+          src: src,
+          dst: h.src
+      }
+
       build_header(hdr, <<>>, 20 + byte_size(icmp), false, false, 0) <> icmp
     else
       _ -> nil
     end
   end
 
-  # ICMP errors (types other than echo/timestamp/info queries and replies) get
-  # no error back.
+  # ICMP errors (anything but echo, timestamp and information request/reply)
+  # get no error back.
   defp icmp_error?(%{protocol: @proto_icmp}, <<type, _::binary>>),
-    do: type not in [0, 8, 13, 14, 15, 16, 17, 18]
+    do: type not in [0, 8, 13, 14, 15, 16]
 
   defp icmp_error?(_, _), do: false
+
+  defp odd_addresses?(%{src: s, dst: d}),
+    do:
+      s == 0 or s >>> 24 == 127 or multicast?(s) or s == 0xFFFFFFFF or multicast?(d) or
+        d == 0xFFFFFFFF
+
+  defp multicast?(a), do: a >>> 28 == 0xE
+
+  @doc """
+  The datagram with its TTL one lower and the header checksum redone, or
+  `:expired` when the TTL is 1 or 0 (a router must not pass it on).
+  """
+  @spec decrement_ttl(binary()) :: {:ok, binary()} | :expired
+  def decrement_ttl(<<4::4, ihl::4, a::binary-7, ttl, rest::binary>>) when ttl > 1 do
+    hl = ihl * 4
+    <<p, _sum::16, tail::binary-size(^hl - 12), data::binary>> = rest
+    hdr0 = <<4::4, ihl::4, a::binary, ttl - 1, p, 0::16, tail::binary>>
+    <<pre::binary-10, 0::16, post::binary>> = hdr0
+    {:ok, pre <> <<checksum(hdr0)::16>> <> post <> data}
+  end
+
+  def decrement_ttl(_), do: :expired
 end
