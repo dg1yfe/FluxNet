@@ -206,8 +206,8 @@ mod windows_server {
     /// The name profile selects which FlexNet userland to present. **NT** (default)
     /// uses `Global\`-prefixed names and owns the `Global\FlexNet Kernel` singleton
     /// so an unmodified FLEXCTL's `krnl()` sees "kernel already running" and runs as
-    /// a client instead of self-hosting one (verified: `flexnet.dll` kernel_init
-    /// `CreateMutexA` + `ERROR_ALREADY_EXISTS`). **legacy**
+    /// a client instead of self-hosting one (`CreateMutexA` answering
+    /// `ERROR_ALREADY_EXISTS`). **legacy**
     /// (`FLUX_FLEXAPI_PROFILE=legacy`) uses the bare 2000-build names.
     pub fn setup() -> Result<(Server, TraceNotify, RouteRegion, KernelEvents)> {
         let legacy = std::env::var("FLUX_FLEXAPI_PROFILE").as_deref() == Ok("legacy");

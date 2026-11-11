@@ -296,8 +296,8 @@ The Windows goal is **drop-in** — the operator keeps FlexNet's own control pan
 (`FLEXCTL.EXE` + its plugins), which run as **clients** against this shim, so the
 user changes nothing. FLEXCTL's `flexnet.dll krnl()` self-hosts a kernel unless one
 is already present; the presence test is a **single object** — a mutex
-**`Global\FlexNet Kernel`** (verified: `kernel_init` `CreateMutexA` +
-`ERROR_ALREADY_EXISTS`; no version handshake).
+**`Global\FlexNet Kernel`** (`CreateMutexA` answering `ERROR_ALREADY_EXISTS` means "a kernel is
+already running"; no version handshake).
 
 **Implemented:** on the **NT profile** (default) the server owns
 `Global\FlexNet Kernel` with a **null DACL** (so a SYSTEM service and the user's GUI
