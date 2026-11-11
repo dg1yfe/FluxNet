@@ -175,6 +175,8 @@ defmodule FluxChannel.IP.Gateway do
        vcs: %{},
        links: %{},
        queues: %{},
+       unrouted: %{},
+       icmp_buckets: %{},
        failed: %{},
        call: call,
        channels: Map.new(channels, &{&1.port_id, &1}),
@@ -190,6 +192,12 @@ defmodule FluxChannel.IP.Gateway do
          arp_answered: 0,
          icmp_sent: 0,
          no_route: 0,
+         unrouted_expired: 0,
+         forwarded: 0,
+         ttl_expired: 0,
+         loop_dropped: 0,
+         permanent_to_host: 0,
+         icmp_limited: 0,
          not_for_us: 0,
          bad: 0,
          vc_connects: 0,
@@ -255,7 +263,11 @@ defmodule FluxChannel.IP.Gateway do
            :vc_accept,
            :vc_retry,
            :vc_queue_max,
-           :vj_auto
+           :vj_auto,
+           :forwarding,
+           :deliver_from_permanent,
+           :icmp_rate,
+           :icmp_burst
          ]),
        vcs:
          for {{port, peer} = k, v} <- s.vcs do
@@ -328,15 +340,64 @@ defmodule FluxChannel.IP.Gateway do
     # original's MTU is 1500, fragmenting to 256 on air)
     ip = if s.ip.flexnet_identical, do: Packet.clear_df_only(ip), else: ip
 
-    with {:ok, h, _} <- Packet.parse(ip),
-         {:route, %{} = r} <- {:route, Routes.lookup(s.routes, h.dst)} do
-      if r.mode == :vc and connected?(h.protocol, s.ip.vc_mode),
-        do: vc_send(binary_part(ip, 0, h.total_length), r, s),
-        else: ui_send(ip, r, s)
-    else
-      {:route, nil} -> bump(s, no_route: 1)
+    case Packet.parse(ip) do
+      {:ok, h, _} -> route_out(binary_part(ip, 0, h.total_length), :host, s)
       _ -> bump(s, bad: 1)
     end
+  end
+
+  # Toward the radio, for the host's datagrams (`:host`), forwarded ones
+  # (`{port, call}`: the neighbour it came from) and our ICMP (`:local`): by the
+  # route table, UI or over a link; with no route (not even a default) it waits
+  # up to `vc_queue` seconds for one to be learned.
+  defp route_out(dgram, origin, s) do
+    {:ok, h, _} = Packet.parse(dgram)
+
+    case Routes.lookup(s.routes, h.dst) do
+      nil ->
+        put_unrouted(s, h.dst, dgram, origin) |> bump(no_route: 1)
+
+      r ->
+        if loop?(r, origin, s) do
+          # FluxNet: never back to the neighbour it came from (FD-15)
+          s |> bump(loop_dropped: 1) |> send_icmp(dgram, 3, 1)
+        else
+          if r.mode == :vc and connected?(h.protocol, s.ip.vc_mode),
+            do: vc_send(dgram, r, s),
+            else: ui_send(dgram, r, s)
+        end
+    end
+  end
+
+  defp loop?(_r, origin, _s) when origin in [:host, :local], do: false
+  defp loop?(_r, _origin, %{ip: %{flexnet_identical: true}}), do: false
+
+  defp loop?(r, {port, call}, _s), do: r.port == port and Address.to_string(r.via) == call
+
+  defp put_unrouted(s, dst, dgram, origin) do
+    item = {now(), dgram, origin}
+    %{s | unrouted: Map.update(s.unrouted, dst, [item], &(&1 ++ [item]))}
+  end
+
+  # Each pass: destinations that have a route now get their datagrams; those
+  # older than vc_queue are dropped, with ICMP 3/1 to their source (FluxNet;
+  # the original drops them silently).
+  defp service_unrouted(s) do
+    oldest = now() - s.ip.vc_queue * 1000
+
+    Enum.reduce(s.unrouted, %{s | unrouted: %{}}, fn {dst, items}, s ->
+      if Routes.lookup(s.routes, dst) do
+        Enum.reduce(items, s, fn {_, d, o}, s -> route_out(d, o, s) end)
+      else
+        {keep, old} = Enum.split_with(items, fn {at, _, _} -> at >= oldest end)
+        s = if keep == [], do: s, else: put_in(s.unrouted[dst], keep)
+
+        Enum.reduce(old, s, fn {_, d, _}, s ->
+          s = bump(s, unrouted_expired: 1)
+          if s.ip.flexnet_identical, do: s, else: send_icmp(s, d, 3, 1)
+        end)
+      end
+    end)
   end
 
   # What a vc route carries over its link: TCP (FlexNet/32), everything, or
@@ -354,27 +415,47 @@ defmodule FluxChannel.IP.Gateway do
         bump(s, to_radio: 1, fragments: if(length(frags) > 1, do: length(frags), else: 0))
 
       {:error, :df} ->
-        icmp_to_host(ip, 3, 4, <<0::16, @mtu_ax25::16>>, s)
+        send_icmp(s, ip, 3, 4, <<0::16, @mtu_ax25::16>>)
 
       {:error, _} ->
         bump(s, bad: 1)
     end
   end
 
-  # The ICMP error comes from the datagram's destination: the host drops
-  # packets that claim one of its own addresses as their source (Linux takes
-  # them for martians), and the radio side has no address of its own.
-  defp icmp_to_host(original, type, code, rest, s) do
-    src =
-      case Packet.parse(original) do
-        {:ok, h, _} -> h.dst
-        _ -> 0
-      end
-
-    case Packet.icmp_error(original, type, code, src, rest) do
-      nil -> s
-      icmp -> s |> to_tun(icmp) |> bump(icmp_sent: 1)
+  # An ICMP error about `original`, to its source: to the host (from the
+  # datagram's destination: the host drops packets that claim one of its own
+  # addresses as their source) or over the radio (from the host's address, like
+  # the original), in the original's form (TTL 32, TOS and ID copied, up to 256
+  # bytes quoted), rate-limited per destination (FD-15).
+  defp send_icmp(s, original, type, code, rest \\ <<0::32>>) do
+    with {:ok, h, _} <- Packet.parse(original),
+         [host | _] <- s.ip.addresses,
+         to_host? = h.src in s.ip.addresses,
+         src = if(to_host?, do: h.dst, else: host),
+         opts = [ttl: 32, copy_id: true, copy_tos: true, rfc1812: not s.ip.flexnet_identical],
+         icmp when is_binary(icmp) <-
+           Packet.icmp_error(original, type, code, src, rest, 256, opts),
+         {:ok, s} <- icmp_token(s, h.src) do
+      s = bump(s, icmp_sent: 1)
+      if to_host?, do: to_tun(s, icmp), else: route_out(icmp, :local, s)
+    else
+      {:limited, s} -> bump(s, icmp_limited: 1)
+      _ -> s
     end
+  end
+
+  # A token bucket per destination: icmp_rate per second, up to icmp_burst.
+  defp icmp_token(%{ip: %{icmp_rate: rate}} = s, _dst) when rate == 0, do: {:ok, s}
+
+  defp icmp_token(s, dst) do
+    t = now()
+    burst = s.ip.icmp_burst
+    {tokens, last} = Map.get(s.icmp_buckets, dst, {burst * 1.0, t})
+    tokens = min(burst * 1.0, tokens + (t - last) / 1000 * s.ip.icmp_rate)
+
+    if tokens >= 1,
+      do: {:ok, put_in(s.icmp_buckets[dst], {tokens - 1, t})},
+      else: {:limited, put_in(s.icmp_buckets[dst], {tokens, t})}
   end
 
   defp send_ui(info, pid, via, digis, port, s) do
@@ -414,7 +495,7 @@ defmodule FluxChannel.IP.Gateway do
 
   defp ip_from_radio(f, port, s) do
     s = learn(s, src_ip(f.info), plain(f.src), reply_path(f), port, :ui)
-    deliver(f.info, s)
+    deliver(f.info, {port, Address.to_string(plain(f.src))}, s)
   end
 
   defp src_ip(dgram) do
@@ -424,21 +505,51 @@ defmodule FluxChannel.IP.Gateway do
     end
   end
 
-  # A received datagram (from UI or a VC): to the host if it is for one of its
-  # addresses, else dropped (no forwarding yet).
-  defp deliver(dgram, s) do
+  # A received datagram (from UI or a VC, `from` = {port, call} of the
+  # neighbour): to the host if it is for one of its addresses; forwarded when
+  # forwarding is on and the destination is inside [[ip.routed]]; else to the
+  # host if deliver_from_permanent and the sender has a configured route; else
+  # dropped.
+  defp deliver(dgram, from, s) do
     case Packet.parse(dgram) do
       {:ok, h, _} ->
         s = bump(s, from_radio: 1)
+        dgram = binary_part(dgram, 0, h.total_length)
 
-        if h.dst in s.ip.addresses do
-          s |> to_tun(binary_part(dgram, 0, h.total_length)) |> bump(to_host: 1)
-        else
-          bump(s, not_for_us: 1)
+        cond do
+          s.ip.addresses == [] ->
+            bump(s, not_for_us: 1)
+
+          h.dst in s.ip.addresses ->
+            s |> to_tun(dgram) |> bump(to_host: 1)
+
+          s.ip.forwarding and Enum.any?(s.ip.routed, &Prefix.member?(&1.prefix, h.dst)) ->
+            forward(dgram, from, s)
+
+          s.ip.deliver_from_permanent and permanent?(s, h.src) ->
+            s |> to_tun(dgram) |> bump(to_host: 1, permanent_to_host: 1)
+
+          true ->
+            bump(s, not_for_us: 1)
         end
 
       {:error, _} ->
         bump(s, bad: 1)
+    end
+  end
+
+  defp forward(dgram, from, s) do
+    case Packet.decrement_ttl(dgram) do
+      {:ok, d} -> route_out(d, from, bump(s, forwarded: 1))
+      :expired -> s |> bump(ttl_expired: 1) |> send_icmp(dgram, 11, 0)
+    end
+  end
+
+  # The sender's address is covered by a configured route other than the default.
+  defp permanent?(s, ip) do
+    case Routes.lookup(s.routes, ip) do
+      %{kind: :static, prefix: {_, len}} when len > 0 -> true
+      _ -> false
     end
   end
 
@@ -807,7 +918,7 @@ defmodule FluxChannel.IP.Gateway do
     {port, _} = key
     s = put_in(s.vcs[key], v)
     s = learn(s, src_ip(dgram), peer, v.path, port, :vc)
-    deliver(dgram, s)
+    deliver(dgram, key, s)
   end
 
   defp drop_vc(key, v, s) do
@@ -828,7 +939,7 @@ defmodule FluxChannel.IP.Gateway do
   defp tick(s) do
     t = now()
     idle = s.ip.vc_idle * 1000
-    s = age_queues(s)
+    s = s |> age_queues() |> service_unrouted()
 
     s =
       Enum.reduce(s.queues, s, fn {_dest, q}, s ->

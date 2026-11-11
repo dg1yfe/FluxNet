@@ -77,7 +77,7 @@ defmodule FluxChannel.IP.GatewayTest do
     routes = Gateway.info(s.gwb).routes
     assert [%{dest: "44.0.0.1/32", via: "N0AAA-10", kind: :learned}] = routes
     i = Gateway.info(s.gwa)
-    assert i.routed == [] and i.settings.vc_max == 100 and i.settings.mtu == 576
+    assert length(i.routed) == 2 and i.settings.vc_max == 100 and i.settings.mtu == 576
   end
 
   test "a big datagram goes as RFC 791 fragments of at most 256 bytes; the host gets them as they are",

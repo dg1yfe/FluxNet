@@ -23,7 +23,7 @@ defmodule FluxWeb.IpLiveTest do
     assert html =~ "44.130.20.78/32" and html =~ "DB0TTM" and html =~ "learned"
     assert html =~ "0.0.0.0/0"
     assert html =~ "44.128.0.0/10"
-    assert html =~ "no forwarding"
+    assert html =~ "forwards nowhere"
     assert html =~ "vc_connects"
     assert html =~ "vc_idle"
     send(view.pid, :refresh)

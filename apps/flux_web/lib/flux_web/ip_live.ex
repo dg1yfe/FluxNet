@@ -119,7 +119,7 @@ defmodule FluxWeb.IpLive do
           </tbody>
         </table>
 
-        <h2>Routed table</h2>
+        <h2>Forwarding scope ([[ip.routed]])</h2>
         <table>
           <thead>
             <tr><th>Prefix</th><th>Note</th></tr>
@@ -129,7 +129,7 @@ defmodule FluxWeb.IpLive do
               <td>{l.prefix}</td>
               <td>{note(l.note)}</td>
             </tr>
-            <tr :if={@ip.routed == []}><td colspan="2" class="empty">no forwarding</td></tr>
+            <tr :if={@ip.routed == []}><td colspan="2" class="empty">forwards nowhere</td></tr>
           </tbody>
         </table>
 
