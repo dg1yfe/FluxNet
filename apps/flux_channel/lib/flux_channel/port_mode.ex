@@ -112,6 +112,32 @@ defmodule FluxChannel.PortMode do
     ArgumentError -> :ok
   end
 
+  @doc "Count one frame sent (`:tx`) or received (`:rx`) on the caller's channel."
+  def count(dir) do
+    pos = if dir == :tx, do: 2, else: 3
+    :ets.update_counter(@table, {self(), :frames}, {pos, 1}, {{self(), :frames}, 0, 0})
+    :ok
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc "`{sent, received}` frames on the channel so far."
+  def frames(name) when is_atom(name) do
+    case Process.whereis(name) do
+      nil -> {0, 0}
+      pid -> frames(pid)
+    end
+  end
+
+  def frames(channel) do
+    case :ets.lookup(@table, {channel, :frames}) do
+      [{_, s, r}] -> {s, r}
+      [] -> {0, 0}
+    end
+  rescue
+    ArgumentError -> {0, 0}
+  end
+
   @doc "May the channel (the caller, by default) take received frames?"
   def rx?(channel \\ self()), do: not M.set?(get(channel), M.off())
 
@@ -162,6 +188,7 @@ defmodule FluxChannel.PortMode do
   def handle_info({:DOWN, _, :process, pid, _}, watched) do
     :ets.delete(@table, pid)
     :ets.delete(@table, {pid, :l1})
+    :ets.delete(@table, {pid, :frames})
     {:noreply, MapSet.delete(watched, pid)}
   end
 end

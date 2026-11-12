@@ -185,10 +185,10 @@ defmodule FluxChannel.PortModeTest do
     send(rf, {:l1, 0x30})
     assert_receive :ready
 
-    assert {[{:ch_state, 1, 0x30}], st} =
-             FluxChannel.FlexApi.LinkBackend.handle_info(:ch_poll, st)
-
-    assert {[], _} = FluxChannel.FlexApi.LinkBackend.handle_info(:ch_poll, st)
+    ch_states = fn {pushes, st} -> {for({:ch_state, _, _} = p <- pushes, do: p), st} end
+    poll = fn st -> ch_states.(FluxChannel.FlexApi.LinkBackend.handle_info(:ch_poll, st)) end
+    assert {[{:ch_state, 1, 0x30}], st} = poll.(st)
+    assert {[], _} = poll.(st)
   end
 
   test "FlexNet-API: set_chmode reaches the port; ax_init reports the word" do

@@ -37,6 +37,13 @@ defmodule FluxChannel.FlexApi.Gateway do
     profile = Keyword.get(opts, :profile, "legacy")
     env = [{~c"FLUX_FLEXAPI_PROFILE", String.to_charlist(profile)}]
 
+    # [flexapi] identical_strings: the shim answers the version and ident
+    # queries with the original's texts.
+    env =
+      if Keyword.get(opts, :identical_strings, false),
+        do: [{~c"FLUX_FLEXAPI_STRINGS", ~c"original"} | env],
+        else: env
+
     port =
       Port.open(
         {:spawn_executable, exe},

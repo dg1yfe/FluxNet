@@ -640,7 +640,8 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
 
     assert Enum.any?(1..100, fn _ ->
              Process.sleep(20)
-             File.read(out) == {:ok, framed}
+             # the start-up pushes come first (later ones: state polls)
+             match?({:ok, <<^framed::binary-size(byte_size(framed)), _::binary>>}, File.read(out))
            end),
            "sent before any client could ax_init: #{inspect(File.read(out))}"
 

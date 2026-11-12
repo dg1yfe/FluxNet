@@ -86,8 +86,10 @@ defmodule FluxChannel.FlexApi.LinkBackend do
        qso_pid: %{},
        links: %{},
        monitoring: false,
-       # the last ch_state value pushed per port
-       ch_states: %{}
+       # the last ch_state value pushed per port, frame counts, link stats
+       ch_states: %{},
+       ch_frames: %{},
+       link_stats: %{}
      }
      |> start_taps()
      |> tap(fn _ -> Process.send_after(self(), :ch_poll, @ch_poll_ms) end)}
@@ -701,10 +703,47 @@ defmodule FluxChannel.FlexApi.LinkBackend do
 
   def handle_info(:ch_poll, state) do
     Process.send_after(self(), :ch_poll, @ch_poll_ms)
-    ch_state_pushes(state)
+    {a, state} = ch_state_pushes(state)
+    {b, state} = ch_frame_pushes(state)
+    {c, state} = link_stats_pushes(state)
+    {a ++ b ++ c, state}
   end
 
   def handle_info(_msg, state), do: {[], state}
+
+  # Each port's frame counts (get_stat), when they change.
+  defp ch_frame_pushes(state) do
+    now =
+      for {id, {_mod, ch}} <- state.ports, into: %{}, do: {id, FluxChannel.PortMode.frames(ch)}
+
+    pushes =
+      for {id, {s, r}} <- now, Map.get(state.ch_frames, id) != {s, r}, do: {:ch_frames, id, s, r}
+
+    {pushes, %{state | ch_frames: now}}
+  end
+
+  # Each linked QSO's retry count and SRTT (l2_stat 3/4/7), when they change.
+  defp link_stats_pushes(state) do
+    now =
+      for {link, qso} <- state.links, into: %{} do
+        stats =
+          try do
+            {retries, srtt_ms} = Link.stats(link)
+            {retries, div(srtt_ms, 100)}
+          catch
+            :exit, _ -> nil
+          end
+
+        {qso, stats}
+      end
+
+    pushes =
+      for {qso, {r, t} = v} <- now,
+          Map.get(state.link_stats, qso) != v,
+          do: {:link_stats, qso, r, t}
+
+    {pushes, %{state | link_stats: now}}
+  end
 
   # Map an L3 route to an axroute record tuple. `:local` next-hop → local port 0;
   # cost (RTT units) is clamped into the single metric byte.

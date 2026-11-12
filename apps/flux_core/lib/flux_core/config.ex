@@ -143,6 +143,8 @@ defmodule FluxCore.Config do
             flexapi_executable: nil,
             # "legacy" | "nt" (validated by FluxStation; see sidecar/flux_flexapi README)
             flexapi_profile: "legacy",
+            # [flexapi] identical_strings: the original's version/ident texts
+            flexapi_identical_strings: false,
             paclen: 256,
             # [ip] (FluxCore.IP.Config), nil without the section
             ip: nil,
@@ -252,6 +254,7 @@ defmodule FluxCore.Config do
         flexapi: Map.has_key?(map, "flexapi"),
         flexapi_executable: get(flexapi, "executable", d.flexapi_executable),
         flexapi_profile: get(flexapi, "profile", d.flexapi_profile),
+        flexapi_identical_strings: get(flexapi, "identical_strings", false) == true,
         ip: FluxCore.IP.Config.parse(Map.get(map, "ip")),
         data_dir: get(map, "data_dir", d.data_dir)
       }

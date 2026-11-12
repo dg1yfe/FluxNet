@@ -223,6 +223,28 @@ defmodule FluxStationTest do
     end
 
     @tag :tmp_dir
+    test "identical_strings reaches the Gateway and names AXUDP ports as the original", %{
+      tmp_dir: dir
+    } do
+      assert [{_, opts}] = FluxStation.flexapi_specs(shim_config(dir, %{}))
+      refute opts[:identical_strings]
+
+      exe = Path.join(dir, "flux_flexapi")
+      File.write!(exe, "")
+
+      c =
+        Config.from_map(%{
+          "mycall" => "N0CALL",
+          "flexapi" => %{"executable" => exe, "identical_strings" => true},
+          "port" => [%{"type" => "axudp", "port" => 0}, %{"type" => "tcp"}]
+        })
+
+      assert [{_, opts}] = FluxStation.flexapi_specs(c)
+      assert opts[:identical_strings]
+      assert Enum.map(opts[:backend_opts][:channels], & &1.ident) == ["AXIP UDP", "KISS TCP"]
+    end
+
+    @tag :tmp_dir
     test "profile defaults to legacy and is case-insensitive", %{tmp_dir: dir} do
       assert [{_, opts}] = FluxStation.flexapi_specs(shim_config(dir, %{}))
       assert opts[:profile] == "legacy"

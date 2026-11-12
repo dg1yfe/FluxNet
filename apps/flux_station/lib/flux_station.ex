@@ -233,6 +233,16 @@ defmodule FluxStation do
   # own ident, a driver name without host or port: measured "AXIP UDP" for
   # axip.dll (oracle stage 1, analysis vector measured.get_ident_0). FluxNet's
   # follow that style: the transport's name. Public for tests.
+  # The shim's channels; with identical_strings an AXUDP port is named as the
+  # original's driver ("AXIP UDP").
+  defp flexapi_channels(%Config{flexapi_identical_strings: true} = c) do
+    for ch <- node_channels(c) do
+      if ch.mod == AXUDP, do: %{ch | ident: "AXIP UDP"}, else: ch
+    end
+  end
+
+  defp flexapi_channels(c), do: node_channels(c)
+
   def port_ident(p) do
     text =
       case p.transport do
@@ -336,7 +346,7 @@ defmodule FluxStation do
           backend_opts: [
             # All ports: the shim routes each connect/UI to the channel the app
             # selected in the FRAME descriptor's port byte — like the original kernel.
-            channels: node_channels(c),
+            channels: flexapi_channels(c),
             local: c.mycall,
             # Further own calls a FlexNet app may connect as (any SSID).
             calls: Enum.reject([c.node_call], &is_nil/1),
@@ -347,6 +357,7 @@ defmodule FluxStation do
           ],
           route_refresh_ms: if(router, do: 5_000, else: nil),
           profile: profile,
+          identical_strings: c.flexapi_identical_strings,
           name: @flexapi
         }
       ]

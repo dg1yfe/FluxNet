@@ -61,6 +61,8 @@ defmodule FluxChannel.Monitor do
   @doc "Fan a received (already-decoded) frame out to this channel's subscribers."
   @spec rx(Frame.t()) :: :ok
   def rx(%Frame{} = frame) do
+    FluxChannel.PortMode.count(:rx)
+
     Registry.dispatch(@registry, self(), fn subs ->
       Enum.each(subs, fn {_owner, pid} -> send(pid, {:ax25_monitor, frame}) end)
     end)
@@ -72,6 +74,8 @@ defmodule FluxChannel.Monitor do
   """
   @spec tx(binary()) :: :ok
   def tx(ax25) when is_binary(ax25) do
+    FluxChannel.PortMode.count(:tx)
+
     case Registry.lookup(@registry, self()) do
       [] ->
         :ok

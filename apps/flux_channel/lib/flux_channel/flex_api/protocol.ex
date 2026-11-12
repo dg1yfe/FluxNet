@@ -44,6 +44,10 @@ defmodule FluxChannel.FlexApi.Protocol do
   @p_tx_status 0x89
   # CH_MODE = {u8 chan; u16 mode LE}: the port mode word get_chmode answers
   @p_ch_mode 0x8A
+  # CH_FRAMES = {u8 chan; u32 sent LE; u32 received LE}
+  @p_ch_frames 0x8B
+  # LINK_STATS = {u16 qso LE; u8 retries; u16 srtt_ticks LE}
+  @p_link_stats 0x8C
 
   @typedoc "A decoded action from the sidecar."
   @type action ::
@@ -71,6 +75,9 @@ defmodule FluxChannel.FlexApi.Protocol do
           | {:monitor, port :: byte(), :rx | :tx, ax25 :: binary()}
           | {:ident, chan :: byte(), text :: binary()}
           | {:ch_mode, chan :: byte(), mode :: non_neg_integer()}
+          | {:ch_frames, chan :: byte(), sent :: non_neg_integer(), recv :: non_neg_integer()}
+          | {:link_stats, qso :: non_neg_integer(), retries :: non_neg_integer(),
+             srtt_ticks :: non_neg_integer()}
           | {:rx_frame, port :: byte(), ax25 :: binary()}
           | {:incoming, ref :: non_neg_integer(), port :: byte(), ax25 :: binary()}
           | :ready
@@ -163,6 +170,12 @@ defmodule FluxChannel.FlexApi.Protocol do
   # IDENT = {u8 chan; ascii text; NUL}: what get_ident (0x25) answers for chan.
   def encode_push({:ident, chan, text}), do: <<@p_ident, chan, text::binary, 0>>
   def encode_push({:ch_mode, chan, mode}), do: <<@p_ch_mode, chan, mode::little-16>>
+
+  def encode_push({:ch_frames, chan, sent, recv}),
+    do: <<@p_ch_frames, chan, sent::little-32, recv::little-32>>
+
+  def encode_push({:link_stats, qso, retries, srtt_ticks}),
+    do: <<@p_link_stats, qso::little-16, min(retries, 255), min(srtt_ticks, 0xFFFF)::little-16>>
 
   def encode_push({:monitor, port, dir, data}),
     do: <<@p_monitor, port, if(dir == :tx, do: 1, else: 0), data::binary>>

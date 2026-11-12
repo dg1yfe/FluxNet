@@ -140,6 +140,9 @@ defmodule FluxCore.L2.Link do
   @doc "The link's current smoothed round-trip time (SRTT) in milliseconds."
   def srtt(link), do: :gen_statem.call(link, :srtt)
 
+  @doc "`{retries, srtt_ms}`: the link's current retry count and smoothed RTT."
+  def stats(link), do: :gen_statem.call(link, :stats)
+
   # ---- gen_statem --------------------------------------------------------------
   @impl true
   def callback_mode, do: :state_functions
@@ -216,6 +219,9 @@ defmodule FluxCore.L2.Link do
   def disconnected({:call, from}, :srtt, data),
     do: {:keep_state, data, [{:reply, from, data.srtt}]}
 
+  def disconnected({:call, from}, :stats, data),
+    do: {:keep_state, data, [{:reply, from, {data.retries, data.srtt}}]}
+
   def disconnected(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
     do: owner_gone(data, false)
 
@@ -269,6 +275,9 @@ defmodule FluxCore.L2.Link do
   def awaiting_connection({:call, from}, :srtt, data),
     do: {:keep_state, data, [{:reply, from, data.srtt}]}
 
+  def awaiting_connection({:call, from}, :stats, data),
+    do: {:keep_state, data, [{:reply, from, {data.retries, data.srtt}}]}
+
   def awaiting_connection(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
     do: owner_gone(data, false)
 
@@ -316,6 +325,9 @@ defmodule FluxCore.L2.Link do
 
   def connected({:call, from}, :srtt, data),
     do: {:keep_state, data, [{:reply, from, data.srtt}]}
+
+  def connected({:call, from}, :stats, data),
+    do: {:keep_state, data, [{:reply, from, {data.retries, data.srtt}}]}
 
   def connected(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
     do: owner_gone(data, true)
@@ -366,6 +378,9 @@ defmodule FluxCore.L2.Link do
   def timer_recovery({:call, from}, :srtt, data),
     do: {:keep_state, data, [{:reply, from, data.srtt}]}
 
+  def timer_recovery({:call, from}, :stats, data),
+    do: {:keep_state, data, [{:reply, from, {data.retries, data.srtt}}]}
+
   def timer_recovery(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
     do: owner_gone(data, true)
 
@@ -406,6 +421,9 @@ defmodule FluxCore.L2.Link do
 
   def awaiting_release({:call, from}, :srtt, data),
     do: {:keep_state, data, [{:reply, from, data.srtt}]}
+
+  def awaiting_release({:call, from}, :stats, data),
+    do: {:keep_state, data, [{:reply, from, {data.retries, data.srtt}}]}
 
   def awaiting_release(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
     do: owner_gone(data, false)

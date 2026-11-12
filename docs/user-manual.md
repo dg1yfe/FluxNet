@@ -972,6 +972,16 @@ profile = "legacy"
 Going back to the service later, set `profile = "nt"` again (or let the installer do it by ticking
 "Run as a Windows service").
 
+**Version and ident texts.** By default the shim answers FlexNet's version queries with FluxNet's
+own texts. `identical_strings = true` makes it answer exactly as FlexNet/32 does, for programs
+that show or compare them: kernel version `3.3g` (`3.3g (WIN32)` with `profile = "legacy"`), an
+AXUDP port's ident `AXIP UDP` and driver version `0.3` (`0.1` legacy), channel 15 `LOOP` /
+`3.3g:4`, channel 16 `APPL`. Other port types keep FluxNet's names.
+```toml
+[flexapi]
+identical_strings = true
+```
+
 Installer details, including the VirtualStore and `Home` handling: [`dist/README.md`](../dist/README.md)
 ("Upgrading: the FlexNet-API shim and the service").
 
