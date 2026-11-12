@@ -26,6 +26,10 @@ defmodule FluxCore.Config.Port do
             duplex: false,
             baud: nil,
             channel_access: nil,
+            # FlexNet's port mode word (FluxCore.PortMode), from `port_mode`
+            # letters; `duplex` and `crc = "rmnc"` set its d and c bits too.
+            port_mode: 0,
+            warnings: [],
             # type = "as296": %{mode, txd9600, txd4800, txd1200, pid, usb_serial,
             # hid_path, executable, refuse_on_flexnet}
             as296: nil
@@ -107,6 +111,7 @@ defmodule FluxCore.Config do
   `FluxChannel.ChannelAccess`): `duplex = true` skips carrier sense;
   `channel_access = "none"` turns it off for the port.
   """
+  import Bitwise, only: [|||: 2]
 
   alias FluxCore.Config.Port
 
@@ -309,6 +314,31 @@ defmodule FluxCore.Config do
     d = %Port{}
     serial = get(pm, "serial", d.serial)
 
+    pm
+    |> port_fields(d, serial, i)
+    |> with_port_mode(get(pm, "port_mode", nil))
+  end
+
+  # port_mode letters and the duplex / crc keys agree: either turns d / c on.
+  defp with_port_mode(%Port{} = p, letters) do
+    {word, warnings} = FluxCore.PortMode.parse(letters)
+    word = if p.duplex, do: word ||| FluxCore.PortMode.duplex(), else: word
+    word = if p.kiss_crc == :rmnc, do: word ||| FluxCore.PortMode.rmnc_crc(), else: word
+    duplex = FluxCore.PortMode.set?(word, FluxCore.PortMode.duplex())
+
+    crc =
+      if FluxCore.PortMode.set?(word, FluxCore.PortMode.rmnc_crc()), do: :rmnc, else: p.kiss_crc
+
+    %{
+      p
+      | port_mode: word,
+        duplex: duplex,
+        kiss_crc: crc,
+        warnings: Enum.map(warnings, &"[[port]] #{p.id}: #{&1}")
+    }
+  end
+
+  defp port_fields(pm, d, serial, i) do
     %Port{
       id: get(pm, "id", i),
       name: get(pm, "name", d.name),

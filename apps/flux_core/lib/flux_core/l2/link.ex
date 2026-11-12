@@ -122,6 +122,13 @@ defmodule FluxCore.L2.Link do
   def abort(link), do: :gen_statem.cast(link, :abort)
 
   @doc """
+  Refuse the peer (a connected link only): send `text` as one I-frame (PID
+  0xF0) if our path has no digipeater, then DISC once everything queued is
+  acknowledged. The owner sees only the disconnect. Port mode `u` uses it.
+  """
+  def refuse(link, text) when is_binary(text), do: :gen_statem.cast(link, {:refuse, text})
+
+  @doc """
   Release the link locally and stop it: no frame is sent, the peer is not told
   (FlexNet `l2_bef` func 6). Returns once the link has stopped.
   """
@@ -288,6 +295,11 @@ defmodule FluxCore.L2.Link do
 
   def connected(:cast, {:disconnect, :flush}, data),
     do: maybe_release({:keep_state, %{data | release_pending: true}, []})
+
+  def connected(:cast, {:refuse, text}, data) do
+    send_text = if data.path == [], do: [{:next_event, :cast, {:send, text, 0xF0}}], else: []
+    {:keep_state, data, send_text ++ [{:next_event, :cast, {:disconnect, :flush}}]}
+  end
 
   def connected(:cast, {:disconnect, :discard}, data),
     do: connected(:cast, :disconnect, discard_tx(data))
