@@ -619,11 +619,12 @@ Unknown letters are ignored with a warning.
   The first connect to a master goes out normally.
 - The 1 s exit is FlexNet/32's; some DAMA references recommend 240 s.
 
-What is not yet as the original: on KISS serial, 6PACK and AS296 ports DAMA frames still go
-through channel access's backoff (the original sends a poll and a slave's answer at once), and
-the master's poll timer does not pause while the channel is busy. Two details are FluxNet's
-reading until they are measured: digipeated frames are not marked, and DISC keeps its P bit in
-slave mode.
+On KISS serial, 6PACK and AS296 ports a master's poll and a slave's answer go out at once,
+without channel access's backoff; other frames keep it. The master's poll timer stands still
+while the channel is busy (DCD, PTT, receiving). The timings that depend on the modem speed (T1,
+the idle poll interval) use the port's channel-access scale; on AXUDP, AXIP and KISS over TCP it
+is 0. Two details are FluxNet's reading until they are measured: digipeated frames are not
+marked, and DISC keeps its P bit in slave mode.
 
 ### 5.7 IP over AX.25 (TCP/IP over the radio)
 

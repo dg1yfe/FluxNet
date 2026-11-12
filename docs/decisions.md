@@ -364,9 +364,9 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
 - **Consequences:**
   - Frames a slave port held go out before the poll's answer. They carry the N(R) they were
     built with; they stay in order, so the master sees no N(R) going back.
-  - Not modelled yet:
-    - DAMA frames skipping channel access's backoff on serial ports;
-    - the master's poll timer pausing while the channel is busy;
-    - `scale`, which is 0 everywhere (the UDP value).
+  - On ports with channel access, a DAMA burst (the master's poll, a slave's answer) skips the
+    CSMA backoff (`ChannelAccess.dama_now/4`); the master's poll timer stands still while
+    channel access reports DCD, PTT or RX; `scale` is the port's channel-access scale (the
+    driver's, not halved for duplex: _inferred_), 0 without channel access.
   - User manual §5.6.1; compatibility rows for `m` and the slave.
 
