@@ -198,6 +198,8 @@ defmodule FluxChannel.IP.Gateway do
          icmp_sent: 0,
          no_route: 0,
          unrouted_expired: 0,
+         oversize_dropped: 0,
+         host_source_dropped: 0,
          forwarded: 0,
          ttl_expired: 0,
          loop_dropped: 0,
@@ -270,6 +272,7 @@ defmodule FluxChannel.IP.Gateway do
            :vc_queue_max,
            :vj_auto,
            :forwarding,
+           :host_source_check,
            :deliver_from_permanent,
            :icmp_rate,
            :icmp_burst
@@ -346,8 +349,14 @@ defmodule FluxChannel.IP.Gateway do
     ip = if s.ip.flexnet_identical, do: Packet.clear_df_only(ip), else: ip
 
     case Packet.parse(ip) do
-      {:ok, h, _} -> route_out(binary_part(ip, 0, h.total_length), :host, s)
-      _ -> bump(s, bad: 1)
+      {:ok, h, _} ->
+        # host_source_check: only the host's own addresses go on air (FD-15)
+        if s.ip.host_source_check and h.src not in s.ip.addresses,
+          do: bump(s, host_source_dropped: 1),
+          else: route_out(binary_part(ip, 0, h.total_length), :host, s)
+
+      _ ->
+        bump(s, bad: 1)
     end
   end
 
@@ -420,7 +429,9 @@ defmodule FluxChannel.IP.Gateway do
         bump(s, to_radio: 1, fragments: if(length(frags) > 1, do: length(frags), else: 0))
 
       {:error, :df} ->
-        send_icmp(s, ip, 3, 4, <<0::16, @mtu_ax25::16>>)
+        # the next-hop MTU (RFC 1191); the original leaves the field 0
+        mtu = if s.ip.flexnet_identical, do: 0, else: @mtu_ax25
+        send_icmp(s, ip, 3, 4, <<0::16, mtu::16>>)
 
       {:error, _} ->
         bump(s, bad: 1)
@@ -475,6 +486,13 @@ defmodule FluxChannel.IP.Gateway do
   end
 
   # ---- radio -> host -------------------------------------------------------------
+  # More than 300 info bytes: dropped silently, as the original does with any
+  # frame (no reply, no ICMP).
+  @max_info 300
+
+  defp from_radio(%Frame{info: info}, _port, s) when byte_size(info) > @max_info,
+    do: bump(s, oversize_dropped: 1)
+
   defp from_radio(%Frame{pid: pid} = f, port, s) when pid in [@pid_ip, @pid_arp] do
     if arrived?(f) and for_us?(f, pid, s) do
       case pid do
@@ -568,7 +586,7 @@ defmodule FluxChannel.IP.Gateway do
             s
 
           reply ->
-            send_ui(ARP.encode(reply), @pid_arp, f.src, reply_path(f), port, s)
+            send_ui(arp_encode(reply, s), @pid_arp, f.src, reply_path(f), port, s)
             bump(s, arp_answered: 1)
         end
 
@@ -576,6 +594,10 @@ defmodule FluxChannel.IP.Gateway do
         bump(s, bad: 1)
     end
   end
+
+  # The reply's target hardware address: the requester's call (FluxNet,
+  # FD-15); zeros with flexnet_identical (the original leaves it unwritten).
+  defp arp_encode(reply, s), do: ARP.encode(reply, tha_zero: s.ip.flexnet_identical)
 
   defp learn(s, nil, _via, _path, _port, _mode), do: s
 
@@ -622,7 +644,7 @@ defmodule FluxChannel.IP.Gateway do
         case open_link(port, via, digis, s) do
           {:ok, link, s} ->
             Link.connect(link)
-            v = new_vc(link, :connecting, digis)
+            v = new_vc(link, :connecting, digis, route_vj?(s, via))
 
             %{s | vcs: Map.put(s.vcs, key, v), links: Map.put(s.links, link, key)}
             |> bump(vc_connects: 1)
@@ -695,9 +717,16 @@ defmodule FluxChannel.IP.Gateway do
       |> Enum.map(&length(&1.items))
       |> Enum.sum()
 
-  defp new_vc(link, state, path),
+  # VJ for a link is fixed when the link is made, from the routes to that
+  # station then (a later route change does not reach a live link; the
+  # original behaves so); VJ from the peer can still switch it on (vj_auto).
+  defp route_vj?(s, via),
+    do: Enum.any?(Routes.entries(s.routes), &(&1.vj and Address.same?(&1.via, via)))
+
+  defp new_vc(link, state, path, vj_route),
     do: %{
       link: link,
+      vj_route: vj_route,
       state: state,
       last: now(),
       path: path,
@@ -737,8 +766,8 @@ defmodule FluxChannel.IP.Gateway do
   # current; it compresses only when the gate is open), then as
   # I-fields of at most 256 bytes (0x08 segments of the compressed bytes if
   # longer).
-  defp vc_tx(v, dgram, route_vj, s) do
-    on? = route_vj == true or (s.ip.vj_auto and v.vj_peer)
+  defp vc_tx(v, dgram, _route_vj, s) do
+    on? = v.vj_route or (s.ip.vj_auto and v.vj_peer)
     drop = [drop_retransmissions: s.ip.flexnet_identical]
 
     case VJEncode.compress(v.vjtx, dgram, on?, now(), s.ip.addresses, drop) do
@@ -773,7 +802,7 @@ defmodule FluxChannel.IP.Gateway do
           {:ok, link, s} ->
             # The link answers the SABM itself (UA, path from the SABM's digis).
             Link.deliver(link, Frame.encode(f))
-            v = new_vc(link, :connecting, reply_path(f))
+            v = new_vc(link, :connecting, reply_path(f), route_vj?(s, plain(f.src)))
             %{s | vcs: Map.put(s.vcs, key, v), links: Map.put(s.links, link, key)}
 
           :error ->
@@ -831,6 +860,9 @@ defmodule FluxChannel.IP.Gateway do
   defp vc_event(key, v, {:data, info, _pid}, s)
        when byte_size(info) == 0 or byte_size(info) >= 1515,
        do: put_in(s.vcs[key], %{v | last: now(), seg: Segment.new_rx()})
+
+  defp vc_event(_key, _v, {:data, info, _pid}, s) when byte_size(info) > @max_info,
+    do: bump(s, oversize_dropped: 1)
 
   defp vc_event(key, v, {:data, info, pid}, s) do
     v = %{v | last: now()}
@@ -895,7 +927,7 @@ defmodule FluxChannel.IP.Gateway do
             s
 
           reply ->
-            Link.send_data(v.link, ARP.encode(reply), @pid_arp)
+            Link.send_data(v.link, arp_encode(reply, s), @pid_arp)
             bump(s, arp_answered: 1)
         end
 

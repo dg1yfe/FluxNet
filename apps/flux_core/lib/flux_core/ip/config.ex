@@ -22,6 +22,7 @@ defmodule FluxCore.IP.Config do
       vc_queue_max = 0                  # FluxNet: datagrams per destination queue (0: no cap)
       vj_auto   = false                 # compress toward a peer once its VJ decodes (FlexNet/32 does)
       forwarding = false                # forward radio -> radio inside [[ip.routed]]
+      host_source_check = true          # only the host's own addresses go on air (identical: off)
       deliver_from_permanent = false    # not forwarded, but the sender has a configured
                                         #   route: hand it to the host (as FlexNet/32)
       icmp_rate  = 1                    # ICMP errors per second per destination (0: no limit;
@@ -75,6 +76,7 @@ defmodule FluxCore.IP.Config do
             learn: nil,
             routed: [],
             deliver_from_permanent: false,
+            host_source_check: true,
             icmp_rate: 1,
             icmp_burst: 3,
             routes: [],
@@ -118,6 +120,7 @@ defmodule FluxCore.IP.Config do
       learn: learn,
       routed: routed,
       deliver_from_permanent: m["deliver_from_permanent"] == true,
+      host_source_check: bool(m["host_source_check"], not identical),
       icmp_rate: num(m["icmp_rate"], if(identical, do: 0, else: 1)),
       icmp_burst: int(m["icmp_burst"], 3),
       routes: routes,
@@ -252,6 +255,9 @@ defmodule FluxCore.IP.Config do
 
   defp int(n, _d) when is_integer(n) and n >= 0, do: n
   defp int(_, d), do: d
+
+  defp bool(b, _d) when is_boolean(b), do: b
+  defp bool(_, d), do: d
 
   defp num(n, _d) when is_number(n) and n >= 0, do: n
   defp num(_, d), do: d

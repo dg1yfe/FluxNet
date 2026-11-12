@@ -143,6 +143,59 @@ defmodule FluxChannel.IP.ForwardTest do
     assert ui_to("N0BBB-1", 0) == []
   end
 
+  test "host_source_check: only the host's own source addresses go on air (identical: any)", s do
+    gw = gateway(s, %{"route" => [@route_b]})
+    send(gw, {:from_tun, udp("44.0.0.10", "44.2.2.2")})
+    send(gw, {:from_tun, udp("192.168.1.5", "44.2.2.2")})
+    assert [_] = ui_to("N0BBB-1")
+    assert Gateway.info(gw).stats.host_source_dropped == 1
+
+    gw2 = gateway(s, %{"route" => [@route_b], "flexnet_identical" => true})
+    send(gw2, {:from_tun, udp("192.168.1.5", "44.2.2.2")})
+    assert [_] = ui_to("N0BBB-1")
+  end
+
+  test "ARP replies: the sender's SSID byte as FlexNet writes it; the target is the requester (identical: zeros)",
+       s do
+    req =
+      FluxCore.IP.ARP.encode(%{
+        op: 1,
+        sha: Address.parse("N0AAA-1"),
+        spa: a("44.1.1.1"),
+        tha: Address.parse("QST"),
+        tpa: a("44.0.0.10")
+      })
+
+    ask = fn ->
+      f = %Frame{Frame.ui(req, 0xCD) | dest: Address.parse("QST"), src: Address.parse("N0AAA-1")}
+      AXUDP.send_frame(s.chx, Frame.encode(f))
+
+      receive do
+        {:ax25_monitor, %Frame{pid: 0xCD, info: info}} -> info
+      after
+        2_000 -> flunk("no ARP reply")
+      end
+    end
+
+    gw = gateway(s, %{})
+    <<_::binary-8, sha::binary-7, _spa::32, tha::binary-7, _::binary>> = ask.()
+    # N0GGG-10: SSID 10 -> (10 << 1) | 1
+    assert binary_part(sha, 6, 1) == <<21>>
+    assert tha == Address.encode(%Address{Address.parse("N0AAA-1") | command: false, last: false})
+    GenServer.stop(gw)
+
+    gateway(s, %{"flexnet_identical" => true})
+    <<_::binary-8, _sha::binary-7, _spa::32, tha::binary-7, _::binary>> = ask.()
+    assert tha == <<0::56>>
+  end
+
+  test "a frame with more than 300 info bytes is dropped silently", s do
+    gw = gateway(s, %{"forwarding" => true, "route" => [@route_b]})
+    from(s, "N0AAA-1", udp("44.1.1.1", "44.2.2.2", data: :binary.copy("z", 281)))
+    assert all_ui() == []
+    assert Gateway.info(gw).stats.oversize_dropped == 1
+  end
+
   test "F14/F15: no ICMP about an ICMP error or a non-first fragment", s do
     gw = gateway(s, %{"forwarding" => true, "route" => [@route_b]})
     from(s, "N0AAA-1", ip(1, "44.1.1.1", "44.2.2.2", <<11, 0, 0::16, 0::32, 0::64>>, ttl: 1))
@@ -249,13 +302,14 @@ defmodule FluxChannel.IP.ForwardTest do
     assert {:ok, %{ttl: 63, protocol: 17}, _} = Packet.parse(back)
   end
 
-  test "F9/F10: 600 bytes on a UI route: fragments of at most 256; with DF: ICMP 3/4 to A", s do
+  test "F9/F10: 300 bytes on a UI route: fragments 252 + 68; with DF: ICMP 3/4 to A", s do
     gateway(s, %{"forwarding" => true, "route" => [@route_b]})
-    from(s, "N0AAA-1", udp("44.1.1.1", "44.2.2.2", data: :binary.copy("x", 580)))
+    # 300 bytes, the most a frame may carry: forwarded as 252 + 68
+    from(s, "N0AAA-1", udp("44.1.1.1", "44.2.2.2", data: :binary.copy("x", 280)))
     frags = ui_to("N0BBB-1")
-    assert length(frags) == 3 and Enum.all?(frags, &(byte_size(&1) <= 256))
+    assert Enum.map(frags, &byte_size/1) == [252, 68]
 
-    from(s, "N0AAA-1", udp("44.1.1.1", "44.2.2.2", data: :binary.copy("x", 580), df: true))
+    from(s, "N0AAA-1", udp("44.1.1.1", "44.2.2.2", data: :binary.copy("x", 280), df: true))
     sent = all_ui()
     assert for({"N0BBB-1", _} <- sent, do: 1) == []
     # the error quotes 256 bytes, so it goes to A as two fragments itself
@@ -289,14 +343,18 @@ defmodule FluxChannel.IP.ForwardTest do
     end
   end
 
-  test "F11: 600 bytes on a VC route: one link to B, PID 0x08 segments, reassembled", s do
+  test "F11: 300 bytes on a VC route: one link to B, PID 0x08 segments", s do
     gateway(s, %{"forwarding" => true, "route" => [Map.put(@route_b, "mode", "vc")]})
     link = b_link(s)
-    d = tcp("44.1.1.1", "44.2.2.2", :binary.copy("y", 560))
+    d = tcp("44.1.1.1", "44.2.2.2", :binary.copy("y", 260))
     from(s, "N0AAA-1", d)
     assert_receive {:l2, ^link, :connected}, 2_000
     got = link_data(link)
-    assert Enum.map(got, &elem(&1, 0)) == [0x08, 0x08, 0x08]
+    # 300 bytes: two 0x08 segments of 152 + 151
+    assert Enum.map(got, fn {pid, info} -> {pid, byte_size(info)} end) == [
+             {0x08, 152},
+             {0x08, 151}
+           ]
   end
 
   test "F12: VJ from A over a link, forwarded to B's link without VJ as a full 0xCC datagram",

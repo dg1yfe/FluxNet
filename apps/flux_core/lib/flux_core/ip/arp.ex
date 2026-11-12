@@ -42,18 +42,29 @@ defmodule FluxCore.IP.ARP do
 
   def decode(_), do: {:error, :not_ax25_arp}
 
-  @doc "Encode an ARP packet (30 bytes)."
-  @spec encode(t()) :: binary()
-  def encode(%{op: op, sha: %Address{} = sha, spa: spa, tpa: tpa} = a) do
+  @doc """
+  Encode an ARP packet (30 bytes). The sender hardware address is written as
+  FlexNet/32 writes it: the 6 shifted characters, then `(ssid << 1) | 1`
+  (reserved bits clear, end bit set). The target hardware address is the
+  given callsign in normal address form (`0x60 | ssid << 1`); FlexNet/32 leaves
+  it unwritten, FluxNet fills it (with `tha_zero: true`: 7 zero bytes).
+  """
+  @spec encode(t(), keyword()) :: binary()
+  def encode(%{op: op, sha: %Address{} = sha, spa: spa, tpa: tpa} = a, opts \\ []) do
     tha =
-      case a[:tha] do
-        %Address{} = t -> t
-        _ -> %Address{call: "", ssid: 0}
+      case {opts[:tha_zero], a[:tha]} do
+        {true, _} -> <<0::56>>
+        {_, %Address{} = t} -> Address.encode(%Address{t | command: false, last: false})
+        _ -> <<0::56>>
       end
 
     <<@htype_ax25::16, @ptype_ip::16, 7, 4, op::16>> <>
-      Address.encode(%Address{sha | command: false, last: false}) <>
-      <<spa::32>> <> Address.encode(%Address{tha | command: false, last: false}) <> <<tpa::32>>
+      sender_hw(sha) <> <<spa::32>> <> tha <> <<tpa::32>>
+  end
+
+  defp sender_hw(%Address{} = a) do
+    <<call::binary-6, _ssid>> = Address.encode(%Address{a | command: false, last: false})
+    call <> <<Bitwise.bor(Bitwise.bsl(a.ssid, 1), 1)>>
   end
 
   # Only the call and the SSID bits count (the reserved and last-address bits
