@@ -55,6 +55,8 @@ pub mod action {
     pub const SET_LINK: u8 = 0x1B;
     /// `{u8 port; raw on-air AX.25 frame}` (l2_tx_frame): send it as built.
     pub const TX_RAW: u8 = 0x1C;
+    /// `{u8 chan; u16 mode LE}` (set_chmode): the channel's new port mode word.
+    pub const SET_CHMODE: u8 = 0x1D;
 }
 
 /// DISCONNECT `kind` byte: which `l2_bef` teardown the app asked for.
@@ -90,6 +92,8 @@ pub mod push {
     /// `{u16 qso; u8 backlog; u8 flags}`: the QSO's I-frames queued or
     /// unacknowledged, and `0x08` (REJ outstanding) | `0x10` (peer busy).
     pub const TX_STATUS: u8 = 0x89;
+    /// `{u8 chan; u16 mode LE}`: the channel's port mode word (get_chmode).
+    pub const CH_MODE: u8 = 0x8A;
 }
 
 /// Field offsets in the 96-byte FRAME descriptor, the record applications
@@ -1179,6 +1183,10 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
             st.ready = true;
             PushKind::Other
         }
+        push::CH_MODE if rest.len() >= 3 => {
+            st.param_set(rest[0], crate::protocol::param::CHMODE, u16_le(&rest[1..]));
+            PushKind::Other
+        }
         push::IDENT if !rest.is_empty() => {
             let text = rest[1..].split(|&b| b == 0).next().unwrap_or(&[]);
             st.idents.insert(rest[0], text.to_vec());
@@ -1659,6 +1667,11 @@ impl CoreClient for BridgedCore {
 
     fn param_set(&mut self, chan: u8, kind: u8, value: u16) {
         self.lock().param_set(chan, kind, value);
+        // the port mode word takes effect in the core (x, -, s, u, ...)
+        if kind == crate::protocol::param::CHMODE {
+            let v = value.to_le_bytes();
+            self.emit(action::SET_CHMODE, &[chan, v[0], v[1]]);
+        }
     }
 
     /// `l2_set_monitor` (0x0F): the caller's monitor slot gets this filter
@@ -3613,6 +3626,27 @@ mod tests {
             0,
             "short"
         );
+    }
+
+    #[test]
+    fn chmode_word_comes_from_the_core_and_goes_back_to_it() {
+        use crate::dispatch::dispatch;
+        use crate::protocol::cmd;
+        let (mut core, actions, state) = setup();
+        // the core's CH_MODE push seeds get_chmode with the port mode word (x|s|u)
+        apply_push(&[push::CH_MODE, 1, 0x08, 0x88], &state);
+        assert_eq!(dispatch(cmd::GET_CHMODE, &[1], &mut core).status, 0x8808);
+        // set_chmode stores the full word and hands it to the core
+        dispatch(cmd::SET_CHMODE, &[1, 0x01, 0x80, 0x80, 0x25], &mut core);
+        assert_eq!(dispatch(cmd::GET_CHMODE, &[1], &mut core).status, 0x8001);
+        let sent = actions.0.lock().unwrap().clone();
+        assert!(
+            sent.contains(&vec![action::SET_CHMODE, 1, 0x01, 0x80]),
+            "{sent:?}"
+        );
+        // set_txdelay does not
+        dispatch(cmd::SET_TXDELAY, &[1, 30], &mut core);
+        assert_eq!(actions.0.lock().unwrap().len(), sent.len());
     }
 
     #[test]
