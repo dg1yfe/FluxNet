@@ -266,6 +266,11 @@ defmodule FluxChannel.AS296 do
   def handle_info({:turn_blocked, b}, %{tq: tq} = s) when tq != nil,
     do: {:noreply, %{s | tq: TxQueue.set_turn(tq, b, sender(s))}}
 
+  def handle_info({:dama_now, on?}, %{device: :up} = s),
+    do: {:noreply, %{s | tq: TxQueue.dama_now(s.tq, on?, sender(s))}}
+
+  def handle_info({:dama_now, _}, s), do: {:noreply, s}
+
   def handle_info({:tx_queue, :tick}, s), do: {:noreply, kick(%{s | tq: %{s.tq | timer: nil}})}
 
   # Re-apply the status with its age: drop a stale DCD/not-ready, end a long

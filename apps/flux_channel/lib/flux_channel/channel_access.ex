@@ -71,9 +71,11 @@ defmodule FluxChannel.ChannelAccess do
   ## DAMA
   The master's poll scheduler and the slave port's gate are
   `FluxChannel.Dama`, ahead of this module: frames it holds do not reach the
-  queue. Not modelled yet: DAMA frames skipping the backoff (the original
-  sends a poll burst and a slave's poll response at once, without CSMA), and
-  the master's poll timer pausing while the channel is busy.
+  queue. A DAMA burst (the master's poll, a slave's answer to one) goes out
+  without CSMA: `dama_now/4` with `true` clears the backoff and lets frames
+  pass without the DCD and burst-length checks until it is called with
+  `false`, which ends the burst as usual. The master's poll timer reads the
+  L1 state this module reports (`FluxChannel.PortMode.l1/1`).
   """
 
   import Bitwise
@@ -90,6 +92,10 @@ defmodule FluxChannel.ChannelAccess do
 
   defstruct slot_ms: 0,
             scale: 0,
+            # the driver's scale as given (not halved for duplex): DAMA's formulas
+            driver_scale: 0,
+            # a DAMA burst in progress: no CSMA (dama_now/4)
+            dama_now: false,
             duplex: false,
             own: MapSet.new(),
             heard: %{},
@@ -134,6 +140,7 @@ defmodule FluxChannel.ChannelAccess do
     %__MODULE__{
       slot_ms: 10 * Keyword.get(opts, :txd, 0),
       scale: if(duplex, do: scale >>> 1, else: scale),
+      driver_scale: scale,
       duplex: duplex,
       own: opts |> Keyword.get(:own_calls, []) |> Enum.map(&base_call/1) |> MapSet.new()
     }
@@ -256,6 +263,10 @@ defmodule FluxChannel.ChannelAccess do
   after `ms`). `rand` as in `on_rx/4`.
   """
   @spec permit(t(), integer(), integer()) :: {:ok, t()} | {:wait, pos_integer(), t()}
+  def permit(%{dama_now: true} = ca, _now, _rand) do
+    if ca.calibrating or ca.busy, do: {:wait, @poll_ms, ca}, else: {:ok, ca}
+  end
+
   def permit(ca, now, rand) do
     cond do
       ca.in_burst and ca.dcd and not ca.ptt ->
@@ -289,6 +300,16 @@ defmodule FluxChannel.ChannelAccess do
     end
   end
 
+  @doc """
+  A DAMA burst starts (`true`: no backoff, no DCD or burst-length checks) or
+  ends (`false`: the burst ends as any other).
+  """
+  @spec dama_now(t(), boolean(), integer(), integer()) :: t()
+  def dama_now(ca, true, _now, _rand),
+    do: %{ca | dama_now: true, backoff_until: nil, rand_backoff: false, paused_at: nil}
+
+  def dama_now(ca, false, now, rand), do: end_burst(%{ca | dama_now: false}, now, rand)
+
   @doc "A frame of `bytes` went out as part of the current burst."
   @spec sent(t(), non_neg_integer()) :: t()
   def sent(ca, bytes), do: %{ca | in_burst: true, burst_bytes: ca.burst_bytes + bytes}
@@ -296,6 +317,8 @@ defmodule FluxChannel.ChannelAccess do
   @doc "The burst is over (the queue ran dry): back off before the next."
   @spec end_burst(t(), integer(), integer()) :: t()
   def end_burst(%{in_burst: false} = ca, _now, _rand), do: ca
+  # inside a DAMA burst the frames keep coming one by one: no backoff between
+  def end_burst(%{dama_now: true} = ca, _now, _rand), do: ca
 
   def end_burst(ca, now, rand),
     do: backoff(%{ca | in_burst: false, burst_bytes: 0}, now, rand)

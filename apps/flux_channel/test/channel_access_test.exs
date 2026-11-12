@@ -127,6 +127,30 @@ defmodule FluxChannel.ChannelAccessTest do
     end
   end
 
+  describe "a DAMA burst (no CSMA)" do
+    test "passes the backoff and DCD; frames keep going; ending it starts the post-burst wait" do
+      ca = CA.new(baud: 9600, txd: 12) |> heard(["N0AAA"], 0) |> CA.sent(50) |> CA.end_burst(0, 0)
+      ca = CA.update(ca, [dcd: true], 0)
+      assert {:wait, _, ca} = CA.permit(ca, 10, 0)
+
+      ca = CA.dama_now(ca, true, 10, 0)
+      assert {:ok, ca} = CA.permit(ca, 10, 0)
+      ca = CA.sent(ca, 50)
+      # between the burst's frames: no backoff
+      assert CA.end_burst(ca, 11, 0).backoff_until == nil
+      assert {:ok, ca} = CA.permit(ca, 12, 0)
+
+      ca = CA.dama_now(ca, false, 20, 0)
+      refute ca.dama_now
+      assert ca.backoff_until == 20 + 120 + 1384
+    end
+
+    test "the driver's scale is kept for DAMA (not halved for duplex)" do
+      assert CA.new(baud: 9600, duplex: true).driver_scale == 64
+      assert CA.new(baud: 9600, duplex: true).scale == 32
+    end
+  end
+
   describe "the gate" do
     test "a clear channel with nothing heard: send at once" do
       assert {:ok, _} = CA.permit(CA.new(baud: 9600, txd: 12), 0, 0)

@@ -28,9 +28,16 @@ defmodule FluxChannel.Dama do
       selection lifts the block.
     * With `u` as well: more than 2 commands with P from a station since our
       last response to it, and the link gets `*** too many polls` and DISC.
-    * Not modelled: the poll timer pausing while the channel is busy (DCD,
-      PTT); channel access does not report it here. `scale` is 0 (the UDP
-      value) on every port for now.
+    * The poll timer counts only while the channel is quiet: no DCD, no PTT,
+      nothing being received (the L1 state channel access reports; ports
+      without channel access are always quiet).
+    * On ports with channel access (KISS serial, 6PACK, AS296) the poll
+      burst goes without CSMA: the selection starts a DAMA burst in the
+      port's queue (`{:dama_now, true}` to the channel), the command with P
+      ends it. A slave's opening does the same until the gate closes.
+    * `scale` is the port's channel-access scale (`FluxChannel.PortMode.scale/1`,
+      the driver's value, not halved for duplex: _inferred_); 0 without
+      channel access (UDP).
 
   ## Slave (a port without `m` and `u`)
     * A link whose peer sends marked frames is a slave link (it tells us).
@@ -65,14 +72,13 @@ defmodule FluxChannel.Dama do
 
   # ---- state ----------------------------------------------------------------------
   @impl true
-  def init({channel, opts}) do
+  def init({channel, _opts}) do
     Process.monitor(channel)
     :timer.send_interval(D.tick_ms(), :tick)
 
     {:ok,
      publish(%{
        channel: channel,
-       scale: Keyword.get(opts, :scale, 0),
        links: %{},
        order: [],
        last: nil,
@@ -92,6 +98,16 @@ defmodule FluxChannel.Dama do
   defp master?(s), do: M.set?(word(s), M.dama_master())
   defp refuse?(s), do: M.set?(word(s), M.refuse_dama())
   defp now, do: System.monotonic_time(:millisecond)
+  defp scale(s), do: FluxChannel.PortMode.scale(s.channel) || 0
+
+  # ports with channel access: a DAMA burst skips CSMA
+  defp burst(s, on?) do
+    if FluxChannel.PortMode.scale(s.channel) != nil, do: send(s.channel, {:dama_now, on?})
+    s
+  end
+
+  # DCD, PTT or receiving: the master's poll timer stands still
+  defp busy?(s), do: (FluxChannel.PortMode.l1(s.channel) &&& 0x70) != 0
 
   defp slaves(s), do: for({l, %{kind: :slave}} <- s.links, do: l)
 
@@ -229,6 +245,7 @@ defmodule FluxChannel.Dama do
       if command?(bytes) and pf?(bytes) do
         # a poll went out: the station answers within the block
         links = Map.new(s.links, fn {l, e} -> {l, %{e | polled: false}} end)
+        s = burst(s, false)
         %{s | links: links, poll_timer: D.poll_ticks(), block_until: now() + D.block_ms()}
       else
         s
@@ -260,7 +277,8 @@ defmodule FluxChannel.Dama do
   defp master_tick(s) do
     s = if s.block_until != nil and now() >= s.block_until, do: unblock(s), else: s
     s = if s.cap_tick <= 0, do: %{recompute_cap(s) | cap_tick: D.cap_ticks()}, else: s
-    s = %{s | cap_tick: s.cap_tick - 1, poll_timer: s.poll_timer - 1}
+    s = %{s | cap_tick: s.cap_tick - 1}
+    s = if busy?(s), do: s, else: %{s | poll_timer: s.poll_timer - 1}
     if s.poll_timer <= 0, do: select(s), else: s
   end
 
@@ -293,7 +311,7 @@ defmodule FluxChannel.Dama do
     scan(s, rest)
   end
 
-  defp scan(s, []), do: %{s | poll_timer: D.idle_ticks(s.scale), last: nil}
+  defp scan(s, []), do: %{s | poll_timer: D.idle_ticks(scale(s)), last: nil}
 
   defp scan(s, [l | rest]) do
     e = s.links[l]
@@ -301,8 +319,8 @@ defmodule FluxChannel.Dama do
 
     if countdown < credit(s, e) do
       s = put_in(s.links[l], %{e | countdown: D.countdown_start(), polled: true})
-      s = %{s | last: l, poll_timer: D.poll_ticks()} |> unblock()
-      :gen_statem.cast(l, {:dama_poll, s.scale})
+      s = %{s | last: l, poll_timer: D.poll_ticks()} |> burst(true) |> unblock()
+      :gen_statem.cast(l, {:dama_poll, scale(s)})
       s
     else
       scan(put_in(s.links[l], %{e | countdown: countdown}), rest)
@@ -324,7 +342,7 @@ defmodule FluxChannel.Dama do
   # closes after a quiet gap.
   defp open(s, polled) do
     for l <- slaves(s), l != polled, do: :gen_statem.cast(l, :dama_open)
-    %{s | open: true} |> flush() |> keep_open()
+    %{s | open: true} |> burst(true) |> flush() |> keep_open()
   end
 
   defp keep_open(s) do
@@ -333,7 +351,7 @@ defmodule FluxChannel.Dama do
   end
 
   defp close(s) do
-    s = if s.open, do: flush(s), else: s
+    s = if s.open, do: s |> flush() |> burst(false), else: s
     s = %{s | open: false, open_ref: nil}
     if slave_mode?(s), do: s, else: flush(s)
   end

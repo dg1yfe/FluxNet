@@ -126,6 +126,11 @@ defmodule FluxChannel.KISS.Serial do
 
   def handle_info({:turn_blocked, _}, s), do: {:noreply, s}
 
+  def handle_info({:dama_now, on?}, %{tq: tq} = s) when tq != nil,
+    do: {:noreply, %{s | tq: TxQueue.dama_now(tq, on?, sender(s))}}
+
+  def handle_info({:dama_now, _}, s), do: {:noreply, s}
+
   def handle_info({:tx_queue, :tick}, %{tq: tq} = s) when tq != nil,
     do: {:noreply, %{s | tq: TxQueue.tick(tq, sender(s))}}
 

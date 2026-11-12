@@ -70,6 +70,24 @@ defmodule FluxChannel.PortMode do
     end
   end
 
+  @doc "Record the caller's channel-access scale (TxQueue does, for DAMA)."
+  def put_scale(scale) do
+    :ets.insert(@table, {{self(), :scale}, scale})
+    GenServer.cast(__MODULE__, {:watch, self()})
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc "The channel's channel-access scale, or nil if it has no channel access (UDP: DAMA uses 0)."
+  def scale(channel) when is_pid(channel) do
+    case :ets.lookup(@table, {channel, :scale}) do
+      [{_, s}] -> s
+      [] -> nil
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
   @doc false
   # Set by the coordinator: route the channel's frames through it?
   def put_dama_route(channel, on?), do: :ets.insert(@table, {{channel, :dama_route}, on?})
@@ -204,7 +222,7 @@ defmodule FluxChannel.PortMode do
           end
 
         FluxChannel.Dama.rx(coord, ax25, link)
-        Link.deliver(link, ax25, %{role: role, coord: coord, scale: 0})
+        Link.deliver(link, ax25, %{role: role, coord: coord, scale: scale(channel) || 0})
     end
 
     if M.set?(get(channel), M.refuse_dama()) and dama_marked?(ax25) and polled_command?(ax25) do
@@ -267,6 +285,7 @@ defmodule FluxChannel.PortMode do
     :ets.delete(@table, {pid, :frames})
     :ets.delete(@table, {pid, :dama})
     :ets.delete(@table, {pid, :dama_route})
+    :ets.delete(@table, {pid, :scale})
     {:noreply, MapSet.delete(watched, pid)}
   end
 end

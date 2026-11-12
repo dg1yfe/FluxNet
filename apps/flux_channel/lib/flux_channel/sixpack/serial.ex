@@ -134,6 +134,9 @@ defmodule FluxChannel.SixPack.Serial do
 
   def handle_info({:turn_blocked, _}, s), do: {:noreply, s}
 
+  def handle_info({:dama_now, on?}, s),
+    do: {:noreply, with_tq(s, &TxQueue.dama_now(&1, on?, sender(&2)))}
+
   def handle_info({:circuits_uart, _device, {:error, reason}}, s),
     do: {:stop, {:uart_error, reason}, s}
 

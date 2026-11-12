@@ -30,8 +30,12 @@ defmodule FluxChannel.TxQueue do
   """
   @spec new(keyword(), keyword()) :: t()
   def new(ca_opts, opts \\ []) do
+    ca = CA.new(ca_opts)
+    # DAMA's formulas use the port's scale (FluxChannel.Dama)
+    FluxChannel.PortMode.put_scale(ca.driver_scale)
+
     %__MODULE__{
-      ca: CA.new(ca_opts),
+      ca: ca,
       q: :queue.new(),
       max: Keyword.get(opts, :max, 64),
       rand: Keyword.get(opts, :rand, fn -> :rand.uniform(1 <<< 20) end)
@@ -89,6 +93,15 @@ defmodule FluxChannel.TxQueue do
     else
       tq
     end
+  end
+
+  @doc "A DAMA burst starts or ends (`ChannelAccess.dama_now/4`)."
+  @spec dama_now(t(), boolean(), send_fun()) :: t()
+  def dama_now(tq, on?, send) do
+    tq = %{tq | ca: CA.dama_now(tq.ca, on?, now(), tq.rand.())}
+    # a waiting backoff timer must not hold the burst back
+    if on? and tq.timer, do: Process.cancel_timer(tq.timer)
+    drain(if(on?, do: %{tq | timer: nil}, else: tq), send)
   end
 
   @spec set_txd(t(), non_neg_integer()) :: t()

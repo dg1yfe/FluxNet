@@ -139,6 +139,32 @@ defmodule FluxChannel.DamaTest do
     assert %Frame{type: :disc} = await(:disc, 4_000)
   end
 
+  test "the master's poll timer stands still while the channel is busy (DCD/PTT/RX)" do
+    ctx = connected_master(@m)
+    assert %Frame{type: :rr, pf: true} = air(4_000)
+    rr_f(ctx, 0)
+    :ets.insert(:flux_port_modes, {{ctx.g, :l1}, 0x10})
+    assert air(4_000) == nil
+    :ets.insert(:flux_port_modes, {{ctx.g, :l1}, 0})
+    assert %Frame{type: :rr, pf: true} = air(4_000)
+  end
+
+  test "scale: the idle pass interval is 6 + scale x 10 / 512 ticks" do
+    ctx = connected_master(@m)
+    :ets.insert(:flux_port_modes, {{ctx.g, :scale}, 512})
+    coord = FluxChannel.PortMode.dama(ctx.g)
+
+    seen =
+      for _ <- 1..40, reduce: 0 do
+        top ->
+          Process.sleep(50)
+          max(top, FluxChannel.Dama.info(coord).poll_timer)
+      end
+
+    # 16 ticks after a pass without a selection (6 with scale 0)
+    assert seen in 13..16
+  end
+
   test "V6: a UI frame on a master port is marked and waits for the poll window" do
     ctx = connected_master(@m)
     assert %Frame{type: :rr, pf: true} = air(4_000)
