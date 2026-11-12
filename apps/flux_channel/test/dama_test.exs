@@ -5,7 +5,6 @@ defmodule FluxChannel.DamaTest do
   watches the air there.
   """
   use ExUnit.Case, async: false
-  import Bitwise
   alias FluxChannel.{BusChannel, SharedBus}
   alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.L2.Link
@@ -100,43 +99,37 @@ defmodule FluxChannel.DamaTest do
     for g <- gaps, do: assert(g in 2_200..3_300, "gap #{g} ms")
   end
 
-  test "V2/V3: queued data goes at the next poll, P on the last; F brings the next poll" do
-    ctx = connected_master(@m, window: 7)
+  test "data: bursts up to the adaptive window (2, then +1), P on the last; an F only restarts the pass" do
+    ctx = connected_master(@m)
     drain()
     for i <- 1..5, do: Link.send_data(ctx.l, "data #{i}")
 
-    burst = for _ <- 1..5, do: air(4_000)
-    assert Enum.map(burst, & &1.type) == [:i, :i, :i, :i, :i]
-    assert Enum.map(burst, & &1.ns) == [0, 1, 2, 3, 4]
-    assert Enum.map(burst, & &1.pf) == [false, false, false, false, true]
-    assert Enum.all?(burst, & &1.dama)
+    # window 2 at first
+    burst = for _ <- 1..2, do: air(4_000)
+
+    assert Enum.map(burst, &{&1.type, &1.ns, &1.pf, &1.dama}) ==
+             [{:i, 0, false, true}, {:i, 1, true, true}]
+
     assert air(400) == nil
 
-    rr_f(ctx, 5)
+    # everything acknowledged: the window grows to 3; the next poll comes a
+    # pass later (0.8 s), not on the next tick
+    rr_f(ctx, 2)
     t = System.monotonic_time(:millisecond)
-    assert %Frame{type: :rr, pf: true, command: true} = air(1_000)
-    assert System.monotonic_time(:millisecond) - t <= 250
+    burst = for _ <- 1..3, do: air(2_000)
+    assert (System.monotonic_time(:millisecond) - t) in 600..1_100
+    assert Enum.map(burst, &{&1.ns, &1.pf}) == [{2, false}, {3, false}, {4, true}]
   end
 
   @tag timeout: 30_000
-  test "V4: a station that stops answering is disconnected after the unanswered polls" do
-    Application.put_env(:flux_core, :dama, max_unanswered_ms: 1_500, max_unanswered_polls: 3)
+  test "a station that stops answering is dropped silently when T1 runs out" do
+    Application.put_env(:flux_core, :dama, tick_ms: 5)
     ctx = connected_master(@m)
     drain()
-    Link.send_data(ctx.l, "x")
+    # T1 = 900 ticks (4.5 s here) from the first unanswered poll
     assert_receive {:l2, l, {:disconnected, :timeout}} when l == ctx.l, 15_000
-  end
-
-  test "V5: m + u: three polls without our response: too many polls, then DISC" do
-    ctx = connected_master(@m ||| @u)
-    drain()
-    # our poll blocks the port: B's polls get no response meanwhile
-    assert %Frame{type: :rr, pf: true} = air(4_000)
-    for _ <- 1..3, do: peer(ctx, Frame.rr(0, true, true))
-
-    assert %Frame{type: :i, info: <<0x0D, 0x07, "*** too many polls", 0x0D>>} = await(:i, 4_000)
-    rr_f(ctx, 1)
-    assert %Frame{type: :disc} = await(:disc, 4_000)
+    frames = Stream.repeatedly(fn -> air(0) end) |> Enum.take_while(&(&1 != nil))
+    refute Enum.any?(frames, &(&1.type in [:disc, :dm]))
   end
 
   test "the master's poll timer stands still while the channel is busy (DCD/PTT/RX)" do
@@ -158,7 +151,7 @@ defmodule FluxChannel.DamaTest do
       for _ <- 1..40, reduce: 0 do
         top ->
           Process.sleep(50)
-          max(top, FluxChannel.Dama.info(coord).poll_timer)
+          max(top, FluxChannel.Dama.info(coord).pass_timer)
       end
 
     # 16 ticks after a pass without a selection (6 with scale 0)
@@ -215,12 +208,12 @@ defmodule FluxChannel.DamaTest do
     assert air(300) == nil
   end
 
-  test "V8: an unmarked poll opens nothing and ends slave mode (1 s later)" do
+  test "V8: an unmarked poll opens nothing and ends slave mode (about 2 s later)" do
     ctx = connected_slave()
     peer(ctx, Frame.rr(0, true, true), false)
     # the RR F is held while the port is still in slave mode
-    assert air(600) == nil
-    assert %Frame{type: :rr, pf: true, command: false} = air(1_500)
+    assert air(1_500) == nil
+    assert %Frame{type: :rr, pf: true, command: false} = air(1_000)
   end
 
   test "V9: a connect in slave mode: SABM without P, inside the next poll opening" do
@@ -248,19 +241,28 @@ defmodule FluxChannel.DamaTest do
            )
   end
 
-  test "V10: the last slave link ends: normal access about 1 s later" do
+  test "V10: the last slave link ends: normal access about 2 s later (10 ticks + the final block)" do
     ctx = connected_slave()
     # a marked DISC with P is a poll too: the UA goes in its opening
     peer(ctx, Frame.disc(true), true)
     assert_receive {:l2, _, {:disconnected, :remote}}
     assert %Frame{type: :ua} = air(500)
     # after the opening has closed
-    Process.sleep(100)
+    Process.sleep(150)
     t = System.monotonic_time(:millisecond)
     ui = %Frame{Frame.ui("hello", 0xF0) | dest: Address.parse("QST"), src: Address.parse("N0FLX")}
     BusChannel.send_frame(ctx.g, Frame.encode(ui))
-    assert %Frame{type: :ui, dama: false} = air(2_000)
-    assert (System.monotonic_time(:millisecond) - t) in 600..1_500
+    assert %Frame{type: :ui, dama: false} = air(3_000)
+    assert (System.monotonic_time(:millisecond) - t) in 1_500..2_300
+  end
+
+  test "a held slave link the application disconnects: no DISC, later polls get DM F" do
+    ctx = connected_slave()
+    Link.disconnect(ctx.l)
+    assert_receive {:l2, _, {:disconnected, :local}}
+    assert air(500) == nil
+    peer(ctx, Frame.rr(0, true, true), true)
+    assert %Frame{type: :dm, pf: true} = air(500)
   end
 
   test "V11: port u: a marked poll gets DAMA master not allowed, then DISC" do

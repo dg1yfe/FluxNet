@@ -32,7 +32,7 @@ defmodule FluxChannel.TxQueue do
   def new(ca_opts, opts \\ []) do
     ca = CA.new(ca_opts)
     # DAMA's formulas use the port's scale (FluxChannel.Dama)
-    FluxChannel.PortMode.put_scale(ca.driver_scale)
+    FluxChannel.PortMode.put_scale(ca.scale)
 
     %__MODULE__{
       ca: ca,

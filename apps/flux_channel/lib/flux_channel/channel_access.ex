@@ -92,8 +92,6 @@ defmodule FluxChannel.ChannelAccess do
 
   defstruct slot_ms: 0,
             scale: 0,
-            # the driver's scale as given (not halved for duplex): DAMA's formulas
-            driver_scale: 0,
             # a DAMA burst in progress: no CSMA (dama_now/4)
             dama_now: false,
             duplex: false,
@@ -140,7 +138,6 @@ defmodule FluxChannel.ChannelAccess do
     %__MODULE__{
       slot_ms: 10 * Keyword.get(opts, :txd, 0),
       scale: if(duplex, do: scale >>> 1, else: scale),
-      driver_scale: scale,
       duplex: duplex,
       own: opts |> Keyword.get(:own_calls, []) |> Enum.map(&base_call/1) |> MapSet.new()
     }

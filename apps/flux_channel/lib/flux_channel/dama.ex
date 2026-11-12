@@ -1,58 +1,59 @@
 defmodule FluxChannel.Dama do
   @moduledoc """
-  DAMA on one port (FlexNet/32's kernel behaviour; constants in
-  `FluxCore.Dama`). `FluxChannel.PortMode` starts one per channel and routes
-  through it the frames of a master port and of a port in slave mode.
+  DAMA on one port, as FlexNet/32's kernel does it (measured on both builds,
+  `test/vectors/dama-vectors.json`; constants in `FluxCore.Dama`).
+  `FluxChannel.PortMode` starts one per channel and routes through it the
+  frames of a master port and of a port in slave mode. Times are ticks of
+  `FluxCore.Dama.tick_ms/0`.
 
-  ## Master (port mode `m`)
+  ## Master (port mode `m`, also set at run time)
     * Every frame the port originates is marked (bit `0x20` of the source
-      SSID octet cleared). Digipeated frames (a digipeater with its H bit set)
-      pass unchanged: whether the original marks them is not established, so
-      FluxNet takes the conservative reading (provisional).
-    * The poll scheduler: each link has a credit (0..12; data queued by the
-      application: 12; an in-sequence I-frame received: +6; a poll without
-      I-frames: -1), capped at 12 / n for n links with credit to the same next
-      hop (recomputed every 1.5 s), and a selection countdown (12). When the
-      poll timer runs out, the scan continues after the last polled link:
-      each link passed counts down by 3 and is selected when its countdown
-      is below its credit (countdown back to 12). The scan wraps round to the
-      last polled link itself: a lone link with fresh data is polled on the
-      next tick after its F (vector V3); the spec's "continuing after the last
-      polled one" does not say whether the scan wraps (_inferred_ from V3). A selected link is polled
-      at once (`{:dama_poll, scale}`), the TX block is lifted, the poll timer
-      is 6 ticks. A pass without a selection: 6 + scale x 10 / 512 ticks,
-      and the next scan starts at the top. A response with F sets the timer
-      to 0.
-    * After a command with P has gone out: the poll timer is 6 ticks and the
-      port's TX is blocked (frames are held) for up to 1 s; the next
-      selection lifts the block.
+      SSID octet cleared): SABM, UA, DISC, RR, I, UI (measured). Digipeated
+      frames (a digipeater with its H bit set) pass unchanged: whether the
+      original marks them is not established (provisional).
+    * The poll scheduler. Each link has a credit (0..12: data queued by the
+      application sets 12, an in-sequence I-frame from the station +6, a poll
+      without I-frames -1), capped at 12 / n for the n links with credit to
+      the same next hop (recomputed every 15 ticks). When the pass timer runs
+      out, a pass scans the links from after the last polled one, round to it:
+      each link passed counts one pass, and the first whose count reaches the
+      number its credit asks for (12-10: 1, 9-7: 2, 6-4: 3, 3-1: 4, 0: 5) is
+      polled; its count starts again. The pass timer is then 6 ticks, or
+      6 + scale x 10 / 512 when the pass polled nobody.
+    * A response with F from a station restarts the pass timer at once; it
+      does not force a poll. The measured intervals after an F (0.6 s per
+      pass + 0.2 s) put the restart at 8 ticks (_inferred_).
+    * After a poll the station did not answer, its next poll comes 0.5 s
+      later than after an answered one (3.7 s instead of 3.2 s idle;
+      measured, cause not established): FluxNet holds it 7 ticks
+      (`FluxCore.Dama.unanswered_delay/1`).
+    * After a command with P has gone out the pass timer is 6 ticks and the
+      port holds its other commands for up to 10 ticks; an F from the station
+      or the next poll lifts that. Responses (an answer to a station's poll)
+      are never held: they leave at once (measured).
+    * The pass timer counts only while the channel is quiet (no DCD, PTT or
+      receiving, from channel access; ports without it are always quiet).
+    * On ports with channel access (KISS serial, 6PACK, AS296) a poll goes
+      without CSMA: the selection starts a DAMA burst in the port's queue
+      (`{:dama_now, true}` to the channel), the command with P ends it.
     * With `u` as well: more than 2 commands with P from a station since our
-      last response to it, and the link gets `*** too many polls` and DISC.
-    * The poll timer counts only while the channel is quiet: no DCD, no PTT,
-      nothing being received (the L1 state channel access reports; ports
-      without channel access are always quiet).
-    * On ports with channel access (KISS serial, 6PACK, AS296) the poll
-      burst goes without CSMA: the selection starts a DAMA burst in the
-      port's queue (`{:dama_now, true}` to the channel), the command with P
-      ends it. A slave's opening does the same until the gate closes.
-    * `scale` is the port's channel-access scale (`FluxChannel.PortMode.scale/1`,
-      the driver's value, not halved for duplex: _inferred_); 0 without
-      channel access (UDP).
+      last response, and the link gets `*** too many polls` and DISC. As
+      responses are never held this cannot happen in practice; the original
+      did not show it either (code-only, unverified).
 
   ## Slave (a port without `m` and `u`)
     * A link whose peer sends marked frames is a slave link (it tells us).
-      The port is in slave mode while it has one, and for 1 s after the last
-      is gone.
-    * In slave mode every frame of the port is held, and slave links keep
-      their I-frames queued. A marked command with P to a link of the port
-      opens the port: what was held goes first, then the polled link's F
-      response and its I-frames (with the current N(R)), the other slave
-      links' ready I-frames, and whatever follows within 50 ms (FluxNet's
-      stand-in for "until the transmission ends"); then the port is closed
-      again. An SABM sent in slave mode has its P bit cleared.
-    * DISC keeps its P bit: whether the original clears it in slave mode is
-      not established (provisional, the standard behaviour).
-    * When slave mode ends, everything held goes out.
+      The port is in slave mode while it has one; after the last one it stays
+      blocked 10 ticks plus a final block of 10 ticks (≈ 2 s, measured).
+    * In slave mode the port's frames are held, and slave links keep their
+      I-frames queued. A marked command with P to a link of the port opens the
+      port. The opening ends when the transmission counts as over: 1 tick
+      after its first frame (a port without PTT reporting, measured). The
+      polled link's answer goes first, then what was held, then the slave
+      links' I-frames that make it in time. A channel-access port sends the
+      opening without CSMA.
+    * An SABM sent in slave mode has its P bit cleared (measured).
+    * An unmarked poll opens nothing (measured).
   """
   use GenServer
   import Bitwise
@@ -82,14 +83,18 @@ defmodule FluxChannel.Dama do
        links: %{},
        order: [],
        last: nil,
-       poll_timer: D.poll_ticks(),
+       pass_timer: D.pass_ticks(),
+       # polls of this pass still to go: [{link, ticks before it}]
+       pending: [],
+       # UI frames wait for the next poll (+ ui_release ticks)
+       ui: :queue.new(),
+       ui_release: nil,
        cap: %{},
        cap_tick: 0,
-       block_until: nil,
+       block: 0,
        held: :queue.new(),
        slave_until: nil,
-       open: false,
-       open_ref: nil,
+       open: nil,
        polls_rx: %{}
      })}
   end
@@ -106,7 +111,7 @@ defmodule FluxChannel.Dama do
     s
   end
 
-  # DCD, PTT or receiving: the master's poll timer stands still
+  # DCD, PTT or receiving: the master's pass timer stands still
   defp busy?(s), do: (FluxChannel.PortMode.l1(s.channel) &&& 0x70) != 0
 
   defp slaves(s), do: for({l, %{kind: :slave}} <- s.links, do: l)
@@ -128,12 +133,12 @@ defmodule FluxChannel.Dama do
      %{
        master: master?(s),
        slave_mode: slave_mode?(s),
-       poll_timer: s.poll_timer,
-       blocked: s.block_until != nil,
+       pass_timer: s.pass_timer,
+       blocked: s.block > 0,
        held: :queue.len(s.held),
        links:
          for l <- s.order, e = s.links[l], e != nil do
-           Map.merge(%{link: l}, Map.take(e, [:kind, :up, :hop, :credit, :countdown]))
+           Map.merge(%{link: l}, Map.take(e, [:kind, :up, :hop, :credit, :passes, :unanswered]))
          end
      }, s}
   end
@@ -163,7 +168,7 @@ defmodule FluxChannel.Dama do
     unless Map.has_key?(s.links, link), do: Process.monitor(link)
 
     e =
-      Map.get(s.links, link, %{credit: 0, countdown: D.countdown_start(), polled: false})
+      Map.get(s.links, link, %{credit: 0, passes: 0, unanswered: 0})
       |> Map.merge(%{kind: kind, up: up?, hop: hop})
 
     order = if link in s.order, do: s.order, else: s.order ++ [link]
@@ -172,8 +177,12 @@ defmodule FluxChannel.Dama do
 
   def handle_info({:dama_leave, link}, s), do: {:noreply, s |> drop(link) |> publish()}
 
-  def handle_info({:dama_up, link}, s),
-    do: {:noreply, update_link(s, link, &%{&1 | up: true})}
+  # a new link is polled soon: 2 ticks on (measured: 0.13-0.2 s after its UA
+  # on the 2002 build, 0.2-0.7 s on the 2000 one; _inferred_)
+  def handle_info({:dama_up, link}, s) do
+    s = update_link(s, link, &%{&1 | up: true, passes: 5, unanswered: 0})
+    {:noreply, if(master?(s), do: %{s | pass_timer: min(s.pass_timer, 2)}, else: s)}
+  end
 
   # a slave link that ends leaves slave mode's count
   def handle_info({:dama_down, link}, s) do
@@ -199,15 +208,13 @@ defmodule FluxChannel.Dama do
   def handle_info({:DOWN, _, :process, pid, _}, %{channel: pid} = s), do: {:stop, :normal, s}
   def handle_info({:DOWN, _, :process, link, _}, s), do: {:noreply, s |> drop(link) |> publish()}
 
-  def handle_info(:close_gate, s), do: {:noreply, close(s)}
-
   def handle_info(:tick, s) do
     s =
       cond do
         master?(s) -> master_tick(s)
-        slave_mode?(s) -> s
+        slave_mode?(s) -> slave_tick(s)
         # not (or no longer) DAMA: nothing is held
-        true -> s |> flush() |> Map.merge(%{block_until: nil, open: false})
+        true -> s |> flush() |> Map.merge(%{block: 0, open: nil, ui_release: 0}) |> release_ui()
       end
 
     {:noreply, publish(s)}
@@ -227,8 +234,9 @@ defmodule FluxChannel.Dama do
     s = %{s | links: Map.delete(s.links, link), order: List.delete(s.order, link)}
     s = if s.last == link, do: %{s | last: nil}, else: s
 
+    # the 10-tick hold, then the final block
     if was_slave and slaves(s) == [],
-      do: %{s | slave_until: now() + D.slave_exit_ms()},
+      do: %{s | slave_until: now() + D.ticks(D.slave_hold_ticks() + D.block_ticks())},
       else: s
   end
 
@@ -236,20 +244,26 @@ defmodule FluxChannel.Dama do
   defp master_tx(s, bytes, fun) do
     bytes = if digipeated?(bytes), do: bytes, else: D.mark(bytes)
 
-    if s.block_until != nil and now() < s.block_until do
-      %{s | held: :queue.in({bytes, fun}, s.held)}
-    else
-      s = %{s | block_until: nil} |> flush() |> go(bytes, fun)
-      s = if command?(bytes), do: s, else: responded(s, bytes)
+    cond do
+      # an answer to a station leaves at once
+      not command?(bytes) ->
+        s |> go(bytes, fun) |> responded(bytes)
 
-      if command?(bytes) and pf?(bytes) do
-        # a poll went out: the station answers within the block
-        links = Map.new(s.links, fn {l, e} -> {l, %{e | polled: false}} end)
-        s = burst(s, false)
-        %{s | links: links, poll_timer: D.poll_ticks(), block_until: now() + D.block_ms()}
-      else
-        s
-      end
+      # a UI frame leaves just after the next poll (measured: 0.2 s after it)
+      ui?(bytes) ->
+        %{s | ui: :queue.in({bytes, fun}, s.ui)}
+
+      s.block > 0 ->
+        %{s | held: :queue.in({bytes, fun}, s.held)}
+
+      pf?(bytes) ->
+        # a poll went out: the pass timer starts again, the port holds its
+        # other commands for a while; on a channel-access port the burst ends
+        s = s |> go(bytes, fun) |> burst(false)
+        %{s | pass_timer: D.pass_ticks(), block: D.block_ticks()}
+
+      true ->
+        go(s, bytes, fun)
     end
   end
 
@@ -257,32 +271,70 @@ defmodule FluxChannel.Dama do
   defp responded(s, bytes), do: %{s | polls_rx: Map.delete(s.polls_rx, dest_call(bytes))}
 
   defp master_rx(s, bytes, link) do
-    s = if not command?(bytes) and pf?(bytes), do: %{s | poll_timer: 0}, else: s
+    # any frame from the station: it answered
+    s = update_link(s, link, &%{&1 | unanswered: 0})
 
+    # an F (to a poll: RR, RNR, REJ, I) restarts the pass timer at once and
+    # lifts the block; a UA does not
+    s =
+      if not command?(bytes) and pf?(bytes) and supervisory?(bytes),
+        do: %{s | pass_timer: D.f_restart_ticks()} |> unblock(),
+        else: s
+
+    # counted here, judged at the tick: our answers leave within milliseconds
     if refuse?(s) and command?(bytes) and pf?(bytes) do
       call = src_call(bytes)
-      n = Map.get(s.polls_rx, call, 0) + 1
-
-      if n > D.max_polls_received() do
-        FluxCore.L2.Link.refuse(link, D.too_many_polls_text())
-        %{s | polls_rx: Map.delete(s.polls_rx, call)}
-      else
-        %{s | polls_rx: Map.put(s.polls_rx, call, n)}
-      end
+      {n, _} = Map.get(s.polls_rx, call, {0, link})
+      %{s | polls_rx: Map.put(s.polls_rx, call, {n + 1, link})}
     else
       s
     end
   end
 
-  defp master_tick(s) do
-    s = if s.block_until != nil and now() >= s.block_until, do: unblock(s), else: s
-    s = if s.cap_tick <= 0, do: %{recompute_cap(s) | cap_tick: D.cap_ticks()}, else: s
-    s = %{s | cap_tick: s.cap_tick - 1}
-    s = if busy?(s), do: s, else: %{s | poll_timer: s.poll_timer - 1}
-    if s.poll_timer <= 0, do: select(s), else: s
+  defp too_many_polls(s) do
+    Enum.reduce(s.polls_rx, s, fn {call, {n, link}}, s ->
+      if n > D.max_polls_received() do
+        FluxCore.L2.Link.refuse(link, D.too_many_polls_text())
+        %{s | polls_rx: Map.delete(s.polls_rx, call)}
+      else
+        s
+      end
+    end)
   end
 
-  defp unblock(s), do: %{s | block_until: nil} |> flush()
+  defp release_ui(%{ui_release: nil} = s), do: s
+
+  defp release_ui(%{ui_release: n} = s) when n > 1, do: %{s | ui_release: n - 1}
+
+  defp release_ui(s) do
+    Enum.each(:queue.to_list(s.ui), fn {b, f} -> f.(b) end)
+    %{s | ui: :queue.new(), ui_release: nil}
+  end
+
+  defp master_tick(s) do
+    s = if s.block > 0, do: %{s | block: s.block - 1}, else: s
+    s = if s.block == 0, do: flush(s), else: s
+    s = if s.cap_tick <= 0, do: %{recompute_cap(s) | cap_tick: D.cap_ticks()}, else: s
+    s = %{s | cap_tick: s.cap_tick - 1} |> too_many_polls() |> release_ui()
+
+    cond do
+      busy?(s) ->
+        s
+
+      s.pending != [] ->
+        [{link, n} | rest] = s.pending
+
+        if n <= 1,
+          do: poll(%{s | pending: rest}, link),
+          else: %{s | pending: [{link, n - 1} | rest]}
+
+      true ->
+        s = %{s | pass_timer: s.pass_timer - 1}
+        if s.pass_timer <= 0, do: pass(s), else: s
+    end
+  end
+
+  defp unblock(s), do: %{s | block: 0} |> flush()
 
   defp recompute_cap(s) do
     cap =
@@ -296,12 +348,18 @@ defmodule FluxChannel.Dama do
 
   defp credit(s, e), do: min(e.credit, div(D.credit_max(), max(Map.get(s.cap, e.hop, 1), 1)))
 
-  # One scan, from after the last polled link to the end of the list.
-  defp select(s) do
-    candidates =
-      for l <- s.order, e = s.links[l], e.kind == :master and e.up, do: l
+  # One pass: every link counts it; every link that is due is polled, from
+  # after the last polled link round to it, 2 ticks apart (measured: two idle
+  # links alternate 0.8 s apart, 3.4 s each; a busy and an idle one due in
+  # the same pass go 0.2 s apart; _inferred_ from these intervals).
+  defp pass(s) do
+    candidates = for l <- s.order, e = s.links[l], e.kind == :master and e.up, do: l
 
-    # from after the last polled link, round to it (see the moduledoc)
+    s =
+      Enum.reduce(candidates, s, fn l, s ->
+        update_link(s, l, &%{&1 | passes: &1.passes + 1})
+      end)
+
     rest =
       case s.last && Enum.find_index(candidates, &(&1 == s.last)) do
         nil -> candidates
@@ -311,52 +369,79 @@ defmodule FluxChannel.Dama do
     scan(s, rest)
   end
 
-  defp scan(s, []), do: %{s | poll_timer: D.idle_ticks(scale(s)), last: nil}
+  defp scan(s, order) do
+    due = for l <- order, e = s.links[l], e.passes >= D.every(credit(s, e)), do: l
 
-  defp scan(s, [l | rest]) do
-    e = s.links[l]
-    countdown = e.countdown - D.countdown_step()
+    case due do
+      [] ->
+        # nobody to poll: a waiting UI frame goes now
+        s = if :queue.is_empty(s.ui), do: s, else: %{s | ui_release: 0} |> release_ui()
+        %{s | pass_timer: D.idle_ticks(scale(s))}
 
-    if countdown < credit(s, e) do
-      s = put_in(s.links[l], %{e | countdown: D.countdown_start(), polled: true})
-      s = %{s | last: l, poll_timer: D.poll_ticks()} |> burst(true) |> unblock()
-      :gen_statem.cast(l, {:dama_poll, scale(s)})
-      s
-    else
-      scan(put_in(s.links[l], %{e | countdown: countdown}), rest)
+      _ ->
+        s =
+          Enum.reduce(due, s, fn l, s -> update_link(s, l, &%{&1 | passes: 0}) end)
+
+        # the first at once (or after its unanswered delay), the others 2 ticks apart
+        pending =
+          due
+          |> Enum.with_index()
+          |> Enum.map(fn {l, i} ->
+            {l, D.unanswered_delay(s.links[l].unanswered) + if(i == 0, do: 0, else: 2)}
+          end)
+
+        s = %{s | last: List.last(due), pass_timer: D.pass_ticks(), pending: pending}
+
+        case pending do
+          [{l, 0} | rest] -> poll(%{s | pending: rest}, l)
+          _ -> s
+        end
     end
+  end
+
+  defp poll(s, l) do
+    s = s |> burst(true) |> unblock()
+    s = update_link(s, l, &%{&1 | unanswered: &1.unanswered + 1})
+    :gen_statem.cast(l, {:dama_poll, scale(s)})
+    s = if :queue.is_empty(s.ui), do: s, else: %{s | ui_release: 2}
+    %{s | pass_timer: D.pass_ticks()}
   end
 
   # ---- slave ------------------------------------------------------------------------
+  # open: nil (closed) | :waiting (polled, nothing sent yet) | ticks left
   defp slave_tx(s, bytes, fun) do
-    if s.open do
-      s |> go(bytes, fun) |> flush() |> keep_open()
-    else
-      %{s | held: :queue.in({bytes, fun}, s.held)}
+    case s.open do
+      nil ->
+        %{s | held: :queue.in({bytes, fun}, s.held)}
+
+      :waiting ->
+        # the first frame of the opening (the answer), then what was held;
+        # the transmission counts as over 1 tick after it
+        %{s | open: D.opening_ticks()} |> go(bytes, fun) |> flush_held_after_answer()
+
+      _ ->
+        go(s, bytes, fun)
     end
   end
 
-  # A marked poll: the port may send. What was held goes first (in order,
-  # so the N(R)s a link put in its frames stay in sequence), then the polled
-  # link's response, then whatever the other slave links have ready; the gate
-  # closes after a quiet gap.
+  # A marked poll: the port may send. The other slave links send what they
+  # have ready.
   defp open(s, polled) do
     for l <- slaves(s), l != polled, do: :gen_statem.cast(l, :dama_open)
-    %{s | open: true} |> burst(true) |> flush() |> keep_open()
+    %{s | open: :waiting} |> burst(true)
   end
 
-  defp keep_open(s) do
-    if s.open_ref, do: Process.cancel_timer(s.open_ref)
-    %{s | open_ref: Process.send_after(self(), :close_gate, D.slave_gap_ms())}
+  defp slave_tick(s) do
+    case s.open do
+      nil -> s
+      # polled but nothing came: what was held goes, then close
+      :waiting -> %{s | open: D.opening_ticks()} |> flush_held_after_answer()
+      n when n <= 1 -> %{s | open: nil} |> burst(false)
+      n -> %{s | open: n - 1}
+    end
   end
 
-  defp close(s) do
-    s = if s.open, do: s |> flush() |> burst(false), else: s
-    s = %{s | open: false, open_ref: nil}
-    if slave_mode?(s), do: s, else: flush(s)
-  end
-
-  # In slave mode a connect goes without P (FlexNet: the SABM is no poll).
+  # In slave mode a connect goes without P (measured).
   defp sabm_without_p(bytes) do
     case ctrl(bytes) do
       {pre, c, post} when (c &&& 0xEF) == 0x2F -> <<pre::binary, c &&& 0xEF, post::binary>>
@@ -368,6 +453,37 @@ defmodule FluxChannel.Dama do
   defp go(s, bytes, fun) do
     fun.(bytes)
     s
+  end
+
+  # Held supervisory responses without F are dropped here: the answer just
+  # sent carries the newer N(R), and theirs would go back behind it
+  # (FluxNet: its links build frames when they hand them over).
+  defp flush_held_after_answer(s) do
+    keep = s.held |> :queue.to_list() |> Enum.reject(fn {b, _} -> stale_ack?(b) end)
+    flush(%{s | held: :queue.from_list(keep)})
+  end
+
+  # UI: control 0x03 (P/F aside)
+  defp ui?(bytes) do
+    case ctrl(bytes) do
+      {_, c, _} -> (c &&& 0xEF) == 0x03
+      nil -> false
+    end
+  end
+
+  defp supervisory?(bytes) do
+    case ctrl(bytes) do
+      {_, c, _} -> (c &&& 0x03) == 0x01
+      nil -> false
+    end
+  end
+
+  defp stale_ack?(bytes) do
+    case ctrl(bytes) do
+      # RR / RNR / REJ (S frames: low bits 01), response, no F
+      {_, c, _} -> (c &&& 0x03) == 0x01 and not command?(bytes) and (c &&& 0x10) == 0
+      nil -> false
+    end
   end
 
   defp flush(s) do

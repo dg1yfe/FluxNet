@@ -145,8 +145,8 @@ defmodule FluxChannel.ChannelAccessTest do
       assert ca.backoff_until == 20 + 120 + 1384
     end
 
-    test "the driver's scale is kept for DAMA (not halved for duplex)" do
-      assert CA.new(baud: 9600, duplex: true).driver_scale == 64
+    test "DAMA's scale: halved only on a port configured duplex (d)" do
+      assert CA.new(baud: 9600).scale == 64
       assert CA.new(baud: 9600, duplex: true).scale == 32
     end
   end
