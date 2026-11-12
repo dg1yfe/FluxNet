@@ -214,8 +214,8 @@ seems not to take effect.
 
 ### 3.3 Where FluxNet stores its data
 
-Machine-written state (for example the node's heard-stations list) is saved atomically as JSON in a
-**data directory**:
+Machine-written state (for example the node's heard-stations list, or `ip-routes.json`: IP routes
+changed while the station runs, §5.7) is saved atomically as JSON in a **data directory**:
 
 - `$FLUXNET_DATA` if that environment variable is set, otherwise
 - `~/.fluxnet` (your home directory).
@@ -819,9 +819,31 @@ Counters on the console's IP page: `forwarded`, `ttl_expired`, `loop_dropped`, `
 `permanent_to_host`, `icmp_sent`, `icmp_limited`.
 
 The web console's **IP** page (`/ip`) shows the gateway (IP callsign, host addresses, TUN
-state), the route table (configured and learned entries), the IP links and the datagrams waiting
-for one, the learn and routed tables, the counters and the connected-mode settings. It is
-read-only for now; editing the tables comes later.
+state), the route table (configured, changed at runtime and learned entries), the IP links and
+the datagrams waiting for one, the learn and routed tables, the counters and the connected-mode
+settings. The learn and routed tables are read-only there.
+
+**Changing routes while the station runs.** On the IP page, the form under the route table adds a
+route or changes the one for the same destination (`edit` fills it from a row). It has the
+`[[ip.route]]` fields: `dest` (an address, a prefix, or `default`), `via`, the digipeaters
+(separated by spaces), `port`, `mode` (`ui`/`vc`), `kind` (`permanent`/`manual`) and VJ. The
+values are checked as in `station.toml`; an invalid route is refused with the reason. `delete`
+removes a route of any kind, also a learned one. A datagram waiting for a route (up to
+`vc_queue`, 59 s) goes out as soon as a matching route is saved. Programs can do the same
+through `FluxChannel.IP.Gateway.put_route/2`, `delete_route/2` and `reset_routes/1`.
+
+What happens on a restart: the changes are kept in the data directory (`ip-routes.json`, §3.3)
+and applied over `station.toml`'s routes.
+- A route added or changed at runtime replaces `station.toml`'s route for that destination,
+  even if `station.toml` was edited since. The *From* column says `runtime`.
+- A `station.toml` route deleted at runtime stays deleted.
+- Destinations without a runtime change come from `station.toml`, so routes added to the file
+  later appear on the next start.
+- Learned routes are not kept.
+
+**use station.toml** drops every runtime change at once; the configured routes are the file's
+again, and learned routes stay. Deleting `ip-routes.json` while the station is stopped does the
+same. ([FD-19](decisions.md))
 
 **`flexnet_identical` (default off).** FluxNet deviates from FlexNet/32's IP over AX.25 in a few
 deliberate points, for courtesy on the channel and for TCP's sake ([FD-14](decisions.md)).

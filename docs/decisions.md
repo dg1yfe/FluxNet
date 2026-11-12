@@ -317,3 +317,21 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   set the line raw (serial programs do). The [user manual](user-manual.md) §6.5 has the setup;
   the [compatibility matrix](compatibility.md) its status. A comparison with a live TF TNC is
   still to come.
+
+## FD-19 — IP routes changed at runtime win over station.toml until reset
+- **Status:** Accepted (2026-11-12).
+- **Context:** FlexNet/32 edits its IP route table while it runs and keeps it in its own files.
+  FluxNet's routes come from `[[ip.route]]` in `station.toml`, which the station only reads.
+  Routes changed at runtime (the console, the API) have to outlive a restart without the
+  station rewriting the user's TOML file.
+- **Decision:** Runtime changes are an overlay kept in the data directory
+  (`FluxCore.IP.RouteStore`, `ip-routes.json`, FD-11): the routes put and the `station.toml`
+  destinations deleted. On start the table is `station.toml`'s routes with the deletions and
+  then the puts applied, so for a destination it covers the runtime change wins, and a
+  destination it does not cover comes from the file. A reset drops the overlay. Learned
+  entries are not stored. Changes are checked by the config parser's own route validation.
+- **Consequences:** Editing `station.toml` does not override a runtime change for the same
+  destination. The console shows each route's origin (`config`, `runtime`, `learned`) and offers
+  the reset. The measured vectors where a default route appears while datagrams wait (F7) are
+  now replayed.
+
