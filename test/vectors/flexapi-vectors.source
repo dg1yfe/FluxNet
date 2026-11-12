@@ -1,6 +1,6 @@
 # flexapi-vectors.json: the exported FlexNet-API vector set (written by
 # sync-flexapi-vectors.sh; do not edit)
 set: exported vector set, schema 1
-sha256: 805c88fa001305ef59daf059f524768cec80bb5717a355ecfd819b40137e3639
-vectors: 243
+sha256: 581f319213a85524de2dbd52cb4162b723ad58302eda4673dd1cb48a5190d145
+vectors: 446
 grades: derived,measured

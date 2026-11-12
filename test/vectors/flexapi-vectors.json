@@ -7759,6 +7759,4835 @@
     "grade": "measured",
     "basis": "measured against the original FlexNet/32 2000 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)"
    }
+  },
+  {
+   "id": "measured2002.ax_init",
+   "kind": "request_reply",
+   "opcode": "0x36",
+   "export": "ax_init",
+   "builds": [
+    "2002"
+   ],
+   "call": "ax_init",
+   "request": {
+    "hex": ""
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l2_version",
+   "kind": "request_reply",
+   "opcode": "0x03",
+   "export": "l2_version",
+   "builds": [
+    "2002"
+   ],
+   "call": "l2_version",
+   "request": {
+    "hex": ""
+   },
+   "reply": {
+    "status": 268476648,
+    "written_bytes": 5,
+    "hex": "33 2e 33 67 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_ident_0",
+   "kind": "request_reply",
+   "opcode": "0x25",
+   "export": "get_ident",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_ident(0)",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 150155380,
+    "written_bytes": 9,
+    "hex": "41 58 49 50 20 55 44 50 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_version_0",
+   "kind": "request_reply",
+   "opcode": "0x2b",
+   "export": "l1_version",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_version(0)",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 150155392,
+    "written_bytes": 4,
+    "hex": "30 2e 33 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_ident_1",
+   "kind": "request_reply",
+   "opcode": "0x25",
+   "export": "get_ident",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_ident(1)",
+   "request": {
+    "hex": "01"
+   },
+   "reply": {
+    "status": 268476496,
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_version_1",
+   "kind": "request_reply",
+   "opcode": "0x2b",
+   "export": "l1_version",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_version(1)",
+   "request": {
+    "hex": "01"
+   },
+   "reply": {
+    "status": 268476496,
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_ident_15",
+   "kind": "request_reply",
+   "opcode": "0x25",
+   "export": "get_ident",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_ident(15)",
+   "request": {
+    "hex": "0f"
+   },
+   "reply": {
+    "status": 268476580,
+    "written_bytes": 5,
+    "hex": "4c 4f 4f 50 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_version_15",
+   "kind": "request_reply",
+   "opcode": "0x2b",
+   "export": "l1_version",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_version(15)",
+   "request": {
+    "hex": "0f"
+   },
+   "reply": {
+    "status": 268477784,
+    "written_bytes": 7,
+    "hex": "33 2e 33 67 3a 34 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_ident_16",
+   "kind": "request_reply",
+   "opcode": "0x25",
+   "export": "get_ident",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_ident(16)",
+   "request": {
+    "hex": "10"
+   },
+   "reply": {
+    "status": 268476572,
+    "written_bytes": 5,
+    "hex": "41 50 50 4c 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_version_16",
+   "kind": "request_reply",
+   "opcode": "0x2b",
+   "export": "l1_version",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_version(16)",
+   "request": {
+    "hex": "10"
+   },
+   "reply": {
+    "status": 268476496,
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.ch_state_0",
+   "kind": "request_reply",
+   "opcode": "0x1d",
+   "export": "ch_state",
+   "builds": [
+    "2002"
+   ],
+   "call": "ch_state(0)",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 8,
+    "written_bytes": 4,
+    "hex": "08 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.ch_active_0",
+   "kind": "request_reply",
+   "opcode": "0x1e",
+   "export": "ch_active",
+   "builds": [
+    "2002"
+   ],
+   "call": "ch_active(0)",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.ch_state_1",
+   "kind": "request_reply",
+   "opcode": "0x1d",
+   "export": "ch_state",
+   "builds": [
+    "2002"
+   ],
+   "call": "ch_state(1)",
+   "request": {
+    "hex": "01"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.ch_active_1",
+   "kind": "request_reply",
+   "opcode": "0x1e",
+   "export": "ch_active",
+   "builds": [
+    "2002"
+   ],
+   "call": "ch_active(1)",
+   "request": {
+    "hex": "01"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.ch_state_15",
+   "kind": "request_reply",
+   "opcode": "0x1d",
+   "export": "ch_state",
+   "builds": [
+    "2002"
+   ],
+   "call": "ch_state(15)",
+   "request": {
+    "hex": "0f"
+   },
+   "reply": {
+    "status": 8,
+    "written_bytes": 4,
+    "hex": "08 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.ch_active_15",
+   "kind": "request_reply",
+   "opcode": "0x1e",
+   "export": "ch_active",
+   "builds": [
+    "2002"
+   ],
+   "call": "ch_active(15)",
+   "request": {
+    "hex": "0f"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.ch_state_16",
+   "kind": "request_reply",
+   "opcode": "0x1d",
+   "export": "ch_state",
+   "builds": [
+    "2002"
+   ],
+   "call": "ch_state(16)",
+   "request": {
+    "hex": "10"
+   },
+   "reply": {
+    "status": 8,
+    "written_bytes": 4,
+    "hex": "08 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.ch_active_16",
+   "kind": "request_reply",
+   "opcode": "0x1e",
+   "export": "ch_active",
+   "builds": [
+    "2002"
+   ],
+   "call": "ch_active(16)",
+   "request": {
+    "hex": "10"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_init_0x29",
+   "kind": "request_reply",
+   "opcode": "0x29",
+   "export": "l1_init",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_init(0x29)",
+   "request": {
+    "hex": ""
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_0",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(0)",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_0",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(0)",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_0_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(0,0,0)",
+   "request": {
+    "hex": "00 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_0",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(0)",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 10,
+    "hex": "31 32 37 2e 30 2e 30 2e 31 00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_0",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(0)",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_0",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(0)",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 2,
+    "written_bytes": 4,
+    "hex": "02 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_0",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(0)",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_1",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(1)",
+   "request": {
+    "hex": "01"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_1",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(1)",
+   "request": {
+    "hex": "01"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_1_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(1,0,0)",
+   "request": {
+    "hex": "01 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_1",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(1)",
+   "request": {
+    "hex": "01"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_1",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(1)",
+   "request": {
+    "hex": "01"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_1",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(1)",
+   "request": {
+    "hex": "01"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_1",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(1)",
+   "request": {
+    "hex": "01"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_2",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(2)",
+   "request": {
+    "hex": "02"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_2",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(2)",
+   "request": {
+    "hex": "02"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_2_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(2,0,0)",
+   "request": {
+    "hex": "02 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_2",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(2)",
+   "request": {
+    "hex": "02"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_2",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(2)",
+   "request": {
+    "hex": "02"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_2",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(2)",
+   "request": {
+    "hex": "02"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_2",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(2)",
+   "request": {
+    "hex": "02"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_3",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(3)",
+   "request": {
+    "hex": "03"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_3",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(3)",
+   "request": {
+    "hex": "03"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_3_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(3,0,0)",
+   "request": {
+    "hex": "03 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_3",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(3)",
+   "request": {
+    "hex": "03"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_3",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(3)",
+   "request": {
+    "hex": "03"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_3",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(3)",
+   "request": {
+    "hex": "03"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_3",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(3)",
+   "request": {
+    "hex": "03"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_4",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(4)",
+   "request": {
+    "hex": "04"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_4",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(4)",
+   "request": {
+    "hex": "04"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_4_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(4,0,0)",
+   "request": {
+    "hex": "04 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_4",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(4)",
+   "request": {
+    "hex": "04"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_4",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(4)",
+   "request": {
+    "hex": "04"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_4",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(4)",
+   "request": {
+    "hex": "04"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_4",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(4)",
+   "request": {
+    "hex": "04"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_5",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(5)",
+   "request": {
+    "hex": "05"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_5",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(5)",
+   "request": {
+    "hex": "05"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_5_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(5,0,0)",
+   "request": {
+    "hex": "05 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_5",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(5)",
+   "request": {
+    "hex": "05"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_5",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(5)",
+   "request": {
+    "hex": "05"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_5",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(5)",
+   "request": {
+    "hex": "05"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_5",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(5)",
+   "request": {
+    "hex": "05"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_6",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(6)",
+   "request": {
+    "hex": "06"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_6",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(6)",
+   "request": {
+    "hex": "06"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_6_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(6,0,0)",
+   "request": {
+    "hex": "06 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_6",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(6)",
+   "request": {
+    "hex": "06"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_6",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(6)",
+   "request": {
+    "hex": "06"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_6",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(6)",
+   "request": {
+    "hex": "06"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_6",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(6)",
+   "request": {
+    "hex": "06"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_7",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(7)",
+   "request": {
+    "hex": "07"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_7",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(7)",
+   "request": {
+    "hex": "07"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_7_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(7,0,0)",
+   "request": {
+    "hex": "07 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_7",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(7)",
+   "request": {
+    "hex": "07"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_7",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(7)",
+   "request": {
+    "hex": "07"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_7",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(7)",
+   "request": {
+    "hex": "07"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_7",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(7)",
+   "request": {
+    "hex": "07"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_8",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(8)",
+   "request": {
+    "hex": "08"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_8",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(8)",
+   "request": {
+    "hex": "08"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_8_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(8,0,0)",
+   "request": {
+    "hex": "08 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_8",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(8)",
+   "request": {
+    "hex": "08"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_8",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(8)",
+   "request": {
+    "hex": "08"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_8",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(8)",
+   "request": {
+    "hex": "08"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_8",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(8)",
+   "request": {
+    "hex": "08"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_9",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(9)",
+   "request": {
+    "hex": "09"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_9",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(9)",
+   "request": {
+    "hex": "09"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_9_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(9,0,0)",
+   "request": {
+    "hex": "09 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_9",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(9)",
+   "request": {
+    "hex": "09"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_9",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(9)",
+   "request": {
+    "hex": "09"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_9",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(9)",
+   "request": {
+    "hex": "09"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_9",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(9)",
+   "request": {
+    "hex": "09"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_10",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(10)",
+   "request": {
+    "hex": "0a"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_10",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(10)",
+   "request": {
+    "hex": "0a"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_10_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(10,0,0)",
+   "request": {
+    "hex": "0a 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_10",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(10)",
+   "request": {
+    "hex": "0a"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_10",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(10)",
+   "request": {
+    "hex": "0a"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_10",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(10)",
+   "request": {
+    "hex": "0a"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_10",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(10)",
+   "request": {
+    "hex": "0a"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_11",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(11)",
+   "request": {
+    "hex": "0b"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_11",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(11)",
+   "request": {
+    "hex": "0b"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_11_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(11,0,0)",
+   "request": {
+    "hex": "0b 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_11",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(11)",
+   "request": {
+    "hex": "0b"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_11",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(11)",
+   "request": {
+    "hex": "0b"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_11",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(11)",
+   "request": {
+    "hex": "0b"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_11",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(11)",
+   "request": {
+    "hex": "0b"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_12",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(12)",
+   "request": {
+    "hex": "0c"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_12",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(12)",
+   "request": {
+    "hex": "0c"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_12_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(12,0,0)",
+   "request": {
+    "hex": "0c 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_12",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(12)",
+   "request": {
+    "hex": "0c"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_12",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(12)",
+   "request": {
+    "hex": "0c"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_12",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(12)",
+   "request": {
+    "hex": "0c"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_12",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(12)",
+   "request": {
+    "hex": "0c"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_13",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(13)",
+   "request": {
+    "hex": "0d"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_13",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(13)",
+   "request": {
+    "hex": "0d"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_13_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(13,0,0)",
+   "request": {
+    "hex": "0d 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_13",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(13)",
+   "request": {
+    "hex": "0d"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_13",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(13)",
+   "request": {
+    "hex": "0d"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_13",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(13)",
+   "request": {
+    "hex": "0d"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_13",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(13)",
+   "request": {
+    "hex": "0d"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_14",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(14)",
+   "request": {
+    "hex": "0e"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_14",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(14)",
+   "request": {
+    "hex": "0e"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_14_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(14,0,0)",
+   "request": {
+    "hex": "0e 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_14",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(14)",
+   "request": {
+    "hex": "0e"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_14",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(14)",
+   "request": {
+    "hex": "0e"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_14",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(14)",
+   "request": {
+    "hex": "0e"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_14",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(14)",
+   "request": {
+    "hex": "0e"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_15",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(15)",
+   "request": {
+    "hex": "0f"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_15",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(15)",
+   "request": {
+    "hex": "0f"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_15",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(15)",
+   "request": {
+    "hex": "0f"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_15",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(15)",
+   "request": {
+    "hex": "0f"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_15",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(15)",
+   "request": {
+    "hex": "0f"
+   },
+   "reply": {
+    "status": 2,
+    "written_bytes": 4,
+    "hex": "02 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_15",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(15)",
+   "request": {
+    "hex": "0f"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_zch_16",
+   "kind": "request_reply",
+   "opcode": "0x2a",
+   "export": "l1_zch",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_zch(16)",
+   "request": {
+    "hex": "10"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_scale_16",
+   "kind": "request_reply",
+   "opcode": "0x2c",
+   "export": "l1_scale",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_scale(16)",
+   "request": {
+    "hex": "10"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cfg_info_16",
+   "kind": "request_reply",
+   "opcode": "0x3b",
+   "export": "cfg_info",
+   "builds": [
+    "2002"
+   ],
+   "call": "cfg_info(16)",
+   "request": {
+    "hex": "10"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 1,
+    "hex": "00",
+    "compare": "echo_only"
+   },
+   "note": "the status is not written; the reply is the ASCIIZ config string",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chused_16",
+   "kind": "request_reply",
+   "opcode": "0x3c",
+   "export": "chused",
+   "builds": [
+    "2002"
+   ],
+   "call": "chused(16)",
+   "request": {
+    "hex": "10"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.chhcfg_16",
+   "kind": "request_reply",
+   "opcode": "0x3d",
+   "export": "chhcfg",
+   "builds": [
+    "2002"
+   ],
+   "call": "chhcfg(16)",
+   "request": {
+    "hex": "10"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.dok_16",
+   "kind": "request_reply",
+   "opcode": "0x3e",
+   "export": "dok",
+   "builds": [
+    "2002"
+   ],
+   "call": "dok(16)",
+   "request": {
+    "hex": "10"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.nodpl_0",
+   "kind": "request_reply",
+   "opcode": "0x2e",
+   "export": "nodpl",
+   "builds": [
+    "2002"
+   ],
+   "call": "nodpl(0)",
+   "request": {
+    "hex": "00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 0,
+    "hex": "",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.nodpl_0x5a2",
+   "kind": "request_reply",
+   "opcode": "0x2e",
+   "export": "nodpl",
+   "builds": [
+    "2002"
+   ],
+   "call": "nodpl(0x5a2)",
+   "request": {
+    "hex": "a2 05"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 0,
+    "hex": "",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_sp_global_flexnet_device_state",
+   "kind": "request_reply",
+   "opcode": "0x37",
+   "export": "l1_sp",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_sp [Global\\FlexNet Device State]",
+   "request": {
+    "hex": ""
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 0,
+    "hex": "",
+    "compare": "echo_only"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_sp_flexnet_device_state",
+   "kind": "request_reply",
+   "opcode": "0x37",
+   "export": "l1_sp",
+   "builds": [
+    "2002"
+   ],
+   "call": "l1_sp [FlexNet Device State]",
+   "request": {
+    "hex": ""
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 0,
+    "hex": "",
+    "compare": "echo_only"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_mc_fill_aa",
+   "kind": "request_reply",
+   "opcode": "0x38",
+   "export": "get_mc",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_mc fill=aa",
+   "request": {
+    "hex": ""
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 7,
+    "hex": "00 00 00 00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_mc_fill_cc",
+   "kind": "request_reply",
+   "opcode": "0x38",
+   "export": "get_mc",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_mc fill=cc",
+   "request": {
+    "hex": ""
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 7,
+    "hex": "00 00 00 00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l2_set_monitor",
+   "kind": "request_reply",
+   "opcode": "0x0f",
+   "export": "l2_set_monitor",
+   "builds": [
+    "2002"
+   ],
+   "call": "l2_set_monitor",
+   "request": {
+    "hex": "ff ff 00 03 00 00 00 00 00 00 00 00 94"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.build_frame_n0pax_5_n0nod",
+   "kind": "request_reply",
+   "opcode": "0x14",
+   "export": "build_frame",
+   "builds": [
+    "2002"
+   ],
+   "call": "build_frame(N0PAX-5,N0NOD)",
+   "request": {
+    "hex": "4e 30 50 41 58 2d 35 00 4e 30 4e 4f 44 00 00 00"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 18,
+    "hex": "4e 30 4e 4f 44 20 30 4e 30 50 41 58 20 35 00 00 00 01",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l2_init_qso",
+   "kind": "request_reply",
+   "opcode": "0x16",
+   "export": "l2_init_qso",
+   "builds": [
+    "2002"
+   ],
+   "call": "l2_init_qso",
+   "request": {
+    "hex": "4e 30 4e 4f 44 20 30 4e 30 50 41 58 20 35 00 00 00 01 cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc 01"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l2_bef_1_1",
+   "kind": "request_reply",
+   "opcode": "0x19",
+   "export": "l2_bef",
+   "builds": [
+    "2002"
+   ],
+   "call": "l2_bef(1,1)",
+   "request": {
+    "hex": "01 01 00"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 0,
+    "hex": "",
+    "compare": "echo_only"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l2_bef_4_1",
+   "kind": "request_reply",
+   "opcode": "0x19",
+   "export": "l2_bef",
+   "builds": [
+    "2002"
+   ],
+   "call": "l2_bef(4,1)",
+   "request": {
+    "hex": "04 01 00"
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 0,
+    "hex": "",
+    "compare": "echo_only"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l2_report_mh_0_fill_aa",
+   "kind": "request_reply",
+   "opcode": "0x2f",
+   "export": "l2_report_mh",
+   "builds": [
+    "2002"
+   ],
+   "call": "l2_report_mh(0) fill=aa",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 48960015,
+    "written_bytes": 7,
+    "hex": "4e 30 4e 4f 44 20 30",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_mc_fill_aa.2",
+   "kind": "request_reply",
+   "opcode": "0x38",
+   "export": "get_mc",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_mc fill=aa",
+   "request": {
+    "hex": ""
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 7,
+    "hex": "00 00 00 00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l2_report_mh_0_fill_cc",
+   "kind": "request_reply",
+   "opcode": "0x2f",
+   "export": "l2_report_mh",
+   "builds": [
+    "2002"
+   ],
+   "call": "l2_report_mh(0) fill=cc",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 0,
+    "hex": "",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_mc_fill_cc.2",
+   "kind": "request_reply",
+   "opcode": "0x38",
+   "export": "get_mc",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_mc fill=cc",
+   "request": {
+    "hex": ""
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 7,
+    "hex": "00 00 00 00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l2_stat_0x21_ch0_heard",
+   "kind": "request_reply",
+   "opcode": "0x1a",
+   "export": "l2_stat",
+   "builds": [
+    "2002"
+   ],
+   "call": "l2_stat(0x21,ch0) heard",
+   "request": {
+    "hex": "21 00 00"
+   },
+   "reply": {
+    "status": 2,
+    "written_bytes": 4,
+    "hex": "02 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_stat_0_del_1_reset",
+   "kind": "request_reply",
+   "opcode": "0x26",
+   "export": "get_stat",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_stat(0,del=1) reset",
+   "request": {
+    "hex": "00 01"
+   },
+   "reply": {
+    "status": 48902312,
+    "written_bytes": 40,
+    "hex": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only; dword 3 = frames sent, dword 4 = frames received on the channel; with reset = 1 the counters are cleared BEFORE the copy, so that reply is all zero",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_stat_0_0_zero",
+   "kind": "request_reply",
+   "opcode": "0x26",
+   "export": "get_stat",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_stat(0,0) zero?",
+   "request": {
+    "hex": "00 00"
+   },
+   "reply": {
+    "status": 48902312,
+    "written_bytes": 40,
+    "hex": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only; dword 3 = frames sent, dword 4 = frames received on the channel; with reset = 1 the counters are cleared BEFORE the copy, so that reply is all zero",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.build_frame_n0pax_5_cq",
+   "kind": "request_reply",
+   "opcode": "0x14",
+   "export": "build_frame",
+   "builds": [
+    "2002"
+   ],
+   "call": "build_frame(N0PAX-5,CQ)",
+   "request": {
+    "hex": "4e 30 50 41 58 2d 35 00 43 51 00 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 18,
+    "hex": "43 51 20 20 20 20 30 4e 30 50 41 58 20 35 00 00 00 01",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l2_tx_frame_ui_1",
+   "kind": "request_reply",
+   "opcode": "0x15",
+   "export": "l2_tx_frame",
+   "builds": [
+    "2002"
+   ],
+   "call": "l2_tx_frame UI 1",
+   "request": {
+    "hex": "43 51 20 20 20 20 30 4e 30 50 41 58 20 35 00 00 00 01 f0 0a 01 00 cc cc cc 00 cc cc cc cc 0a 00"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.build_frame_n0pax_5_cq.2",
+   "kind": "request_reply",
+   "opcode": "0x14",
+   "export": "build_frame",
+   "builds": [
+    "2002"
+   ],
+   "call": "build_frame(N0PAX-5,CQ)",
+   "request": {
+    "hex": "4e 30 50 41 58 2d 35 00 43 51 00 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 18,
+    "hex": "43 51 20 20 20 20 30 4e 30 50 41 58 20 35 00 00 00 01",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l2_tx_frame_ui_2",
+   "kind": "request_reply",
+   "opcode": "0x15",
+   "export": "l2_tx_frame",
+   "builds": [
+    "2002"
+   ],
+   "call": "l2_tx_frame UI 2",
+   "request": {
+    "hex": "43 51 20 20 20 20 30 4e 30 50 41 58 20 35 00 00 00 01 f0 0a 01 00 cc cc cc 00 cc cc cc cc 0a 00"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.build_frame_n0pax_5_cq.3",
+   "kind": "request_reply",
+   "opcode": "0x14",
+   "export": "build_frame",
+   "builds": [
+    "2002"
+   ],
+   "call": "build_frame(N0PAX-5,CQ)",
+   "request": {
+    "hex": "4e 30 50 41 58 2d 35 00 43 51 00 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 18,
+    "hex": "43 51 20 20 20 20 30 4e 30 50 41 58 20 35 00 00 00 01",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l2_tx_frame_ui_3",
+   "kind": "request_reply",
+   "opcode": "0x15",
+   "export": "l2_tx_frame",
+   "builds": [
+    "2002"
+   ],
+   "call": "l2_tx_frame UI 3",
+   "request": {
+    "hex": "43 51 20 20 20 20 30 4e 30 50 41 58 20 35 00 00 00 01 f0 0a 01 00 cc cc cc 00 cc cc cc cc 0a 00"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_stat_0_0_after",
+   "kind": "request_reply",
+   "opcode": "0x26",
+   "export": "get_stat",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_stat(0,0) after",
+   "request": {
+    "hex": "00 00"
+   },
+   "reply": {
+    "status": 48902312,
+    "written_bytes": 40,
+    "hex": "00 00 00 00 00 00 00 00 00 00 00 00 05 00 00 00 05 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only; dword 3 = frames sent, dword 4 = frames received on the channel; with reset = 1 the counters are cleared BEFORE the copy, so that reply is all zero",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_stat_0_1_read_reset",
+   "kind": "request_reply",
+   "opcode": "0x26",
+   "export": "get_stat",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_stat(0,1) read+reset",
+   "request": {
+    "hex": "00 01"
+   },
+   "reply": {
+    "status": 48902312,
+    "written_bytes": 40,
+    "hex": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only; dword 3 = frames sent, dword 4 = frames received on the channel; with reset = 1 the counters are cleared BEFORE the copy, so that reply is all zero",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_stat_0_0_again",
+   "kind": "request_reply",
+   "opcode": "0x26",
+   "export": "get_stat",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_stat(0,0) again",
+   "request": {
+    "hex": "00 00"
+   },
+   "reply": {
+    "status": 48902312,
+    "written_bytes": 40,
+    "hex": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only; dword 3 = frames sent, dword 4 = frames received on the channel; with reset = 1 the counters are cleared BEFORE the copy, so that reply is all zero",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_stat_15_0",
+   "kind": "request_reply",
+   "opcode": "0x26",
+   "export": "get_stat",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_stat(15,0)",
+   "request": {
+    "hex": "0f 00"
+   },
+   "reply": {
+    "status": 268477832,
+    "written_bytes": 40,
+    "hex": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only; dword 3 = frames sent, dword 4 = frames received on the channel; with reset = 1 the counters are cleared BEFORE the copy, so that reply is all zero",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l2_clr_monitor",
+   "kind": "request_reply",
+   "opcode": "0x10",
+   "export": "l2_clr_monitor",
+   "builds": [
+    "2002"
+   ],
+   "call": "l2_clr_monitor",
+   "request": {
+    "hex": ""
+   },
+   "reply": {
+    "status": "unchanged (status not written)",
+    "written_bytes": 0,
+    "hex": "",
+    "compare": "echo_only"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_chmode_0_before",
+   "kind": "request_reply",
+   "opcode": "0x23",
+   "export": "get_chmode",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_chmode(0) before",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_chbaud_0_before",
+   "kind": "request_reply",
+   "opcode": "0x22",
+   "export": "get_chbaud",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_chbaud(0) before",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.set_chmode_0_0x8001_1200",
+   "kind": "request_reply",
+   "opcode": "0x1f",
+   "export": "set_chmode",
+   "builds": [
+    "2002"
+   ],
+   "call": "set_chmode(0,0x8001,1200)",
+   "request": {
+    "hex": "00 01 80 b0 04 00"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_chmode_0",
+   "kind": "request_reply",
+   "opcode": "0x23",
+   "export": "get_chmode",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_chmode(0)",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 32769,
+    "written_bytes": 4,
+    "hex": "01 80 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_chbaud_0",
+   "kind": "request_reply",
+   "opcode": "0x22",
+   "export": "get_chbaud",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_chbaud(0)",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.ch_state_0.2",
+   "kind": "request_reply",
+   "opcode": "0x1d",
+   "export": "ch_state",
+   "builds": [
+    "2002"
+   ],
+   "call": "ch_state(0)",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 8,
+    "written_bytes": 4,
+    "hex": "08 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.set_chmode_0_0_0_restore",
+   "kind": "request_reply",
+   "opcode": "0x1f",
+   "export": "set_chmode",
+   "builds": [
+    "2002"
+   ],
+   "call": "set_chmode(0,0,0) restore",
+   "request": {
+    "hex": "00 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_chmode_0_after",
+   "kind": "request_reply",
+   "opcode": "0x23",
+   "export": "get_chmode",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_chmode(0) after",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_chbaud_0_after",
+   "kind": "request_reply",
+   "opcode": "0x22",
+   "export": "get_chbaud",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_chbaud(0) after",
+   "request": {
+    "hex": "00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.ax_init.2",
+   "kind": "request_reply",
+   "opcode": "0x36",
+   "export": "ax_init",
+   "builds": [
+    "2002"
+   ],
+   "call": "ax_init",
+   "request": {
+    "hex": ""
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_stat_0_0_a",
+   "kind": "request_reply",
+   "opcode": "0x26",
+   "export": "get_stat",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_stat(0,0) A",
+   "request": {
+    "hex": "00 00"
+   },
+   "reply": {
+    "status": 48902312,
+    "written_bytes": 40,
+    "hex": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only; dword 3 = frames sent, dword 4 = frames received on the channel; with reset = 1 the counters are cleared BEFORE the copy, so that reply is all zero",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_stat_0_0_a2",
+   "kind": "request_reply",
+   "opcode": "0x26",
+   "export": "get_stat",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_stat(0,0) A2",
+   "request": {
+    "hex": "00 00"
+   },
+   "reply": {
+    "status": 48902312,
+    "written_bytes": 40,
+    "hex": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only; dword 3 = frames sent, dword 4 = frames received on the channel; with reset = 1 the counters are cleared BEFORE the copy, so that reply is all zero",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_stat_0_1_reset",
+   "kind": "request_reply",
+   "opcode": "0x26",
+   "export": "get_stat",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_stat(0,1) reset",
+   "request": {
+    "hex": "00 01"
+   },
+   "reply": {
+    "status": 48902312,
+    "written_bytes": 40,
+    "hex": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only; dword 3 = frames sent, dword 4 = frames received on the channel; with reset = 1 the counters are cleared BEFORE the copy, so that reply is all zero",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_stat_0_0_after_reset",
+   "kind": "request_reply",
+   "opcode": "0x26",
+   "export": "get_stat",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_stat(0,0) after reset",
+   "request": {
+    "hex": "00 00"
+   },
+   "reply": {
+    "status": 48902312,
+    "written_bytes": 40,
+    "hex": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only; dword 3 = frames sent, dword 4 = frames received on the channel; with reset = 1 the counters are cleared BEFORE the copy, so that reply is all zero",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.build_frame_n0pax_5_cq.4",
+   "kind": "request_reply",
+   "opcode": "0x14",
+   "export": "build_frame",
+   "builds": [
+    "2002"
+   ],
+   "call": "build_frame(N0PAX-5,CQ)",
+   "request": {
+    "hex": "4e 30 50 41 58 2d 35 00 43 51 00 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 18,
+    "hex": "43 51 20 20 20 20 30 4e 30 50 41 58 20 35 00 00 00 01",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l2_tx_frame_ui_1.2",
+   "kind": "request_reply",
+   "opcode": "0x15",
+   "export": "l2_tx_frame",
+   "builds": [
+    "2002"
+   ],
+   "call": "l2_tx_frame UI 1",
+   "request": {
+    "hex": "43 51 20 20 20 20 30 4e 30 50 41 58 20 35 00 00 00 01 f0 0a 01 00 cc cc cc 00 cc cc cc cc 0a 00 cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.build_frame_n0pax_5_cq.5",
+   "kind": "request_reply",
+   "opcode": "0x14",
+   "export": "build_frame",
+   "builds": [
+    "2002"
+   ],
+   "call": "build_frame(N0PAX-5,CQ)",
+   "request": {
+    "hex": "4e 30 50 41 58 2d 35 00 43 51 00 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 18,
+    "hex": "43 51 20 20 20 20 30 4e 30 50 41 58 20 35 00 00 00 01",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l2_tx_frame_ui_2.2",
+   "kind": "request_reply",
+   "opcode": "0x15",
+   "export": "l2_tx_frame",
+   "builds": [
+    "2002"
+   ],
+   "call": "l2_tx_frame UI 2",
+   "request": {
+    "hex": "43 51 20 20 20 20 30 4e 30 50 41 58 20 35 00 00 00 01 f0 0a 01 00 cc cc cc 00 cc cc cc cc 0a 00 cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc cc"
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_stat_0_0_after_tx2",
+   "kind": "request_reply",
+   "opcode": "0x26",
+   "export": "get_stat",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_stat(0,0) after TX2",
+   "request": {
+    "hex": "00 00"
+   },
+   "reply": {
+    "status": 48902312,
+    "written_bytes": 40,
+    "hex": "00 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only; dword 3 = frames sent, dword 4 = frames received on the channel; with reset = 1 the counters are cleared BEFORE the copy, so that reply is all zero",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_stat_0_0_after_rx4",
+   "kind": "request_reply",
+   "opcode": "0x26",
+   "export": "get_stat",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_stat(0,0) after RX4",
+   "request": {
+    "hex": "00 00"
+   },
+   "reply": {
+    "status": 48902312,
+    "written_bytes": 40,
+    "hex": "00 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only; dword 3 = frames sent, dword 4 = frames received on the channel; with reset = 1 the counters are cleared BEFORE the copy, so that reply is all zero",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_stat_0_0_again.2",
+   "kind": "request_reply",
+   "opcode": "0x26",
+   "export": "get_stat",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_stat(0,0) again",
+   "request": {
+    "hex": "00 00"
+   },
+   "reply": {
+    "status": 48902312,
+    "written_bytes": 40,
+    "hex": "00 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only; dword 3 = frames sent, dword 4 = frames received on the channel; with reset = 1 the counters are cleared BEFORE the copy, so that reply is all zero",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_stat_0_1_read_reset.2",
+   "kind": "request_reply",
+   "opcode": "0x26",
+   "export": "get_stat",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_stat(0,1) read+reset",
+   "request": {
+    "hex": "00 01"
+   },
+   "reply": {
+    "status": 48902312,
+    "written_bytes": 40,
+    "hex": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only; dword 3 = frames sent, dword 4 = frames received on the channel; with reset = 1 the counters are cleared BEFORE the copy, so that reply is all zero",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_stat_0_0_after.2",
+   "kind": "request_reply",
+   "opcode": "0x26",
+   "export": "get_stat",
+   "builds": [
+    "2002"
+   ],
+   "call": "get_stat(0,0) after",
+   "request": {
+    "hex": "00 00"
+   },
+   "reply": {
+    "status": 48902312,
+    "written_bytes": 40,
+    "hex": "00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+    "compare": "hex+status_nonzero"
+   },
+   "note": "status is a kernel pointer: assert nonzero only; dword 3 = frames sent, dword 4 = frames received on the channel; with reset = 1 the counters are cleared BEFORE the copy, so that reply is all zero",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_16_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(16,0,0)",
+   "request": {
+    "hex": "10 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.ax_init_alive",
+   "kind": "request_reply",
+   "opcode": "0x36",
+   "export": "ax_init",
+   "builds": [
+    "2002"
+   ],
+   "call": "ax_init alive?",
+   "request": {
+    "hex": ""
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.ax_init.3",
+   "kind": "request_reply",
+   "opcode": "0x36",
+   "export": "ax_init",
+   "builds": [
+    "2002"
+   ],
+   "call": "ax_init",
+   "request": {
+    "hex": ""
+   },
+   "reply": {
+    "status": 1,
+    "written_bytes": 4,
+    "hex": "01 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_14_0_0.2",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(14,0,0)",
+   "request": {
+    "hex": "0e 00 00 00 00 00"
+   },
+   "reply": {
+    "status": 0,
+    "written_bytes": 4,
+    "hex": "00 00 00 00",
+    "compare": "status+hex"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_15_0_0",
+   "kind": "request_reply",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "call": "cdrv(15,0,0)",
+   "request": {
+    "hex": "0f 00 00 00 00 00"
+   },
+   "reply": {
+    "status": "no reply (server did not answer within 3 s)",
+    "written_bytes": 0,
+    "hex": "",
+    "compare": "echo_only"
+   },
+   "note": "the 2002 kernel process crashes on this call (access violation, null call target); no reply",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.ax_init_after",
+   "kind": "request_reply",
+   "opcode": "0x36",
+   "export": "ax_init",
+   "builds": [
+    "2002"
+   ],
+   "call": "ax_init after",
+   "request": {
+    "hex": ""
+   },
+   "reply": {
+    "status": "no reply (server did not answer within 3 s)",
+    "written_bytes": 0,
+    "hex": "",
+    "compare": "echo_only"
+   },
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l2_stat_series",
+   "kind": "rule",
+   "opcode": "0x1a",
+   "export": "l2_stat",
+   "builds": [
+    "2002"
+   ],
+   "description": "l2_stat funcs 0-12 for one QSO over time. Fresh connected link: 0=0x45 1=0 2=2 3=0 4=0x28 5=0x19 6=0x23 7=0x500 8=6 9=1 10=0 11=0 12=0. After a HELP exchange: 2=3 4=0x15 5=0x1e 7=0x2a0 8=0x0c 9=3. Peer silent with an I-frame outstanding: func 0 becomes 0x47 (state 7) about 4 s later; func 3 counts the retries up by one every ~2 s (0..0x10 in 48 s); func 4 is NOT 0 while polling: it stays 0x15, then grows 0x18, 0x1c, 0x20, 0x25, 0x2a; func 7 = func 4 * 32 at every sample; func 8 stays 0x0c; func 5 counts 100 ms ticks and restarts; funcs 10-12 stay 0.",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.monitor_qso",
+   "kind": "rule",
+   "opcode": "0x12",
+   "export": "l2_get_monitor",
+   "builds": [
+    "2002"
+   ],
+   "description": "Monitor records (l2_get_monitor) carry the QSO number as u16 at +0x24 in the 2002 kernel for link frames, RX and TX alike (measured 01 00 for QSO 1 on TX SABM, RX UA, RX I, TX RR, TX I). RX UI frames that belong to no QSO carry 00 00. A UI sent with l2_tx_frame leaves +0x24 unwritten (it kept the caller's prefill). +0x20..+0x23 is a kernel pointer. The 2000 kernel writes 0 at +0x24.",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.l1_sp",
+   "kind": "rule",
+   "opcode": "0x37",
+   "export": "l1_sp",
+   "builds": [
+    "2002"
+   ],
+   "description": "l1_sp (0x37) leaves the status and the reply area untouched and signals Global\\FlexNet Device State (a waiter woke within the call).",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.get_stat_counters",
+   "kind": "rule",
+   "opcode": "0x26",
+   "export": "get_stat",
+   "builds": [
+    "2002"
+   ],
+   "description": "get_stat (0x26) on an AXIP channel: 40-byte reply; dword 3 (offset 12) = frames sent, dword 4 (offset 16) = frames received (sent 2 UI, received 4 UI: 02 / 04, confirmed at the peer). A read with reset = 1 returns all zeros and clears the counters (reset happens before the copy). Status is a kernel pointer.",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.trace_data_event",
+   "kind": "rule",
+   "builds": [
+    "2002"
+   ],
+   "description": "Global\\FlexNet Trace Data is pulsed once per monitored frame: a waiter counted 10 wake-ups for 10 monitor records and never found it left signalled; a poll right after the frames returns timeout.",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.ax_init_launch",
+   "kind": "rule",
+   "export": "ax_init",
+   "builds": [
+    "2002"
+   ],
+   "description": "2002 client ax_init (original Flxapi32 2002, session 1, kernel running as a service unless noted): (A) no FlexNet Control window, flexctl.exe present: the client starts flexctl.exe and returns 1 after 16.7 s; (B) window present: 1 after 5 ms; (C) flexctl.exe missing, no window: returns 0 after 12 ms (no 30 s wait); (D) nodpl(0x5A2) first, no window, flexctl.exe missing: 1 after 5 ms; (E) kernel stopped, nodpl(0x5A2) first: 0 after 4 ms (no 30 s kernel poll).",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.nodpl_client",
+   "kind": "rule",
+   "opcode": "0x2e",
+   "export": "nodpl",
+   "builds": [
+    "2002"
+   ],
+   "description": "Through the original 2002 Flxapi32: nodpl(0) sends opcode 0x2e with {00 00} and returns NULL (node mode off: status 0); nodpl(0x5A2) sends nothing to the server and returns NULL. The 2002 client also sends ax_exit (0x01) when the process exits.",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.objects",
+   "kind": "rule",
+   "builds": [
+    "2002"
+   ],
+   "description": "Kernel objects seen from session 1 (2002 service kernel): only Global\\ names exist, no bare names. Events: Global\\FlexNet API Request, API Reply, QSO Data, QSO State Change, Connect Request, Unproto Received, Channel State, Trace Data, Parmwindow, Device State, Node Frame. Mutexes: Global\\FlexNet Kernel, API Lock, AX.25 Routes. Sections: Global\\FlexNet API RAM, AX25 routes. Absent: API Mutex, FlexNet-Controller, flexnet_routes, FlexNet Digi. Right after the service starts every event is not signalled except Global\\FlexNet Parmwindow, which is signalled.",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
+  },
+  {
+   "id": "measured2002.cdrv_15_crash",
+   "kind": "rule",
+   "opcode": "0x3a",
+   "export": "cdrv",
+   "builds": [
+    "2002"
+   ],
+   "description": "cdrv (0x3a) {chan 15; 0; 0} makes the 2002 kernel process crash (access violation at address 0); the call gets no reply and every later call times out. Reproduced on a freshly started kernel. Channels 0-14 and 16 answer (status 1 for the bound AXIP channel, else 0). A faithful server must not crash; treat this as undefined.",
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured against the original FlexNet/32 2002 kernel, live (reply area pre-filled with 0xCC, status pre-set to 0xDEADBEEF before each call)",
+    "build_measured": "2002"
+   }
   }
  ]
 }
