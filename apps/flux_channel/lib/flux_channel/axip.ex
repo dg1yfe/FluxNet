@@ -34,8 +34,7 @@ defmodule FluxChannel.AXIP do
   """
   @behaviour FluxChannel
   use GenServer
-  alias FluxCore.AX25.{Address, Frame}
-  alias FluxCore.L2.Link
+  alias FluxCore.AX25.Address
 
   @proto 93
 
@@ -45,7 +44,8 @@ defmodule FluxChannel.AXIP do
   end
 
   @impl FluxChannel
-  def send_frame(channel, ax25) when is_binary(ax25), do: GenServer.cast(channel, {:tx, ax25})
+  def send_frame(channel, ax25) when is_binary(ax25),
+    do: FluxChannel.PortMode.send(channel, fn -> GenServer.cast(channel, {:tx, ax25}) end)
 
   @impl FluxChannel
   def attach(channel, local, remote, link),
@@ -62,6 +62,8 @@ defmodule FluxChannel.AXIP do
 
   @impl GenServer
   def init(opts) do
+    FluxChannel.PortMode.put(self(), Keyword.get(opts, :port_mode, 0))
+
     peers =
       opts |> Keyword.get(:peers, []) |> Enum.map(&resolve_peer_ip/1) |> Enum.reject(&is_nil/1)
 
@@ -163,13 +165,13 @@ defmodule FluxChannel.AXIP do
 
   # ---- routing + monitor (same contract as AXUDP) -----------------------------
   defp dispatch(ax25, s) do
-    case Frame.decode(ax25) do
+    case FluxChannel.PortMode.decode(ax25) do
       {:ok, f} ->
         FluxChannel.Monitor.rx(f)
 
         case Map.get(s.routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
           nil -> :ok
-          link -> Link.deliver(link, ax25)
+          link -> FluxChannel.PortMode.deliver(link, ax25)
         end
 
       {:error, _} ->

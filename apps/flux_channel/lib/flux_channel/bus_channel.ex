@@ -8,8 +8,7 @@ defmodule FluxChannel.BusChannel do
   @behaviour FluxChannel
   use GenServer
   alias FluxChannel.SharedBus
-  alias FluxCore.AX25.{Address, Frame}
-  alias FluxCore.L2.Link
+  alias FluxCore.AX25.Address
 
   def start_link(opts) do
     {gen, opts} = Keyword.split(opts, [:name])
@@ -17,7 +16,8 @@ defmodule FluxChannel.BusChannel do
   end
 
   @impl FluxChannel
-  def send_frame(channel, ax25) when is_binary(ax25), do: GenServer.cast(channel, {:tx, ax25})
+  def send_frame(channel, ax25) when is_binary(ax25),
+    do: FluxChannel.PortMode.send(channel, fn -> GenServer.cast(channel, {:tx, ax25}) end)
 
   @impl FluxChannel
   def attach(channel, local, remote, link),
@@ -34,6 +34,7 @@ defmodule FluxChannel.BusChannel do
 
   @impl GenServer
   def init(opts) do
+    FluxChannel.PortMode.put(self(), Keyword.get(opts, :port_mode, 0))
     bus = Keyword.fetch!(opts, :bus)
     me = self()
     ref = SharedBus.join(bus, fn bytes -> GenServer.cast(me, {:rx, bytes}) end)
@@ -54,13 +55,13 @@ defmodule FluxChannel.BusChannel do
   end
 
   def handle_cast({:rx, bytes}, s) do
-    case Frame.decode(bytes) do
+    case FluxChannel.PortMode.decode(bytes) do
       {:ok, f} ->
         FluxChannel.Monitor.rx(f)
 
         case Map.get(s.routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
           nil -> :ok
-          link -> Link.deliver(link, bytes)
+          link -> FluxChannel.PortMode.deliver(link, bytes)
         end
 
       {:error, _} ->

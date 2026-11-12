@@ -19,7 +19,7 @@ defmodule FluxChannel.TxQueue do
   import Bitwise, only: [<<<: 2]
   alias FluxChannel.ChannelAccess, as: CA
 
-  defstruct ca: nil, q: nil, timer: nil, in_flight: nil, max: 64, rand: nil
+  defstruct ca: nil, q: nil, timer: nil, in_flight: nil, max: 64, rand: nil, busy: nil
 
   @type t :: %__MODULE__{}
   @type send_fun :: (binary() -> :sent | :async)
@@ -56,14 +56,31 @@ defmodule FluxChannel.TxQueue do
 
   @doc "Update the channel state without trying to send."
   @spec set_state(t(), keyword()) :: t()
-  def set_state(tq, flags), do: %{tq | ca: CA.update(tq.ca, flags, now())}
+  def set_state(tq, flags), do: report_busy(%{tq | ca: CA.update(tq.ca, flags, now())})
 
   @doc "Frames waiting (including one in flight)."
   @spec len(t()) :: non_neg_integer()
   def len(tq), do: :queue.len(tq.q) + if(tq.in_flight, do: 1, else: 0)
 
   @spec update(t(), keyword(), send_fun()) :: t()
-  def update(tq, flags, send), do: drain(%{tq | ca: CA.update(tq.ca, flags, now())}, send)
+  def update(tq, flags, send),
+    do: drain(report_busy(%{tq | ca: CA.update(tq.ca, flags, now())}), send)
+
+  @doc "Inside / outside the port's transmitter turn (port mode `s`)."
+  def set_turn(tq, blocked, send), do: drain(%{tq | ca: %{tq.ca | turn_blocked: blocked}}, send)
+
+  # The transmitter-turn machine needs to know when the channel is busy (DCD,
+  # PTT or receiving): tell it on every change.
+  defp report_busy(tq) do
+    busy = tq.ca.dcd or tq.ca.ptt or tq.ca.rx_announced
+
+    if busy != tq.busy do
+      FluxChannel.Turns.busy(self(), busy)
+      %{tq | busy: busy}
+    else
+      tq
+    end
+  end
 
   @spec set_txd(t(), non_neg_integer()) :: t()
   def set_txd(tq, txd), do: %{tq | ca: CA.set_txd(tq.ca, txd)}

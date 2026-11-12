@@ -64,9 +64,12 @@ defmodule FluxChannel.ChannelAccess do
   post-burst wait, the 100 ms state-1 timeout), this module follows the
   **2002** kernel. No 2000 profile is built.
 
+  ## Turns
+  A port with mode `s` is denied while `FluxChannel.Turns` says it is outside
+  its transmitter turn (`turn_blocked`); queued frames wait.
+
   ## Not modelled
-    * the turn/PTT machine (`s` turns, DAMA master `m`), DAMA-slave blocking and
-      the `u` refusal, and the other port mode bits.
+    * DAMA master `m` and DAMA-slave blocking.
   """
 
   import Bitwise
@@ -99,7 +102,9 @@ defmodule FluxChannel.ChannelAccess do
             # the base wait applies once any station has been heard
             base_active: false,
             in_burst: false,
-            burst_bytes: 0
+            burst_bytes: 0,
+            # port mode s: outside our transmitter turn (FluxChannel.Turns)
+            turn_blocked: false
 
   @type t :: %__MODULE__{}
 
@@ -264,6 +269,10 @@ defmodule FluxChannel.ChannelAccess do
 
       ca.calibrating or ca.busy ->
         {:wait, @poll_ms, ca}
+
+      ca.turn_blocked ->
+        # an `s` port outside its turn (FluxChannel.Turns): the frame waits
+        {:wait, 100, ca}
 
       ca.duplex or not (ca.dcd or ca.rx_announced) ->
         {:ok, %{ca | backoff_until: nil, rand_backoff: false, paused_at: nil}}

@@ -32,8 +32,7 @@ defmodule FluxChannel.KISS.Serial do
   use GenServer
   alias Circuits.UART
   alias FluxChannel.{KISS, TxQueue}
-  alias FluxCore.AX25.{Address, Frame}
-  alias FluxCore.L2.Link
+  alias FluxCore.AX25.Address
 
   # ---- API ---------------------------------------------------------------------
   def start_link(opts) do
@@ -43,7 +42,7 @@ defmodule FluxChannel.KISS.Serial do
 
   @impl FluxChannel
   def send_frame(channel, ax25) when is_binary(ax25),
-    do: GenServer.cast(channel, {:tx, ax25})
+    do: FluxChannel.PortMode.send(channel, fn -> GenServer.cast(channel, {:tx, ax25}) end)
 
   @impl FluxChannel
   def attach(channel, local, remote, link),
@@ -58,6 +57,8 @@ defmodule FluxChannel.KISS.Serial do
   # ---- GenServer ---------------------------------------------------------------
   @impl GenServer
   def init(opts) do
+    FluxChannel.PortMode.put(self(), Keyword.get(opts, :port_mode, 0))
+    FluxChannel.Turns.register(self())
     device = Keyword.fetch!(opts, :device)
     speed = Keyword.get(opts, :speed, 9600)
     crc = Keyword.get(opts, :crc, :none)
@@ -119,6 +120,12 @@ defmodule FluxChannel.KISS.Serial do
     {:noreply, s}
   end
 
+  # port mode s: in or out of our transmitter turn
+  def handle_info({:turn_blocked, b}, %{tq: tq} = s) when tq != nil,
+    do: {:noreply, %{s | tq: TxQueue.set_turn(tq, b, sender(s))}}
+
+  def handle_info({:turn_blocked, _}, s), do: {:noreply, s}
+
   def handle_info({:tx_queue, :tick}, %{tq: tq} = s) when tq != nil,
     do: {:noreply, %{s | tq: TxQueue.tick(tq, sender(s))}}
 
@@ -129,13 +136,13 @@ defmodule FluxChannel.KISS.Serial do
   defp dispatch(<<>>, s), do: s
 
   defp dispatch(payload, s) do
-    case Frame.decode(payload) do
+    case FluxChannel.PortMode.decode(payload) do
       {:ok, f} ->
         FluxChannel.Monitor.rx(f)
 
         case Map.get(s.routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
           nil -> :ok
-          link -> Link.deliver(link, payload)
+          link -> FluxChannel.PortMode.deliver(link, payload)
         end
 
         if s.tq, do: %{s | tq: TxQueue.on_rx(s.tq, f, sender(s))}, else: s

@@ -1,0 +1,137 @@
+defmodule FluxChannel.PortMode do
+  @moduledoc """
+  The running port mode word of each channel (`FluxCore.PortMode`), kept in a
+  public ETS table so a channel's transmit path, its receive path, the
+  FlexNet-API and the console all see the same word. Every transport applies
+  it the same way:
+
+    * `x` (TX off): `send/2` reports the frame as sent and puts nothing on air;
+      receiving, the L2 state and the API keep working. Clearing it restores
+      TX at once.
+    * `-` (port off): `send/2` refuses (`{:error, :port_off}`); `rx?/1` is false,
+      so received frames are dropped.
+    * `u` (refuse a DAMA master): `deliver/2` passes the frame to its link as
+      usual; if it is a DAMA-marked (bit `0x20` of the source SSID octet
+      clear) command with P set and the link is connected, the link sends
+      `DAMA master not allowed` (one I-frame, PID 0xF0, 23 bytes, no line end;
+      only when its path has no digipeater) and DISC once everything queued is
+      acknowledged (`FluxCore.L2.Link.refuse/2`). The local application sees
+      only the disconnect. Without `u` FlexNet makes the link a DAMA-slave
+      link; FluxNet has no DAMA slave yet and carries on as before.
+    * `s` (shared transmitter turns): `FluxChannel.Turns`.
+  """
+  use GenServer
+  import Bitwise
+  alias FluxCore.L2.Link
+  alias FluxCore.PortMode, as: M
+
+  @table :flux_port_modes
+
+  # The refusal text FlexNet sends a DAMA master on a `u` port.
+  @dama_notice "DAMA master not allowed"
+
+  def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
+
+  @doc "The text a `u` port sends a DAMA master before it disconnects."
+  def dama_notice, do: @dama_notice
+
+  @doc "Set the mode word of `channel` (a channel calls this in its init)."
+  @spec put(pid() | atom(), non_neg_integer()) :: :ok
+  def put(name, word) when is_atom(name) do
+    case Process.whereis(name) do
+      nil -> :ok
+      pid -> put(pid, word)
+    end
+  end
+
+  def put(channel, word) when is_pid(channel) do
+    :ets.insert(@table, {channel, word &&& 0xFFFF})
+    GenServer.cast(__MODULE__, {:watch, channel})
+  end
+
+  @doc "The mode word of `channel` (0 if none was set)."
+  @spec get(pid() | atom()) :: non_neg_integer()
+  def get(name) when is_atom(name) do
+    case Process.whereis(name) do
+      nil -> 0
+      pid -> get(pid)
+    end
+  end
+
+  def get(channel) do
+    case :ets.lookup(@table, channel) do
+      [{_, w}] -> w
+      [] -> 0
+    end
+  rescue
+    ArgumentError -> 0
+  end
+
+  @doc "Send one frame through `fun` unless the port mode says otherwise."
+  @spec send(pid(), (-> term())) :: :ok | {:error, :port_off}
+  def send(channel, fun) do
+    w = get(channel)
+
+    cond do
+      M.set?(w, M.off()) -> {:error, :port_off}
+      M.set?(w, M.tx_off()) -> :ok
+      true -> fun.() && :ok
+    end
+  end
+
+  @doc "`Frame.decode/1`, or `{:error, :port_off}` when the caller's port is off."
+  def decode(bytes),
+    do: if(rx?(), do: FluxCore.AX25.Frame.decode(bytes), else: {:error, :port_off})
+
+  @doc "May the channel (the caller, by default) take received frames?"
+  def rx?(channel \\ self()), do: not M.set?(get(channel), M.off())
+
+  @doc "Hand a received frame to its link, applying `u` (see moduledoc)."
+  def deliver(link, ax25, channel \\ self()) do
+    Link.deliver(link, ax25)
+
+    if M.set?(get(channel), M.refuse_dama()) and dama_marked?(ax25) and polled_command?(ax25) do
+      try do
+        if Link.state(link) == :connected, do: Link.refuse(link, @dama_notice)
+      catch
+        :exit, _ -> :ok
+      end
+    end
+
+    :ok
+  end
+
+  defp polled_command?(ax25) do
+    case FluxCore.AX25.Frame.decode(ax25) do
+      {:ok, %{command: true, pf: true}} -> true
+      _ -> false
+    end
+  end
+
+  @doc "DAMA-marked: bit 0x20 of the source address's SSID byte is clear."
+  def dama_marked?(<<_dest::binary-7, _src::binary-6, ssid, _::binary>>), do: (ssid &&& 0x20) == 0
+  def dama_marked?(_), do: false
+
+  # ---- the table's owner ---------------------------------------------------------
+  @impl true
+  def init(nil) do
+    :ets.new(@table, [:named_table, :public, read_concurrency: true])
+    {:ok, MapSet.new()}
+  end
+
+  @impl true
+  def handle_cast({:watch, pid}, watched) do
+    if MapSet.member?(watched, pid) do
+      {:noreply, watched}
+    else
+      Process.monitor(pid)
+      {:noreply, MapSet.put(watched, pid)}
+    end
+  end
+
+  @impl true
+  def handle_info({:DOWN, _, :process, pid, _}, watched) do
+    :ets.delete(@table, pid)
+    {:noreply, MapSet.delete(watched, pid)}
+  end
+end

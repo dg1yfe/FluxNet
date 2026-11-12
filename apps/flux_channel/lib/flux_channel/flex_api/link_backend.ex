@@ -144,7 +144,27 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   def handle_action(:init, state) do
     up = for {id, _} <- state.ports, do: {:ch_state, id, @ch_up}
     idents = for {id, text} <- state.idents, do: {:ident, id, text}
-    {up ++ idents, state}
+
+    modes =
+      for {id, {_mod, ch}} <- state.ports, do: {:ch_mode, id, FluxChannel.PortMode.get(ch)}
+
+    {up ++ idents ++ modes, state}
+  end
+
+  # set_chmode: the port mode word takes effect on the port's channel at once.
+  def handle_action({:set_chmode, port, mode}, state) do
+    case state.ports[port] do
+      {_mod, ch} ->
+        FluxChannel.PortMode.put(ch, mode)
+
+        if FluxCore.PortMode.set?(mode, FluxCore.PortMode.dama_master()),
+          do: Logger.warning("[flexapi] port #{port}: mode m (DAMA master) is not yet supported")
+
+      nil ->
+        :ok
+    end
+
+    {[], state}
   end
 
   def handle_action({:connect, qso, port, path, meta}, state) do

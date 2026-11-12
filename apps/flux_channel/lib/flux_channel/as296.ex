@@ -64,8 +64,7 @@ defmodule FluxChannel.AS296 do
 
   alias FluxChannel.{KISS, TxQueue}
   alias FluxChannel.AS296.Protocol
-  alias FluxCore.AX25.{Address, Frame}
-  alias FluxCore.L2.Link
+  alias FluxCore.AX25.Address
 
   @status_dcd 0x04
   @status_ptt 0x08
@@ -92,7 +91,8 @@ defmodule FluxChannel.AS296 do
   end
 
   @impl FluxChannel
-  def send_frame(channel, ax25) when is_binary(ax25), do: GenServer.cast(channel, {:tx, ax25})
+  def send_frame(channel, ax25) when is_binary(ax25),
+    do: FluxChannel.PortMode.send(channel, fn -> GenServer.cast(channel, {:tx, ax25}) end)
 
   @impl FluxChannel
   def attach(channel, local, remote, link),
@@ -131,6 +131,8 @@ defmodule FluxChannel.AS296 do
   # ---- GenServer ---------------------------------------------------------------
   @impl GenServer
   def init(opts) do
+    FluxChannel.PortMode.put(self(), Keyword.get(opts, :port_mode, 0))
+    FluxChannel.Turns.register(self())
     exe = Keyword.fetch!(opts, :executable)
 
     if is_binary(exe) and File.exists?(exe) do
@@ -260,6 +262,10 @@ defmodule FluxChannel.AS296 do
   def handle_info({port, {:exit_status, status}}, %{port: port} = s),
     do: {:stop, {:sidecar_exited, status}, s}
 
+  # port mode s: in or out of our transmitter turn
+  def handle_info({:turn_blocked, b}, %{tq: tq} = s) when tq != nil,
+    do: {:noreply, %{s | tq: TxQueue.set_turn(tq, b, sender(s))}}
+
   def handle_info({:tx_queue, :tick}, s), do: {:noreply, kick(%{s | tq: %{s.tq | timer: nil}})}
 
   # Re-apply the status with its age: drop a stale DCD/not-ready, end a long
@@ -369,13 +375,13 @@ defmodule FluxChannel.AS296 do
 
   # ---- routing + monitor (same as KISS.Serial) ----------------------------------
   defp dispatch(payload, s) do
-    case Frame.decode(payload) do
+    case FluxChannel.PortMode.decode(payload) do
       {:ok, f} ->
         FluxChannel.Monitor.rx(f)
 
         case Map.get(s.routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
           nil -> :ok
-          link -> Link.deliver(link, payload)
+          link -> FluxChannel.PortMode.deliver(link, payload)
         end
 
         %{s | tq: TxQueue.heard(s.tq, f)}

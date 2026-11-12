@@ -28,6 +28,8 @@ defmodule FluxChannel.FlexApi.Protocol do
   @a_drop 0x1A
   @a_set_link 0x1B
   @a_tx_raw 0x1C
+  # SET_CHMODE = {u8 chan; u16 mode LE} (set_chmode): the port mode word
+  @a_set_chmode 0x1D
 
   # Push tags (core → sidecar).
   @p_rx 0x80
@@ -40,6 +42,8 @@ defmodule FluxChannel.FlexApi.Protocol do
   @p_incoming 0x87
   @p_ready 0x88
   @p_tx_status 0x89
+  # CH_MODE = {u8 chan; u16 mode LE}: the port mode word get_chmode answers
+  @p_ch_mode 0x8A
 
   @typedoc "A decoded action from the sidecar."
   @type action ::
@@ -66,6 +70,7 @@ defmodule FluxChannel.FlexApi.Protocol do
           | {:ch_state, chan :: byte(), state :: byte()}
           | {:monitor, port :: byte(), :rx | :tx, ax25 :: binary()}
           | {:ident, chan :: byte(), text :: binary()}
+          | {:ch_mode, chan :: byte(), mode :: non_neg_integer()}
           | {:rx_frame, port :: byte(), ax25 :: binary()}
           | {:incoming, ref :: non_neg_integer(), port :: byte(), ax25 :: binary()}
           | :ready
@@ -137,6 +142,9 @@ defmodule FluxChannel.FlexApi.Protocol do
   # way the kernel's on-air builder does (bridge.rs on_air_frame).
   def decode_action(<<@a_tx_raw, port, raw::binary>>), do: {:tx_raw, port, raw}
 
+  def decode_action(<<@a_set_chmode, chan, mode::little-16, _::binary>>),
+    do: {:set_chmode, chan, mode}
+
   # SET_LINK = {u16 a; u16 b} (l2_set_link): cross-connect QSOs a and b.
   def decode_action(<<@a_set_link, a::little-16, b::little-16, _::binary>>),
     do: {:set_link, a, b}
@@ -154,6 +162,7 @@ defmodule FluxChannel.FlexApi.Protocol do
   # it into the l2_get_monitor record (FRAME descriptor + payload).
   # IDENT = {u8 chan; ascii text; NUL}: what get_ident (0x25) answers for chan.
   def encode_push({:ident, chan, text}), do: <<@p_ident, chan, text::binary, 0>>
+  def encode_push({:ch_mode, chan, mode}), do: <<@p_ch_mode, chan, mode::little-16>>
 
   def encode_push({:monitor, port, dir, data}),
     do: <<@p_monitor, port, if(dir == :tx, do: 1, else: 0), data::binary>>

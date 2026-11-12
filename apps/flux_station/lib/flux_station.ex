@@ -64,11 +64,16 @@ defmodule FluxStation do
 
   # A channel and (optionally) a digipeater for one port. Child ids are per-port
   # so two ports of the same transport don't collide on the module id.
-  defp port_children(%Port{} = p, %Config{} = config),
-    do: [
-      Supervisor.child_spec(channel_spec(p, config), id: {:channel, p.id})
+  defp port_children(%Port{} = p, %Config{} = config) do
+    for w <- p.warnings, do: Logger.warning(w)
+    {mod, opts} = channel_spec(p, config)
+
+    [
+      # every transport applies the port mode word (FluxChannel.PortMode)
+      Supervisor.child_spec({mod, opts ++ [port_mode: p.port_mode]}, id: {:channel, p.id})
       | digipeater_spec(p, config)
     ]
+  end
 
   defp channel_spec(%Port{transport: :serial} = p, c),
     do:
@@ -216,6 +221,7 @@ defmodule FluxStation do
           mod: transport_mod(p.transport),
           channel: channel_name(p.id),
           ident: port_ident(p),
+          port_mode: p.port_mode,
           # max info bytes per I-frame on this port (N1)
           paclen: p.paclen
         }

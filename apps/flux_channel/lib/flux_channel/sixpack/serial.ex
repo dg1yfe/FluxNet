@@ -44,8 +44,7 @@ defmodule FluxChannel.SixPack.Serial do
   use GenServer
   alias Circuits.UART
   alias FluxChannel.{SixPack, TxQueue}
-  alias FluxCore.AX25.{Address, Frame}
-  alias FluxCore.L2.Link
+  alias FluxCore.AX25.Address
 
   # ---- API ---------------------------------------------------------------------
   def start_link(opts) do
@@ -55,7 +54,7 @@ defmodule FluxChannel.SixPack.Serial do
 
   @impl FluxChannel
   def send_frame(channel, ax25) when is_binary(ax25),
-    do: GenServer.cast(channel, {:tx, ax25})
+    do: FluxChannel.PortMode.send(channel, fn -> GenServer.cast(channel, {:tx, ax25}) end)
 
   @impl FluxChannel
   def attach(channel, local, remote, link),
@@ -70,6 +69,8 @@ defmodule FluxChannel.SixPack.Serial do
   # ---- GenServer ---------------------------------------------------------------
   @impl GenServer
   def init(opts) do
+    FluxChannel.PortMode.put(self(), Keyword.get(opts, :port_mode, 0))
+    FluxChannel.Turns.register(self())
     device = Keyword.fetch!(opts, :device)
     speed = Keyword.get(opts, :speed, 9600)
     channel = Keyword.get(opts, :channel, 0)
@@ -126,6 +127,12 @@ defmodule FluxChannel.SixPack.Serial do
   # No RX followed an announcement within 20 s (FlexNet's 6PACK driver's timeout).
   def handle_info(:rx_announce_timeout, s),
     do: {:noreply, %{s | rx_announced: 0, rx_timer: nil} |> sync_state()}
+
+  # port mode s: in or out of our transmitter turn
+  def handle_info({:turn_blocked, b}, %{tq: tq} = s) when tq != nil,
+    do: {:noreply, with_tq(s, &TxQueue.set_turn(&1, b, sender(&2)))}
+
+  def handle_info({:turn_blocked, _}, s), do: {:noreply, s}
 
   def handle_info({:circuits_uart, _device, {:error, reason}}, s),
     do: {:stop, {:uart_error, reason}, s}
@@ -199,13 +206,13 @@ defmodule FluxChannel.SixPack.Serial do
   defp dispatch(<<>>, s), do: s
 
   defp dispatch(ax25, s) do
-    case Frame.decode(ax25) do
+    case FluxChannel.PortMode.decode(ax25) do
       {:ok, f} ->
         FluxChannel.Monitor.rx(f)
 
         case Map.get(s.routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
           nil -> :ok
-          link -> Link.deliver(link, ax25)
+          link -> FluxChannel.PortMode.deliver(link, ax25)
         end
 
         %{s | tq: TxQueue.heard(s.tq, f)}

@@ -8,7 +8,11 @@ defmodule FluxChannel.Application do
       # The channel-keyed monitor registry (see FluxChannel.Monitor). Duplicate
       # keys: many subscribers per channel; entries auto-clear when a subscriber
       # process dies.
-      {Registry, keys: :duplicate, name: FluxChannel.MonitorRegistry}
+      {Registry, keys: :duplicate, name: FluxChannel.MonitorRegistry},
+      # The running port mode words (FlexNet's x/u/s/- ...) and the shared
+      # transmitter turns of mode-s ports.
+      FluxChannel.PortMode,
+      FluxChannel.Turns
     ]
 
     Supervisor.start_link(children, strategy: :one_for_one, name: FluxChannel.Supervisor)
