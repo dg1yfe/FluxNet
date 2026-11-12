@@ -57,3 +57,10 @@ n2 = 4
 # To drive Paxon: enable this (the installer's "Support FlexNet apps" component does it for
 # you), run FluxNet from the tray launcher (same session), and point Paxon's Flexnet device
 # at our flxapi32.dll (the installer writes HKLM\Software\FlexNet\Home).
+
+# [[hostmode]]                   # WA8DED host mode for TNC terminal programs (TNT): user manual §6.5
+# port     = 0                   # the FluxNet port it serves
+# tcp      = 8100                # TCP on 127.0.0.1:8100 (one client at a time)
+# pty      = "~/.fluxnet/tnc0"   # macOS/Linux: a serial device at this path (flux_pty sidecar)
+# channels = 10                  # must equal TNT's tnc_channels
+# mycall   = "N0CALL-2"          # default: mycall; give host mode its own SSID if a node runs

@@ -86,6 +86,12 @@ jobs:
       - name: Test the FlexNet-API sidecar
         run: cargo test --manifest-path sidecar/flux_flexapi/Cargo.toml
 
+      # The host-mode pty sidecar: a debug build that
+      # apps/flux_hostmode/test/pty_test.exs drives (macOS/Linux; on Windows
+      # it builds to a stub and the test skips).
+      - name: Build the pty sidecar
+        run: cargo build --manifest-path sidecar/flux_pty/Cargo.toml
+
       - name: Run tests
         run: mix test
 

@@ -1,0 +1,19 @@
+[package]
+name = "flux_pty"
+version = "0.1.0"
+edition = "2021"
+description = """
+FluxNet's pseudo-tty sidecar: opens a pty pair, publishes the terminal side \
+under a stable symlink and moves the bytes between it and the FluxNet core \
+over stdin/stdout (packet: 4). Used by host mode for TNC terminal programs.
+"""
+license = "BSD-3-Clause"
+publish = false
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true

@@ -48,6 +48,10 @@ if [ "$OS" = macos ]; then
   cp sidecar/flux_tun/target/release/flux_tun_helper "$OUT/flux_tun_helper"
 fi
 
+echo "==> flux_pty (host-mode pseudo-tty sidecar)"
+cargo build --release --manifest-path sidecar/flux_pty/Cargo.toml >/dev/null
+cp sidecar/flux_pty/target/release/flux_pty "$OUT/flux_pty"
+
 echo "==> config, run scripts, service template, docs"
 cp dist/station.toml.example "$OUT/station.toml"
 cp "$skel/start" "$skel/stop" "$skel/console" "$OUT/"

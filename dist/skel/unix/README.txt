@@ -30,6 +30,8 @@ Contents
                   needs a persistent TUN device; see the user manual)
   flux_tun_helper macOS only: creates the utun for flux_tun; make it setuid root
                   and write /etc/fluxnet/tun.conf (see the user manual)
+  flux_pty        host-mode pseudo-tty sidecar (spawned by a [[hostmode]] entry
+                  with a pty path; see the user manual)
   THIRD-PARTY-NOTICES.md   licences of bundled third-party code
   service/        system-service install templates
   VERSION         build stamp (version / os / arch / date)

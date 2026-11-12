@@ -148,6 +148,8 @@ defmodule FluxCore.Config do
             paclen: 256,
             # [ip] (FluxCore.IP.Config), nil without the section
             ip: nil,
+            # [[hostmode]] (FluxCore.HostmodeConfig)
+            hostmode: [],
             data_dir: nil
 
   @type t :: %__MODULE__{}
@@ -256,6 +258,8 @@ defmodule FluxCore.Config do
         flexapi_profile: get(flexapi, "profile", d.flexapi_profile),
         flexapi_identical_strings: get(flexapi, "identical_strings", false) == true,
         ip: FluxCore.IP.Config.parse(Map.get(map, "ip")),
+        hostmode:
+          FluxCore.HostmodeConfig.parse(Map.get(map, "hostmode"), get(map, "mycall", d.mycall)),
         data_dir: get(map, "data_dir", d.data_dir)
       }
 

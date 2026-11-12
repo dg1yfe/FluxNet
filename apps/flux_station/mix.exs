@@ -28,7 +28,8 @@ defmodule FluxStation.MixProject do
   defp deps do
     [
       {:flux_core, in_umbrella: true},
-      {:flux_channel, in_umbrella: true}
+      {:flux_channel, in_umbrella: true},
+      {:flux_hostmode, in_umbrella: true}
     ]
   end
 end

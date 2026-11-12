@@ -57,7 +57,10 @@ defmodule FluxStation do
   def init(%Config{} = config) do
     children =
       Enum.flat_map(Config.ports(config), &port_children(&1, config)) ++
-        node_specs(config) ++ flexapi_specs(config) ++ ip_specs(config)
+        node_specs(config) ++
+        flexapi_specs(config) ++
+        ip_specs(config) ++
+        hostmode_specs(config)
 
     Supervisor.init(children, strategy: :one_for_one)
   end
@@ -287,6 +290,73 @@ defmodule FluxStation do
   end
 
   def ip_specs(_c), do: []
+
+  @doc false
+  # WA8DED host mode ([[hostmode]], flux_hostmode): a TCP listener and/or a pty
+  # per entry, each giving its client a session on that entry's port. The pty
+  # needs the flux_pty sidecar (macOS/Linux). Public for tests.
+  def hostmode_specs(%Config{hostmode: entries} = c) do
+    ports = Map.new(Config.ports(c), &{&1.id, &1})
+
+    for h <- entries, w <- h.warnings, do: Logger.warning(w)
+
+    for {h, i} <- Enum.with_index(entries),
+        FluxCore.HostmodeConfig.usable?(h),
+        spec <- hostmode_entry(h, i, Map.get(ports, h.port), c),
+        do: spec
+  end
+
+  defp hostmode_entry(h, _i, nil, _c) do
+    Logger.warning("[hostmode] no port #{h.port}; entry skipped")
+    []
+  end
+
+  defp hostmode_entry(h, i, %Port{} = p, c) do
+    session = [
+      mod: transport_mod(p.transport),
+      channel: channel_name(p.id),
+      mycall: h.mycall,
+      channels: h.channels,
+      link_opts: link_timing(c),
+      version: "FluxNet #{Application.spec(:flux_hostmode, :vsn)}"
+    ]
+
+    tcp =
+      case h.tcp do
+        {ip, port} ->
+          [
+            Supervisor.child_spec({FluxHostmode.Listener, [ip: ip, port: port] ++ session},
+              id: {:hostmode_tcp, i}
+            )
+          ]
+
+        nil ->
+          []
+      end
+
+    pty =
+      cond do
+        h.pty == nil ->
+          []
+
+        match?({:win32, _}, :os.type()) ->
+          Logger.warning("[hostmode] pty is not available on Windows; use tcp")
+          []
+
+        true ->
+          [
+            Supervisor.child_spec(
+              {FluxHostmode.Pty, [path: h.pty, executable: pty_executable()] ++ session},
+              id: {:hostmode_pty, i}
+            )
+          ]
+      end
+
+    tcp ++ pty
+  end
+
+  # $FLUXNET_PTY, else next to the release.
+  defp pty_executable, do: System.get_env("FLUXNET_PTY") || sidecar_path("flux_pty")
 
   defp sidecar_path(name) do
     exe = if match?({:win32, _}, :os.type()), do: name <> ".exe", else: name
