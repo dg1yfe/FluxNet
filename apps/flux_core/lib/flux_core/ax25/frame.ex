@@ -29,7 +29,9 @@ defmodule FluxCore.AX25.Frame do
             pid: @pid_no_l3,
             info: <<>>,
             # the source C-bit as received (decode/1); nil for frames built here
-            src_c: nil
+            src_c: nil,
+            # the control byte as received (decode/1), for monitors
+            ctrl: nil
 
   @type t :: %__MODULE__{}
 
@@ -91,7 +93,8 @@ defmodule FluxCore.AX25.Frame do
            nr: Map.get(base, :nr, 0),
            pid: Map.get(base, :pid, @pid_no_l3),
            info: Map.get(base, :info, <<>>),
-           src_c: src.command
+           src_c: src.command,
+           ctrl: ctrl
          }}
 
       _ ->
@@ -178,6 +181,10 @@ defmodule FluxCore.AX25.Frame do
           :ui ->
             {pid, info} = split_pid(tail)
             %{type: :ui, pf: pf?(ctrl), pid: pid, info: info}
+
+          :frmr ->
+            # the three FRMR info bytes, for monitors
+            %{type: :frmr, pf: pf?(ctrl), info: tail}
 
           other ->
             %{type: other, pf: pf?(ctrl)}
