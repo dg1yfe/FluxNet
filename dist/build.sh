@@ -18,7 +18,11 @@ case "$(uname -s)" in
   Darwin) OS=macos;  SVC=deploy/launchd/de.eligs.fluxnet.plist ;;
   *) echo "build.sh stages the Unix bundle; on Windows run dist\\build.ps1" >&2; exit 1 ;;
 esac
-ARCH=$(uname -m)
+# One name per CPU across OSes: arm64 (Linux says aarch64), x86_64.
+case "$(uname -m)" in
+  aarch64|arm64) ARCH=arm64 ;;
+  *) ARCH=$(uname -m) ;;
+esac
 
 echo "==> BEAM release (bundles ERTS + the NIF)"
 MIX_ENV=prod mix release --overwrite >/dev/null
@@ -29,6 +33,37 @@ OUT="dist/out/$BUNDLE"
 rm -rf "$OUT"; mkdir -p "$OUT/service"
 
 cp -R _build/prod/rel/fluxnet "$OUT/fluxnet"
+
+if [ "$OS" = macos ]; then
+  # The Erlang runtime's NIFs (crypto) may link libraries from Homebrew
+  # (/opt/homebrew, /usr/local), which a target Mac need not have. Copy them
+  # into the bundle and point the binaries at the copies (@loader_path), then
+  # re-sign ad hoc (arm64 runs only signed code).
+  echo "==> macOS: bundle non-system dylibs"
+  libdir="$OUT/fluxnet/lib/dylibs"
+  pending=$(find "$OUT/fluxnet" -type f \( -name '*.so' -o -name 'beam.smp' -o -name '*.dylib' \))
+  while [ -n "$pending" ]; do
+    next=""
+    for bin in $pending; do
+      deps=$(otool -L "$bin" | awk 'NR>1 {print $1}' | grep -E '^(/opt/homebrew|/usr/local)/' || true)
+      [ -z "$deps" ] && continue
+      for dep in $deps; do
+        base=$(basename "$dep")
+        mkdir -p "$libdir"
+        if [ ! -f "$libdir/$base" ]; then
+          cp "$dep" "$libdir/$base"; chmod u+w "$libdir/$base"
+          install_name_tool -id "@loader_path/$base" "$libdir/$base"
+          next="$next $libdir/$base"
+        fi
+        rel=$(python3 -c 'import os,sys; print(os.path.relpath(sys.argv[1], os.path.dirname(sys.argv[2])))' "$libdir" "$bin")
+        install_name_tool -change "$dep" "@loader_path/$rel/$base" "$bin"
+      done
+      codesign --force --sign - "$bin" >/dev/null 2>&1
+    done
+    pending=$next
+  done
+  for lib in "$libdir"/*.dylib; do [ -f "$lib" ] && codesign --force --sign - "$lib" >/dev/null 2>&1; done
+fi
 
 echo "==> flux_rawfd (AXIP helper)"
 cargo build --release --manifest-path sidecar/flux_rawfd/Cargo.toml >/dev/null

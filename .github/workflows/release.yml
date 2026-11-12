@@ -1,9 +1,10 @@
 name: release
 
-# Build the Windows deliverables — the copy-and-run bundle (.zip) AND the NSIS
-# installer (FluxNet-Setup-x64.exe) — on a Windows runner (the BEAM release + the
-# Rust sidecars are native). Runs on a version tag (v*) or on demand; on a tag it
-# also attaches the artifacts to a GitHub Release. Not on every push.
+# Build the deliverables on native runners (the BEAM release + the Rust sidecars
+# are native code): the Windows copy-and-run bundle (.zip) and NSIS installer
+# (FluxNet-Setup-x64.exe), and the Linux (x86_64, arm64) and macOS (arm64)
+# bundles (.tar.gz, dist/build.sh). Runs on a version tag (v*) or on demand; on
+# a tag it also attaches the artifacts to a GitHub Release. Not on every push.
 on:
   push:
     tags: ["v*"]
@@ -94,3 +95,88 @@ jobs:
           files: |
             FluxNet-Setup-x64.exe
             fluxnet-*-windows-x64.zip
+
+  # Linux and macOS: the self-contained bundle (dist/build.sh) as a tarball,
+  # fluxnet-<ver>-<os>-<arch>.tar.gz. macOS runners bill 10x: that job only
+  # builds, smoke-tests and uploads, with the Hex deps and the sidecars' cargo
+  # builds cached.
+  unix-bundle:
+    name: ${{ matrix.name }} bundle
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x86_64
+            runner: ubuntu-latest
+          - name: linux-arm64
+            runner: ubuntu-24.04-arm
+          - name: macos-arm64
+            runner: macos-latest
+    env:
+      MIX_ENV: prod
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Erlang/OTP + Elixir
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: "29"
+          elixir-version: "1.20"
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      # Only the fetched deps, never _build (the NIF must be built from source,
+      # see ci.yml).
+      - name: Cache Hex dependencies
+        uses: actions/cache@v4
+        with:
+          path: deps
+          key: ${{ runner.os }}-${{ runner.arch }}-deps-${{ hashFiles('**/mix.lock') }}
+          restore-keys: ${{ runner.os }}-${{ runner.arch }}-deps-
+
+      - name: Cache the sidecars' cargo builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            sidecar/flux_rawfd
+            sidecar/flux_as296
+            sidecar/flux_tun
+            sidecar/flux_pty
+
+      - name: Fetch dependencies
+        run: mix deps.get
+
+      - name: Clean-room check
+        run: bash scripts/check-clean-room.sh
+
+      # Builds the prod release (ERTS + the flux_native NIF) and this OS's
+      # sidecars; stages dist/out/fluxnet-<ver>-<os>-<arch>/ + .tar.gz.
+      - name: Stage the bundle
+        run: bash dist/build.sh
+
+      - name: Find the tarball
+        run: |
+          tgz=$(ls dist/out/fluxnet-*-${{ matrix.name }}.tar.gz)
+          test -f "$tgz"
+          echo "tgz=$tgz" >> "$GITHUB_ENV"
+          vsn=$(basename "$tgz" | sed -E 's/^fluxnet-(.+)-${{ matrix.name }}\.tar\.gz$/\1/')
+          echo "vsn=$vsn" >> "$GITHUB_ENV"
+
+      # A broken bundle fails here: unpack it elsewhere and run it, no network.
+      - name: Smoke-test the unpacked bundle
+        run: bash dist/smoke-test.sh "$tgz"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fluxnet-${{ matrix.name }}-${{ env.vsn }}
+          path: ${{ env.tgz }}
+          if-no-files-found: error
+
+      - name: Attach to the GitHub Release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ env.tgz }}
