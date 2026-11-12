@@ -1050,11 +1050,12 @@ mycall   = "N0CALL-2"         # the own call (default: the station's mycall)
 - **The pty.** The `flux_pty` sidecar (in the bundle next to `fluxnet/`; `FLUXNET_PTY` names
   another) creates the device and the symlink at `pty`; the symlink is removed when the station
   stops. A pseudo-tty starts in cooked mode, like a serial port, and macOS resets it whenever a
-  program opens it: the program must set the line raw, as serial terminal programs do. Baud
-  rate and handshake settings are accepted and have no effect.
-- **TNT.** Point TNT's serial `device` at the `pty` path and set `tnc_channels` to the entry's
-  `channels`. TNT also has a `soft_tnc` setting for a TNC emulated on the same computer; which
-  value suits FluxNet has not been tested yet. _TODO: verify the TNT settings in a live test._
+  program opens it: the program must set the line raw, as serial terminal programs do (TNT
+  does, measured). Baud rate and handshake settings are accepted and have no effect.
+- **TNT** (tested with TNT 1.9.2). Over TCP: `soft_tnc 2` and `device <host>:<port>`, e.g.
+  `device 127.0.0.1:8100`. Over the pty: `soft_tnc 0` and `device` set to the `pty` symlink
+  path, e.g. `device /home/you/.fluxnet/tnc0`. Either way `tnc_channels` must equal the entry's
+  `channels`.
 - **Windows** has no pseudo-ttys: use TCP. A program that needs a COM port can reach it
   through a virtual null-modem pair (com0com) with a COM-to-TCP bridge on one side, and a DOS
   program in DOSBox through a serial port set to `nullmodem` connecting to the TCP port. Neither

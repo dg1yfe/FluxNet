@@ -314,9 +314,10 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
 - **Consequences:** The program's channel count (TNT: `tnc_channels`) must equal `channels`. A
   node or the FlexNet-API shim on the same call compete for incoming connects; host mode wants
   its own SSID. A pty starts cooked and macOS resets it on every first open, so the program must
-  set the line raw (serial programs do). The [user manual](user-manual.md) §6.5 has the setup;
-  the [compatibility matrix](compatibility.md) its status. A comparison with a live TF TNC is
-  still to come.
+  set the line raw (serial programs do; TNT does, measured). The [user manual](user-manual.md) §6.5 has the setup;
+  the [compatibility matrix](compatibility.md) its status: compared with TF 2.7b and run with TNT
+  1.9.2, byte-identical apart from the listed non-deviations (no `[DAMA]` tag, the `K` clock per
+  session, a fixed `@B`).
 
 ## FD-19 — IP routes changed at runtime win over station.toml until reset
 - **Status:** Accepted (2026-11-12).
