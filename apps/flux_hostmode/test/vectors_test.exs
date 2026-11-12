@@ -156,6 +156,27 @@ defmodule FluxHostmode.VectorsTest do
     assert t =~ ~r/^\d\d:\d\d:\d\d$/
   end
 
+  test "D2: TNT's entry string echoes as TF's line editing does", ctx do
+    # console run against TF 2.7b (not a committed capture)
+    assert io(ctx.s, <<0x11, 0x18, 0x12, 0x18, 0x1B, "JHOST 1", 0x0D>>) ==
+             <<0x2E, 0x08, 0x20, 0x08, "* JHOST 1", 0x0D, 0x0A>>
+
+    assert io(ctx.s, cmd(0, "I")) == <<0, 1, 0>>
+  end
+
+  test "D1: the peer resets the link that is up: LINK RESET fm", ctx do
+    link = connected(ctx)
+    assert io(ctx.s, cmd(1, "G")) == <<1, 3, "(1) CONNECTED to N0PEER", 0>>
+
+    sabm = %Frame{Frame.sabm(true) | dest: Address.parse("N0TST"), src: Address.parse("N0PEER")}
+    BusChannel.send_frame(ctx.p, Frame.encode(sabm))
+    assert_receive {:ax25_monitor, %Frame{type: :ua, src: %Address{call: "N0TST"}}}, 1_000
+    Process.sleep(50)
+    assert io(ctx.s, cmd(1, "G")) == <<1, 3, "(1) LINK RESET fm N0PEER", 0>>
+    assert io(ctx.s, cmd(1, "G")) == <<1, 0>>
+    _ = link
+  end
+
   test "H22: JHOST 0 back to terminal mode", ctx do
     host(ctx.s)
     assert io(ctx.s, cmd(0, "JHOST 0")) == <<0, 0>>

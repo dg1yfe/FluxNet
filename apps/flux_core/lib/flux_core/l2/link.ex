@@ -28,7 +28,9 @@ defmodule FluxCore.L2.Link do
   `{:data, binary, pid}` with `data_pid: true`), `{:disconnected, reason}`
   (`:local`, `:remote`, `:refused`, `:timeout`, `:error`, `:abort`), and with
   `notify_tx: true` `{:tx_status, backlog, flags}` whenever the send backlog
-  (queued + unacknowledged I-frames) or the REJ/peer-busy flags change.
+  (queued + unacknowledged I-frames) or the REJ/peer-busy flags change, and
+  with `notify_reset: true` `:reset` when the peer resets the link that is up
+  (a new SABM, answered with UA; the counters start again).
 
   A link monitors its owner and stops when the owner ends, so no orphaned link
   keeps answering for its address; a link that is up sends DISC as it goes
@@ -83,6 +85,7 @@ defmodule FluxCore.L2.Link do
             release_pending: false,
             # report {:tx_status, backlog, flags} to the owner (opt-in)
             notify_tx: false,
+            notify_reset: false,
             last_tx: nil,
             # max info bytes per I-frame (N1); :infinity = no segmentation
             paclen: 256
@@ -162,6 +165,7 @@ defmodule FluxCore.L2.Link do
       pid: Keyword.get(opts, :pid, 0xF0),
       data_pid: Keyword.get(opts, :data_pid, false),
       notify_tx: Keyword.get(opts, :notify_tx, false),
+      notify_reset: Keyword.get(opts, :notify_reset, false),
       paclen: Keyword.get(opts, :paclen, 256),
       # SRTT starts at the configured T1 and adapts to the measured round trip.
       srtt: Keyword.get(opts, :t1, @default_t1)
@@ -434,6 +438,7 @@ defmodule FluxCore.L2.Link do
   defp rx_connected(%Frame{type: :sabm, pf: pf} = f, data) do
     d = %{reset(data) | path: reverse_path(f.digis)}
     tx(d, Frame.ua(pf))
+    notify_reset(d)
     {:keep_state, d, connected_timers(d)}
   end
 
@@ -487,6 +492,7 @@ defmodule FluxCore.L2.Link do
   defp rx_recovery(%Frame{type: :sabm, pf: pf}, data) do
     d = reset(data)
     tx(d, Frame.ua(pf))
+    notify_reset(d)
     {:next_state, :connected, d, connected_timers(d)}
   end
 
@@ -816,6 +822,9 @@ defmodule FluxCore.L2.Link do
   end
 
   defp notify(data, msg), do: send(data.owner, {:l2, self(), msg})
+
+  defp notify_reset(%{notify_reset: true} = d), do: notify(d, :reset)
+  defp notify_reset(_d), do: :ok
 
   # `data_pid: true` owners (the FlexNet-API shim, whose l2_get_i record carries
   # the PID) also get the I-frame's PID.

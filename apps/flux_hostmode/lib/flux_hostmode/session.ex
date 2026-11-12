@@ -71,6 +71,7 @@ defmodule FluxHostmode.Session do
       mode: :terminal,
       buf: <<>>,
       line: nil,
+      shown: 0,
       own: Keyword.get(opts, :mycall),
       unproto: {Address.parse("CQ"), []},
       mon: %{kinds: MapSet.new(), calls_mode: nil, calls: []},
@@ -132,13 +133,23 @@ defmodule FluxHostmode.Session do
   end
 
   # ---- terminal mode ----------------------------------------------------------------
-  defp terminal(s, @esc), do: echo(%{s | line: ""}, "* ")
-  defp terminal(s, 0x0D), do: s |> echo("\r\n") |> run_line()
-  defp terminal(s, c) when c in [0x18, 0x15], do: %{s | line: nil}
-  defp terminal(s, c) when c in [0x11, 0x13, 0x12, 0x0A], do: s
+  # Terminal-mode line editing, as TF echoes it. `shown` counts the
+  # characters on screen since the prompt (or line start) that ^X/^U erase,
+  # each with BS SP BS. ^R echoes "." (observed with an empty line: TNT's
+  # entry string ^Q ^X ^R ^X ESC "JHOST 1" CR gives "." BS SP BS "* JHOST 1"
+  # CR LF; from a console run, not a committed capture. What ^R shows with
+  # text on the line is not established).
+  defp terminal(s, @esc), do: echo(%{s | line: "", shown: 0}, "* ")
+  defp terminal(s, 0x0D), do: %{s | shown: 0} |> echo("\r\n") |> run_line()
+
+  defp terminal(s, c) when c in [0x18, 0x15],
+    do: echo(%{s | line: nil, shown: 0}, String.duplicate(<<8, 32, 8>>, s.shown))
+
+  defp terminal(s, 0x12), do: echo(%{s | shown: s.shown + 1}, ".")
+  defp terminal(s, c) when c in [0x11, 0x13, 0x0A], do: s
 
   defp terminal(s, c) do
-    s = echo(s, <<c>>)
+    s = echo(%{s | shown: s.shown + 1}, <<c>>)
     if s.line, do: %{s | line: s.line <> <<c>>}, else: s
   end
 
@@ -690,6 +701,7 @@ defmodule FluxHostmode.Session do
           owner: self(),
           path: Enum.map(digis, &Address.to_string/1),
           notify_tx: true,
+          notify_reset: true,
           t1: s.params["F"] * 10,
           n2: max(s.params["N"], 1)
         ] ++ Keyword.get(s.opts, :link_opts, [])
@@ -727,6 +739,12 @@ defmodule FluxHostmode.Session do
     end
 
     s
+  end
+
+  # The peer re-sent SABM on the link that is up (answered with UA).
+  defp chan_event(s, ch, _link, :reset) do
+    c = s.chans[ch]
+    status(s, ch, "(#{ch}) LINK RESET fm " <> path_text({c.remote, c.path}))
   end
 
   defp chan_event(s, ch, _link, {:data, info}), do: queue_data(s, ch, info)
