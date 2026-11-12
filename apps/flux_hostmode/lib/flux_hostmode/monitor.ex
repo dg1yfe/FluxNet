@@ -2,14 +2,15 @@ defmodule FluxHostmode.Monitor do
   @moduledoc """
   Monitor headers (codes 4 and 5) and the `M` filter.
 
-      "fm " SRC " to " DST [" via" (" " DIGI ["*"])…] " ctl " CTL [" pid " HH] [" - " STAMP]
+      "fm " SRC " to " DST [" via" (" " DIGI ["*"])…] " ctl " CTL [" pid " HH] [" [DAMA]"] [" - " STAMP]
 
   CTL is `I` + N(R) + N(S), `RR`/`RNR`/`REJ` + N(R), `UI`/`DM`/`SABM`/`DISC`/`UA`,
   `FRMR` + its info as hex, or `?` + the control byte in hex + `H`, followed
   by the P/F flag: set `+` (v2 command), `-` (v2 response), `!` (v1); clear
   `^` (v2 command), `v` (v2 response), nothing (v1). v2 = the destination and
   source C bits differ. The `*` marks the last digipeater that has repeated.
-  FluxNet does not keep the DAMA bit, so the ` [DAMA]` tag is never shown.
+  ` [DAMA]` is shown for a DAMA-marked frame (bit `0x20` of the source SSID
+  octet clear).
   """
   alias FluxCore.AX25.{Address, Frame}
 
@@ -23,7 +24,7 @@ defmodule FluxHostmode.Monitor do
       " ctl " <>
       ctl(f) <>
       flag(f) <>
-      pid(f) <> if(stamp, do: " - " <> stamp, else: "")
+      pid(f) <> if(f.dama, do: " [DAMA]", else: "") <> if(stamp, do: " - " <> stamp, else: "")
   end
 
   @doc "A call as host mode shows it: `CALL` or `CALL-n`, control characters as `^X`."

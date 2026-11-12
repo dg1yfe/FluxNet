@@ -7,6 +7,16 @@ defmodule FluxHostmode.MonitorTest do
   defp f(frame), do: frame |> Frame.encode() |> Frame.decode() |> elem(1)
   defp a(t), do: Address.parse(t)
 
+  test "a DAMA-marked frame carries the [DAMA] tag (captured), before the stamp" do
+    ui = %Frame{Frame.ui("hello\r", 0xF0) | dama: true, dest: a("CQ"), src: a("N0PEER")}
+    assert Monitor.header(f(ui)) == "fm N0PEER to CQ ctl UI^ pid F0 [DAMA]"
+
+    assert Monitor.header(f(ui), "00/00/00 00:00:07") ==
+             "fm N0PEER to CQ ctl UI^ pid F0 [DAMA] - 00/00/00 00:00:07"
+
+    refute Monitor.header(f(%{ui | dama: false})) =~ "DAMA"
+  end
+
   test "the captured headers" do
     ui = %Frame{Frame.ui("x", 0xCF) | pf: true, dest: a("QST"), src: a("N0PEER-7")}
     digis = [%{a("DIGI1") | command: true}, a("DIGI2-3")]
