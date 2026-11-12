@@ -133,6 +133,46 @@ service.
 > run it on* — build on Linux for Linux, macOS for macOS, Windows for Windows (or use a matching build
 > host).
 
+### 2.4 Install a downloaded bundle (Linux, macOS)
+
+Each release has ready-made bundles next to the Windows installer:
+
+| File | For |
+|---|---|
+| `fluxnet-<version>-linux-x86_64.tar.gz` | Linux on 64-bit PCs |
+| `fluxnet-<version>-linux-arm64.tar.gz` | Linux on 64-bit ARM (e.g. a Raspberry Pi 4/5 with a 64-bit OS) |
+| `fluxnet-<version>-macos-arm64.tar.gz` | macOS on Apple silicon |
+
+A bundle is one self-contained directory: the station with its Erlang runtime and native library,
+the sidecars for that OS (`flux_rawfd`, `flux_tun`, on macOS `flux_tun_helper`, `flux_pty`,
+`flux_as296`), `station.toml`, the run scripts and a service template. Nothing else needs
+installing. The Linux bundles are built on Ubuntu 24.04 and use the system's C library and OpenSSL,
+so an older distribution may not run them; build your own with `dist/build.sh` there (§2.3).
+
+```console
+$ tar xzf fluxnet-0.1.0-linux-x86_64.tar.gz
+$ cd fluxnet-0.1.0-linux-x86_64
+$ $EDITOR station.toml            # your call, your TNC or soundmodem (§3)
+$ ./start                         # foreground; ./stop, ./console; web console on :8080
+```
+
+The station runs as a normal user. Only some optional parts need a one-time step as root, and only
+if you use them:
+
+- **AXIP** (`type = "axip"`, §5.4): give the raw-socket helper its privilege, nothing else.
+  Linux: `sudo setcap cap_net_raw+ep flux_rawfd`. macOS: `sudo chown root flux_rawfd && sudo chmod
+  u+s flux_rawfd`. The station finds it next to `fluxnet/` (or at `$FLUXNET_RAWFD`).
+- **IP over AX.25** (`[ip]`, §5.7): on Linux create the persistent TUN device for the station's
+  user (`ip tuntap add dev fluxnet0 mode tun user <you>` plus address and routes); on macOS make
+  `flux_tun_helper` setuid root and write `/etc/fluxnet/tun.conf`. Both are spelled out in §5.7.
+- **The AS296 modem** on Linux: a udev rule for the device (§5.5).
+- **Host mode over a pty** (`[[hostmode]] pty`, §6.5) needs nothing extra.
+
+For an always-on station install the service unit from the bundle's `service/` folder (from
+`deploy/` in the source tree): `fluxnet.service` for systemd on Linux,
+`de.eligs.fluxnet.plist` for launchd on macOS. Point its paths at the bundle's directory, as
+`service/README.txt` describes; §6.2 has the details.
+
 ---
 
 ## 3. Configuring your station (the TOML file)
@@ -438,6 +478,9 @@ $ mix flux.rawfd                                     # builds → apps/flux_chan
 $ sudo setcap cap_net_raw+ep .../priv/flux_rawfd     # Linux
 # macOS/BSD: sudo chown root .../flux_rawfd && sudo chmod u+s .../flux_rawfd
 ```
+
+A downloaded bundle already carries `flux_rawfd` next to `fluxnet/`; grant the privilege to that
+file (§2.4). `FLUXNET_RAWFD` names a helper elsewhere.
 
 Then run the station normally (unprivileged). If you happen to already run privileged, you can skip the
 helper by starting the channel with `socket_source: :direct` (opens the raw socket in-process).

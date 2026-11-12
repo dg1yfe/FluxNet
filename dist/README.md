@@ -11,6 +11,16 @@ runtime and all native code are inside the bundle — on Windows that includes t
 - **Linux / macOS:** `dist/build.sh`
 - **Windows:** `dist/build.ps1`
 
+**Downloads.** The `release` workflow (`.github/workflows/release.yml`, on a `v*` tag or by
+hand) builds them on native runners and attaches them to the GitHub Release:
+`fluxnet-<ver>-linux-x86_64.tar.gz`, `fluxnet-<ver>-linux-arm64.tar.gz`,
+`fluxnet-<ver>-macos-arm64.tar.gz`, `fluxnet-<ver>-windows-x64.zip` and
+`FluxNet-Setup-x64.exe`. Each Linux/macOS tarball is checked by `dist/smoke-test.sh`
+before it is uploaded: unpacked into a temporary directory, its launcher runs
+(`version`), the runtime loads the NIF and crypto, the files and this OS's sidecars
+are there, nothing Windows-only is in it, and on macOS no binary links a library
+outside the bundle. There is no macOS x86_64 bundle and no `.deb`/`.pkg` yet.
+
 Output goes to `dist/out/fluxnet-<version>-<os>-<arch>/` (plus a matching
 `.tar.gz` / `.zip`). `dist/out/` is git-ignored — you build it, then ship it.
 
@@ -30,6 +40,7 @@ flux_rawfd          AXIP raw-socket helper (only if AXIP is used; needs privileg
 flux_as296          AATiS AS296 USB modem sidecar (only for an as296 port)
 flux_tun            IP over AX.25 TUN sidecar (only with [ip])
 flux_tun_helper     macOS only: the setuid utun helper (user manual §5.7)
+flux_pty            host-mode pseudo-tty sidecar (only for a [[hostmode]] pty)
 THIRD-PARTY-NOTICES.md
 service/            systemd unit / launchd plist + install notes (always-on)
 README.txt          quickstart for the target machine
@@ -37,7 +48,19 @@ VERSION             build stamp (version / os / arch / date)
 ```
 
 Run it: `./start` (foreground, Ctrl-C to stop) · `./stop` · `./console` (remote
-shell). For always-on, install the unit in `service/`.
+shell). For always-on, install the unit in `service/` (the `deploy/` templates).
+
+The one-time root steps for the optional parts (AXIP's `flux_rawfd` capability or
+setuid bit, the TUN device on Linux, `flux_tun_helper` and `/etc/fluxnet/tun.conf`
+on macOS, the AS296 udev rule) are in the user manual, §2.4.
+
+- **Linux:** the Erlang runtime uses the system's C library and OpenSSL. The
+  release bundles are built on Ubuntu 24.04; a distribution with an older C
+  library may not run them (build there with `dist/build.sh`).
+- **macOS:** the Erlang runtime's NIFs may link libraries from a package manager
+  (Homebrew's OpenSSL). `build.sh` copies such libraries into
+  `fluxnet/lib/dylibs/`, points the binaries at them and re-signs them ad hoc, so
+  the bundle runs on a Mac without Homebrew.
 
 ### Windows — `fluxnet-<ver>-windows-x64/`
 
