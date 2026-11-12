@@ -14,6 +14,7 @@ are the bar the implementation must meet: every Rust NIF and Elixir module must 
 | `kiss.json` | KISS framing/escaping (FEND/FESC) + the KISS-link checksum variant | |
 | `sixpack.json` | 6PACK serial-TNC codec: 6-bit packing + additive checksum, `SOF … EOF` | encode + decode |
 | `ax25_frame.json` *(planned)* | AX.25 address/control/PID encode + decode | connected-mode + UI |
+| `dama-vectors.json` | DAMA master and slave on the original FlexNet/32 (both builds, 27 cases): timed on-air traces against a scripted AXUDP station, with the application actions | **installed, not edited here**: an exported, behaviour-only vector set. Replayed by `apps/flux_channel/test/dama_vectors_test.exs` (ten times as fast) |
 | `flexapi-vectors.json` | the FlexNet-API mailbox (`flux_flexapi`): request/reply bytes per opcode, the connect and TX-buffer sequences, listen slots, monitor records with their on-air frames | **installed, not edited here**: an exported vector set. `sync-flexapi-vectors.sh <exported .json>` installs one and writes `flexapi-vectors.source` (schema, SHA-256, count, grades). Grades per vector: `measured` (the original FlexNet/32, live) / `derived` (from its interface behaviour) / `inferred`. Run by `sidecar/flux_flexapi/tests/flexapi_vectors.rs` (the mailbox server), `sidecar/flxapi32/src/vectors_test.rs` (the client shim) and `apps/flux_channel/test/flex_api_vectors_test.exs` (the core's feed) |
 
 ## Format
