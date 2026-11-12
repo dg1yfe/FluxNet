@@ -203,6 +203,39 @@ defmodule FluxCore.IP.Config do
 
   defp routes(_), do: {[], ["[ip] route must be an array of tables"]}
 
+  @doc """
+  One `[[ip.route]]` table (string keys, as in the TOML) to a route, with the
+  same validation as the config file: `{:ok, route}` (its `:warnings` list
+  any defaults taken) or `{:error, why}`.
+  """
+  @spec parse_route(term()) :: {:ok, map()} | {:error, String.t()}
+  def parse_route(r), do: route(r)
+
+  @doc """
+  A route back to its `[[ip.route]]` table (string keys), the inverse of
+  `parse_route/1`: what the route store saves.
+  """
+  @spec route_to_map(map()) :: map()
+  def route_to_map(r) do
+    %{
+      "dest" => dest_string(r.prefix),
+      "via" => Address.to_string(r.via),
+      "digis" => Enum.map(r.digis, &Address.to_string/1),
+      "port" => r.port,
+      "mode" => Atom.to_string(r.mode),
+      "kind" => Atom.to_string(r.kind),
+      "vj" => r.vj
+    }
+  end
+
+  @doc "A destination as `[[ip.route]]` writes it: `default`, an address or a prefix."
+  def dest_string({0, 0}), do: "default"
+  def dest_string({n, 32}), do: Prefix.format({n, 32}) |> String.replace_suffix("/32", "")
+  def dest_string(p), do: Prefix.format(p)
+
+  @doc "Parse a destination as `[[ip.route]]` does (`default`, address, prefix)."
+  def parse_dest(d), do: dest(d)
+
   defp route(%{} = r) do
     with {:ok, p} <- dest(r["dest"]),
          via when is_binary(via) and via != "" <- r["via"] || {:error, "no via"},

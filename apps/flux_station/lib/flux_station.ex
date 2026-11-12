@@ -278,14 +278,18 @@ defmodule FluxStation do
     )
 
     [
-      {FluxChannel.IP.Gateway,
-       ip: ip,
-       call: call,
-       channels: node_channels(c),
-       link_opts: link_timing(c),
-       node: flexapi_node(c),
-       tun: {:port, ip.executable || sidecar_path("flux_tun")},
-       name: FluxStation.IP}
+      {
+        FluxChannel.IP.Gateway,
+        # routes changed at runtime (console, API) are kept here
+        ip: ip,
+        call: call,
+        channels: node_channels(c),
+        link_opts: link_timing(c),
+        node: flexapi_node(c),
+        tun: {:port, ip.executable || sidecar_path("flux_tun")},
+        route_store: FluxCore.Store.data_dir(),
+        name: FluxStation.IP
+      }
     ]
   end
 

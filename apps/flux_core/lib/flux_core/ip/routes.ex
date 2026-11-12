@@ -131,6 +131,28 @@ defmodule FluxCore.IP.Routes do
     end
   end
 
+  @doc """
+  Add or replace the entry for `route.prefix` (a configured route, from
+  `FluxCore.IP.Config.parse_route/1`): it takes the place of whatever entry
+  had that prefix, learned or configured.
+  """
+  @spec put(t(), map()) :: t()
+  def put(%__MODULE__{} = t, %{prefix: p} = route) do
+    e =
+      %{digis: [], port: 0, mode: :ui, vj: false, used_at: 0, kind: :permanent}
+      |> Map.merge(Map.delete(route, :warnings))
+
+    %{t | entries: Map.put(t.entries, p, e)}
+  end
+
+  @doc "Remove the entry for `prefix` (any kind); a no-op if there is none."
+  @spec delete(t(), Prefix.t()) :: t()
+  def delete(%__MODULE__{} = t, prefix), do: %{t | entries: Map.delete(t.entries, prefix)}
+
+  @doc "The entry for exactly `prefix`, or nil."
+  @spec get(t(), Prefix.t()) :: entry() | nil
+  def get(%__MODULE__{entries: e}, prefix), do: Map.get(e, prefix)
+
   @doc "All entries, most specific first (for display)."
   @spec entries(t()) :: [entry()]
   def entries(%__MODULE__{entries: e}),

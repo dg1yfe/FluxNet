@@ -87,13 +87,19 @@ defmodule FluxChannel.IP.Gateway do
   links: `t1`, `t3`, `t1_max`, `n2`), `:node` (`%{call, ssid_lo, ssid_hi}`
   of the station's node, or `nil`), `:tick_ms` (service pass period, 50 ms), `:reconnect_ms` (least time
   between connect attempts to one station; default the link T1, 3 s),
-  `:name`.
+  `:route_store` (the data directory for routes changed at runtime,
+  `FluxCore.IP.RouteStore`; nil: not kept), `:clock` (a 0-arity fun giving
+  milliseconds, for tests; default the monotonic clock), `:name`.
+
+  Routes can be changed while it runs: `put_route/2`, `delete_route/2`,
+  `reset_routes/1`.
   """
   use GenServer
   require Logger
 
   alias FluxCore.AX25.{Address, Frame}
-  alias FluxCore.IP.{ARP, Fragment, Packet, Prefix, Routes, Segment, VJ, VJEncode}
+  alias FluxCore.IP.{ARP, Config, Fragment, Packet, Prefix, RouteStore, Routes, Segment, VJ}
+  alias FluxCore.IP.VJEncode
   alias FluxCore.L2.Link
 
   @pid_ip 0xCC
@@ -104,6 +110,8 @@ defmodule FluxChannel.IP.Gateway do
   @pid_vj_u 0x07
   # The service pass: on every event and at least this often.
   @tick_ms 50
+  # the test clock (process dictionary key)
+  @clock {__MODULE__, :clock}
   # The L2 default T1, the reconnect pace when the link options name none.
   @default_t1 3_000
   # The PIDs an IP link carries; more than @max_bad_pids others in a row close it.
@@ -123,6 +131,28 @@ defmodule FluxChannel.IP.Gateway do
   `routed`, `vcs` (IP links) and `queues` (datagrams waiting for a link).
   """
   def info(gw), do: GenServer.call(gw, :info)
+
+  @doc """
+  Add or change the route for a destination, from an `[[ip.route]]` table
+  (string keys: `dest` (address, prefix or `default`), `via`, `digis`,
+  `port`, `mode` `ui`/`vc`, `vj`, `kind` `permanent`/`manual`), validated as
+  the config file is. Kept in the route store. `{:ok, warnings}` or
+  `{:error, why}`.
+  """
+  def put_route(gw, %{} = route), do: GenServer.call(gw, {:put_route, route})
+
+  @doc """
+  Remove the route for `dest` (as `[[ip.route]]` writes it), whatever its
+  kind. A `station.toml` route stays removed across restarts until
+  `reset_routes/1`. `:ok` or `{:error, why}`.
+  """
+  def delete_route(gw, dest), do: GenServer.call(gw, {:delete_route, dest})
+
+  @doc """
+  Drop every runtime change: the configured routes are `station.toml`'s
+  again (learned entries stay).
+  """
+  def reset_routes(gw), do: GenServer.call(gw, :reset_routes)
 
   # ---- GenServer ---------------------------------------------------------------
   @impl true
@@ -153,8 +183,12 @@ defmodule FluxChannel.IP.Gateway do
           nil
       end
 
+    if clock = Keyword.get(opts, :clock), do: Process.put(@clock, clock)
     tick_ms = Keyword.get(opts, :tick_ms, @tick_ms)
     Process.send_after(self(), :tick, tick_ms)
+    store = Keyword.get(opts, :route_store)
+    {overlay, warnings} = RouteStore.load(store)
+    for w <- warnings, do: Logger.warning("[ip] " <> w)
     node_call? = node_served?(call, Keyword.get(opts, :node))
 
     if node_call? and (ip.vc_accept or Enum.any?(ip.routes, &(&1.mode == :vc))) do
@@ -185,7 +219,9 @@ defmodule FluxChannel.IP.Gateway do
        failed: %{},
        call: call,
        channels: Map.new(channels, &{&1.port_id, &1}),
-       routes: Routes.new(ip.routes, ip.learn),
+       routes: RouteStore.apply_to(Routes.new(ip.routes, ip.learn), overlay),
+       route_store: store,
+       overlay: overlay,
        tun: tun,
        tun_state: if(tun, do: :starting, else: :none),
        tun_stats: %{},
@@ -293,10 +329,78 @@ defmodule FluxChannel.IP.Gateway do
              digis: Enum.map(e.digis, &Address.to_string/1),
              port: e.port,
              mode: e.mode,
-             kind: e.kind
+             vj: e.vj,
+             kind: e.kind,
+             source: route_source(e, s)
            }
          end
      }, s}
+  end
+
+  def handle_call({:put_route, r}, _from, s) do
+    case Config.parse_route(r) do
+      {:ok, route} ->
+        {warnings, route} = Map.pop(route, :warnings)
+
+        s = %{
+          s
+          | routes: Routes.put(s.routes, route),
+            overlay: RouteStore.put(s.overlay, route)
+        }
+
+        {:reply, with_saved(s, {:ok, warnings}), tick(s)}
+
+      {:error, why} ->
+        {:reply, {:error, why}, s}
+    end
+  end
+
+  def handle_call({:delete_route, dest}, _from, s) do
+    with {:ok, p} <- Config.parse_dest(dest),
+         %{} <- Routes.get(s.routes, p) || {:error, "no route for #{dest}"} do
+      configured? = Enum.any?(s.ip.routes, &(&1.prefix == p))
+
+      s = %{
+        s
+        | routes: Routes.delete(s.routes, p),
+          overlay: RouteStore.delete(s.overlay, p, configured?)
+      }
+
+      {:reply, with_saved(s, :ok), s}
+    else
+      {:error, why} -> {:reply, {:error, why}, s}
+    end
+  end
+
+  def handle_call(:reset_routes, _from, s) do
+    learned = for %{kind: :learned} = e <- Routes.entries(s.routes), do: e
+    base = Routes.new(s.ip.routes, s.routes.learn, max_learned: s.routes.max_learned)
+
+    routes =
+      Enum.reduce(learned, base, fn e, t ->
+        if Routes.get(t, e.prefix), do: t, else: Routes.put(t, e)
+      end)
+
+    s = %{s | routes: routes, overlay: RouteStore.empty()}
+    {:reply, with_saved(s, :ok), s}
+  end
+
+  # Where an entry comes from: station.toml, a runtime change, or learning.
+  defp route_source(%{kind: :learned}, _s), do: :learned
+
+  defp route_source(e, s),
+    do: if(Map.has_key?(s.overlay.set, e.prefix), do: :runtime, else: :config)
+
+  # Save the overlay; the change stands either way, a failed save is reported.
+  defp with_saved(s, reply) do
+    case RouteStore.save(s.overlay, s.route_store) do
+      :ok ->
+        reply
+
+      {:error, reason} ->
+        Logger.error("[ip] route store: #{inspect(reason)}")
+        {:error, "changed, but not saved: #{inspect(reason)}"}
+    end
   end
 
   @impl true
@@ -607,7 +711,12 @@ defmodule FluxChannel.IP.Gateway do
       else: %{s | routes: Routes.learn(s.routes, ip, via, path, port, mode, now())}
   end
 
-  defp now, do: System.monotonic_time(:millisecond)
+  defp now do
+    case Process.get(@clock) do
+      nil -> System.monotonic_time(:millisecond)
+      clock -> clock.()
+    end
+  end
 
   # ---- connected mode (VC) -------------------------------------------------------
   defp vc_key(port, %Address{} = via), do: {port, Address.to_string(via)}

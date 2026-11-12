@@ -9,6 +9,12 @@ defmodule FluxChannel.IP.VectorsTest do
   every frame A puts on air must come out the same (destination, PID, info).
   Vectors that cannot be replayed here, or where FluxNet deviates on purpose,
   are listed with the reason.
+
+  A default route that appears while it runs ("none, then N0IPB-1 DG at
+  ~+57 s") is put in with `Gateway.put_route/2` at that time on the
+  gateway's clock, which the harness moves forward instead of waiting.
+  The time is the one in the vector's state (measured from the injected
+  datagram); its `t_default_set` counts from an earlier mark.
   """
   use ExUnit.Case
   alias FluxChannel.{BusChannel, SharedBus}
@@ -43,9 +49,6 @@ defmodule FluxChannel.IP.VectorsTest do
       Enum.any?(routes, &(&1 =~ ~r/\bVC\b|\bVJ\b/)) ->
         "connected mode: L2 numbering and timing are FluxNet's own; the VC tests cover the IP side"
 
-      (st["default"] || "") =~ "then" ->
-        "the route table changes while it runs (no runtime route editing yet)"
-
       true ->
         nil
     end
@@ -77,7 +80,8 @@ defmodule FluxChannel.IP.VectorsTest do
         route(r, dest)
       end
 
-    default = if st["default"], do: [route(st["default"], "default")], else: []
+    default =
+      if st["default"] && later(st) == nil, do: [route(st["default"], "default")], else: []
 
     Config.parse(%{
       "address" => @host,
@@ -90,6 +94,14 @@ defmodule FluxChannel.IP.VectorsTest do
       "routed" => [%{"prefix" => "44.0.0.0/8"}],
       "route" => routes ++ default
     })
+  end
+
+  # "none, then N0IPB-1 DG at ~+57 s" -> {seconds, the route}
+  defp later(st) do
+    case Regex.run(~r/then (.*) at ~?\+(\d+(?:\.\d+)?) s/, st["default"] || "") do
+      [_, r, t] -> {elem(Float.parse(t), 0), route(r, "default")}
+      nil -> nil
+    end
   end
 
   defp frame(hex), do: hex |> Base.decode16!(case: :lower) |> Frame.decode() |> elem(1)
@@ -135,8 +147,11 @@ defmodule FluxChannel.IP.VectorsTest do
         |> Stream.run()
       end)
 
+    offset = :atomics.new(1, [])
+
     {:ok, gw} =
       Gateway.start_link(
+        clock: fn -> System.monotonic_time(:millisecond) + :atomics.get(offset, 1) end,
         ip: config(v["state"] || %{}),
         call: "N0IPA-1",
         channels: [
@@ -185,6 +200,17 @@ defmodule FluxChannel.IP.VectorsTest do
       end
 
       Process.sleep(40)
+    end
+
+    case later(v["state"] || %{}) do
+      {secs, r} ->
+        # time passes (the queue ages on the next pass), then the route appears
+        :atomics.put(offset, 1, round(secs * 1000))
+        Process.sleep(150)
+        {:ok, _} = Gateway.put_route(gw, r)
+
+      nil ->
+        :ok
     end
 
     Process.sleep(150)
