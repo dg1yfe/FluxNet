@@ -62,8 +62,9 @@ them, all connected-mode: `ax_init/ax_exit`, `build_frame/build_call/strcall`,
 - **Still stubbed.** The `axr_*` route-region family (10 exports, return 0). The
   original reads the `flexnet_routes` shared region locally, so `build_frame`'s
   route update and `l2_get_sabm`/`l2_get_ui`'s `axr_store_route` side effects are
-  skipped. The Win9x-only `drvsegs`/`device_vector`/`nodpl` return 0, as the
-  original does on NT.
+  skipped. The Win9x-only `drvsegs`/`device_vector` return 0, as the original does
+  on NT. `nodpl(sel)` asks the server (opcode 0x2E) and returns its record or NULL;
+  `nodpl(0x5A2)`, which service modules call before `ax_init`, only sets a flag.
 - **Paxon lab (ARM64 guest, release 41991936684).** Connect, RX data, UI send, and
   recovery from a station restart work. TX data, disconnect and monitor RX need
   server changes: the `l2_send_frame` record decode, `l2_bef` func 4, and the

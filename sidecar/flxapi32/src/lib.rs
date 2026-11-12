@@ -1168,10 +1168,31 @@ pub extern "C" fn device_vector(_a: u16, _b: u16, _c: u16) -> i32 {
     0
 }
 
-/// `void *nodpl(short)` — NULL on NT.
+static NODPL_REC: SyncCell<[u8; NODPL_LEN]> = SyncCell(UnsafeCell::new([0; NODPL_LEN]));
+/// The node record `nodpl` hands out: descriptor + payload.
+const NODPL_LEN: usize = 396;
+/// `nodpl(0x5A2)`: service modules call it before `ax_init`; it only sets a
+/// flag (the original 2002 client uses it to not launch FLEXCTL) and sends
+/// nothing.
+const NODPL_SERVICE: i16 = 0x5A2;
+static NODPL_SERVICE_FLAG: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// `void *nodpl(short sel)` — the node module's record queue: asks the server
+/// (opcode 0x2E, `{i16 sel}`) and returns the 396-byte record, or NULL when
+/// there is none. `0x5A2` only sets the service flag.
 #[no_mangle]
-pub extern "C" fn nodpl(_x: i16) -> *const u8 {
-    std::ptr::null()
+pub extern "C" fn nodpl(sel: i16) -> *const u8 {
+    if sel == NODPL_SERVICE {
+        NODPL_SERVICE_FLAG.store(true, std::sync::atomic::Ordering::Relaxed);
+        return std::ptr::null();
+    }
+    let rec = unsafe { &mut *NODPL_REC.0.get() };
+    if call(0x2E, &sel.to_le_bytes(), rec) {
+        rec.as_ptr()
+    } else {
+        std::ptr::null()
+    }
 }
 
 // ---- axr_* route table (client-side, on the shared route region) -------------------------

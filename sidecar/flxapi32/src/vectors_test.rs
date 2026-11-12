@@ -725,3 +725,32 @@ fn axr_store_route_rx_matches_the_vector() {
         assert_eq!(region[r + axr::R_HOP], 0);
     }
 }
+
+/// `nodpl`: asks the server (0x2E) for every selector but 0x5A2, which only
+/// sets the service flag; NULL when the server has no record.
+#[test]
+fn nodpl_asks_the_server_except_for_the_service_selector() {
+    test_server::install(Box::new(|cmd, _req| match cmd {
+        0x2E => Some((0, vec![])),
+        _ => None,
+    }));
+    assert!(nodpl(0).is_null(), "no node work: NULL");
+    assert!(nodpl(0xEA).is_null());
+    assert!(nodpl(0x5A2).is_null());
+    let log = test_server::take_log();
+    assert_eq!(
+        log.iter()
+            .map(|(c, r)| (*c, r[..2].to_vec()))
+            .collect::<Vec<_>>(),
+        vec![(0x2E, vec![0, 0]), (0x2E, vec![0xEA, 0])],
+        "0x5A2 sends nothing"
+    );
+    // a record: the pointer to it
+    test_server::install(Box::new(|cmd, _req| {
+        (cmd == 0x2E).then(|| (1, vec![7u8; 396]))
+    }));
+    let p = nodpl(0);
+    assert!(!p.is_null());
+    assert_eq!(unsafe { *p.add(395) }, 7);
+    test_server::uninstall();
+}
