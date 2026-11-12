@@ -122,7 +122,8 @@ window and RR acknowledgement; **REJ** error recovery in both directions; the **
 driven by T1 with a polled RR(P=1) enquiry up to N2 attempts; **RNR** flow control (honour/resume a
 busy peer); the **T3** idle keepalive; N(R) window validation (out-of-window ⇒ DM + disconnect); and
 P/F semantics (a command with P=1 is answered by a response with F=1). **Not yet built:** SREJ,
-extended (modulo-128) sequencing, connected-mode segmentation, and DAMA.
+extended (modulo-128) sequencing, connected-mode segmentation. **DAMA** master and slave are
+built on top (`FluxChannel.Dama`, FD-20).
 
 **Digipeating & UI.** Frames carry a digipeater path (up to 8 hops, each with a has-been-repeated H
 bit). A link may connect *via* a path (`:path` option); the responder auto-reverses the path for its
@@ -270,7 +271,7 @@ that same contract so **unmodified legacy clients run on the FluxNet core**.
    The node **auto-starts from a `[node]` config section** (router + FlexNet neighbours + `FluxNode`,
    all wired to the station channel; `flux_node` stays release-omittable). *(Node-command wire-compat and
    live RF field-testing remain.)*
-10. ⏳ **FlexNet port MODE features** — `x` (TX off), `u` (refuse a DAMA master), **DAMA slave**, `m`
-    (**DAMA master**) and `s` (shared-transmitter turns), configurable per port in `ChannelAccess`/L2,
-    each with tests and verification against the original. This is part of the goal of reaching
+10. ◐ **FlexNet port MODE features** — `x` (TX off), `u` (refuse a DAMA master), **DAMA slave**, `m`
+    (**DAMA master**) and `s` (shared-transmitter turns), configurable per port: built and tested
+    (FD-17, FD-20); verification of DAMA against the original on air remains. This is part of the goal of reaching
     **FlexNet's complete feature set** ([FD-13](decisions.md), [compatibility.md](compatibility.md)).

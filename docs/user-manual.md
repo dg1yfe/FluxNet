@@ -588,13 +588,42 @@ port_mode = "su"                # a shared transmitter, and no DAMA master accep
 | `x` | **TX off, RX on.** Frames are reported as sent but nothing goes on air; receiving, the links and the API keep working. Clearing it restores TX at once. Every transport. |
 | `-` (or `---`) | **Port off.** Sending is refused and received frames are dropped. Every transport. Shown as `---`. |
 | `s` | **Shared transmitter.** Only one `s` port transmits at a time: each gets a 1 s turn in round-robin order when no `s` port is busy; the others wait (their frames stay queued). A single `s` port is free 0.9 s of every 1.1 s, as in FlexNet. Ports with channel access (KISS serial, 6PACK, AS296). |
-| `u` | **Refuse a DAMA master.** When a connected station polls as a DAMA master, FluxNet sends it `DAMA master not allowed` and disconnects; your application only sees the disconnect. Without `u` FlexNet would let the master poll the link; FluxNet has no DAMA slave yet and leaves the link as it is. |
+| `u` | **Refuse a DAMA master.** When a connected station polls as a DAMA master, FluxNet sends it `DAMA master not allowed` and disconnects; your application only sees the disconnect. Without `u` (and without `m`) the port becomes a DAMA slave instead (below). With `m` as well: a station that polls more than twice without an answer from us gets `*** too many polls` and is disconnected. |
 | `d` | Full duplex (channel access, §5.6). `duplex = true` sets it too. |
 | `c` | KISS with the RMNC CRC. `crc = "rmnc"` sets it too. |
-| `m` | DAMA master: **not yet supported** ([FD-17](decisions.md)); stored and shown, with a warning. |
+| `m` | **DAMA master** (below). |
 | `p`, `a`, `y`, `t`, `r`, `z` | Stored and shown; no effect in FluxNet (a warning says so). `p` is shown instead of `d` when both are set. |
 
 Unknown letters are ignored with a warning.
+
+**DAMA master (`m`).** The port polls its connected stations in turn, as FlexNet/32 does
+([FD-20](decisions.md)):
+- Every frame the port sends is DAMA-marked (bit `0x20` of the source SSID octet cleared).
+  Frames it digipeats pass unchanged.
+- A station gets data only when it is polled: up to its window, with P on the last frame. A
+  station with nothing to receive gets RR with P.
+- Stations with fresh data are polled every 0.6 s; idle stations every few seconds.
+- After each poll the port stays silent for up to 1 s so the station can answer. Beacons and
+  other frames wait for the next poll.
+- A station that stops answering is disconnected once more than 10 polls went unanswered over
+  more than 90 s. T1 on these links is 90 s; there are no fast retries.
+- Stations without DAMA support are polled the same way.
+
+**DAMA slave (any port without `m` and `u`).** When a connected station sends DAMA-marked frames
+(it is a DAMA master), its link becomes a slave link:
+- While a port has slave links, and for 1 s after the last one ends, the whole port transmits
+  only when the master polls (a marked frame with P). Then it sends everything it has ready in
+  one go: the answer to the poll, queued data, other frames, also those of other links.
+- T1 on slave links is 90 s; FluxNet does not poll the master on its own.
+- A connect started while the port is a slave goes out without P, inside the master's next poll.
+  The first connect to a master goes out normally.
+- The 1 s exit is FlexNet/32's; some DAMA references recommend 240 s.
+
+What is not yet as the original: on KISS serial, 6PACK and AS296 ports DAMA frames still go
+through channel access's backoff (the original sends a poll and a slave's answer at once), and
+the master's poll timer does not pause while the channel is busy. Two details are FluxNet's
+reading until they are measured: digipeated frames are not marked, and DISC keeps its P bit in
+slave mode.
 
 ### 5.7 IP over AX.25 (TCP/IP over the radio)
 
@@ -1065,8 +1094,7 @@ mycall   = "N0CALL-2"         # the own call (default: the station's mycall)
 What FluxNet does not do: most of a TF TNC's own parameters (`T`, `P`, `W`, `@T2` …) are stored
 and reported back but change nothing. `F` (FRACK, 10 ms units; default 500 = 5 s) and `N`
 (retries, default 10) set T1 and N2 of the links host mode opens; their other timing comes from
-`[timing]`. The monitor shows frames as TF does,
-without the `[DAMA]` tag (FluxNet does not keep the DAMA bit). See
+`[timing]`. The monitor shows frames as TF does, with the ` [DAMA]` tag for DAMA-marked frames. See
 [decisions FD-18](decisions.md).
 
 ## 7. Running a node (the optional `flux_node` app)

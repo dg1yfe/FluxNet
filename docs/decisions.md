@@ -277,7 +277,7 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   and macOS the device and its routes are an install-time step. On Windows it works only when
   FluxNet runs as the service. The [user manual](user-manual.md) §5.7 has the setup.
 
-## FD-17 — Port mode letters; DAMA master not yet
+## FD-17 — Port mode letters (DAMA: FD-20)
 - **Status:** Accepted (2026-11-12).
 - **Context:** FlexNet gives each port a 16-bit mode word, set and shown as letters (`FSET mode`,
   `set_chmode` / `get_chmode`). Some letters change on-air behaviour (TX off, port off, shared
@@ -288,6 +288,7 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   shown but has no effect, with a warning, until its behaviour is established; `p`, `a`, `y`, `t`,
   `r`, `z` are stored and shown only. Without `u` FlexNet makes a link polled by a DAMA master a
   DAMA-slave link; FluxNet has no DAMA slave yet and keeps the link as it is.
+- **Update (2026-11-12):** `m` and the DAMA slave are implemented ([FD-20](#fd-20--dama-master-and-slave-as-flexnet32s-kernel)); `m` no longer warns.
 - **Consequences:** The key is `port_mode` (AS296 ports already use `mode` for the modem mode).
   `duplex = true` and `crc = "rmnc"` set `d` and `c` too, and either way turns them on.
   The [user manual](user-manual.md) §5.6.1 lists the letters; the
@@ -316,8 +317,8 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   its own SSID. A pty starts cooked and macOS resets it on every first open, so the program must
   set the line raw (serial programs do; TNT does, measured). The [user manual](user-manual.md) §6.5 has the setup;
   the [compatibility matrix](compatibility.md) its status: compared with TF 2.7b and run with TNT
-  1.9.2, byte-identical apart from the listed non-deviations (no `[DAMA]` tag, the `K` clock per
-  session, a fixed `@B`).
+  1.9.2, byte-identical apart from the listed non-deviations (the `K` clock per session, a fixed
+  `@B`). The ` [DAMA]` monitor tag appears for marked frames since FD-20.
 
 ## FD-19 — IP routes changed at runtime win over station.toml until reset
 - **Status:** Accepted (2026-11-12).
@@ -335,4 +336,37 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   destination. The console shows each route's origin (`config`, `runtime`, `learned`) and offers
   the reset. The measured vectors where a default route appears while datagrams wait (F7) are
   now replayed.
+
+## FD-20 — DAMA master and slave, as FlexNet/32's kernel
+- **Status:** Accepted (2026-11-12).
+- **Context:** FlexNet/32 can run a port as a DAMA master (`m`) and makes a port a DAMA slave
+  when a connected station polls as one (unless `u`). The behaviour comes from a spec of the
+  original kernel, established from its logic; a measurement of the original is running and
+  may adjust details.
+- **Decision:**
+  - One `FluxChannel.Dama` per channel, behind `FluxChannel.PortMode`, which every transport
+    already uses to send and to hand frames to links. It marks a master port's frames, runs
+    the original's poll scheduler (credits 0..12, selection countdown, 100 ms ticks), blocks
+    the port's TX for up to 1 s after a poll, and gates a slave port. The links get their
+    port's DAMA role with each received frame (`L2.Link.deliver/3`). They hold I-frames until
+    polled (master) or until the port opens (slave), and use the long T1 (90 s + scale x
+    12.8 s) without own polls.
+  - The constants are in one module (`FluxCore.Dama`), the times overridable for tests, so a
+    measured value changes in one place.
+  - The original's behaviour is followed where FluxNet might choose otherwise. The slave exit
+    after 1 s, not the 240 s of some DAMA references, is not configurable. A safety deviation
+    on air would be proposed to the user first, not built.
+  - Open points take the conservative reading, marked provisional:
+    - digipeated frames are not marked;
+    - DISC keeps its P bit in slave mode.
+  - Inferred from vector V3: the scan wraps round to the last polled link.
+  - The host-mode monitor now shows ` [DAMA]` for marked frames (`Frame.dama`).
+- **Consequences:**
+  - Frames a slave port held go out before the poll's answer. They carry the N(R) they were
+    built with; they stay in order, so the master sees no N(R) going back.
+  - Not modelled yet:
+    - DAMA frames skipping channel access's backoff on serial ports;
+    - the master's poll timer pausing while the channel is busy;
+    - `scale`, which is 0 everywhere (the UDP value).
+  - User manual §5.6.1; compatibility rows for `m` and the slave.
 
