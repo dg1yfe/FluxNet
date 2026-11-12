@@ -16,8 +16,11 @@ defmodule FluxChannel.PortMode do
       `DAMA master not allowed` (one I-frame, PID 0xF0, 23 bytes, no line end;
       only when its path has no digipeater) and DISC once everything queued is
       acknowledged (`FluxCore.L2.Link.refuse/2`). The local application sees
-      only the disconnect. Without `u` FlexNet makes the link a DAMA-slave
-      link; FluxNet has no DAMA slave yet and carries on as before.
+      only the disconnect.
+    * `m` (DAMA master) and DAMA slave mode (any port without `m` and `u`):
+      `FluxChannel.Dama`, one per channel. `send/3` routes a frame through it
+      while the port is a master or in slave mode; `deliver/3` hands the link
+      its port's DAMA context (`FluxCore.L2.Link.deliver/3`).
     * `s` (shared transmitter turns): `FluxChannel.Turns`.
   """
   use GenServer
@@ -47,6 +50,37 @@ defmodule FluxChannel.PortMode do
   def put(channel, word) when is_pid(channel) do
     :ets.insert(@table, {channel, word &&& 0xFFFF})
     GenServer.cast(__MODULE__, {:watch, channel})
+    GenServer.call(__MODULE__, {:ensure_dama, channel})
+  end
+
+  @doc "The channel's DAMA coordinator (`FluxChannel.Dama`), or nil."
+  def dama(channel) when is_pid(channel) do
+    case :ets.lookup(@table, {channel, :dama}) do
+      [{_, pid}] -> pid
+      [] -> nil
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  def dama(name) when is_atom(name) do
+    case Process.whereis(name) do
+      nil -> nil
+      pid -> dama(pid)
+    end
+  end
+
+  @doc false
+  # Set by the coordinator: route the channel's frames through it?
+  def put_dama_route(channel, on?), do: :ets.insert(@table, {{channel, :dama_route}, on?})
+
+  defp dama_route?(channel) do
+    case :ets.lookup(@table, {channel, :dama_route}) do
+      [{_, on?}] -> on?
+      [] -> false
+    end
+  rescue
+    ArgumentError -> false
   end
 
   @doc "The mode word of `channel` (0 if none was set)."
@@ -67,15 +101,27 @@ defmodule FluxChannel.PortMode do
     ArgumentError -> 0
   end
 
-  @doc "Send one frame through `fun` unless the port mode says otherwise."
-  @spec send(pid(), (-> term())) :: :ok | {:error, :port_off}
-  def send(channel, fun) do
+  @doc """
+  Send the frame `bytes` through `fun` (given the bytes to send) unless the
+  port mode says otherwise. On a DAMA master port, or a port in slave mode,
+  the frame goes through the port's `FluxChannel.Dama` (marked, or held).
+  """
+  @spec send(pid() | atom(), binary(), (binary() -> term())) :: :ok | {:error, :port_off}
+  def send(channel, bytes, fun) when is_binary(bytes) do
     w = get(channel)
 
     cond do
-      M.set?(w, M.off()) -> {:error, :port_off}
-      M.set?(w, M.tx_off()) -> :ok
-      true -> fun.() && :ok
+      M.set?(w, M.off()) ->
+        {:error, :port_off}
+
+      M.set?(w, M.tx_off()) ->
+        :ok
+
+      true ->
+        pid = if is_atom(channel), do: Process.whereis(channel), else: channel
+        coord = pid && dama_route?(pid) && dama(pid)
+        if coord, do: FluxChannel.Dama.tx(coord, bytes, fun), else: fun.(bytes)
+        :ok
     end
   end
 
@@ -141,9 +187,25 @@ defmodule FluxChannel.PortMode do
   @doc "May the channel (the caller, by default) take received frames?"
   def rx?(channel \\ self()), do: not M.set?(get(channel), M.off())
 
-  @doc "Hand a received frame to its link, applying `u` (see moduledoc)."
+  @doc "Hand a received frame to its link, applying `u` and DAMA (see moduledoc)."
   def deliver(link, ax25, channel \\ self()) do
-    Link.deliver(link, ax25)
+    w = get(channel)
+
+    case dama(channel) do
+      nil ->
+        Link.deliver(link, ax25)
+
+      coord ->
+        role =
+          cond do
+            M.set?(w, M.dama_master()) -> :master
+            M.set?(w, M.refuse_dama()) -> :refuse
+            true -> :auto
+          end
+
+        FluxChannel.Dama.rx(coord, ax25, link)
+        Link.deliver(link, ax25, %{role: role, coord: coord, scale: 0})
+    end
 
     if M.set?(get(channel), M.refuse_dama()) and dama_marked?(ax25) and polled_command?(ax25) do
       try do
@@ -175,6 +237,20 @@ defmodule FluxChannel.PortMode do
   end
 
   @impl true
+  def handle_call({:ensure_dama, channel}, _from, watched) do
+    case dama(channel) do
+      nil ->
+        {:ok, coord} = FluxChannel.Dama.start(channel)
+        :ets.insert(@table, {{channel, :dama}, coord})
+
+      _ ->
+        :ok
+    end
+
+    {:reply, :ok, watched}
+  end
+
+  @impl true
   def handle_cast({:watch, pid}, watched) do
     if MapSet.member?(watched, pid) do
       {:noreply, watched}
@@ -189,6 +265,8 @@ defmodule FluxChannel.PortMode do
     :ets.delete(@table, pid)
     :ets.delete(@table, {pid, :l1})
     :ets.delete(@table, {pid, :frames})
+    :ets.delete(@table, {pid, :dama})
+    :ets.delete(@table, {pid, :dama_route})
     {:noreply, MapSet.delete(watched, pid)}
   end
 end

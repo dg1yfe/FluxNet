@@ -11,7 +11,7 @@ defmodule FluxCore.PortMode do
   | `-` | `0x0001` | port off: no TX, received frames dropped |
   | `s` | `0x0800` | shared transmitter turns |
   | `u` | `0x0008` | refuse a DAMA master |
-  | `m` | `0x0400` | DAMA master: stored, not yet supported |
+  | `m` | `0x0400` | DAMA master (`FluxChannel.Dama`) |
   | `d` | `0x0080` | full duplex (channel access) |
   | `c` | `0x0002` | KISS with the RMNC CRC |
   | `p`, `a`, `y` | `0x0004`, `0x0100`, `0x0200` | stored and shown, no effect |
@@ -52,8 +52,7 @@ defmodule FluxCore.PortMode do
 
   @doc """
   Letters → `{word, warnings}`. `-` or `---` alone is "port off". Unknown
-  letters, letters whose bit is not known yet, `m` and the letters without
-  an effect are warned about.
+  letters and the letters without an effect are warned about.
   """
   @spec parse(String.t() | nil) :: {non_neg_integer(), [String.t()]}
   def parse(nil), do: {0, []}
@@ -72,8 +71,6 @@ defmodule FluxCore.PortMode do
   end
 
   def parse(other), do: {0, ["port mode #{inspect(other)}: not a string; ignored"]}
-
-  defp letter_warning("m"), do: ["port mode m (DAMA master) is not yet supported; stored only"]
 
   defp letter_warning(l) when l in @no_effect,
     do: ["port mode #{l} has no effect in FluxNet; stored only"]

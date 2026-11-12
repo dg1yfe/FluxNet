@@ -177,9 +177,6 @@ defmodule FluxChannel.FlexApi.LinkBackend do
       {_mod, ch} ->
         FluxChannel.PortMode.put(ch, mode)
 
-        if FluxCore.PortMode.set?(mode, FluxCore.PortMode.dama_master()),
-          do: Logger.warning("[flexapi] port #{port}: mode m (DAMA master) is not yet supported")
-
       nil ->
         :ok
     end

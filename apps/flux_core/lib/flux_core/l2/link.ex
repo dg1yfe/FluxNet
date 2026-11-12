@@ -21,7 +21,22 @@ defmodule FluxCore.L2.Link do
     * P/F: a received command with P=1 is answered by a response with F=1.
 
   Out of scope (documented, not yet built): SREJ, extended (modulo-128)
-  sequencing, digipeater paths, segmentation, and connected-mode DAMA.
+  sequencing, digipeater paths, segmentation.
+
+  ## DAMA (`FluxCore.Dama`)
+  A channel that applies port modes hands frames over with `deliver/3` and a
+  DAMA context `%{role, coord, scale}`. `role: :master` (port `m`): the link
+  sends I-frames only when its port's poll scheduler (`coord`) polls it
+  (`{:dama_poll, scale}`): a burst up to the window with P on the last frame,
+  or RR with P; T1 is 90 s + scale x 12.8 s, reloaded at every poll and every
+  received frame, without fast retries; T3 is off; a station that leaves
+  more than 10 polls unanswered for more than 90 s is disconnected. `role:
+  :auto` (no `m`, no `u`): a DAMA-marked frame makes it a slave link, an
+  unmarked one ends that; a slave link's T1 is the same long one, and it does
+  not poll on its own (T3 off). The port gate (`coord`) decides when a slave
+  port transmits. The link tells `coord` `{:dama_join, link, kind, up?, hop}`,
+  `{:dama_leave, link}`, `{:dama_up | :dama_down, link}` and, as master,
+  `{:dama_credit, link, :queued | :i_rx | :empty_poll}`.
 
   ## Owner notifications
   `{:l2, link_pid, event}` where event is `:connected`, `{:data, binary}` (or
@@ -88,7 +103,18 @@ defmodule FluxCore.L2.Link do
             notify_reset: false,
             last_tx: nil,
             # max info bytes per I-frame (N1); :infinity = no segmentation
-            paclen: 256
+            paclen: 256,
+            # window k (outstanding I-frames)
+            window: @window,
+            # DAMA: nil | {:master | :slave, coord, scale} (FluxCore.Dama)
+            dama: nil,
+            # master: polls since the last frame from the peer, and when the first was
+            dama_unanswered: 0,
+            dama_first_unanswered: nil,
+            # master: polled at least once since the role began
+            dama_polled: false,
+            # slave: the port is open (a marked poll arrived): I-frames may go
+            dama_open: false
 
   # ---- public API --------------------------------------------------------------
   def start_link(opts), do: :gen_statem.start_link(__MODULE__, opts, [])
@@ -138,6 +164,11 @@ defmodule FluxCore.L2.Link do
   def release(link), do: :gen_statem.stop(link, {:shutdown, :release}, 5_000)
   @doc "Feed a received on-air AX.25 frame (called by the channel)."
   def deliver(link, bytes) when is_binary(bytes), do: :gen_statem.cast(link, {:rx, bytes})
+
+  @doc "Feed a received frame with its port's DAMA context (see the moduledoc)."
+  def deliver(link, bytes, %{} = dama) when is_binary(bytes),
+    do: :gen_statem.cast(link, {:rx, bytes, dama})
+
   def state(link), do: :gen_statem.call(link, :state)
 
   @doc "The link's current smoothed round-trip time (SRTT) in milliseconds."
@@ -167,6 +198,7 @@ defmodule FluxCore.L2.Link do
       notify_tx: Keyword.get(opts, :notify_tx, false),
       notify_reset: Keyword.get(opts, :notify_reset, false),
       paclen: Keyword.get(opts, :paclen, 256),
+      window: Keyword.get(opts, :window, @window),
       # SRTT starts at the configured T1 and adapts to the measured round trip.
       srtt: Keyword.get(opts, :t1, @default_t1)
     }
@@ -229,6 +261,7 @@ defmodule FluxCore.L2.Link do
   def disconnected(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
     do: owner_gone(data, false)
 
+  def disconnected(:cast, {:rx, bytes, ctx}, data), do: dama_rx(:disconnected, bytes, ctx, data)
   def disconnected(_type, _event, data), do: {:keep_state, data}
 
   # ============================ awaiting_connection ============================
@@ -285,14 +318,30 @@ defmodule FluxCore.L2.Link do
   def awaiting_connection(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
     do: owner_gone(data, false)
 
+  def awaiting_connection(:cast, {:rx, bytes, ctx}, data),
+    do: dama_rx(:awaiting_connection, bytes, ctx, data)
+
   def awaiting_connection(_type, _event, data), do: {:keep_state, data}
 
   # ================================ connected ==================================
   # sendq / unacked entries are {pid | nil, payload}; nil = the link's :pid.
   def connected(:cast, {:send, payload, pid}, data) do
+    if not data.peer_busy, do: dama_credit(data, :queued)
     d = data |> enqueue(payload, pid) |> flush_sendq()
     report_tx({:keep_state, d, connected_timers(d)})
   end
+
+  # the slave port opened for another link's poll: send what is ready
+  def connected(:cast, :dama_open, %{dama: {:slave, _, _}} = data) do
+    d = flush_sendq(%{data | dama_open: true})
+    report_tx({:keep_state, d, connected_timers(d)})
+  end
+
+  def connected(:cast, {:dama_poll, scale}, %{dama: {:master, coord, _}} = data),
+    do: data |> Map.put(:dama, {:master, coord, scale}) |> dama_poll() |> report_tx()
+
+  # A master link whose T1 ran out: no poll and no frame for that long.
+  def connected({:timeout, :t1}, :t1, %{dama: {:master, _, _}} = data), do: dama_failure(data)
 
   def connected(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
@@ -336,11 +385,14 @@ defmodule FluxCore.L2.Link do
   def connected(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
     do: owner_gone(data, true)
 
+  def connected(:cast, {:rx, bytes, ctx}, data), do: dama_rx(:connected, bytes, ctx, data)
   def connected(_type, _event, data), do: {:keep_state, data}
 
   # ============================== timer_recovery ===============================
-  def timer_recovery(:cast, {:send, payload, pid}, data),
-    do: report_tx({:keep_state, enqueue(data, payload, pid)})
+  def timer_recovery(:cast, {:send, payload, pid}, data) do
+    if not data.peer_busy, do: dama_credit(data, :queued)
+    report_tx({:keep_state, enqueue(data, payload, pid)})
+  end
 
   def timer_recovery(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
@@ -388,6 +440,9 @@ defmodule FluxCore.L2.Link do
   def timer_recovery(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
     do: owner_gone(data, true)
 
+  def timer_recovery(:cast, {:rx, bytes, ctx}, data),
+    do: dama_rx(:timer_recovery, bytes, ctx, data)
+
   def timer_recovery(_type, _event, data), do: {:keep_state, data}
 
   # ============================= awaiting_release ==============================
@@ -431,6 +486,9 @@ defmodule FluxCore.L2.Link do
 
   def awaiting_release(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
     do: owner_gone(data, false)
+
+  def awaiting_release(:cast, {:rx, bytes, ctx}, data),
+    do: dama_rx(:awaiting_release, bytes, ctx, data)
 
   def awaiting_release(_type, _event, data), do: {:keep_state, data}
 
@@ -542,6 +600,7 @@ defmodule FluxCore.L2.Link do
     final = cmd and pf
 
     if ns == data.vr do
+      dama_credit(data, :i_rx)
       notify(data, data_event(data, info, f.pid))
       d = %{data | vr: rem(data.vr + 1, 8), reject_sent: false}
       tx(d, Frame.rr(d.vr, false, final))
@@ -728,11 +787,15 @@ defmodule FluxCore.L2.Link do
     {:next_state, :disconnected, reset(data), [t1_stop(), t3_stop()]}
   end
 
-  # Send queued I-frames while the window allows and the peer is not busy.
+  # Send queued I-frames while the window allows and the peer is not busy. A
+  # DAMA master link sends them only when polled (dama_poll/1).
   defp flush_sendq(%{peer_busy: true} = data), do: data
+  defp flush_sendq(%{dama: {:master, _, _}} = data), do: data
+  # a slave link sends I-frames only while its port is open (a marked poll)
+  defp flush_sendq(%{dama: {:slave, _, _}, dama_open: false} = data), do: data
 
   defp flush_sendq(data) do
-    if outstanding(data) < @window and not :queue.is_empty(data.sendq) do
+    if outstanding(data) < data.window and not :queue.is_empty(data.sendq) do
       {{:value, {pid, payload} = item}, q} = :queue.out(data.sendq)
       ns = data.vs
       tx(data, Frame.info(ns, data.vr, payload, false, pid || data.pid))
@@ -748,6 +811,9 @@ defmodule FluxCore.L2.Link do
   # Record the start of an RTT sample when the first outstanding frame goes out.
   defp mark_sent(%{sent_at: nil} = data), do: %{data | sent_at: now_ms()}
   defp mark_sent(data), do: data
+
+  # A DAMA master link retransmits only when polled (dama_poll/1).
+  defp retransmit(%{dama: {:master, _, _}} = data), do: data
 
   defp retransmit(data) do
     Enum.each(data.unacked, fn {ns, {pid, info}} ->
@@ -805,12 +871,22 @@ defmodule FluxCore.L2.Link do
   defp now_ms, do: System.monotonic_time(:millisecond)
 
   # ---- timers (named generic timeouts; not auto-cancelled on state change) -----
+  defp t1_start(%{dama: {_, _, scale}}), do: {{:timeout, :t1}, FluxCore.Dama.t1_ms(scale), :t1}
   defp t1_start(d), do: {{:timeout, :t1}, rto(d.srtt, d.retries, d.t1_max), :t1}
   defp t1_stop, do: {{:timeout, :t1}, :cancel}
   defp t3_start(d), do: {{:timeout, :t3}, d.t3, :t3}
   defp t3_stop, do: {{:timeout, :t3}, :cancel}
 
   # In connected/recovery: run T1 while frames are outstanding, else idle T3.
+  # DAMA: a master link's T1 always runs (reloaded at every poll and frame);
+  # a slave link runs it only while frames are outstanding; neither polls on
+  # its own when idle (T3 off).
+  defp connected_timers(%{dama: {:master, _, _}} = data), do: [t1_start(data), t3_stop()]
+
+  defp connected_timers(%{dama: {:slave, _, _}} = data) do
+    if data.unacked == [], do: [t1_stop(), t3_stop()], else: [t1_start(data), t3_stop()]
+  end
+
   defp connected_timers(data) do
     if data.unacked == [], do: [t1_stop(), t3_start(data)], else: [t1_start(data), t3_stop()]
   end
@@ -821,7 +897,156 @@ defmodule FluxCore.L2.Link do
     :ok
   end
 
-  defp notify(data, msg), do: send(data.owner, {:l2, self(), msg})
+  defp notify(data, msg) do
+    dama_state(data, msg)
+    send(data.owner, {:l2, self(), msg})
+  end
+
+  # ---- DAMA ---------------------------------------------------------------------
+  # The port's DAMA context arrives with each received frame: take the role,
+  # tell the port's scheduler about changes, then handle the frame as usual.
+  defp dama_rx(state, bytes, %{role: role, coord: coord} = ctx, data) do
+    scale = Map.get(ctx, :scale, 0)
+
+    new =
+      case role do
+        :master -> {:master, coord, scale}
+        :auto -> if FluxCore.Dama.marked?(bytes), do: {:slave, coord, scale}, else: nil
+        _ -> nil
+      end
+
+    up? = state in [:connected, :timer_recovery]
+
+    changed? =
+      case {data.dama, new} do
+        {nil, nil} ->
+          false
+
+        {{kind, c, _}, {kind, c, _}} ->
+          false
+
+        {old, nil} ->
+          send(elem(old, 1), {:dama_leave, self()})
+          true
+
+        {old, {kind, c, _}} ->
+          if old, do: send(elem(old, 1), {:dama_leave, self()})
+          send(c, {:dama_join, self(), kind, up?, next_hop(data)})
+          true
+      end
+
+    d = %{
+      data
+      | dama: new,
+        dama_unanswered: 0,
+        dama_first_unanswered: nil,
+        dama_open: match?({:slave, _, _}, new) and marked_poll?(bytes)
+    }
+
+    # on a role change the timers follow it at once
+    actions = if changed? and up?, do: connected_timers(d), else: []
+    {:keep_state, d, actions ++ [{:next_event, :cast, {:rx, bytes}}]}
+  end
+
+  defp dama_rx(_state, bytes, _ctx, data),
+    do: {:keep_state, data, [{:next_event, :cast, {:rx, bytes}}]}
+
+  defp marked_poll?(bytes) do
+    case Frame.decode(bytes) do
+      {:ok, %Frame{command: true, pf: true}} -> FluxCore.Dama.marked?(bytes)
+      _ -> false
+    end
+  end
+
+  defp next_hop(%{path: [first | _]}), do: Address.to_string(first)
+  defp next_hop(%{remote: r}), do: Address.to_string(r)
+
+  defp dama_state(%{dama: {_, coord, _}}, :connected), do: send(coord, {:dama_up, self()})
+
+  defp dama_state(%{dama: {_, coord, _}}, {:disconnected, _}),
+    do: send(coord, {:dama_down, self()})
+
+  defp dama_state(_data, _msg), do: :ok
+
+  defp dama_credit(%{dama: {:master, coord, _}}, event),
+    do: send(coord, {:dama_credit, self(), event})
+
+  defp dama_credit(_data, _event), do: :ok
+
+  # Polled by the master's scheduler: retransmit what is unacknowledged, else
+  # send queued I-frames up to the window, else RR; P on the last frame.
+  defp dama_poll(%{dama_unanswered: n, dama_first_unanswered: first} = data) do
+    if n > FluxCore.Dama.max_unanswered_polls() and is_integer(first) and
+         now_ms() - first > FluxCore.Dama.max_unanswered_ms(),
+       do: dama_failure(data),
+       else: dama_poll_send(data)
+  end
+
+  defp dama_poll_send(data) do
+    d =
+      cond do
+        data.unacked != [] and data.dama_unanswered == 0 and data.dama_first_unanswered == nil and
+            data.dama_polled ->
+          # the station answered our last poll without acknowledging
+          # everything: the unacknowledged frames again, P on the last
+          last = length(data.unacked)
+
+          data.unacked
+          |> Enum.with_index(1)
+          |> Enum.each(fn {{ns, {pid, info}}, i} ->
+            tx(data, Frame.info(ns, data.vr, info, i == last, pid || data.pid))
+          end)
+
+          %{data | sent_at: nil}
+
+        data.unacked == [] and not data.peer_busy and not :queue.is_empty(data.sendq) ->
+          dama_burst(data, 0)
+
+        true ->
+          dama_credit(data, :empty_poll)
+          tx(data, Frame.rr(data.vr, true, true))
+          data
+      end
+
+    first = data.dama_first_unanswered || now_ms()
+
+    d = %{
+      d
+      | dama_unanswered: d.dama_unanswered + 1,
+        dama_first_unanswered: first,
+        dama_polled: true
+    }
+
+    {:keep_state, d, connected_timers(d)}
+  end
+
+  # One I-frame of the burst; it is the last (P) when nothing more is queued,
+  # one window slot is left, or the port's burst load passes the DAMA value.
+  defp dama_burst(data, bytes) do
+    {{:value, {pid, payload} = item}, q} = :queue.out(data.sendq)
+    ns = data.vs
+    {_, _, scale} = data.dama
+    bytes = bytes + byte_size(payload) + 17
+    after_out = outstanding(data) + 1
+
+    last? =
+      :queue.is_empty(q) or after_out >= data.window - 1 or
+        div(bytes * Bitwise.bsr(scale, 4), 480) > FluxCore.Dama.value()
+
+    tx(data, Frame.info(ns, data.vr, payload, last?, pid || data.pid))
+
+    d =
+      %{data | sendq: q, vs: rem(data.vs + 1, 8), unacked: data.unacked ++ [{ns, item}]}
+      |> mark_sent()
+
+    if last?, do: d, else: dama_burst(d, bytes)
+  end
+
+  defp dama_failure(data) do
+    tx(data, Frame.dm(true))
+    notify(data, {:disconnected, :timeout})
+    {:next_state, :disconnected, reset(data), [t1_stop(), t3_stop()]}
+  end
 
   defp notify_reset(%{notify_reset: true} = d), do: notify(d, :reset)
   defp notify_reset(_d), do: :ok

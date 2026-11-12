@@ -68,8 +68,12 @@ defmodule FluxChannel.ChannelAccess do
   A port with mode `s` is denied while `FluxChannel.Turns` says it is outside
   its transmitter turn (`turn_blocked`); queued frames wait.
 
-  ## Not modelled
-    * DAMA master `m` and DAMA-slave blocking.
+  ## DAMA
+  The master's poll scheduler and the slave port's gate are
+  `FluxChannel.Dama`, ahead of this module: frames it holds do not reach the
+  queue. Not modelled yet: DAMA frames skipping the backoff (the original
+  sends a poll burst and a slave's poll response at once, without CSMA), and
+  the master's poll timer pausing while the channel is busy.
   """
 
   import Bitwise

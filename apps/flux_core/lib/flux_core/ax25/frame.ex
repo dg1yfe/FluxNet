@@ -31,7 +31,9 @@ defmodule FluxCore.AX25.Frame do
             # the source C-bit as received (decode/1); nil for frames built here
             src_c: nil,
             # the control byte as received (decode/1), for monitors
-            ctrl: nil
+            ctrl: nil,
+            # DAMA-marked: bit 0x20 of the source SSID octet clear (FluxCore.Dama)
+            dama: false
 
   @type t :: %__MODULE__{}
 
@@ -42,6 +44,7 @@ defmodule FluxCore.AX25.Frame do
     dest = Address.encode(%Address{d | command: f.command, last: false})
     # src is the last address only when there are no digipeaters.
     src = Address.encode(%Address{s | command: src_c(f), last: digis == []})
+    src = if f.dama, do: dama_mark(src), else: src
     digi_bin = encode_digis(digis)
     ctrl = control_encode(f)
 
@@ -60,6 +63,9 @@ defmodule FluxCore.AX25.Frame do
   # v1 as address mode 0; vector monitor.rx_UI_v1).
   defp src_c(%{src_c: c, command: c}) when is_boolean(c), do: c
   defp src_c(%{command: cmd}), do: not cmd
+
+  # The DAMA mark: bit 0x20 of the source SSID octet cleared.
+  defp dama_mark(<<call::binary-6, octet>>), do: <<call::binary, Bitwise.band(octet, 0xDF)>>
 
   # Digipeaters follow src; the final address carries the last-address bit.
   defp encode_digis([]), do: <<>>
@@ -94,7 +100,8 @@ defmodule FluxCore.AX25.Frame do
            pid: Map.get(base, :pid, @pid_no_l3),
            info: Map.get(base, :info, <<>>),
            src_c: src.command,
-           ctrl: ctrl
+           ctrl: ctrl,
+           dama: FluxCore.Dama.marked?(bin)
          }}
 
       _ ->

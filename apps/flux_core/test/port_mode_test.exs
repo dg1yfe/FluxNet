@@ -21,11 +21,11 @@ defmodule FluxCore.PortModeTest do
     assert PortMode.format(0x7000 ||| 0x0008) == "u"
   end
 
-  test "warnings: unknown letters, m not yet supported, letters without effect" do
+  test "warnings: unknown letters, letters without effect; m is supported" do
     {w, warn} = PortMode.parse("xqm")
     assert w == 0x8400
-    assert Enum.any?(warn, &(&1 =~ "unknown letter"))
-    assert Enum.any?(warn, &(&1 =~ "not yet supported"))
+    assert [w1] = warn
+    assert w1 =~ "unknown letter"
     assert {0x0100, [_]} = PortMode.parse("a")
   end
 

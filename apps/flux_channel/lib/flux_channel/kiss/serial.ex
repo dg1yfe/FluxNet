@@ -42,7 +42,7 @@ defmodule FluxChannel.KISS.Serial do
 
   @impl FluxChannel
   def send_frame(channel, ax25) when is_binary(ax25),
-    do: FluxChannel.PortMode.send(channel, fn -> GenServer.cast(channel, {:tx, ax25}) end)
+    do: FluxChannel.PortMode.send(channel, ax25, &GenServer.cast(channel, {:tx, &1}))
 
   @impl FluxChannel
   def attach(channel, local, remote, link),
