@@ -43,7 +43,15 @@ defmodule FluxWeb.Source.Station do
         do: {i, pid}
   end
 
-  defp channel_rows(channels), do: for({id, pid} <- channels, do: channel_row(id, pid))
+  defp channel_rows(channels),
+    do: for({id, pid} <- channels, do: Map.put(channel_row(id, pid), :mode, mode_letters(pid)))
+
+  # FlexNet's port mode letters (x, s, u, d, ...), "" for none.
+  defp mode_letters(pid) do
+    FluxCore.PortMode.format(apply(FluxChannel.PortMode, :get, [pid]))
+  rescue
+    _ -> ""
+  end
 
   # Transports that expose live state get a richer row. Detected by the process's
   # initial call, so flux_web needs no compile-time dependency on flux_channel.

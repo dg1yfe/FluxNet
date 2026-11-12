@@ -38,12 +38,13 @@ defmodule FluxWeb.DashboardLive do
       <h2>Channels</h2>
       <table>
         <thead>
-          <tr><th>Name</th><th>Transport</th><th>Status</th><th>Peer</th></tr>
+          <tr><th>Name</th><th>Transport</th><th>Mode</th><th>Status</th><th>Peer</th></tr>
         </thead>
         <tbody>
           <tr :for={ch <- @snapshot.channels}>
             <td><%= ch.name %></td>
             <td><%= ch.transport %></td>
+            <td><%= Map.get(ch, :mode, "") %></td>
             <td><%= ch.status %></td>
             <td><%= ch.peer %></td>
           </tr>

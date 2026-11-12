@@ -7,7 +7,13 @@ defmodule FluxWeb.Source.Demo do
     %{
       station: %{up: true, name: "FluxNet demo station (DL1ABC)"},
       channels: [
-        %{name: "Channel", transport: "KISS/TCP", status: :up, peer: "Direwolf @127.0.0.1:8001"}
+        %{
+          name: "Channel",
+          transport: "KISS/TCP",
+          status: :up,
+          peer: "Direwolf @127.0.0.1:8001",
+          mode: "su"
+        }
       ],
       links: [
         %{local: "DL1ABC", remote: "DB0FBB", state: :connected, dir: :out, since: "12:03:41"},
