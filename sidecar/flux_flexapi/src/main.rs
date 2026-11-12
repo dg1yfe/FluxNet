@@ -19,7 +19,7 @@ fn main() {
 
     // Create the named objects up front so the reader thread can hold the Trace
     // Data signaler + the axroute region writer.
-    let (server, trace, routes, kernel_events) = match windows_server::setup() {
+    let (server, trace, routes, kernel_events, device_state) = match windows_server::setup() {
         Ok(v) => v,
         Err(e) => {
             eprintln!("flux_flexapi: fatal: {e}");
@@ -31,6 +31,9 @@ fn main() {
     let state: SharedState = Arc::new(Mutex::new(Default::default()));
     // some replies differ by profile (ch_state's mask)
     state.lock().unwrap().legacy = std::env::var("FLUX_FLEXAPI_PROFILE").as_deref() == Ok("legacy");
+    // [flexapi] identical_strings: the original's version/ident texts
+    state.lock().unwrap().original_strings =
+        std::env::var("FLUX_FLEXAPI_STRINGS").as_deref() == Ok("original");
     let reader_state = state.clone();
     std::thread::spawn(move || {
         let notify = windows_server::WinNotify {
@@ -50,6 +53,7 @@ fn main() {
 
     let actions = Arc::new(WriterActions::new(std::io::stdout()));
     let mut core = BridgedCore::new(actions, state);
+    core.device_state = Some(Box::new(move || device_state.signal()));
     windows_server::serve(server, &mut core);
 }
 
@@ -133,6 +137,16 @@ mod windows_server {
     /// (as observed). Its only known waiter is
     /// Paxon (bare name, 200 ms timeout, it polls either way); flxtrace polls
     /// `l2_chk_monitor`/`l2_get_monitor` and opens no event. Thread-safe.
+    /// `FlexNet Device State` (auto-reset): `l1_sp` sets it, so the one
+    /// waiter (FLEXCTL's device thread) wakes even if it waits a little later.
+    pub struct DeviceState(HANDLE);
+    unsafe impl Send for DeviceState {}
+    impl DeviceState {
+        pub fn signal(&self) {
+            unsafe { SetEvent(self.0) };
+        }
+    }
+
     pub struct TraceNotify(HANDLE, HANDLE);
     unsafe impl Send for TraceNotify {}
     impl TraceNotify {
@@ -229,7 +243,7 @@ mod windows_server {
     /// a client instead of self-hosting one (`CreateMutexA` answering
     /// `ERROR_ALREADY_EXISTS`). **legacy**
     /// (`FLUX_FLEXAPI_PROFILE=legacy`) uses the bare 2000-build names.
-    pub fn setup() -> Result<(Server, TraceNotify, RouteRegion, KernelEvents)> {
+    pub fn setup() -> Result<(Server, TraceNotify, RouteRegion, KernelEvents, DeviceState)> {
         let legacy = std::env::var("FLUX_FLEXAPI_PROFILE").as_deref() == Ok("legacy");
         let prefix = if legacy { "" } else { "Global\\" };
         let mk = |name: &str| CString::new(format!("{prefix}{name}")).unwrap();
@@ -265,6 +279,7 @@ mod windows_server {
         let name_ip_mutex = mk("FlexNet IP Routes Update Mutex");
         // The NT built-in parameter window opens this event (flxparms is pre-NT).
         let name_parmwindow = mk("FlexNet Parmwindow");
+        let name_device_state = cs(format!("{prefix}{}", names::DEVICE_STATE));
 
         unsafe {
             let mut sd: SECURITY_DESCRIPTOR = std::mem::zeroed();
@@ -408,8 +423,10 @@ mod windows_server {
 
             // The NT parameter window's thread OpenEventA's this — create it so the
             // window comes up (its channel params are served over the mailbox).
-            let parm_evt = CreateEventA(psa, 0, 0, name_parmwindow.as_ptr() as PCSTR);
-            if parm_evt.is_null() {
+            // ... initially signalled, as the 2002 kernel creates it (measured).
+            let parm_evt = CreateEventA(psa, 0, 1, name_parmwindow.as_ptr() as PCSTR);
+            let device_evt = CreateEventA(psa, 0, 0, name_device_state.as_ptr() as PCSTR);
+            if parm_evt.is_null() || device_evt.is_null() {
                 return Err(Error::last_os_error());
             }
 
@@ -439,6 +456,7 @@ mod windows_server {
                     change_evt: route_change,
                 },
                 KernelEvents(kernel_events, kernel_bare),
+                DeviceState(device_evt),
             ))
         }
     }

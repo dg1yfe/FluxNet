@@ -556,6 +556,10 @@ fn shared_vectors_through_the_exports() {
             };
             let q = pad(&q, 0x60);
             let len = u16at(&q, desc::LEN) as usize;
+            if q.len() < 0x60 + len {
+                skipped.push(format!("{id} (request recorded only in part)"));
+                continue;
+            }
             let payload = q[0x60..0x60 + len].to_vec();
             let got = codec::tx_frame_request(&q[..FRAME_LEN], &payload);
             let n = got.len().max(q.len());

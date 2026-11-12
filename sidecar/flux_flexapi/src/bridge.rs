@@ -94,30 +94,36 @@ pub mod push {
     pub const TX_STATUS: u8 = 0x89;
     /// `{u8 chan; u16 mode LE}`: the channel's port mode word (get_chmode).
     pub const CH_MODE: u8 = 0x8A;
+    /// `{u8 chan; u32 sent LE; u32 received LE}`: the channel's frame counts.
+    pub const CH_FRAMES: u8 = 0x8B;
+    /// `{u16 qso; u8 retries; u16 srtt_ticks LE}`: the link's retry count and
+    /// smoothed round-trip time (100 ms ticks).
+    pub const LINK_STATS: u8 = 0x8C;
 }
 
-/// Values not yet settled against the 2002 original, each in one place. Adjust
-/// here when the measurements arrive.
+/// The original's version and ident texts (measured), for
+/// `[flexapi] identical_strings`. The core names an AXUDP port `AXIP UDP` then.
+pub mod original_strings {
+    pub const L2_VERSION_2002: &[u8] = b"3.3g";
+    pub const L2_VERSION_2000: &[u8] = b"3.3g (WIN32)";
+    pub const AXIP_IDENT: &[u8] = b"AXIP UDP";
+    pub const AXIP_VERSION_2002: &[u8] = b"0.3";
+    pub const AXIP_VERSION_2000: &[u8] = b"0.1";
+    /// Channel 15, the kernel's loop channel (its version measured on 2002).
+    pub const LOOP_IDENT: &[u8] = b"LOOP";
+    pub const LOOP_VERSION: &[u8] = b"3.3g:4";
+    /// Channel 16 (2002); its version text is empty.
+    pub const APPL_IDENT: &[u8] = b"APPL";
+}
+
+/// Defaults for values the core has not reported (yet), in one place.
 pub mod provisional {
-    /// `l2_stat` func 4: the SRTT in 100 ms ticks of a fresh link (40); func 7 is
-    /// it × 32. FluxNet's links do not report their SRTT to the mirror yet.
+    /// `l2_stat` func 4 before the core's first LINK_STATS for the QSO: a fresh
+    /// link's SRTT in 100 ms ticks (40, measured); func 7 is it × 32.
     pub const SRTT_TICKS: u16 = 40;
-    /// `l2_stat` func 3: P-frames sent since the last acknowledgement; not
-    /// reported by the core yet: 0, as on an idle link.
-    pub const RETRANSMISSIONS: i8 = 0;
-    /// `l2_stat` func 8: the link's retry budget, 12 when an I-frame is queued
-    /// (the decrement rule is not known).
+    /// `l2_stat` func 8: the link's retry budget, 12 (measured 2002 after an
+    /// exchange; the decrement rule is not known).
     pub const RETRY_BUDGET: i8 = 12;
-    /// `get_stat`: dword 3 = frames received on the channel, dword 4 = frames
-    /// sent (counted from monitor records, so only while a monitor runs); the
-    /// meaning of the other dwords is not known.
-    pub const STAT_RX: usize = 3;
-    pub const STAT_TX: usize = 4;
-    /// Monitor record `+0x24`: 0 in every record of the 2000 build (measured);
-    /// the 2002 value is not yet measured, so 0 in both profiles.
-    pub fn monitor_qso_field(_qso: u16) -> u16 {
-        0
-    }
 }
 
 /// Field offsets in the 96-byte FRAME descriptor, the record applications
@@ -144,11 +150,18 @@ pub(crate) mod desc {
 pub struct State {
     /// The legacy (2000) name profile; else NT (2002). Some replies differ.
     pub legacy: bool,
+    /// Answer the version and ident queries with the original's texts
+    /// ([`original_strings`]) instead of FluxNet's.
+    pub original_strings: bool,
     /// Per QSO: when its link last sent something, as far as the mirror sees
     /// (`l2_stat` func 5; see [`provisional`]).
     last_tx: HashMap<u16, Instant>,
-    /// Per channel: the `get_stat` counters ([`provisional`]).
-    ch_counts: HashMap<u8, [u32; 10]>,
+    /// Per channel: (frames sent, frames received) as the core counts them
+    /// (CH_FRAMES), and the values at the last `get_stat` reset.
+    ch_frames: HashMap<u8, (u32, u32)>,
+    ch_base: HashMap<u8, (u32, u32)>,
+    /// Per QSO: (retries, SRTT in 100 ms ticks) from the core (LINK_STATS).
+    link_stats: HashMap<u16, (u8, u16)>,
     next_qso: u16,
     /// Received I-frames per QSO, one `(PID, info)` per frame (`l2_get_i` hands
     /// out one frame per call).
@@ -710,7 +723,9 @@ impl State {
     /// 0x78 (legacy) or 0x7B (NT); an unbound channel reads 0.
     fn ch_state(&self, chan: u8) -> u8 {
         let mask = if self.legacy { 0x78 } else { 0x7B };
-        self.ch_state.get(&chan).copied().unwrap_or(0) & mask
+        // the kernel's own channels 15 (loop) and 16 need no CSMA (measured: 8)
+        let builtin = if chan == 15 || chan == 16 { 0x08 } else { 0 };
+        self.ch_state.get(&chan).copied().unwrap_or(builtin) & mask
     }
     /// FlexNet `l2_stat(func=0)` link status: the link state ([`link`]) plus
     /// the `0x18` flags (REJ pending, peer busy, from TX_STATUS), OR'd with
@@ -1144,7 +1159,6 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
         // RX_FRAME = {u8 port; raw AX.25 frame}: every received frame.
         push::RX_FRAME if !rest.is_empty() => match parse_rx(&rest[1..]) {
             Some(rx) => {
-                st.ch_counts.entry(rest[0]).or_default()[provisional::STAT_RX] += 1;
                 st.record_heard(rest[0], &rx, now);
                 if st.offer_ui(rest[0], &rx, now) {
                     PushKind::Unproto
@@ -1201,10 +1215,9 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
                 };
                 let qso = st.qso_of(&rec[peer..peer + 7], &rec[own..own + 7]);
                 let at = mon::QSO;
-                rec[at..at + 2].copy_from_slice(&provisional::monitor_qso_field(qso).to_le_bytes());
-                if rest[1] == 1 {
-                    st.ch_counts.entry(rest[0]).or_default()[provisional::STAT_TX] += 1;
-                }
+                // +0x24: 0 in the 2000 build; the QSO (0 for none) in the 2002 one
+                let field = if st.legacy { 0 } else { qso };
+                rec[at..at + 2].copy_from_slice(&field.to_le_bytes());
                 if st.push_monitor(&rec) {
                     PushKind::Monitor
                 } else {
@@ -1221,6 +1234,16 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
         }
         push::READY => {
             st.ready = true;
+            PushKind::Other
+        }
+        push::CH_FRAMES if rest.len() >= 9 => {
+            let n = |i: usize| u32::from_le_bytes([rest[i], rest[i + 1], rest[i + 2], rest[i + 3]]);
+            st.ch_frames.insert(rest[0], (n(1), n(5)));
+            PushKind::Other
+        }
+        push::LINK_STATS if rest.len() >= 5 => {
+            st.link_stats
+                .insert(u16_le(rest), (rest[2], u16_le(&rest[3..])));
             PushKind::Other
         }
         push::CH_MODE if rest.len() >= 3 => {
@@ -1286,6 +1309,8 @@ pub struct BridgedCore {
     caller: u32,
     /// How long `ax_init` waits for the core's READY (default 2 s).
     pub ready_wait: Duration,
+    /// Signals the kernel's Device State event (`l1_sp`); set by the server.
+    pub device_state: Option<Box<dyn Fn() + Send>>,
 }
 
 impl BridgedCore {
@@ -1296,6 +1321,7 @@ impl BridgedCore {
             started: std::time::Instant::now(),
             caller: 0,
             ready_wait: Duration::from_secs(2),
+            device_state: None,
         }
     }
     fn emit(&self, tag: u8, rest: &[u8]) {
@@ -1626,12 +1652,23 @@ impl CoreClient for BridgedCore {
                 0 => st.link_stat(val),
                 1 => st.tx_status.get(&val).map_or(0, |t| t.0 as u16),
                 2 => 2,
-                3 => provisional::RETRANSMISSIONS as u16,
-                4 => provisional::SRTT_TICKS,
+                3 => st
+                    .link_stats
+                    .get(&val)
+                    .map_or(0, |s| s.0 as i8 as i16 as u16),
+                4 => st
+                    .link_stats
+                    .get(&val)
+                    .map_or(provisional::SRTT_TICKS, |s| s.1),
                 5 => st.last_tx.get(&val).map_or(0, |t| {
                     (t.elapsed().as_millis() / 100).min(u16::MAX as u128) as u16
                 }),
-                7 => provisional::SRTT_TICKS << 5,
+                7 => {
+                    st.link_stats
+                        .get(&val)
+                        .map_or(provisional::SRTT_TICKS, |s| s.1)
+                        << 5
+                }
                 8 => provisional::RETRY_BUDGET as u16,
                 // 1 while channel access holds the link's channel (DCD on a
                 // half-duplex channel); ipax sends only on 0.
@@ -1700,18 +1737,32 @@ impl CoreClient for BridgedCore {
         (chan == 15 || (chan < 16 && self.lock().ch_state.contains_key(&chan))) as u8
     }
 
-    /// `ch_active`: the channel has a driver (the core reported its state).
+    /// `ch_active`: the channel has a driver (the core reported its state);
+    /// the loop channel 15 always (measured: 15 → 1, 16 → 0).
     fn ch_active(&mut self, chan: u8) -> u8 {
-        self.lock().ch_state.contains_key(&chan) as u8
+        (chan == 15 || self.lock().ch_state.contains_key(&chan)) as u8
     }
 
+    /// `get_stat`: dword 3 = frames sent, dword 4 = frames received on the
+    /// channel (measured, 2002); a reset clears before the copy, so that read
+    /// is all zeros.
     fn get_stat(&mut self, chan: u8, reset: bool) -> [u32; 10] {
         let mut st = self.lock();
-        let words = st.ch_counts.get(&chan).copied().unwrap_or([0; 10]);
+        let (sent, recv) = st.ch_frames.get(&chan).copied().unwrap_or((0, 0));
         if reset {
-            st.ch_counts.remove(&chan);
+            st.ch_base.insert(chan, (sent, recv));
         }
-        words
+        let (bs, br) = st.ch_base.get(&chan).copied().unwrap_or((0, 0));
+        let mut w = [0u32; 10];
+        w[3] = sent.wrapping_sub(bs);
+        w[4] = recv.wrapping_sub(br);
+        w
+    }
+
+    fn l1_sp(&mut self) {
+        if let Some(f) = &self.device_state {
+            f();
+        }
     }
 
     /// `get_ident` (0x25): the channel's ident as a NUL-terminated ASCII string in
@@ -1720,11 +1771,49 @@ impl CoreClient for BridgedCore {
     /// characters; unknown channel -> empty string.
     fn get_ident(&mut self, chan: u8) -> [u8; 20] {
         let mut rec = [0u8; 20];
-        if let Some(text) = self.lock().idents.get(&chan) {
+        let st = self.lock();
+        let text = match (st.original_strings, chan) {
+            (true, 15) => Some(original_strings::LOOP_IDENT.to_vec()),
+            (true, 16) => Some(original_strings::APPL_IDENT.to_vec()),
+            _ => st.idents.get(&chan).cloned(),
+        };
+        if let Some(text) = text {
             let n = text.len().min(19);
             rec[..n].copy_from_slice(&text[..n]);
         }
         rec
+    }
+
+    fn l2_version(&self) -> Vec<u8> {
+        let st = self.state.lock().unwrap();
+        let mut v = if !st.original_strings {
+            b"FluxNet 0.1.0".to_vec()
+        } else if st.legacy {
+            original_strings::L2_VERSION_2000.to_vec()
+        } else {
+            original_strings::L2_VERSION_2002.to_vec()
+        };
+        v.push(0);
+        v
+    }
+
+    fn l1_version(&mut self, chan: u8) -> Vec<u8> {
+        let st = self.lock();
+        if !st.original_strings {
+            return format!("FluxNet {}", env!("CARGO_PKG_VERSION")).into_bytes();
+        }
+        match chan {
+            15 => original_strings::LOOP_VERSION.to_vec(),
+            16 => vec![],
+            _ if st.idents.get(&chan).map(Vec::as_slice) == Some(original_strings::AXIP_IDENT) => {
+                if st.legacy {
+                    original_strings::AXIP_VERSION_2000.to_vec()
+                } else {
+                    original_strings::AXIP_VERSION_2002.to_vec()
+                }
+            }
+            _ => vec![],
+        }
     }
 
     fn param_get(&mut self, chan: u8, kind: u8) -> u16 {
@@ -3425,8 +3514,7 @@ mod tests {
         let report = |core: &mut BridgedCore, port: u8| {
             let r = crate::dispatch::dispatch(crate::protocol::cmd::L2_REPORT_MH, &[port], core);
             (r.status == crate::protocol::STATUS_OK).then(|| {
-                assert_eq!(r.data.len(), 0x14);
-                assert!(r.data[7..].iter().all(|&b| b == 0), "7-byte call, rest 0");
+                assert_eq!(r.data.len(), 7, "exactly the 7-byte call");
                 callsign::decode(&r.data[..7])
             })
         };
@@ -3616,7 +3704,7 @@ mod tests {
     }
 
     #[test]
-    fn monitor_records_carry_0_at_0x24_and_ax_exit_frees_the_slot() {
+    fn monitor_records_carry_the_qso_at_0x24_by_profile_and_ax_exit_frees_the_slot() {
         let (mut core, actions, state) = setup();
         core.set_caller(5);
         core.set_monitor(&[0xFF, 0xFF, 0, 3, 0]);
@@ -3630,12 +3718,15 @@ mod tests {
         push(0, ax25(&["DB0ME", "DB0PR"], 0, 0x01, None, b"")); // RX from the peer
         push(1, ax25(&["DB0PR", "DB0ME"], 0, 0x01, None, b"")); // TX to it
         push(0, ax25(&["DB0ME", "N0XYZ"], 0, 0x01, None, b"")); // someone else
-                                                                // +0x24 is 0 in every record (the original 2000 build, measured)
-        for _ in 0..3 {
+                                                                // +0x24 (NT, 2002): the QSO for link frames, 0 for others
+        for want in [q, q, 0] {
             let r = core.get_monitor();
-            assert_eq!(&r[0x24..0x26], &[0, 0]);
+            assert_eq!(&r[0x24..0x26], &want.to_le_bytes());
         }
-        let _ = q;
+        // legacy (2000): 0 in every record
+        state.lock().unwrap().legacy = true;
+        push(1, ax25(&["DB0PR", "DB0ME"], 0, 0x01, None, b""));
+        assert_eq!(&core.get_monitor()[0x24..0x26], &[0, 0]);
         core.ax_exit();
         assert!(!core.chk_monitor());
         assert_eq!(
@@ -3689,7 +3780,8 @@ mod tests {
             (0x1234, &[0x34u8, 0x12][..]),
             "u16"
         );
-        assert_eq!(dispatch(cmd::GET_CHBAUD, &[2], &mut core).status, 9600);
+        // the baud goes to the driver only (measured 2002): get_chbaud unchanged
+        assert_eq!(dispatch(cmd::GET_CHBAUD, &[2], &mut core).status, 0);
         assert_eq!(
             dispatch(cmd::SET_CHMODE, &[16, 0, 0, 0, 0], &mut core).status,
             0
@@ -3740,13 +3832,28 @@ mod tests {
         assert_eq!(core.stat(10, q), 1);
         apply_push(&[push::CH_STATE, 2, 0x18], &state);
         assert_eq!(core.stat(10, q), 0);
-        // get_stat: dword 3 = frames received, reset after reading
-        apply_push(
-            &rx_frame_push(2, &ax25(&["CQ", "DB0PR"], 0, 0x03, Some(0xF0), b"")),
-            &state,
+        // get_stat: dword 3 = sent, dword 4 = received; a reset read is zeros
+        let frames = |s: u32, r: u32| {
+            let mut b = vec![push::CH_FRAMES, 2];
+            b.extend(s.to_le_bytes());
+            b.extend(r.to_le_bytes());
+            b
+        };
+        apply_push(&frames(2, 4), &state);
+        let w = core.get_stat(2, false);
+        assert_eq!((w[3], w[4]), (2, 4));
+        assert_eq!(core.get_stat(2, true), [0; 10]);
+        apply_push(&frames(3, 4), &state);
+        assert_eq!(core.get_stat(2, false)[3], 1);
+        // LINK_STATS: func 3 = retries, 4 = SRTT ticks, 7 = 4 x 32
+        let mut b = vec![push::LINK_STATS];
+        b.extend(q.to_le_bytes());
+        b.extend([3, 0x15, 0]);
+        apply_push(&b, &state);
+        assert_eq!(
+            (core.stat(3, q), core.stat(4, q), core.stat(7, q)),
+            (3, 0x15, 0x2A0)
         );
-        assert_eq!(core.get_stat(2, true)[3], 1);
-        assert_eq!(core.get_stat(2, false), [0; 10]);
         let r = crate::dispatch::dispatch(crate::protocol::cmd::GET_STAT, &[2, 0], &mut core);
         assert_eq!(r.data.len(), 40);
     }
@@ -3778,7 +3885,7 @@ mod tests {
         use crate::protocol::cmd;
         let (mut core, actions, state) = setup();
         let r = dispatch(cmd::GET_MC, &[], &mut core);
-        assert_eq!((r.status, r.data), (1, vec![0u8; 40]), "unset");
+        assert_eq!((r.status, r.data), (1, vec![0u8; 7]), "unset: 7 bytes");
         dispatch(cmd::SET_MC, b"DB0ME \x31", &mut core);
         assert_eq!(
             &dispatch(cmd::GET_MC, &[], &mut core).data[..7],
@@ -3792,7 +3899,8 @@ mod tests {
             vec![vec![action::SET_LINK, 3, 0, 9, 0]]
         );
 
-        assert_eq!(dispatch(cmd::L1_INIT, &[], &mut core).status, 0);
+        // the loop channel 15 is always active
+        assert_eq!(dispatch(cmd::L1_INIT, &[], &mut core).status, 1);
         apply_push(&[push::CH_STATE, 1, 8], &state);
         assert_eq!(dispatch(cmd::L1_INIT, &[], &mut core).status, 1);
 
@@ -3806,14 +3914,21 @@ mod tests {
         assert_eq!(dispatch(cmd::DOK, &[2], &mut core).status, 0);
         assert_eq!(dispatch(cmd::L1_ZCH, &[1], &mut core).status, 0);
         assert_eq!(dispatch(cmd::CHHCFG, &[15], &mut core).status, 2);
-        assert_eq!(dispatch(cmd::CHHCFG, &[1], &mut core).status, 0);
+        // a bound channel: chhcfg 2, cdrv 1; unbound 0; channel 15 (which
+        // crashes the original's cdrv) answers like an unbound channel
+        assert_eq!(dispatch(cmd::CHHCFG, &[1], &mut core).status, 2);
+        assert_eq!(dispatch(cmd::CHHCFG, &[2], &mut core).status, 0);
         assert_eq!(
             dispatch(cmd::CDRV, &[1, 0, 0, 0, 0, 0], &mut core).status,
+            1
+        );
+        assert_eq!(
+            dispatch(cmd::CDRV, &[15, 0, 0, 0, 0, 0], &mut core).status,
             0
         );
         let r = dispatch(cmd::CFG_INFO, &[15], &mut core);
         assert!(r.keep_status, "cfg_info writes no status");
-        assert_eq!(r.data, b"DB0ME-1\0", "channel 15: the mc call");
+        assert_eq!(r.data, b"\0", "channel 15: empty (measured)");
         assert_eq!(dispatch(cmd::CFG_INFO, &[1], &mut core).data, vec![0]);
     }
 

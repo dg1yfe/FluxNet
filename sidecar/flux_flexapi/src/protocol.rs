@@ -53,6 +53,7 @@ pub mod cmd {
     pub const DRVSEGS: u8 = 0x28;
     pub const L1_INIT: u8 = 0x29;
     pub const NODPL: u8 = 0x2E;
+    pub const L1_SP: u8 = 0x37;
     pub const L2_SET_LINK: u8 = 0x35;
     pub const GET_MC: u8 = 0x38;
     pub const L1_ZCH: u8 = 0x2A;

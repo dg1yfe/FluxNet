@@ -356,6 +356,9 @@ fn run(v: &Value) -> Res {
         _ => {}
     }
     // `side()` admitted this vector as Mailbox, which for these kinds means it has one.
+    if id.starts_with("measured2002.") {
+        return Res::Skip("2002 session: replayed in order by the_2002_session_replays");
+    }
     let op = opcode(v).expect("Mailbox request vector without an opcode");
     let req = bytes(v["request"]["hex"].as_str().unwrap_or(""));
     let mut rig = Rig::new();
@@ -536,4 +539,145 @@ fn the_shared_flexapi_vectors_hold() {
         pass >= 100,
         "only {pass} vectors replayed; did the harness lose coverage?"
     );
+}
+
+/// Deliberate deviations from the measured 2002 session (compatibility.md).
+const DEVIATIONS_2002: &[(&str, &str)] = &[
+    (
+        "measured2002.cdrv_15_0_0",
+        "the original crashes on cdrv for channel 15; FluxNet answers it like an unbound channel",
+    ),
+    (
+        "measured2002.ax_init_after",
+        "after that crash the original answers nothing; FluxNet keeps serving",
+    ),
+    (
+        "measured2002.cfg_info_0",
+        "FluxNet ports carry no driver configuration text (the original's AXIP driver: its peer address)",
+    ),
+];
+
+/// The traffic of the measured session between two calls, as core pushes.
+fn traffic_2002(rig: &Rig, name: &str) {
+    let frames = |s: u32, r: u32| {
+        let mut b = vec![push::CH_FRAMES, 0];
+        b.extend(s.to_le_bytes());
+        b.extend(r.to_le_bytes());
+        rig.push(&b);
+    };
+    match name {
+        // a UI from N0NOD to N0PAX-5: N0NOD and its next hop enter the heard list
+        "l2_report_mh_0_fill_aa" => {
+            let mut b = vec![push::RX_FRAME, 0];
+            b.extend(addr("N0PAX", 5, true, false));
+            b.extend(addr("N0NOD", 0, false, true));
+            b.extend([0x03, 0xF0, b'x']);
+            rig.push(&b);
+        }
+        // the channel's frame counts as the session left them
+        "get_stat_0_0_after" => frames(5, 5),
+        "get_stat_0_0_after_tx2" => frames(7, 5),
+        "get_stat_0_0_after_rx4" => frames(7, 9),
+        // a second station heard on channel 0 since
+        "l2_stat_0x21_ch0_heard" => {
+            let mut b = vec![push::RX_FRAME, 0];
+            b.extend(addr("N0PAX", 5, true, false));
+            b.extend(addr("N0ABC", 0, false, true));
+            b.extend([0x03, 0xF0, b'y']);
+            rig.push(&b);
+        }
+        _ => {}
+    }
+}
+
+/// The measured 2002 session (NT profile, the original's texts), call by call
+/// in the order it was measured: every vector passes or is a listed deviation.
+#[test]
+fn the_2002_session_replays() {
+    let doc: Value = serde_json::from_str(VECTORS).expect("vectors JSON");
+    let rig_state: SharedState = Arc::new(Mutex::new(Default::default()));
+    {
+        let mut st = rig_state.lock().unwrap();
+        st.legacy = false;
+        st.original_strings = true;
+    }
+    let sink = Sink::default();
+    let mut core = BridgedCore::new(Arc::new(sink.clone()), rig_state.clone());
+    core.ready_wait = Duration::from_millis(10);
+    let mut rig = Rig {
+        core,
+        sink,
+        state: rig_state,
+        mb: vec![0u8; MAILBOX_SIZE],
+    };
+    // the session's station: channel 0 an AXIP channel (no CSMA)
+    rig.push(&[push::CH_STATE, 0, 0x08]);
+    rig.push(b"\x85\x00AXIP UDP\0");
+    rig.push(&[push::READY]);
+
+    let (mut pass, mut dev, mut fails) = (0, Vec::new(), Vec::new());
+    for v in doc["vectors"].as_array().unwrap() {
+        let id = v["id"].as_str().unwrap();
+        if !id.starts_with("measured2002.") || v["kind"] != "request_reply" {
+            continue;
+        }
+        if let Some((_, why)) = DEVIATIONS_2002.iter().find(|(d, _)| *d == id) {
+            dev.push(format!("{id}: {why}"));
+            continue;
+        }
+        let name = id.trim_start_matches("measured2002.");
+        traffic_2002(&rig, name);
+        let op = opcode(v).unwrap();
+        let req = bytes(v["request"]["hex"].as_str().unwrap_or(""));
+        let r = rig.call(op, &req);
+        let reply = &v["reply"];
+        let want_hex = hex(reply["hex"].as_str().unwrap_or(""), false);
+        let res = match reply["compare"].as_str().unwrap_or("") {
+            _ if !r.echo_ok => Err("echo fields / cmd not cleared".to_string()),
+            // the status is not written; the reply may be
+            "echo_only" if want_hex.is_empty() => (r.status == STALE && r.written() == 0)
+                .then_some(())
+                .ok_or(format!(
+                    "status {:#x}, {} bytes written; want untouched",
+                    r.status,
+                    r.written()
+                )),
+            "echo_only" => (r.status == STALE)
+                .then_some(())
+                .ok_or(format!("status {:#x}, want untouched", r.status))
+                .and_then(|_| match_hex(&r.reply, &want_hex)),
+            "hex+status_nonzero" => (r.status != 0 && r.status != STALE)
+                .then_some(())
+                .ok_or(format!("status {:#x}, want nonzero", r.status))
+                .and_then(|_| match_hex(&r.reply, &want_hex)),
+            "status+hex" => match status_num(&reply["status"]) {
+                Some(n) if r.status != n => Err(format!("status {:#x}, want {n:#x}", r.status)),
+                _ => match_hex(&r.reply, &want_hex),
+            },
+            m => Err(format!("compare mode {m:?} not handled")),
+        };
+        // build_frame: FluxNet zero-fills the whole 96-byte descriptor, the
+        // original writes only the fields it sets (deviation, compatibility.md)
+        let res = res.and_then(|_| match reply["written_bytes"].as_u64() {
+            _ if op == cmd::BUILD_FRAME => Ok(()),
+            Some(n) if reply["compare"] != "echo_only" && r.written() != n as usize => {
+                Err(format!("{} reply bytes written, want {n}", r.written()))
+            }
+            _ => Ok(()),
+        });
+        match res {
+            Ok(()) => pass += 1,
+            Err(e) => fails.push(format!("{id}: {e}")),
+        }
+    }
+    println!("2002 session: {pass} pass, {} deviations:", dev.len());
+    for d in &dev {
+        println!("  {d}");
+    }
+    assert!(
+        fails.is_empty(),
+        "failing 2002 vectors:\n{}",
+        fails.join("\n")
+    );
+    assert!(pass >= 150, "only {pass} replayed");
 }

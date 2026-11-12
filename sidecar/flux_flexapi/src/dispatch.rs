@@ -287,9 +287,10 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // driver to apply them to; it keeps them for get_chmode / get_chbaud and
         // answers 1 (_TODO: verify_ what a driver returns).
         cmd::SET_CHMODE => match (req.first().copied(), u16_at(req, 1), u16_at(req, 3)) {
-            (Some(chan), Some(mode), Some(baud)) if chan < 0x10 => {
+            // the baud reaches the channel driver only: get_chbaud still reads
+            // the driver's value afterwards (measured, 2002)
+            (Some(chan), Some(mode), Some(_baud)) if chan < 0x10 => {
                 core.param_set(chan, param::CHMODE, mode);
-                core.param_set(chan, param::CHBAUD, baud);
                 Reply::value(1)
             }
             _ => Reply::value(0),
@@ -372,7 +373,7 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // l1_version: {u8 chan} -> ASCIIZ (the client reads <= 20 B). The channel
         // driver's version string in the original; FluxNet's own version here.
         cmd::L1_VERSION => {
-            let mut v = format!("FluxNet {}", env!("CARGO_PKG_VERSION")).into_bytes();
+            let mut v = core.l1_version(req.first().copied().unwrap_or(0));
             v.truncate(19);
             v.push(0);
             Reply::ok(v)
@@ -391,9 +392,8 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // here.
         cmd::L2_REPORT_MH => match core.report_mh(req.first().copied().unwrap_or(0)) {
             Some(call) => {
-                let mut rec = vec![0u8; REC_REPORT_MH_LEN];
-                rec[..7].copy_from_slice(&call);
-                Reply::ok(rec)
+                // exactly the 7-byte call (measured, 2002)
+                Reply::ok(call.to_vec())
             }
             None => Reply::null(),
         },
@@ -409,9 +409,8 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // channel 15 shows it) is not known.
         // The client reads 40 bytes; the rest is 0.
         cmd::GET_MC => {
-            let mut rec = vec![0u8; REC_GET_MC_LEN];
-            rec[..7].copy_from_slice(&core.mc_call());
-            Reply::ok(rec)
+            // exactly the 7-byte call (measured, 2002)
+            Reply::ok(core.mc_call().to_vec())
         }
         cmd::SET_MC => match req.get(..7) {
             Some(call) => {
@@ -458,25 +457,34 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // * chhcfg (0x3d): 2 for channel 15; else the driver's
         //   probe (cmd 1) if the channel has a driver with a config-info string,
         //   else 0. FluxNet ports have no driver config: 0.
-        cmd::CHHCFG => Reply::value(if req.first() == Some(&15) { 2 } else { 0 }),
-        // * cdrv (0x3a): open the driver's config dialog / reload
-        //   its params. Returns 0 when chhcfg is 0, as it is here.
-        cmd::CDRV => Reply::value(0),
-        // * cfg_info (0x3b): the driver's config-info string
-        //   (driver cmd 5); for channel 15 the "mc" call (get_mc) as text if one
-        //   is set. The case writes reply[0] = 0 first and never writes status.
-        //   FluxNet ports have no driver string: an empty one.
-        cmd::CFG_INFO => {
-            let mc = core.mc_call();
-            let mut text = Vec::new();
-            if req.first() == Some(&15) && mc[0] != 0 {
-                text = crate::callsign::decode(&mc).into_bytes();
-            }
-            text.push(0);
-            Reply {
-                data: text,
-                ..Reply::keep()
-            }
+        //   Measured (2002): 2 for a bound channel and for 15, else 0.
+        cmd::CHHCFG => {
+            let chan = req.first().copied().unwrap_or(0);
+            Reply::value(if chan == 15 || (chan < 15 && core.ch_active(chan) != 0) {
+                2
+            } else {
+                0
+            })
+        }
+        // * cdrv (0x3a): open the driver's config dialog / reload its params.
+        //   Measured (2002): 1 for a bound channel, else 0. Channel 15 crashes
+        //   the original kernel; FluxNet answers it like an unbound channel.
+        cmd::CDRV => {
+            let chan = req.first().copied().unwrap_or(0);
+            Reply::value((chan < 15 && core.ch_active(chan) != 0) as u32)
+        }
+        // * cfg_info (0x3b): the driver's config-info string (the original's
+        //   AXIP driver: its peer address); "" for other channels, 15 included
+        //   (measured, 2002). The case writes the string and never the status.
+        //   FluxNet ports carry no driver string: an empty one.
+        cmd::CFG_INFO => Reply {
+            data: vec![0],
+            ..Reply::keep()
+        },
+        // l1_sp (0x37): signals Device State; status and reply untouched.
+        cmd::L1_SP => {
+            core.l1_sp();
+            Reply::keep()
         }
 
         // l1_scale (0x2c): the driver's timing scale (driver cmd 0x0d, halved in

@@ -54,15 +54,14 @@ pub fn api_locks(legacy: bool) -> Vec<String> {
     }
 }
 
-/// A kernel notification event's name. `FlexNet Node Frame` stays bare in the
-/// 2002 kernel too; the others get the profile prefix.
+/// A kernel notification event's name: the profile prefix (the 2002 kernel
+/// creates `Global\FlexNet Node Frame` too, measured).
 pub fn kernel_event(legacy: bool, name: &str) -> String {
-    if name == events::NODE_FRAME {
-        name.into()
-    } else {
-        format!("{}{name}", prefix(legacy))
-    }
+    format!("{}{name}", prefix(legacy))
 }
+
+/// The `FlexNet Device State` event (`l1_sp` signals it).
+pub const DEVICE_STATE: &str = "FlexNet Device State";
 
 /// The `FlexNet Trace Data` event (pulsed per monitored frame).
 pub const TRACE_DATA: &str = "FlexNet Trace Data";
@@ -70,18 +69,13 @@ pub const TRACE_DATA: &str = "FlexNet Trace Data";
 /// The events that also get a **bare-name copy**: Paxon opens the kernel
 /// events without `Global\` (and polls every 200 ms if the open fails). In
 /// the NT profile, when the server runs in the user's session, it creates
-/// these under their bare names too and pulses both copies. `FlexNet Node
-/// Frame` is bare already; the legacy profile is bare throughout.
+/// these under their bare names too and pulses both copies. The legacy
+/// profile is bare throughout.
 pub fn bare_copies(legacy: bool, user_session: bool) -> Vec<&'static str> {
     if legacy || !user_session {
         return vec![];
     }
-    events::ALL
-        .iter()
-        .copied()
-        .filter(|n| *n != events::NODE_FRAME)
-        .chain([TRACE_DATA])
-        .collect()
+    events::ALL.iter().copied().chain([TRACE_DATA]).collect()
 }
 
 /// What kind of named object a client opens.
@@ -107,6 +101,7 @@ pub fn contract(legacy: bool, user_session: bool) -> Vec<(Kind, String)> {
         (Kind::Mutex, format!("{p}FlexNet IP Routes Update Mutex")),
         (Kind::Event, format!("{p}FlexNet Parmwindow")),
         (Kind::Event, format!("{p}{TRACE_DATA}")),
+        (Kind::Event, format!("{p}{DEVICE_STATE}")),
         (Kind::Mutex, presence(legacy)),
     ];
     v.extend(api_locks(legacy).into_iter().map(|n| (Kind::Mutex, n)));
@@ -136,9 +131,9 @@ mod tests {
         assert!(bare_copies(true, true).is_empty());
         assert!(bare_copies(false, false).is_empty());
         let b = bare_copies(false, true);
-        assert_eq!(b.len(), 6);
+        assert_eq!(b.len(), 7);
         assert!(b.contains(&"FlexNet QSO Data") && b.contains(&"FlexNet Trace Data"));
-        assert!(!b.contains(&"FlexNet Node Frame"));
+        assert!(b.contains(&"FlexNet Node Frame"));
     }
 
     #[test]
@@ -151,7 +146,8 @@ mod tests {
             "Global\\FlexNet API Lock",
             "Global\\FlexNet QSO Data",
             "FlexNet QSO Data",
-            "FlexNet Node Frame",
+            "Global\\FlexNet Node Frame",
+            "Global\\FlexNet Device State",
             "Global\\FlexNet Trace Data",
             "FlexNet Trace Data",
             "Global\\FlexNet Parmwindow",
@@ -188,8 +184,8 @@ mod tests {
         );
         assert_eq!(
             kernel_event(false, events::NODE_FRAME),
-            "FlexNet Node Frame",
-            "bare in the 2002 kernel too"
+            "Global\\FlexNet Node Frame",
+            "Global\\ in the 2002 kernel too (measured)"
         );
     }
 }

@@ -85,7 +85,13 @@ pub trait CoreClient {
     fn chused(&mut self, _chan: u8) -> u8 {
         0
     }
-    /// `get_stat`: the channel's 10 u32 counters; `reset` zeroes them after.
+    /// `l1_version` (0x2b): the channel driver's version text (ASCII, no NUL).
+    fn l1_version(&mut self, _chan: u8) -> Vec<u8> {
+        format!("FluxNet {}", env!("CARGO_PKG_VERSION")).into_bytes()
+    }
+    /// `l1_sp` (0x37): signal the kernel's Device State event.
+    fn l1_sp(&mut self) {}
+    /// `get_stat`: the channel's 10 u32 counters; `reset` zeroes them first.
     fn get_stat(&mut self, _chan: u8, _reset: bool) -> [u32; 10] {
         [0; 10]
     }
