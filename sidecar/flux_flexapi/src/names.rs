@@ -64,6 +64,65 @@ pub fn kernel_event(legacy: bool, name: &str) -> String {
     }
 }
 
+/// The `FlexNet Trace Data` event (pulsed per monitored frame).
+pub const TRACE_DATA: &str = "FlexNet Trace Data";
+
+/// The events that also get a **bare-name copy**: Paxon opens the kernel
+/// events without `Global\` (and polls every 200 ms if the open fails). In
+/// the NT profile, when the server runs in the user's session, it creates
+/// these under their bare names too and pulses both copies. `FlexNet Node
+/// Frame` is bare already; the legacy profile is bare throughout.
+pub fn bare_copies(legacy: bool, user_session: bool) -> Vec<&'static str> {
+    if legacy || !user_session {
+        return vec![];
+    }
+    events::ALL
+        .iter()
+        .copied()
+        .filter(|n| *n != events::NODE_FRAME)
+        .chain([TRACE_DATA])
+        .collect()
+}
+
+/// What kind of named object a client opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Mapping,
+    Event,
+    Mutex,
+}
+
+/// Every named object a client of the active profile opens (the contract the
+/// server must meet; `FlexNet Route Change` is a registered window message,
+/// not an object).
+pub fn contract(legacy: bool, user_session: bool) -> Vec<(Kind, String)> {
+    let p = prefix(legacy);
+    let mut v = vec![
+        (Kind::Mapping, format!("{p}FlexNet API RAM")),
+        (Kind::Event, format!("{p}FlexNet API Request")),
+        (Kind::Event, format!("{p}FlexNet API Reply")),
+        (Kind::Mapping, route_section(legacy)),
+        (Kind::Mutex, format!("{p}FlexNet AX.25 Routes")),
+        (Kind::Mapping, format!("{p}FlexNet IP Routes")),
+        (Kind::Mutex, format!("{p}FlexNet IP Routes Update Mutex")),
+        (Kind::Event, format!("{p}FlexNet Parmwindow")),
+        (Kind::Event, format!("{p}{TRACE_DATA}")),
+        (Kind::Mutex, presence(legacy)),
+    ];
+    v.extend(api_locks(legacy).into_iter().map(|n| (Kind::Mutex, n)));
+    v.extend(
+        events::ALL
+            .iter()
+            .map(|n| (Kind::Event, kernel_event(legacy, n))),
+    );
+    v.extend(
+        bare_copies(legacy, user_session)
+            .into_iter()
+            .map(|n| (Kind::Event, n.to_string())),
+    );
+    v
+}
+
 /// The window class the 2002 client's `ax_init` looks for
 /// (`FindWindowA("FlexNet Control", NULL)`).
 pub const CONTROL_WINDOW_CLASS: &str = "FlexNet Control";
@@ -71,6 +130,44 @@ pub const CONTROL_WINDOW_CLASS: &str = "FlexNet Control";
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bare_copies_only_for_nt_in_the_user_session() {
+        assert!(bare_copies(true, true).is_empty());
+        assert!(bare_copies(false, false).is_empty());
+        let b = bare_copies(false, true);
+        assert_eq!(b.len(), 6);
+        assert!(b.contains(&"FlexNet QSO Data") && b.contains(&"FlexNet Trace Data"));
+        assert!(!b.contains(&"FlexNet Node Frame"));
+    }
+
+    #[test]
+    fn the_contract_lists_every_object_once() {
+        let nt = contract(false, true);
+        let names: Vec<&str> = nt.iter().map(|(_, n)| n.as_str()).collect();
+        for n in [
+            "Global\\FlexNet API RAM",
+            "Global\\FlexNet Kernel",
+            "Global\\FlexNet API Lock",
+            "Global\\FlexNet QSO Data",
+            "FlexNet QSO Data",
+            "FlexNet Node Frame",
+            "Global\\FlexNet Trace Data",
+            "FlexNet Trace Data",
+            "Global\\FlexNet Parmwindow",
+        ] {
+            assert!(names.contains(&n), "{n}");
+        }
+        let mut sorted = names.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), names.len(), "no duplicates");
+        let legacy = contract(true, true);
+        assert!(legacy.iter().all(|(_, n)| !n.starts_with("Global")));
+        assert!(legacy
+            .iter()
+            .any(|(k, n)| *k == Kind::Mutex && n == "FlexNet-Controller"));
+    }
 
     #[test]
     fn legacy_names_are_the_2000_builds() {

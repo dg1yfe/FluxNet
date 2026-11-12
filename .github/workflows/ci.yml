@@ -81,6 +81,11 @@ jobs:
           cargo test --manifest-path sidecar/flux_as296/Cargo.toml
           cargo build --manifest-path sidecar/flux_as296/Cargo.toml
 
+      # The FlexNet-API sidecar: protocol/vector tests everywhere; on Windows
+      # also the named-object contract (a client opens every object).
+      - name: Test the FlexNet-API sidecar
+        run: cargo test --manifest-path sidecar/flux_flexapi/Cargo.toml
+
       - name: Run tests
         run: mix test
 

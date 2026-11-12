@@ -82,10 +82,26 @@ mod windows_server {
     use windows_sys::Win32::System::Memory::{
         CreateFileMappingA, MapViewOfFile, FILE_MAP_ALL_ACCESS, PAGE_READWRITE,
     };
+    use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
     use windows_sys::Win32::System::Threading::{
-        CreateEventA, CreateMutexA, PulseEvent, ReleaseMutex, SetEvent, WaitForSingleObject,
-        INFINITE,
+        CreateEventA, CreateMutexA, GetCurrentProcessId, PulseEvent, ReleaseMutex, SetEvent,
+        WaitForSingleObject, INFINITE,
     };
+
+    /// Does this process run in an interactive user session (not session 0,
+    /// where services run)? Then Paxon in that session can open bare names.
+    fn in_user_session() -> bool {
+        let mut sid: u32 = 0;
+        unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut sid) != 0 && sid != 0 }
+    }
+
+    /// Pulse an event and, if there is one, its bare-name copy.
+    unsafe fn pulse_both(h: HANDLE, bare: HANDLE) {
+        PulseEvent(h);
+        if !bare.is_null() {
+            PulseEvent(bare);
+        }
+    }
 
     const SECURITY_DESCRIPTOR_REVISION: u32 = 1;
 
@@ -115,11 +131,11 @@ mod windows_server {
     /// (as observed). Its only known waiter is
     /// Paxon (bare name, 200 ms timeout, it polls either way); flxtrace polls
     /// `l2_chk_monitor`/`l2_get_monitor` and opens no event. Thread-safe.
-    pub struct TraceNotify(HANDLE);
+    pub struct TraceNotify(HANDLE, HANDLE);
     unsafe impl Send for TraceNotify {}
     impl TraceNotify {
         pub fn signal(&self) {
-            unsafe { PulseEvent(self.0) };
+            unsafe { pulse_both(self.0, self.1) };
         }
     }
 
@@ -159,13 +175,15 @@ mod windows_server {
 
     /// The kernel's manual-reset notification events (`bridge::events::ALL`
     /// order). `PulseEvent` is thread-safe; the handles live for the process.
-    pub struct KernelEvents([HANDLE; 6]);
+    /// The second array holds the bare-name copies (null where there is none).
+    pub struct KernelEvents([HANDLE; 6], [HANDLE; 6]);
     unsafe impl Send for KernelEvents {}
     impl KernelEvents {
         /// Pulse event `i` like the original kernel (`PulseEvent` on a
-        /// manual-reset event releases the threads waiting right now).
+        /// manual-reset event releases the threads waiting right now), and its
+        /// bare-name copy.
         fn pulse(&self, i: usize) {
-            unsafe { PulseEvent(self.0[i]) };
+            unsafe { pulse_both(self.0[i], self.1[i]) };
         }
     }
 
@@ -350,6 +368,28 @@ mod windows_server {
 
             // The kernel notification events Paxon opens (bridge::events): manual
             // reset, initially non-signalled, null DACL, under our prefix.
+            // Bare-name copies for Paxon (NT profile in the user's session): same
+            // type, pulsed together with the Global\ copy.
+            let bare = names::bare_copies(legacy, in_user_session());
+            let mk_bare = |name: &str| -> Result<HANDLE> {
+                if !bare.contains(&name) {
+                    return Ok(std::ptr::null_mut());
+                }
+                let n = cs(name.to_string());
+                let h = CreateEventA(psa, 1 /* manual reset */, 0, n.as_ptr() as PCSTR);
+                if h.is_null() {
+                    return Err(Error::last_os_error());
+                }
+                Ok(h)
+            };
+            let trace_bare = mk_bare(names::TRACE_DATA)?;
+            let mut kernel_bare = [std::ptr::null_mut(); 6];
+            for (slot, name) in kernel_bare
+                .iter_mut()
+                .zip(flux_flexapi::bridge::events::ALL)
+            {
+                *slot = mk_bare(name)?;
+            }
             let mut kernel_events = [std::ptr::null_mut(); 6];
             for (slot, name) in kernel_events
                 .iter_mut()
@@ -390,13 +430,13 @@ mod windows_server {
                     req_evt,
                     reply_evt,
                 },
-                TraceNotify(trace_evt),
+                TraceNotify(trace_evt, trace_bare),
                 RouteRegion {
                     region: routes_view.Value as *mut u8,
                     mutex: route_mutex,
                     change_evt: route_change,
                 },
-                KernelEvents(kernel_events),
+                KernelEvents(kernel_events, kernel_bare),
             ))
         }
     }

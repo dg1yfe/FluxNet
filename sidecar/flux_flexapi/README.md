@@ -57,6 +57,15 @@ by hand without the variable defaults to NT):
 | `legacy` | none | `FlexNet-Controller` | `FlexNet API RAM`, `FlexNet API Request`, `FlexNet API Reply`, mailbox lock `FlexNet API Mutex`, `FlexNet Trace Data`, the six kernel events below, route section `flexnet_routes` + mutex `FlexNet AX.25 Routes`, IP region, … |
 | `nt` | `Global\` | `Global\FlexNet Kernel` | the same with `Global\`, except: the mailbox lock is **`Global\FlexNet API Lock`** (2002 client; `Global\FlexNet API Mutex` is created as well, for clients of the earlier contract), the route section is **`Global\FlexNet AX25 routes`** (2002 client), and **`FlexNet Node Frame` stays bare** (as in the 2002 kernel) |
 
+Paxon opens the kernel events and `FlexNet Trace Data` **without** `Global\` (and polls every
+200 ms if that fails). So in the NT profile, when the server runs in the user's session (not
+session 0), it also creates those events under their bare names, same type (manual-reset,
+initially non-signalled), and pulses both copies together. A server in session 0 (the service)
+cannot offer bare names to a user session; Paxon then polls, which is a documented limit.
+
+`tests/named_objects.rs` (Windows) is the contract test: it starts the server and opens every
+object of each profile from a client process (`names::contract`).
+
 Both profiles also own a hidden top-level window of class **`FlexNet Control`**:
 the 2002 client's `ax_init` looks for it with `FindWindowA` and otherwise
 launches `flexctl.exe` and waits 30 s for it. `FindWindowA` sees only the
