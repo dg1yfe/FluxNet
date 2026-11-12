@@ -198,6 +198,7 @@ n2     = 4                 # max retransmission attempts before giving up
 | `forwarding`, `deliver_from_permanent`, `icmp_rate`, `icmp_burst` | `[ip]` | bool / bool / per s / count | `false`, `false`, `1` (`0` = no limit; `0` with `flexnet_identical`), `3` | Forwarding radio to radio and its ICMP errors ([FD-15](decisions.md), §5.7). |
 | `vc_all`, `vc_idle`, `vc_queue`, `vc_max`, `vc_accept` | `[ip]` | bool / s / s / count / bool | `false`, `180`, `59`, `100`, `true` | Connected-mode IP links, as FlexNet/32 (§5.7). |
 | `vc_mode` | `[ip]` | `"tcp"` / `"all"` / `"all_but_udp"` | `"tcp"` | What a `vc` route carries over its link (`vc_all = true` means `"all"`; `"all_but_udp"` is the older FlexNet/32's rule) (§5.7). |
+| `host_source_check` | `[ip]` | bool | `true` (`false` with `flexnet_identical`) | Only the host's own addresses go from the TUN onto the radio (§5.7). |
 | `flexnet_identical` | `[ip]` | bool | `false` | FlexNet/32's own behaviour where FluxNet deviates on purpose ([FD-14](decisions.md)); read the warning in §5.7 first. |
 | `vc_retry`, `vc_queue_max` | `[ip]` | s / count | `0`, `0` (off) | FluxNet additions: connect hold-off, per-destination queue cap (§5.7). |
 | `dest`, `via`, `digis`, `port`, `mode`, `vj`, `kind` | `[[ip.route]]` | see §5.7 | `vj`: `false`; `kind`: `"permanent"` | IP routes: destination → AX.25 station (§5.7); `vj` compresses TCP toward it; `kind = "manual"` lets learning replace the route. |
@@ -632,10 +633,17 @@ datagrams between it and the radio ports.
   route.
   Learned routes do not age, as in FlexNet/32; FluxNet keeps at most 1000 of them and drops the
   least recently used beyond that (a FluxNet safety limit).
-- **ARP:** requests for your computer's address (sent to the IP callsign or to `QST`) are answered
-  with a correct reply. Replies from FlexNet/32 carry garbage in their "target hardware address";
-  FluxNet never reads that field. FluxNet sends no ARP requests in this release (neither does
-  FlexNet).
+- **ARP:** requests for your computer's address (sent to the IP callsign or to `QST`) are answered;
+  requests for other addresses are not. The reply's sender address is written as FlexNet/32 writes
+  it (SSID byte `(ssid << 1) | 1`); its target address is the requester's callsign, where
+  FlexNet/32 leaves whatever was in its buffer (with `flexnet_identical`: zeros). FluxNet never
+  reads that field in replies it receives. FluxNet sends no ARP requests in this release (neither
+  does FlexNet).
+- **Frames with more than 300 info bytes** are dropped silently, as FlexNet/32 drops them (no
+  reply, no ICMP): a datagram over 300 bytes has to arrive fragmented.
+- **Only your computer's own addresses go on air** (`host_source_check = true`, the default):
+  datagrams from the TUN with another source address (another interface of your computer) are
+  dropped and counted. FlexNet/32 sends any source; `flexnet_identical` does too.
 - **Connected mode** (a route with `mode = "vc"`): **TCP** to that destination goes over an AX.25
   link to the route's station instead of UI frames; other protocols still go UI unless you set
   `vc_all = true`. FlexNet/32 makes the same split, and only such datagrams open a link. (Older
@@ -644,7 +652,9 @@ datagrams between it and the radio ports.
   pieces) and put back together at the other end. Van Jacobson compressed TCP/IP (RFC 1144, PIDs
   `0x06`/`0x07`) from a peer is always decompressed. FluxNet compresses TCP toward a station only
   when you ask for it, using FlexNet/32's rule: the route to that station has `vj = true`, or
-  (with `[ip] vj_auto = true`) VJ from that station has already been received. FlexNet/32 itself
+  (with `[ip] vj_auto = true`) VJ from that station has already been received. Whether a link
+  compresses is fixed when the link is made, as in FlexNet/32: a route changed later affects only
+  the next link. FlexNet/32 itself
   always does the second; FluxNet leaves it off by default. The compressor itself follows
   FlexNet/32's rules (slot handling, which header changes force an uncompressed packet, when the
   connection number is sent). FlexNet/32's suppression of TCP retransmissions on links is

@@ -245,6 +245,11 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
     `flexnet_identical`).
   - Not copied: forwarding broadcast destinations, ICMP 3/1 for foreign datagrams while forwarding
     is off, and the original's loss of the buffer of each TTL-expired datagram.
+  - ARP replies carry the requester's callsign as the target hardware address, where the original
+    leaves its buffer's old bytes; with `flexnet_identical`, zeros (garbage is never copied).
+  - `host_source_check` (default on): only the host's own addresses go from the TUN onto the
+    radio, others are dropped and counted; the original sends any source, and
+    `flexnet_identical` turns the check off.
 - **Consequences:** Forwarding stays inside AMPRNet space by default, cannot loop between two
   neighbours, and tells senders about dead ends at a bounded rate. The [user manual](user-manual.md)
   §5.7 documents the switches; the [compatibility matrix](compatibility.md) refers here.
