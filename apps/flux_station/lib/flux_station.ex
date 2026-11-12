@@ -117,7 +117,7 @@ defmodule FluxStation do
     do: {AXUDP, [port: p.port, peers: p.peers, name: channel_name(p.id)]}
 
   defp channel_spec(%Port{transport: :axip} = p, _c),
-    do: {AXIP, [peers: p.peers, name: channel_name(p.id)]}
+    do: {AXIP, [peers: p.peers, name: channel_name(p.id), helper: rawfd_executable()]}
 
   defp channel_spec(%Port{transport: :sixpack} = p, c),
     do:
@@ -365,6 +365,21 @@ defmodule FluxStation do
   defp sidecar_path(name) do
     exe = if match?({:win32, _}, :os.type()), do: name <> ".exe", else: name
     Path.join(Path.dirname(to_string(:code.root_dir())), exe)
+  end
+
+  @doc false
+  # The AXIP raw-socket helper: $FLUXNET_RAWFD, else next to the release (the
+  # bundle puts it there), else nil (FluxChannel.RawFd's own lookup: the app's
+  # priv dir, where `mix flux.rawfd` builds it). Public for tests.
+  def rawfd_executable do
+    exe = if match?({:win32, _}, :os.type()), do: "flux_rawfd.exe", else: "flux_rawfd"
+    bundled = Path.join(Path.dirname(to_string(:code.root_dir())), exe)
+
+    cond do
+      p = System.get_env("FLUXNET_RAWFD") -> p
+      File.exists?(bundled) -> bundled
+      true -> nil
+    end
   end
 
   @doc false

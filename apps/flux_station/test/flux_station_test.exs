@@ -60,6 +60,16 @@ defmodule FluxStationTest do
     assert is_integer(FluxChannel.AXUDP.port(channel))
   end
 
+  test "the AXIP helper: $FLUXNET_RAWFD, else next to the release, else the channel's own lookup" do
+    prev = System.get_env("FLUXNET_RAWFD")
+    System.put_env("FLUXNET_RAWFD", "/opt/x/flux_rawfd")
+    assert FluxStation.rawfd_executable() == "/opt/x/flux_rawfd"
+    System.delete_env("FLUXNET_RAWFD")
+    # in the test VM nothing is next to the release
+    assert FluxStation.rawfd_executable() == nil
+    if prev, do: System.put_env("FLUXNET_RAWFD", prev)
+  end
+
   @as296_exe Path.expand(
                "../../../sidecar/flux_as296/target/debug/flux_as296" <>
                  if(match?({:win32, _}, :os.type()), do: ".exe", else: ""),
