@@ -597,34 +597,45 @@ port_mode = "su"                # a shared transmitter, and no DAMA master accep
 Unknown letters are ignored with a warning.
 
 **DAMA master (`m`).** The port polls its connected stations in turn, as FlexNet/32 does
-([FD-20](decisions.md)):
+(measured on both FlexNet/32 builds; [FD-20](decisions.md)). `m` can also be set while the
+station runs.
 - Every frame the port sends is DAMA-marked (bit `0x20` of the source SSID octet cleared).
   Frames it digipeats pass unchanged.
-- A station gets data only when it is polled: up to its window, with P on the last frame. A
-  station with nothing to receive gets RR with P.
-- Stations with fresh data are polled every 0.6 s; idle stations every few seconds.
-- After each poll the port stays silent for up to 1 s so the station can answer. Beacons and
-  other frames wait for the next poll.
-- A station that stops answering is disconnected once more than 10 polls went unanswered over
-  more than 90 s. T1 on these links is 90 s; there are no fast retries.
+- A station gets data only when it is polled, or at once after it sent the master an I-frame.
+  A burst is at most the link's window minus what is still unacknowledged, with P on its last
+  frame; the window starts at 2 and grows by 1, up to 7, each time everything outstanding is
+  acknowledged. A station with nothing to receive gets RR with P.
+- A station with fresh data is polled about every 0.8 s; as its credit runs down the interval
+  grows in steps to 1.4, 2.0, 2.6 and finally 3.2 s for an idle station. An answer with F
+  restarts the scheduler's pass; it does not bring the next poll forward. A poll the station did
+  not answer puts the next one 0.5 s later (3.7 s idle).
+- Beacons (UI) leave just after the next poll. Answers to a station's own polls leave at once.
+- A station that stops answering is dropped about 90 s after the first unanswered poll, without
+  DISC or DM (T1 = 900 ticks of 100 ms, plus scale / 16 × 128).
 - Stations without DAMA support are polled the same way.
+- With `u` as well, a station polling more than twice without an answer would get `*** too many
+  polls`; as answers leave at once this does not happen (the original showed it neither).
 
 **DAMA slave (any port without `m` and `u`).** When a connected station sends DAMA-marked frames
 (it is a DAMA master), its link becomes a slave link:
-- While a port has slave links, and for 1 s after the last one ends, the whole port transmits
-  only when the master polls (a marked frame with P). Then it sends everything it has ready in
-  one go: the answer to the poll, queued data, other frames, also those of other links.
-- T1 on slave links is 90 s; FluxNet does not poll the master on its own.
+- While a port has slave links the whole port transmits only when the master polls (a marked
+  frame with P). The opening lasts until the transmission counts as over, 100 ms after its
+  first frame on ports without PTT feedback: the answer to the poll, what was held, the I-frames
+  the slave links have ready (they use the same adaptive window).
+- After the last slave link the port stays blocked about 2 s (10 ticks and a final 1 s block).
+- T1 on slave links is long (as above); FluxNet does not poll the master on its own.
 - A connect started while the port is a slave goes out without P, inside the master's next poll.
-  The first connect to a master goes out normally.
-- The 1 s exit is FlexNet/32's; some DAMA references recommend 240 s.
+  The first connect to a master goes out normally, with P.
+- Disconnecting a slave link sends no DISC: the link is dropped at once, and the master's later
+  polls to it are answered with DM (F). This is what the original usually did; why is not
+  established, so it is marked provisional.
 
 On KISS serial, 6PACK and AS296 ports a master's poll and a slave's answer go out at once,
-without channel access's backoff; other frames keep it. The master's poll timer stands still
-while the channel is busy (DCD, PTT, receiving). The timings that depend on the modem speed (T1,
-the idle poll interval) use the port's channel-access scale; on AXUDP, AXIP and KISS over TCP it
-is 0. Two details are FluxNet's reading until they are measured: digipeated frames are not
-marked, and DISC keeps its P bit in slave mode.
+without channel access's backoff; other frames keep it. The master's scheduler stands still
+while the channel is busy (DCD, PTT, receiving). The times that depend on the modem speed use the
+port's channel-access scale, halved only on a port configured duplex (`d`); on AXUDP, AXIP and
+KISS over TCP it is 0. One detail is FluxNet's reading until it is measured: digipeated frames
+are not marked.
 
 ### 5.7 IP over AX.25 (TCP/IP over the radio)
 

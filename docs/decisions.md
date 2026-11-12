@@ -338,35 +338,44 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   now replayed.
 
 ## FD-20 — DAMA master and slave, as FlexNet/32's kernel
-- **Status:** Accepted (2026-11-12).
+- **Status:** Accepted (2026-11-12); revised the same day from the measurements of both
+  FlexNet/32 builds (27 vectors, `test/vectors/dama-vectors.json`).
 - **Context:** FlexNet/32 can run a port as a DAMA master (`m`) and makes a port a DAMA slave
-  when a connected station polls as one (unless `u`). The behaviour comes from a spec of the
-  original kernel, established from its logic; a measurement of the original is running and
-  may adjust details.
+  when a connected station polls as one (unless `u`). A first spec came from the original's
+  logic; the measurements changed the window, the poll pacing, the slave opening and exit, and
+  the disconnect of a held link.
 - **Decision:**
   - One `FluxChannel.Dama` per channel, behind `FluxChannel.PortMode`, which every transport
-    already uses to send and to hand frames to links. It marks a master port's frames, runs
-    the original's poll scheduler (credits 0..12, selection countdown, 100 ms ticks), blocks
-    the port's TX for up to 1 s after a poll, and gates a slave port. The links get their
-    port's DAMA role with each received frame (`L2.Link.deliver/3`). They hold I-frames until
-    polled (master) or until the port opens (slave), and use the long T1 (90 s + scale x
-    12.8 s) without own polls.
-  - The constants are in one module (`FluxCore.Dama`), the times overridable for tests, so a
-    measured value changes in one place.
-  - The original's behaviour is followed where FluxNet might choose otherwise. The slave exit
-    after 1 s, not the 240 s of some DAMA references, is not configurable. A safety deviation
-    on air would be proposed to the user first, not built.
-  - Open points take the conservative reading, marked provisional:
-    - digipeated frames are not marked;
-    - DISC keeps its P bit in slave mode.
-  - Inferred from vector V3: the scan wraps round to the last polled link.
-  - The host-mode monitor now shows ` [DAMA]` for marked frames (`Frame.dama`).
+    already uses to send and to hand frames to links. It marks a master port's frames, runs the
+    poll scheduler, holds the master's commands for up to 10 ticks after a poll (an F lifts
+    it), lets UI frames out just after the next poll, and gates a slave port (an opening that
+    ends 1 tick after its first frame, the ≈ 2 s exit). The links get their port's DAMA role
+    with each received frame (`L2.Link.deliver/3`): the adaptive window (2, +1 up to 7 when
+    everything is acknowledged), bursts with P on the last frame, T1 = scale / 16 × 128 + 900
+    ticks started at a poll and stopped by any frame, the silent drop, the slave's DISC-less
+    disconnect with DM F to later polls.
+  - The scheduler follows the measured pacing: credit decides every how many passes a link is
+    polled (12-10: 1, 9-7: 2, 6-4: 3, 3-1: 4, 0: 5); passes are 6 ticks; all due links of a pass
+    are polled 2 ticks apart. Three values are fitted to the measured intervals and marked
+    _inferred_ or "mechanism not established": the F restart at 8 ticks, the 7-tick delay after
+    an unanswered poll, a new link's first poll 2 ticks after its UA.
+  - Times are ticks (`FluxCore.Dama`, `tick_ms` 100, lowered for tests); every constant is in
+    that module.
+  - `scale` is the port's channel-access scale, halved only for a port configured duplex (`d`).
+  - The original's behaviour is followed where FluxNet might choose otherwise (the 2 s slave
+    exit, not the 240 s of some DAMA references). A safety deviation on air would be proposed
+    to the user first, not built.
+  - Open points take the conservative reading, marked provisional: digipeated frames are not
+    marked; the slave's disconnect (no DISC, DM F) is replicated as observed.
+  - The host-mode monitor shows ` [DAMA]` for marked frames (`Frame.dama`).
 - **Consequences:**
-  - Frames a slave port held go out before the poll's answer. They carry the N(R) they were
-    built with; they stay in order, so the master sees no N(R) going back.
-  - On ports with channel access, a DAMA burst (the master's poll, a slave's answer) skips the
-    CSMA backoff (`ChannelAccess.dama_now/4`); the master's poll timer stands still while
-    channel access reports DCD, PTT or RX; `scale` is the port's channel-access scale (the
-    driver's, not halved for duplex: _inferred_), 0 without channel access.
+  - 22 of the 27 measured vectors replay (`FluxChannel.DamaVectorsTest`); 5 are listed
+    deviations with their reasons (the compatibility matrix).
+  - A slave port drops held RR/RNR/REJ responses when an opening's answer goes out (the answer
+    carries the newer N(R)); held I-frames do not occur, as slave links send them only while
+    they handle a poll.
+  - On channel-access ports a DAMA burst skips the CSMA backoff; the master's scheduler stands
+    still while the channel is busy.
+  - `*** too many polls` (port `m` + `u`) is code-only: answers leave at once, so it cannot be
+    triggered, as on the original.
   - User manual §5.6.1; compatibility rows for `m` and the slave.
-
