@@ -585,7 +585,7 @@ port_mode = "su"                # a shared transmitter, and no DAMA master accep
 |---|---|
 | `x` | **TX off, RX on.** Frames are reported as sent but nothing goes on air; receiving, the links and the API keep working. Clearing it restores TX at once. Every transport. |
 | `-` (or `---`) | **Port off.** Sending is refused and received frames are dropped. Every transport. Shown as `---`. |
-| `s` | **Shared transmitter.** Only one `s` port transmits at a time: each gets a 1 s turn in round-robin order when no `s` port is busy; the others wait (their frames stay queued). Ports with channel access (KISS serial, 6PACK, AS296). |
+| `s` | **Shared transmitter.** Only one `s` port transmits at a time: each gets a 1 s turn in round-robin order when no `s` port is busy; the others wait (their frames stay queued). A single `s` port is free 0.9 s of every 1.1 s, as in FlexNet. Ports with channel access (KISS serial, 6PACK, AS296). |
 | `u` | **Refuse a DAMA master.** When a connected station polls as a DAMA master, FluxNet sends it `DAMA master not allowed` and disconnects; your application only sees the disconnect. Without `u` FlexNet would let the master poll the link; FluxNet has no DAMA slave yet and leaves the link as it is. |
 | `d` | Full duplex (channel access, §5.6). `duplex = true` sets it too. |
 | `c` | KISS with the RMNC CRC. `crc = "rmnc"` sets it too. |

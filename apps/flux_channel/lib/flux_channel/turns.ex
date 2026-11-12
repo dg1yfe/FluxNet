@@ -4,12 +4,17 @@ defmodule FluxChannel.Turns do
   one `s` port transmits at a time. On a 100 ms tick (`Machine.tick/3`):
 
     * when the holder's turn has ended and no active `s` port is busy (DCD, PTT
-      or receiving), the next active `s` port in round-robin order gets the
-      turn and is unblocked for 10 ticks (1 s);
+      or receiving), the next active `s` port after the last holder gets the
+      turn and is unblocked at once for 10 ticks (1 s, counted from the grant
+      tick); a scan that reaches the end of the port list grants nothing in
+      that tick, and the next tick scans from the start;
     * every other `s` port gets a hold-off of 100 ticks and is blocked while it
       runs; the hold-offs are handed out one port per tick (a sweep);
     * when the holder's 1 s has expired and its channel is idle, it is blocked
       again and gives up the turn (the next turn starts on the next tick).
+
+  One `s` port therefore cycles every 11 ticks: 9 free, 2 blocked (the
+  release tick and the wrap tick), as measured on the original.
 
   "Blocked" is the channel-access gate denying TX; queued frames wait. Channels
   with channel access (KISS serial, 6PACK, AS296) take part: they `register/1`
@@ -78,33 +83,37 @@ defmodule FluxChannel.Turns do
 
     defp hand_over(m, _ports, _busy), do: m
 
+    # The scan starts just after the last holder; reaching the end of the port
+    # list stops it for this tick (no grant), and the next tick scans from the
+    # start.
     defp grant(m, ports) do
-      next = next_after(ports, m.last)
-      others = rotate_from(ports, next) |> tl()
+      at =
+        case m.last && Enum.find_index(ports, &(&1 == m.last)) do
+          nil -> 0
+          i -> i + 1
+        end
 
-      %{
-        m
-        | holder: next,
-          left: @turn_ticks,
-          holdoff: Map.delete(m.holdoff, next),
-          gave_up: MapSet.delete(m.gave_up, next),
-          sweep: others
-      }
+      if at >= length(ports) do
+        %{m | last: nil}
+      else
+        next = Enum.at(ports, at)
+
+        %{
+          m
+          | holder: next,
+            # the turn timer counts down from the grant tick on
+            left: @turn_ticks - 1,
+            holdoff: Map.delete(m.holdoff, next),
+            gave_up: MapSet.delete(m.gave_up, next),
+            sweep: rotate_from(ports, next) |> tl()
+        }
+      end
     end
 
     defp sweep_one(%{sweep: [p | rest]} = m),
       do: %{m | holdoff: Map.put(m.holdoff, p, @holdoff_ticks), sweep: rest}
 
     defp sweep_one(m), do: m
-
-    defp next_after(ports, nil), do: hd(ports)
-
-    defp next_after(ports, last) do
-      case Enum.find_index(ports, &(&1 == last)) do
-        nil -> hd(ports)
-        i -> Enum.at(ports, rem(i + 1, length(ports)))
-      end
-    end
 
     defp rotate_from(ports, p) do
       i = Enum.find_index(ports, &(&1 == p))

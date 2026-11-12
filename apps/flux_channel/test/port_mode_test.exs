@@ -135,12 +135,10 @@ defmodule FluxChannel.PortModeTest do
       assert Enum.take(holders, 4) == [:a, :b, :a, :b]
     end
 
-    test "one s port: a cycle of 11 ticks (1.1 s), the turn 1 s long" do
+    test "one s port: an 11-tick cycle, 9 ticks free and 2 blocked (release, wrap)" do
       trace = run([:a], 33)
-      free = for {t, _, b} <- trace, not MapSet.member?(b, :a), do: t
       blocked = for {t, _, b} <- trace, MapSet.member?(b, :a), do: t
-      assert blocked == [11, 22, 33]
-      assert length(free) == 30
+      assert blocked == [10, 11, 21, 22, 32, 33]
     end
 
     test "no new turn while an s port is busy" do
@@ -148,8 +146,8 @@ defmodule FluxChannel.PortModeTest do
         run([:a, :b], 30, fn t -> if t in 10..20, do: MapSet.new([:b]), else: MapSet.new() end)
 
       # a's turn ends at tick 10 but b is busy until 20: nobody gets one
-      assert for({t, nil, _} <- trace, do: t) |> Enum.min() == 11
-      assert {21, :b, _} = Enum.find(trace, fn {t, h, _} -> t > 11 and h != nil end)
+      assert for({t, nil, _} <- trace, do: t) |> Enum.min() == 10
+      assert {21, :b, _} = Enum.find(trace, fn {t, h, _} -> t > 10 and h != nil end)
     end
   end
 
