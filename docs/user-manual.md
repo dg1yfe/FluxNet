@@ -605,7 +605,8 @@ station runs.
   A burst is at most the link's window minus what is still unacknowledged, with P on its last
   frame; the window starts at 2 and grows by 1, up to 7, each time everything outstanding is
   acknowledged. A station with nothing to receive gets RR with P.
-- A station with fresh data is polled about every 0.8 s; as its credit runs down the interval
+- A newly connected station is polled at once (0.2 s after its UA). A station with fresh data is
+  polled about every 0.8 s; as its credit runs down the interval
   grows in steps to 1.4, 2.0, 2.6 and finally 3.2 s for an idle station. An answer with F
   restarts the scheduler's pass; it does not bring the next poll forward. A poll the station did
   not answer puts the next one 0.5 s later (3.7 s idle).
