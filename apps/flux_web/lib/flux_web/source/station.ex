@@ -35,6 +35,24 @@ defmodule FluxWeb.Source.Station do
     :exit, _ -> nil
   end
 
+  @impl true
+  def put_route(route), do: gateway(:put_route, [route])
+
+  @impl true
+  def delete_route(dest), do: gateway(:delete_route, [dest])
+
+  @impl true
+  def reset_routes, do: gateway(:reset_routes, [])
+
+  defp gateway(fun, args) do
+    case Process.whereis(FluxStation.IP) do
+      nil -> {:error, "no IP gateway"}
+      pid -> apply(FluxChannel.IP.Gateway, fun, [pid | args])
+    end
+  catch
+    :exit, reason -> {:error, "IP gateway: #{inspect(reason)}"}
+  end
+
   # Live station channels by port id (FluxStation.Channel0, Channel1, …).
   defp station_channels do
     for i <- 0..31,

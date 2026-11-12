@@ -49,3 +49,14 @@ table.trace tr.dir-tx td.call:first-of-type { color: #35c66b; }
 table.trace td.type { color: #e0b341; }
 table.trace td.via { color: #6b7280; }
 table.trace td.info { color: #b7c0cc; white-space: pre; max-width: 46ch; overflow: hidden; text-overflow: ellipsis; }
+
+/* route editing (IP page) */
+.route-form { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.6rem; align-items: center; }
+.route-form input, .route-form select, td button, .route-form button {
+  font: inherit; color: #d7dae0; background: #1a1e26;
+  border: 1px solid #232833; border-radius: 4px; padding: 0.15rem 0.5rem;
+}
+.route-form input[name="dest"] { min-width: 16rem; }
+td button, .route-form button { cursor: pointer; }
+.msg { color: #35c66b; margin: 0.3rem 0; }
+.msg.error { color: #f7768e; }
