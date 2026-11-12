@@ -69,14 +69,23 @@ defmodule FluxChannel.TxQueue do
   @doc "Inside / outside the port's transmitter turn (port mode `s`)."
   def set_turn(tq, blocked, send), do: drain(%{tq | ca: %{tq.ca | turn_blocked: blocked}}, send)
 
-  # The transmitter-turn machine needs to know when the channel is busy (DCD,
-  # PTT or receiving): tell it on every change.
+  # The channel's L1 state, on every change: the transmitter-turn machine needs
+  # to know when it is busy (DCD, PTT or receiving), the FlexNet-API's
+  # ch_state reports the bits.
   defp report_busy(tq) do
-    busy = tq.ca.dcd or tq.ca.ptt or tq.ca.rx_announced
+    ca = tq.ca
 
-    if busy != tq.busy do
-      FluxChannel.Turns.busy(self(), busy)
-      %{tq | busy: busy}
+    l1 =
+      Enum.reduce(
+        [{ca.duplex, 0x08}, {ca.dcd, 0x10}, {ca.ptt, 0x20}, {ca.rx_announced, 0x40}],
+        0,
+        fn {on, bit}, acc -> if on, do: Bitwise.bor(acc, bit), else: acc end
+      )
+
+    if l1 != tq.busy do
+      FluxChannel.PortMode.put_l1(l1)
+      FluxChannel.Turns.busy(self(), Bitwise.band(l1, 0x70) != 0)
+      %{tq | busy: l1}
     else
       tq
     end

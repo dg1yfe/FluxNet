@@ -58,10 +58,8 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   @connected 5
   @disconnected 1
 
-  # ch_state "port up" for ax_init. The original's ch_state is per-driver L1
-  # status & 0x78, so 1 is not an original value;
-  # unchanged here, outside the connect-path fix.
-  @ch_up 1
+  # How often the ports' L1 state is looked at for ch_state changes.
+  @ch_poll_ms 250
 
   @impl true
   def init(opts) do
@@ -87,9 +85,29 @@ defmodule FluxChannel.FlexApi.LinkBackend do
        # l2_set_pid per QSO, for sends that name no PID (l2_puts, send_char)
        qso_pid: %{},
        links: %{},
-       monitoring: false
+       monitoring: false,
+       # the last ch_state value pushed per port
+       ch_states: %{}
      }
-     |> start_taps()}
+     |> start_taps()
+     |> tap(fn _ -> Process.send_after(self(), :ch_poll, @ch_poll_ms) end)}
+  end
+
+  # A port's ch_state: the L1 bits its channel access reports (DCD, PTT, RX
+  # pending, duplex); channels over UDP/IP (AXUDP, AXIP, the test bus) need no
+  # CSMA (0x08), and so does a port in full duplex (mode d).
+  defp ch_state(mod, ch) do
+    no_csma =
+      mod in [FluxChannel.AXUDP, FluxChannel.AXIP, FluxChannel.BusChannel] or
+        FluxCore.PortMode.set?(FluxChannel.PortMode.get(ch), FluxCore.PortMode.duplex())
+
+    Bitwise.bor(FluxChannel.PortMode.l1(ch), if(no_csma, do: 0x08, else: 0))
+  end
+
+  defp ch_state_pushes(state) do
+    now = for {id, {mod, ch}} <- state.ports, into: %{}, do: {id, ch_state(mod, ch)}
+    pushes = for {id, v} <- now, Map.get(state.ch_states, id) != v, do: {:ch_state, id, v}
+    {pushes, %{state | ch_states: now}}
   end
 
   # `channels: [%{port_id, mod, channel}]` (multi-port), or the legacy single
@@ -142,7 +160,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   # ax_init comes before that arrived. It changes nothing (the original's
   # ax_init resets nothing either); it only (re)sends the port states + idents.
   def handle_action(:init, state) do
-    up = for {id, _} <- state.ports, do: {:ch_state, id, @ch_up}
+    {up, state} = ch_state_pushes(%{state | ch_states: %{}})
     idents = for {id, text} <- state.idents, do: {:ident, id, text}
 
     modes =
@@ -679,6 +697,11 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   def handle_info(:refresh_routes, %{router: router} = state) do
     routes = router |> Router.routes() |> Enum.map(&to_axr/1)
     {[{:routes, routes}], state}
+  end
+
+  def handle_info(:ch_poll, state) do
+    Process.send_after(self(), :ch_poll, @ch_poll_ms)
+    ch_state_pushes(state)
   end
 
   def handle_info(_msg, state), do: {[], state}

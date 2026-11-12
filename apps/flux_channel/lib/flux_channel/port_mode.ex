@@ -83,6 +83,35 @@ defmodule FluxChannel.PortMode do
   def decode(bytes),
     do: if(rx?(), do: FluxCore.AX25.Frame.decode(bytes), else: {:error, :port_off})
 
+  @doc """
+  The channel's L1 state bits for the FlexNet-API's `ch_state` (0x08 needs no
+  CSMA, 0x10 DCD, 0x20 PTT, 0x40 RX pending), as its channel access last
+  reported them; 0 if it reports none.
+  """
+  def l1(name) when is_atom(name) do
+    case Process.whereis(name) do
+      nil -> 0
+      pid -> l1(pid)
+    end
+  end
+
+  def l1(channel) do
+    case :ets.lookup(@table, {channel, :l1}) do
+      [{_, bits}] -> bits
+      [] -> 0
+    end
+  rescue
+    ArgumentError -> 0
+  end
+
+  @doc "Record the caller's L1 state bits (channel access calls this)."
+  def put_l1(bits) do
+    :ets.insert(@table, {{self(), :l1}, bits})
+    GenServer.cast(__MODULE__, {:watch, self()})
+  rescue
+    ArgumentError -> :ok
+  end
+
   @doc "May the channel (the caller, by default) take received frames?"
   def rx?(channel \\ self()), do: not M.set?(get(channel), M.off())
 
@@ -132,6 +161,7 @@ defmodule FluxChannel.PortMode do
   @impl true
   def handle_info({:DOWN, _, :process, pid, _}, watched) do
     :ets.delete(@table, pid)
+    :ets.delete(@table, {pid, :l1})
     {:noreply, MapSet.delete(watched, pid)}
   end
 end

@@ -29,11 +29,12 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     %{bstate: bstate, peer: peer, chb: chb}
   end
 
-  test "ax_init reports the port up (ch_state 0 = 1) and its get_ident text", %{
-    bstate: bstate
-  } do
+  test "ax_init reports the port state (a bus channel needs no CSMA: 8) and its get_ident text",
+       %{
+         bstate: bstate
+       } do
     # single-port form: the ident falls back to the transport module name
-    assert {[{:ch_state, 0, 1}, {:ident, 0, "BUSCHANNEL"}, {:ch_mode, 0, 0}], _} =
+    assert {[{:ch_state, 0, 8}, {:ident, 0, "BUSCHANNEL"}, {:ch_mode, 0, 0}], _} =
              LinkBackend.handle_action(:init, bstate)
   end
 
@@ -207,8 +208,8 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     {pushes, bstate} = LinkBackend.handle_action(:init, bstate)
 
     assert Enum.sort(for {:ch_state, _, _} = p <- pushes, do: p) == [
-             {:ch_state, 0, 1},
-             {:ch_state, 1, 1}
+             {:ch_state, 0, 8},
+             {:ch_state, 1, 8}
            ]
 
     assert Enum.sort(for {:ident, _, _} = p <- pushes, do: p) == [
@@ -598,7 +599,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
   } do
     alias FluxChannel.FlexApi.Dispatch
 
-    {[<<0x82, 0, 1>>, <<0x85, 0, "BUSCHANNEL", 0>>, <<0x8A, 0, 0::16>>, <<0x88>>], bstate} =
+    {[<<0x82, 0, 8>>, <<0x85, 0, "BUSCHANNEL", 0>>, <<0x8A, 0, 0::16>>, <<0x88>>], bstate} =
       Dispatch.on_action(<<0x01>>, LinkBackend, bstate)
 
     connect = <<0x10, 1::little-16, 0, 1, 1, "DB0ME\0DB0PR">>
@@ -634,7 +635,7 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
         backend_opts: [channel: {BusChannel, ch}, local: "DB0ME"]
       )
 
-    want = [<<0x82, 0, 1>>, <<0x85, 0, "BUSCHANNEL", 0>>, <<0x8A, 0, 0::16>>, <<0x88>>]
+    want = [<<0x82, 0, 8>>, <<0x85, 0, "BUSCHANNEL", 0>>, <<0x8A, 0, 0::16>>, <<0x88>>]
     framed = for b <- want, into: <<>>, do: <<byte_size(b)::32, b::binary>>
 
     assert Enum.any?(1..100, fn _ ->

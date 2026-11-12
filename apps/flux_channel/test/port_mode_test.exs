@@ -157,6 +157,40 @@ defmodule FluxChannel.PortModeTest do
     assert {:ok, _} = FluxChannel.ChannelAccess.permit(%{ca | turn_blocked: false}, 0, 1)
   end
 
+  test "FlexNet-API ch_state: the RF channel's L1 bits, pushed again when they change" do
+    me = self()
+
+    rf =
+      spawn_link(fn ->
+        FluxChannel.PortMode.put_l1(0x10)
+        send(me, :ready)
+
+        receive do
+          {:l1, b} -> FluxChannel.PortMode.put_l1(b) && send(me, :ready)
+        end
+
+        Process.sleep(:infinity)
+      end)
+
+    assert_receive :ready
+
+    {:ok, st} =
+      FluxChannel.FlexApi.LinkBackend.init(
+        channels: [%{port_id: 1, mod: FluxChannel.KISS.Serial, channel: rf}],
+        local: "N0AAA"
+      )
+
+    {pushes, st} = FluxChannel.FlexApi.LinkBackend.handle_action(:init, st)
+    assert {:ch_state, 1, 0x10} in pushes
+    send(rf, {:l1, 0x30})
+    assert_receive :ready
+
+    assert {[{:ch_state, 1, 0x30}], st} =
+             FluxChannel.FlexApi.LinkBackend.handle_info(:ch_poll, st)
+
+    assert {[], _} = FluxChannel.FlexApi.LinkBackend.handle_info(:ch_poll, st)
+  end
+
   test "FlexNet-API: set_chmode reaches the port; ax_init reports the word" do
     {:ok, bus} = SharedBus.start_link()
     {:ok, ch} = BusChannel.start_link(bus: bus, port_mode: 0x0808)
