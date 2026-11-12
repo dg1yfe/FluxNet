@@ -188,7 +188,8 @@ n2     = 4                 # max retransmission attempts before giving up
 | `channel` | `[transport]` | integer 0–7 | `0` | `6pack`: the 6PACK channel / TNC address. |
 | `txd` | `[transport]` | integer | `0` | `6pack`: TX-delay sent with each packet (10 ms units). |
 | `baud` | `[[port]]` | integer | `nil` (6PACK: 1200, FluxNet's own default) | `6pack`: the radio's bit rate; sizes channel access's base wait (§5.6). The TNC does not report it. |
-| `duplex` | `[[port]]` | boolean | `false` | KISS serial / `6pack` / `as296`: FlexNet's duplex port mode — no carrier sense, short backoff (§5.6). |
+| `duplex` | `[[port]]` | boolean | `false` | KISS serial / `6pack` / `as296`: FlexNet's duplex port mode — no carrier sense, short backoff (§5.6). Same as `d` in `port_mode`. |
+| `port_mode` | `[[port]]` | letters | `""` | FlexNet's port mode letters (`x`, `-`, `s`, `u`, `d`, `c`, …), §5.6.1. |
 | `channel_access` | `[[port]]` | `"flexnet"` / `"none"` | `"flexnet"` (KISS serial) | `"none"` writes KISS-serial frames at once, without the post-burst wait (§5.6). |
 | `mode`, `txd9600`, `txd4800`, `txd1200`, `pid`, `usb_serial`, `hid_path`, `executable`, `refuse_on_flexnet` | `[[port]]` (`type = "as296"`) | see §5.5 | `0`, `12`, `16`, `25`, `0x0296`, —, —, next to the release, `false` | The AS296 modem (§5.5). |
 | `address`/`addresses`, `call`, `port`, `mtu`, `tun`, `executable` | `[ip]` | see §5.7 | —, mycall, `0`, `576` (1500 with `flexnet_identical`), `"fluxnet0"`, next to the release | IP over AX.25 (§5.7). |
@@ -568,6 +569,30 @@ importer carries it over). The default 1200 is FluxNet's own: FlexNet has none a
 channel without a rate, and the importer skips such a channel.
 
 ---
+
+### 5.6.1 Port mode letters (`port_mode`)
+
+Each port carries FlexNet's mode word, written as letters in FlexNet's order `x y a s m u c p|d t r
+z` (the web console shows them in the channel table; FlexNet applications read and set them with
+`get_chmode` / `set_chmode`):
+```toml
+[[port]]
+type      = "serial"
+serial    = "/dev/ttyUSB0"
+port_mode = "su"                # a shared transmitter, and no DAMA master accepted
+```
+| Letter | Effect in FluxNet |
+|---|---|
+| `x` | **TX off, RX on.** Frames are reported as sent but nothing goes on air; receiving, the links and the API keep working. Clearing it restores TX at once. Every transport. |
+| `-` (or `---`) | **Port off.** Sending is refused and received frames are dropped. Every transport. Shown as `---`. |
+| `s` | **Shared transmitter.** Only one `s` port transmits at a time: each gets a 1 s turn in round-robin order when no `s` port is busy; the others wait (their frames stay queued). Ports with channel access (KISS serial, 6PACK, AS296). |
+| `u` | **Refuse a DAMA master.** When a connected station polls as a DAMA master, FluxNet sends it `DAMA master not allowed` and disconnects; your application only sees the disconnect. Without `u` FlexNet would let the master poll the link; FluxNet has no DAMA slave yet and leaves the link as it is. |
+| `d` | Full duplex (channel access, §5.6). `duplex = true` sets it too. |
+| `c` | KISS with the RMNC CRC. `crc = "rmnc"` sets it too. |
+| `m` | DAMA master: **not yet supported** ([FD-17](decisions.md)); stored and shown, with a warning. |
+| `p`, `a`, `y`, `t`, `r`, `z` | Stored and shown; no effect in FluxNet (a warning says so). `p` is shown instead of `d` when both are set. |
+
+Unknown letters are ignored with a warning.
 
 ### 5.7 IP over AX.25 (TCP/IP over the radio)
 

@@ -271,3 +271,20 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
 - **Consequences:** IP over AX.25 works on all three platforms with the core unprivileged. On Linux
   and macOS the device and its routes are an install-time step. On Windows it works only when
   FluxNet runs as the service. The [user manual](user-manual.md) §5.7 has the setup.
+
+## FD-17 — Port mode letters; DAMA master not yet
+- **Status:** Accepted (2026-11-12).
+- **Context:** FlexNet gives each port a 16-bit mode word, set and shown as letters (`FSET mode`,
+  `set_chmode` / `get_chmode`). Some letters change on-air behaviour (TX off, port off, shared
+  transmitter turns, refusing a DAMA master, full duplex, RMNC CRC); others have no effect in a
+  host stack. The DAMA master (`m`) needs a poll machine whose behaviour is not yet fully known.
+- **Decision:** FluxNet keeps the word per port (`[[port]] port_mode = "<letters>"`, the API's
+  `set_chmode` / `get_chmode`) and implements `x`, `-`, `s`, `u`, `d` and `c`. `m` is stored and
+  shown but has no effect, with a warning, until its behaviour is established; `p`, `a`, `y`, `t`,
+  `r`, `z` are stored and shown only. Without `u` FlexNet makes a link polled by a DAMA master a
+  DAMA-slave link; FluxNet has no DAMA slave yet and keeps the link as it is.
+- **Consequences:** The key is `port_mode` (AS296 ports already use `mode` for the modem mode).
+  `duplex = true` and `crc = "rmnc"` set `d` and `c` too, and either way turns them on.
+  The [user manual](user-manual.md) §5.6.1 lists the letters; the
+  [compatibility matrix](compatibility.md) has their status.
+
