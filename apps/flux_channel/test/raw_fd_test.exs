@@ -49,7 +49,9 @@ defmodule FluxChannel.RawFdTest do
         # AF_INET datagram socket. I.e. the fd number no longer named our UDP
         # socket (closed elsewhere and reused) -- suspected, not proven. Record
         # what the fd is now (getsockname is a kernel call) so a recurrence
-        # settles it.
+        # settles it. Recurred once more (2026-11-12, a full umbrella run under
+        # load); 15 runs of this file alone passed. Still open: not a timing
+        # race in the test itself (the 2 s receive is ample on loopback).
         flunk("""
         expected the "ping" datagram on 127.0.0.1:#{port}, got #{inspect(other)}
         the wrapped fd now: sockname=#{inspect(:socket.sockname(sock))} \
