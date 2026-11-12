@@ -118,8 +118,6 @@ defmodule FluxCore.L2.Link do
             # that is or was a DAMA master or slave link since it connected
             dama_window: 2,
             dama_adaptive: false,
-            # master: T1 runs (started at a poll, stopped by a frame from the station)
-            dama_t1: false,
             # master: a frame from the station arrived since our last poll
             dama_answered: true,
             # slave: the port is open (a marked poll arrived): I-frames may go
@@ -357,9 +355,9 @@ defmodule FluxCore.L2.Link do
   def connected(:cast, {:dama_poll, scale}, %{dama: {:master, coord, _}} = data),
     do: data |> Map.put(:dama, {:master, coord, scale}) |> dama_poll() |> report_tx()
 
-  # A master link whose T1 ran out (no frame since a poll that long ago): dropped silently.
-  def connected({:timeout, :t1}, :t1, %{dama: {:master, _, _}} = data),
-    do: dama_drop(data, :timeout)
+  # A master link's T1 (kept in ticks by its port's scheduler) ran out: no
+  # frame since a poll that long ago. Dropped silently.
+  def connected(:cast, :dama_t1, %{dama: {:master, _, _}} = data), do: dama_drop(data, :timeout)
 
   # A held slave link: an application disconnect drops it locally, no DISC (measured).
   def connected(:cast, :disconnect, %{dama: {:slave, _, _}} = data), do: dama_drop(data, :local)
@@ -905,7 +903,6 @@ defmodule FluxCore.L2.Link do
         sent_at: nil,
         dama_window: FluxCore.Dama.window_start(),
         dama_adaptive: data.dama != nil,
-        dama_t1: false,
         dama_answered: true
     }
   end
@@ -997,12 +994,11 @@ defmodule FluxCore.L2.Link do
       | dama: new,
         dama_adaptive: data.dama_adaptive or new != nil,
         dama_open: match?({:slave, _, _}, new) and marked_poll?(bytes),
-        dama_answered: true,
-        dama_t1: if(master?, do: false, else: data.dama_t1)
+        dama_answered: true
     }
 
-    # on a role change the timers follow it at once; a frame from the station
-    # stops a master link's T1
+    # on a role change the timers follow it at once (a master link's T1 is
+    # kept by its port's scheduler, in ticks)
     actions = if changed? and up?, do: connected_timers(d), else: []
     actions = if master?, do: [t1_stop() | actions], else: actions
 
@@ -1062,8 +1058,7 @@ defmodule FluxCore.L2.Link do
           data
       end
 
-    t1 = if d.dama_t1, do: [], else: [t1_start(d)]
-    {:keep_state, %{d | dama_answered: false, dama_t1: true}, t1 ++ connected_timers(d)}
+    {:keep_state, %{d | dama_answered: false}, connected_timers(d)}
   end
 
   defp dama_can_burst?(%{dama: {:master, _, _}} = d),

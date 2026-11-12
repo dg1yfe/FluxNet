@@ -36,6 +36,9 @@ defmodule FluxCore.Dama do
   @doc "The kernel tick, ms (100; lower for tests)."
   def tick_ms, do: env(:tick_ms, 100)
 
+  @doc "Where the tick comes from: `:timer` (default) or `:external` (tests drive it)."
+  def tick_source, do: env(:tick, :timer)
+
   @doc "`n` ticks in ms."
   def ticks(n), do: n * tick_ms()
 
@@ -49,36 +52,37 @@ defmodule FluxCore.Dama do
   def credit_per_empty_poll, do: 1
 
   @doc """
-  How many passes between polls of a link with this credit (measured):
-  12-10: every pass, 9-7: every 2nd, 6-4: every 3rd, 3-1: every 4th, 0: every 5th.
+  The selection countdown: it starts at 12 (0 for a new link, polled at
+  once), drops by 3 per pass, and a link is due when it is below the credit.
+  This polls a link every pass at credit 12-10, every 2nd at 9-7, 3rd at
+  6-4, 4th at 3-1, 5th at 0 (measured).
   """
-  def every(credit) when credit >= 10, do: 1
-  def every(credit) when credit >= 7, do: 2
-  def every(credit) when credit >= 4, do: 3
-  def every(credit) when credit >= 1, do: 4
-  def every(_), do: 5
+  def countdown_start, do: 12
+  def countdown_step, do: 3
 
   @doc "Ticks between recomputing the per-next-hop credit cap (about 1.5 s)."
   def cap_ticks, do: 15
 
-  @doc "The pass length, ticks: 6 after a selection, 6 + scale x 10 / 512 after a pass without one."
+  @doc """
+  The pass timer, ticks: 6 after a selection and again when the poll leaves;
+  6 + scale x 10 / 512 after a pass without one (scale is the port's
+  configured one: 0 on UDP, so 6). Any response with F zeroes it.
+  """
   def pass_ticks, do: 6
   def idle_ticks(scale), do: 6 + div(scale * 10, 512)
 
   @doc """
-  A response with F restarts the pass timer at once; the measured poll
-  intervals after an F (0.6 s per pass + 0.2 s) put the restart at 8 ticks
-  (_inferred_ from the measured 0.8 / 1.4 / 2.0 / 2.6 / 3.2 s).
+  **Fitted, not derived.** Every measured poll interval is 5 ticks longer
+  than the pass-timer rules give (unanswered 3.7 s for 3.2 s, answered at
+  once 3.2 s for 2.7 s, the decay steps 0.8/1.4/2.0/2.6/3.2 s for
+  0.3/0.9/1.5/2.1/2.7 s), the first poll after a UA excepted. The cause is
+  not established (a response delay, channel access or emulator timing are
+  candidates). FluxNet holds the next pass after each poll sent this long:
+  6 ticks in its tick loop, where a pass runs on the very tick its timer
+  runs out (the rules above count that tick one later, hence their 5); the
+  result is the measured intervals (3.7 s, 3.2 s, 0.8 s ... 3.2 s).
   """
-  def f_restart_ticks, do: 8
-
-  @doc """
-  A poll the station did not answer: the next poll comes 3.7 s after it
-  where an answered one gives 3.2 s (measured on both builds; the mechanism
-  is not established). FluxNet holds such a link's next poll these ticks.
-  """
-  def unanswered_delay(n) when n >= 1, do: 7
-  def unanswered_delay(_), do: 0
+  def after_poll_ticks, do: 6
 
   @doc "The master's TX block after a command with P, ticks (an F lifts it)."
   def block_ticks, do: 10

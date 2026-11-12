@@ -261,8 +261,9 @@ defmodule FluxChannel.PortMode do
         {:ok, coord} = FluxChannel.Dama.start(channel)
         :ets.insert(@table, {{channel, :dama}, coord})
 
-      _ ->
-        :ok
+      coord ->
+        # a new mode word (e.g. m set at run time) routes frames at once
+        FluxChannel.Dama.refresh(coord)
     end
 
     {:reply, :ok, watched}
