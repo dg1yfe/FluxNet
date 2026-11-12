@@ -361,7 +361,13 @@ pub fn dispatch(command: u8, req: &[u8], core: &mut dyn CoreClient) -> Reply {
         // get_stat: {u8 chan; u8 del} -> 40 bytes = the channel driver's 10 x u32
         // statistics (driver cmd 0x0B; field meanings are per driver, not known).
         // FluxNet keeps no such driver counters yet: all zero (_TODO: real counters).
-        cmd::GET_STAT => Reply::ok(vec![0u8; 40]),
+        // get_stat: {u8 chan; u8 reset} -> 10 x u32 (bridge::provisional)
+        cmd::GET_STAT => {
+            let chan = req.first().copied().unwrap_or(0);
+            let reset = req.get(1).copied().unwrap_or(0) != 0;
+            let words = core.get_stat(chan, reset);
+            Reply::ok(words.iter().flat_map(|w| w.to_le_bytes()).collect())
+        }
 
         // l1_version: {u8 chan} -> ASCIIZ (the client reads <= 20 B). The channel
         // driver's version string in the original; FluxNet's own version here.

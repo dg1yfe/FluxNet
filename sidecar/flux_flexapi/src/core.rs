@@ -85,6 +85,10 @@ pub trait CoreClient {
     fn chused(&mut self, _chan: u8) -> u8 {
         0
     }
+    /// `get_stat`: the channel's 10 u32 counters; `reset` zeroes them after.
+    fn get_stat(&mut self, _chan: u8, _reset: bool) -> [u32; 10] {
+        [0; 10]
+    }
     fn ch_active(&mut self, chan: u8) -> u8;
     fn get_ident(&mut self, chan: u8) -> [u8; 20];
     /// Read a per-channel parameter (`param::CHMODE`/`TXDELAY`/`CHBAUD`).

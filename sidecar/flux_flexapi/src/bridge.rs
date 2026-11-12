@@ -96,6 +96,30 @@ pub mod push {
     pub const CH_MODE: u8 = 0x8A;
 }
 
+/// Values not yet settled against the 2002 original, each in one place. Adjust
+/// here when the measurements arrive.
+pub mod provisional {
+    /// `l2_stat` func 4: the SRTT in 100 ms ticks of a fresh link (40); func 7 is
+    /// it × 32. FluxNet's links do not report their SRTT to the mirror yet.
+    pub const SRTT_TICKS: u16 = 40;
+    /// `l2_stat` func 3: P-frames sent since the last acknowledgement; not
+    /// reported by the core yet: 0, as on an idle link.
+    pub const RETRANSMISSIONS: i8 = 0;
+    /// `l2_stat` func 8: the link's retry budget, 12 when an I-frame is queued
+    /// (the decrement rule is not known).
+    pub const RETRY_BUDGET: i8 = 12;
+    /// `get_stat`: dword 3 = frames received on the channel, dword 4 = frames
+    /// sent (counted from monitor records, so only while a monitor runs); the
+    /// meaning of the other dwords is not known.
+    pub const STAT_RX: usize = 3;
+    pub const STAT_TX: usize = 4;
+    /// Monitor record `+0x24`: 0 in every record of the 2000 build (measured);
+    /// the 2002 value is not yet measured, so 0 in both profiles.
+    pub fn monitor_qso_field(_qso: u16) -> u16 {
+        0
+    }
+}
+
 /// Field offsets in the 96-byte FRAME descriptor, the record applications
 /// exchange with the kernel (`build_frame`, `l2_init_qso`, `l2_get_f`, …;
 /// laid out as the original `build_frame` fills it). `PEER` is the far end (flextalk reads it
@@ -118,6 +142,13 @@ pub(crate) mod desc {
 /// The sidecar's local mirror of core state. Reads are served from here.
 #[derive(Default)]
 pub struct State {
+    /// The legacy (2000) name profile; else NT (2002). Some replies differ.
+    pub legacy: bool,
+    /// Per QSO: when its link last sent something, as far as the mirror sees
+    /// (`l2_stat` func 5; see [`provisional`]).
+    last_tx: HashMap<u16, Instant>,
+    /// Per channel: the `get_stat` counters ([`provisional`]).
+    ch_counts: HashMap<u8, [u32; 10]>,
     next_qso: u16,
     /// Received I-frames per QSO, one `(PID, info)` per frame (`l2_get_i` hands
     /// out one frame per call).
@@ -675,8 +706,11 @@ impl State {
     fn set_ch_state(&mut self, chan: u8, st: u8) {
         self.ch_state.insert(chan, st);
     }
+    /// The channel's L1 state bits as `ch_state` reports them: masked with
+    /// 0x78 (legacy) or 0x7B (NT); an unbound channel reads 0.
     fn ch_state(&self, chan: u8) -> u8 {
-        self.ch_state.get(&chan).copied().unwrap_or(0)
+        let mask = if self.legacy { 0x78 } else { 0x7B };
+        self.ch_state.get(&chan).copied().unwrap_or(0) & mask
     }
     /// FlexNet `l2_stat(func=0)` link status: the link state ([`link`]) plus
     /// the `0x18` flags (REJ pending, peer busy, from TX_STATUS), OR'd with
@@ -1110,6 +1144,7 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
         // RX_FRAME = {u8 port; raw AX.25 frame}: every received frame.
         push::RX_FRAME if !rest.is_empty() => match parse_rx(&rest[1..]) {
             Some(rx) => {
+                st.ch_counts.entry(rest[0]).or_default()[provisional::STAT_RX] += 1;
                 st.record_heard(rest[0], &rx, now);
                 if st.offer_ui(rest[0], &rx, now) {
                     PushKind::Unproto
@@ -1136,6 +1171,7 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
         // The kernel pulses on a link-state *change* only.
         push::LINK_STATE if rest.len() >= 3 => {
             let qso = u16_le(rest);
+            st.last_tx.insert(qso, now);
             let changed = st.link_state.get(&qso) != Some(&rest[2]);
             st.set_link_state(qso, rest[2]);
             st.touch(qso, now);
@@ -1165,7 +1201,10 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
                 };
                 let qso = st.qso_of(&rec[peer..peer + 7], &rec[own..own + 7]);
                 let at = mon::QSO;
-                rec[at..at + 2].copy_from_slice(&qso.to_le_bytes());
+                rec[at..at + 2].copy_from_slice(&provisional::monitor_qso_field(qso).to_le_bytes());
+                if rest[1] == 1 {
+                    st.ch_counts.entry(rest[0]).or_default()[provisional::STAT_TX] += 1;
+                }
                 if st.push_monitor(&rec) {
                     PushKind::Monitor
                 } else {
@@ -1175,6 +1214,7 @@ fn apply_push_at(body: &[u8], state: &SharedState, now: Instant) -> PushKind {
             None => PushKind::Other, // not a decodable AX.25 frame, or too long
         },
         push::TX_STATUS if rest.len() >= 4 => {
+            st.last_tx.insert(u16_le(rest), now);
             st.tx_status.insert(u16_le(rest), (rest[2], rest[3]));
             st.touch(u16_le(rest), now);
             PushKind::Other
@@ -1586,6 +1626,20 @@ impl CoreClient for BridgedCore {
                 0 => st.link_stat(val),
                 1 => st.tx_status.get(&val).map_or(0, |t| t.0 as u16),
                 2 => 2,
+                3 => provisional::RETRANSMISSIONS as u16,
+                4 => provisional::SRTT_TICKS,
+                5 => st.last_tx.get(&val).map_or(0, |t| {
+                    (t.elapsed().as_millis() / 100).min(u16::MAX as u128) as u16
+                }),
+                7 => provisional::SRTT_TICKS << 5,
+                8 => provisional::RETRY_BUDGET as u16,
+                // 1 while channel access holds the link's channel (DCD on a
+                // half-duplex channel); ipax sends only on 0.
+                10 => {
+                    let chan = st.qso_desc.get(&val).map_or(0, |d| d[desc::PORT]);
+                    let l1 = st.ch_state.get(&chan).copied().unwrap_or(0);
+                    (l1 & 0x10 != 0 && l1 & 0x08 == 0) as u16
+                }
                 6 => rx
                     .and_then(|q| q.front())
                     .map_or(0, |(_, d)| d.len() as u16),
@@ -1640,12 +1694,24 @@ impl CoreClient for BridgedCore {
     /// `chused` (0x3C): 1 if the station serves this channel (it has an ident
     /// from ax_init), else 0. The original's meaning ("channel in use?", NT) is
     /// only partly known (_TODO: verify_).
+    /// `chused`: 1 iff the channel (< 16) has a driver bound, and always for the
+    /// loop channel 15.
     fn chused(&mut self, chan: u8) -> u8 {
-        self.lock().idents.contains_key(&chan) as u8
+        (chan == 15 || (chan < 16 && self.lock().ch_state.contains_key(&chan))) as u8
     }
 
+    /// `ch_active`: the channel has a driver (the core reported its state).
     fn ch_active(&mut self, chan: u8) -> u8 {
-        (self.lock().ch_state(chan) != 0) as u8
+        self.lock().ch_state.contains_key(&chan) as u8
+    }
+
+    fn get_stat(&mut self, chan: u8, reset: bool) -> [u32; 10] {
+        let mut st = self.lock();
+        let words = st.ch_counts.get(&chan).copied().unwrap_or([0; 10]);
+        if reset {
+            st.ch_counts.remove(&chan);
+        }
+        words
     }
 
     /// `get_ident` (0x25): the channel's ident as a NUL-terminated ASCII string in
@@ -2533,8 +2599,13 @@ mod tests {
             );
         }
         assert_eq!(core.chused(0), 0, "unknown channel");
-        apply_push(b"\x85\x00KISS\0", &state);
-        assert_eq!(core.chused(0), 1);
+        // a driver is bound once the core reports the channel's state; the loop
+        // channel 15 is always in use
+        apply_push(&[push::CH_STATE, 0, 0x08], &state);
+        assert_eq!(
+            (core.chused(0), core.chused(15), core.chused(16)),
+            (1, 1, 0)
+        );
     }
 
     #[test]
@@ -3545,7 +3616,7 @@ mod tests {
     }
 
     #[test]
-    fn monitor_records_carry_the_qso_and_ax_exit_frees_the_slot() {
+    fn monitor_records_carry_0_at_0x24_and_ax_exit_frees_the_slot() {
         let (mut core, actions, state) = setup();
         core.set_caller(5);
         core.set_monitor(&[0xFF, 0xFF, 0, 3, 0]);
@@ -3559,10 +3630,12 @@ mod tests {
         push(0, ax25(&["DB0ME", "DB0PR"], 0, 0x01, None, b"")); // RX from the peer
         push(1, ax25(&["DB0PR", "DB0ME"], 0, 0x01, None, b"")); // TX to it
         push(0, ax25(&["DB0ME", "N0XYZ"], 0, 0x01, None, b"")); // someone else
-        for want in [q, q, 0] {
+                                                                // +0x24 is 0 in every record (the original 2000 build, measured)
+        for _ in 0..3 {
             let r = core.get_monitor();
-            assert_eq!(&r[0x24..0x26], &want.to_le_bytes());
+            assert_eq!(&r[0x24..0x26], &[0, 0]);
         }
+        let _ = q;
         core.ax_exit();
         assert!(!core.chk_monitor());
         assert_eq!(
@@ -3626,6 +3699,56 @@ mod tests {
             0,
             "short"
         );
+    }
+
+    #[test]
+    fn ch_state_masks_by_profile_and_ch_active_means_bound() {
+        let (mut core, _, state) = setup();
+        assert_eq!((core.ch_state(3), core.ch_active(3)), (0, 0), "unbound");
+        // AXIP-like channel: needs no CSMA
+        apply_push(&[push::CH_STATE, 3, 0x08], &state);
+        assert_eq!((core.ch_state(3), core.ch_active(3)), (8, 1));
+        // calibrating (0x04) and the low bits show in NT, not in legacy
+        apply_push(&[push::CH_STATE, 3, 0x7F], &state);
+        assert_eq!(core.ch_state(3), 0x7B);
+        state.lock().unwrap().legacy = true;
+        assert_eq!(core.ch_state(3), 0x78);
+    }
+
+    #[test]
+    fn l2_stat_link_selectors_and_get_stat() {
+        let (mut core, _, state) = setup();
+        let mut d = build_descriptor(b"DB0ME", b"DB0PR");
+        d[desc::PORT] = 2;
+        let q = core.init_qso(&d, 1);
+        state.lock().unwrap().set_link_state(q, link::CONNECTED);
+        // a fresh link: SRTT 40 ticks, x 32 = 1280; no retransmissions; budget 12
+        assert_eq!(
+            (
+                core.stat(3, q),
+                core.stat(4, q),
+                core.stat(7, q),
+                core.stat(8, q)
+            ),
+            (0, 40, 1280, 12)
+        );
+        // func 5: ticks since the link last sent
+        apply_push(&[push::TX_STATUS, q as u8, 0, 1, 0], &state);
+        assert!(core.stat(5, q) <= 1);
+        // func 10: 1 while DCD holds a half-duplex channel, 0 on a duplex one
+        apply_push(&[push::CH_STATE, 2, 0x10], &state);
+        assert_eq!(core.stat(10, q), 1);
+        apply_push(&[push::CH_STATE, 2, 0x18], &state);
+        assert_eq!(core.stat(10, q), 0);
+        // get_stat: dword 3 = frames received, reset after reading
+        apply_push(
+            &rx_frame_push(2, &ax25(&["CQ", "DB0PR"], 0, 0x03, Some(0xF0), b"")),
+            &state,
+        );
+        assert_eq!(core.get_stat(2, true)[3], 1);
+        assert_eq!(core.get_stat(2, false), [0; 10]);
+        let r = crate::dispatch::dispatch(crate::protocol::cmd::GET_STAT, &[2, 0], &mut core);
+        assert_eq!(r.data.len(), 40);
     }
 
     #[test]

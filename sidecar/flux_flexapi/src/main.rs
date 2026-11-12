@@ -29,6 +29,8 @@ fn main() {
 
     // Shared mirror: the reader thread folds core pushes in; the server reads out.
     let state: SharedState = Arc::new(Mutex::new(Default::default()));
+    // some replies differ by profile (ch_state's mask)
+    state.lock().unwrap().legacy = std::env::var("FLUX_FLEXAPI_PROFILE").as_deref() == Ok("legacy");
     let reader_state = state.clone();
     std::thread::spawn(move || {
         let notify = windows_server::WinNotify {
