@@ -354,16 +354,23 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
     everything is acknowledged), bursts with P on the last frame, T1 = scale / 16 × 128 + 900
     ticks started at a poll and stopped by any frame, the silent drop, the slave's DISC-less
     disconnect with DM F to later polls.
-  - The scheduler follows the original's rules: a selection countdown (12, −3 per pass, due
-    below the credit; a new link starts at 0 and is polled at once), which polls a link every
-    1st to 5th pass by credit as measured; all due links of a pass are polled, the first one
-    tick later (when its poll leaves), the others 2 ticks apart. The pass timer is 6 ticks after
-    a selection and again when the poll leaves, 6 + scale × 10 / 512 after a pass without one,
-    and zeroed by any response with F (a UA too). The master's T1 is kept in the same ticks.
-  - One value stays fitted, not derived: every measured poll interval is 5 ticks longer than
-    these rules give (the first poll after a UA excepted). FluxNet waits that much longer before
-    the next pass after each poll sent (`FluxCore.Dama.after_poll_ticks/0`: 6 in FluxNet's tick
-    loop, which runs a pass on the tick its timer runs out). Its cause is not established.
+  - The scheduler follows the original's rules, tick-exact; no fitted value remains:
+    - a selection countdown per link (12, −3 per link passed, due below the credit; a new
+      link starts at 0), which polls a link every 1st to 5th pass by credit as measured;
+    - a pass starts at the link after the last polled one (L), which is skipped; the first due
+      link is selected, becomes L, and its poll leaves on the next tick;
+    - a pass that reaches the end of the list selects nobody: it forgets L, lifts the
+      post-poll TX block and re-arms the timer; the following pass starts at the head. With one
+      link every poll is followed by one empty pass, which gives the measured 5 extra ticks per
+      poll (formerly a fitted constant);
+    - the pass timer is 6 ticks at a selection and again when the poll leaves, 6 + scale × 10
+      / 512 after an empty pass, and zeroed by any response with F (a UA too), whose pass runs
+      on the next tick, never on the arrival tick; a timer set to v during tick t runs its pass
+      on tick t + v. Single link, scale 0: unanswered every 37 ticks, F at once 32, the decay
+      after data 8 / 14 / 20 / 26 / 32, the first poll 2 ticks after a UA.
+    - _Inferred_ (vector D7): a link that sends a poll of its own (its I-frames right after the
+      station's) becomes L, and a poll already selected for it is dropped.
+    - The master's T1 is kept in the same ticks.
   - Times are ticks (`FluxCore.Dama`; 100 ms from a timer, or driven from outside: the vector
     test runs on a simulated clock); every constant is in that module.
   - `scale` is the port's configured channel-access scale, halved only for a port configured
