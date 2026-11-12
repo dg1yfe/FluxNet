@@ -1,0 +1,4119 @@
+{
+ "schema": "ip-vectors/1-clean",
+ "grades": "measured",
+ "topology": {
+  "A": "gateway G, call N0IPA-1, host IP 44.130.63.1 (the original 2002 gateway with its host adapter)",
+  "B": "station B, call N0IPB-1, 44.130.63.2 (a second original gateway), on AXUDP channel 0 of A",
+  "C": "station C, call N0IPC-1, 44.130.63.3 (test injector), on AXUDP channel 1 of A"
+ },
+ "frames": "AX.25 as on air (address field, control, PID, info), hex, FCS not stored; t_rel in seconds",
+ "vectors": [
+  {
+   "id": "ip.T10_F1",
+   "case": "T10/F1",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "delivered to the host; reply via the learned route, UI",
+   "description": "echo C->H, TTL 64 (delivered to host, reply via learned route)",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c11010000400192b82c823f032c823f0108007000007700017878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500003c01b20000800162072c823f012c823f0300007800007700017878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T10b",
+   "case": "T10b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "TTL 1 to the host IP is delivered (no TTL check/decrement on delivery)",
+   "description": "echo C->H, TTL 1 (delivery must not need/decrement TTL)",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c110200000101d1b72c823f032c823f0108006fff007700027878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500003c01ba0000800161ff2c823f012c823f03000077ff007700027878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T6a",
+   "case": "T6a",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "AX.25 ARP op1 for the host IP answered (op2). SHA = gateway call with SSID byte 0x03 (not the address-field form); THA = garbage bytes",
+   "description": "AX.25 ARP request op1 TPA=H, to QST",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "a2a6a8404040e09c6092a086406303cd000300cc070400019c6092a08640622c823f03000000000000002c823f01"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cd000300cc070400029c6092a08240032c823f01006ce1140002e12c823f03"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T6b",
+   "case": "T6b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "as T6a, request addressed to the gateway call; THA garbage differs per reply",
+   "description": "AX.25 ARP request op1 TPA=H, to N0IPA-1",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cd000300cc070400019c6092a08640622c823f03000000000000002c823f01"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cd000300cc070400029c6092a08240032c823f017c0000000027002c823f03"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T6c",
+   "case": "T6c",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "ARP for another IP: no reply",
+   "description": "AX.25 ARP request op1 TPA=44.130.63.2 (not the host)",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "a2a6a8404040e09c6092a086406303cd000300cc070400019c6092a08640622c823f03000000000000002c823f02"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T6d",
+   "case": "T6d",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "RARP op3 with THA = gateway call answered with op4 (SPA = host IP)",
+   "description": "AX.25 RARP op3, THA = gateway call N0IPA-1",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "a2a6a8404040e09c6092a086406303cd000300cc070400039c6092a08640622c823f039c6092a082406200000000"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cd000300cc070400049c6092a08240032c823f017c0000000027002c823f03"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T11a",
+   "case": "T11a",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "UI to QST accepted",
+   "description": "echo C->H addressed to QST",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "a2a6a8404040e09c6092a086406303cc4500003c11110000400192a82c823f032c823f0108006ff0007700117878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500003c01bf0000800161fa2c823f012c823f03000077f0007700117878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T11b",
+   "case": "T11b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "UI to another call ignored",
+   "description": "echo C->H addressed to another call N0XYZ",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c60b0b2b440e09c6092a086406303cc4500003c11120000400192a72c823f032c823f0108006fef007700127878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T11c",
+   "case": "T11c",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "UI to the gateway call with another SSID ignored",
+   "description": "echo C->H to N0IPA-2 (gateway call, other SSID)",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e49c6092a086406303cc4500003c11130000400192a62c823f032c823f0108006fee007700137878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T11d",
+   "case": "T11d",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "measured",
+   "note": "UI via a digi with the H bit SET accepted; the reply goes back via the digi (path reversed, H clear)",
+   "description": "echo C->H to N0IPA-1 via digi N0DIG-1 with H bit SET (repeated)",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a08640629c6088928e40e303cc4500003c11140000400192a52c823f032c823f0108006fed007700147878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a08240629c6088928e406303cc4500003c01c10000800161f82c823f012c823f03000077ed007700147878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T11e",
+   "case": "T11e",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "measured",
+   "note": "UI via a digi with the H bit CLEAR (not yet repeated) ignored",
+   "description": "echo C->H to N0IPA-1 via digi N0DIG-1 with H bit CLEAR (not yet repeated)",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a08640629c6088928e406303cc4500003c11150000400192a42c823f032c823f0108006fec007700157878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F2",
+   "case": "F2",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "fwd off, 44 destination: dropped, nothing on air",
+   "description": "fwd off: echo C->44.130.63.2 TTL 64 (2002: dropped, nothing on air)",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c12020000400191b62c823f032c823f0208006fff007700027878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F2b",
+   "case": "F2b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "fwd off, non-44 destination (a local IP of the host), learned source: dropped",
+   "description": "fwd off: echo C->192.168.77.1 (A's other local IP, non-44; source learned, not permanent)",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c120300004001ef8f2c823f03c0a84d0108006ffe007700037878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T7a",
+   "case": "T7a",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "44/8 source learned (kind 2, port 1); replies go to the new call",
+   "description": "learning: echo from N0IPD-1 / 44.130.63.4 (inside 44/8) to H",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a088406303cc4500003c13010000400190b72c823f042c823f0108007000007700017878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08840e29c6092a082406303cc4500003c01c50000800161f32c823f012c823f0400007800007700017878787878787878787878787878787878787878787878787878787878787878"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 0.058,
+     "frame_hex": "9c6092a08840e29c6092a082406303cc4500004e01c80000801161ce2c823f012c823f0400890089003a68b480710000000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 0.059,
+     "frame_hex": "9c6092a08840e29c6092a082406303cc4500004e01c900008011bfa6c0a84d012c823f0400890089003ac68c80720000000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 0.059,
+     "frame_hex": "9c6092a08840e29c6092a082406303cc4500004e01ca00008011c1400a00020f2c823f0400890089003ac82680730000000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 1.557,
+     "frame_hex": "9c6092a08840e29c6092a082406303cc4500004e01ce0000801161c82c823f012c823f0400890089003a68a180740010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 1.558,
+     "frame_hex": "9c6092a08840e29c6092a082406303cc4500004e01cf00008011bfa0c0a84d012c823f0400890089003ac67980750010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 1.559,
+     "frame_hex": "9c6092a08840e29c6092a082406303cc4500004e01d000008011c13a0a00020f2c823f0400890089003ac81380760010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 3.058,
+     "frame_hex": "9c6092a08840e29c6092a082406303cc4500004e01d50000801161c12c823f012c823f0400890089003a689d80780010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 3.061,
+     "frame_hex": "9c6092a08840e29c6092a082406303cc4500004e01d600008011bf99c0a84d012c823f0400890089003ac67580790010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 3.061,
+     "frame_hex": "9c6092a08840e29c6092a082406303cc4500004e01d700008011c1330a00020f2c823f0400890089003ac80f807a0010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T7b",
+   "case": "T7b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "non-44 source: entry created as kind 1 'unknown' (with the call), not learned; no reply without a default route",
+   "description": "learning: echo from N0IPE-1 / 10.9.9.9 (outside 44/8) to H",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a08a406303cc4500003c130200004001e92a0a0909092c823f0108006fff007700027878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T1",
+   "case": "T1",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "host->AX.25 UI, PID CC, TTL unchanged, both directions",
+   "description": "A: ping -n 2 -l 32 44.130.63.2",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c01fe0000800161bc2c823f012c823f020800485c040001006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.01,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500003c00e00000800162da2c823f022c823f010000505c040001006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 1.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c02000000800161ba2c823f012c823f020800475c040002006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 1.003,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500003c00e20000800162d82c823f022c823f0100004f5c040002006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    }
+   ],
+   "guest_out": [
+    "Reply from 44.130.63.2: bytes=32 time=24ms TTL=128",
+    "Reply from 44.130.63.2: bytes=32 time=6ms TTL=128",
+    "Packets: Sent = 2, Received = 2, Lost = 0 (0% loss),"
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T1r",
+   "case": "T1r",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "B->A",
+   "description": "B: ping -n 2 -l 32 44.130.63.1",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [],
+   "outputs": [
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500003c00fc0000800162be2c823f022c823f010800485c040001006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.003,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c02050000800161b52c823f012c823f020000505c040001006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.996,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500003c00fe0000800162bc2c823f022c823f010800475c040002006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.999,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c02070000800161b32c823f012c823f0200004f5c040002006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    }
+   ],
+   "guest_out": [
+    "Reply from 44.130.63.1: bytes=32 time=7ms TTL=128",
+    "Reply from 44.130.63.1: bytes=32 time=5ms TTL=128",
+    "Packets: Sent = 2, Received = 2, Lost = 0 (0% loss),"
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T2a",
+   "case": "T2a",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "600 B ping: IP fragments of 252 B (232 B data, offsets 232n)",
+   "description": "A: ping -n 1 -l 600 44.130.63.2 (UI fragmentation)",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000fc02262000800140d42c823f012c823f020800ecfa040003006162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f7071",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.001,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000fc0226201d800140b72c823f012c823f027273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.002,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000a40226003a800160f22c823f012c823f02747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.019,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000fc01092000800141f12c823f022c823f010000f4fa040003006162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f7071",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.02,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000fc0109201d800141d42c823f022c823f017273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.021,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000a40109003a8001620f2c823f022c823f01747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162",
+     "fcs_ok": true
+    }
+   ],
+   "guest_out": [
+    "Reply from 44.130.63.2: bytes=600 time=25ms TTL=128",
+    "Packets: Sent = 1, Received = 1, Lost = 0 (0% loss),"
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T2b",
+   "case": "T2b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "1400 B ping: 7 fragments of 252 B (+36)",
+   "description": "A: ping -n 1 -l 1400 44.130.63.2",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000fc024f2000800140ab2c823f012c823f0208008b91040004006162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f7071",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.001,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000fc024f201d8001408e2c823f012c823f027273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.002,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000fc024f203a800140712c823f012c823f02747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f707172737475",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.003,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000fc024f2057800140542c823f012c823f0276776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f7071727374757677",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.004,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000fc024f2074800140372c823f012c823f026162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.005,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000fc024f20918001401a2c823f012c823f02636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f707172737475767761626364",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.006,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc45000024024f00ae800160d52c823f012c823f0265666768696a6b6c6d6e6f7071727374",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.01,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000fc010d2000800141ed2c823f022c823f0100009391040004006162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f7071",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.011,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000fc010d201d800141d02c823f022c823f017273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.012,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000fc010d203a800141b32c823f022c823f01747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f707172737475",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.012,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000fc010d2057800141962c823f022c823f0176776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f7071727374757677",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.013,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000fc010d2074800141792c823f022c823f016162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.014,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000fc010d20918001415c2c823f022c823f01636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f707172737475767761626364",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.015,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc45000024010d00ae800162172c823f022c823f0165666768696a6b6c6d6e6f7071727374",
+     "fcs_ok": true
+    }
+   ],
+   "guest_out": [
+    "Reply from 44.130.63.2: bytes=1400 time=16ms TTL=128",
+    "Packets: Sent = 1, Received = 1, Lost = 0 (0% loss),"
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T2c_F16",
+   "case": "T2c/F16",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "host path: DF cleared (header checksum valid), TTL unchanged",
+   "description": "A: ping -n 1 -f -l 32 44.130.63.2 (DF on host path)",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c02780000800161422c823f012c823f020800445c040005006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.003,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500003c01150000800162a52c823f022c823f0100004c5c040005006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    }
+   ],
+   "guest_out": [
+    "Reply from 44.130.63.2: bytes=32 time=5ms TTL=128",
+    "Packets: Sent = 1, Received = 1, Lost = 0 (0% loss),"
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T2d",
+   "case": "T2d",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "host path: DF cleared, then fragmented",
+   "description": "A: ping -n 1 -f -l 600 44.130.63.2 (DF + larger than 256)",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000fc029a2000800140602c823f012c823f020800e9fa040006006162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f7071",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.001,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000fc029a201d800140432c823f012c823f027273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.002,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000a4029a003a8001607e2c823f012c823f02747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.005,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000fc01172000800141e32c823f022c823f010000f1fa040006006162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f7071",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.006,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000fc0117201d800141c62c823f022c823f017273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.008,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000a40117003a800162012c823f022c823f01747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162636465666768696a6b6c6d6e6f70717273747576776162",
+     "fcs_ok": true
+    }
+   ],
+   "guest_out": [
+    "Reply from 44.130.63.2: bytes=600 time=9ms TTL=128",
+    "Packets: Sent = 1, Received = 1, Lost = 0 (0% loss),"
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F17",
+   "case": "F17",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "Ethernet broadcast IP from the host: nothing on air",
+   "description": "A: ping -n 1 44.255.255.255 (Ethernet broadcast)",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [],
+   "outputs": [],
+   "guest_out": [
+    "Request timed out.",
+    "Packets: Sent = 1, Received = 0, Lost = 1 (100% loss),"
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F3",
+   "case": "F3",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "forwarded with TTL-1 and a valid checksum; B's replies forwarded back to C",
+   "description": "fwd on: echo C->44.130.63.2 TTL 64 (forward to N0IPB-1 with TTL 63; B's reply forwarded back)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c21010000400182b72c823f032c823f0208007000007700017878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.307,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500003c011b00007f01639d2c823f022c823f0300007800007700017878787878787878787878787878787878787878787878787878787878787878"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 0.601,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500004e011e00007f1163782c823f022c823f0300890089003a691580100000000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 0.602,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500004e011f00007f11c150c0a84d022c823f0300890089003ac6ed80110000000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 0.603,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500004e012000007f11c2eb0a00020f2c823f0300890089003ac88880120000000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 2.088,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500004e012800007f11636e2c823f022c823f0300890089003a690280130010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 2.089,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500004e012900007f11c146c0a84d022c823f0300890089003ac6da80140010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 2.089,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500004e012a00007f11c2e10a00020f2c823f0300890089003ac87580150010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 3.589,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500004e012f00007f1163672c823f022c823f0300890089003a68ff80160010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 3.59,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500004e013000007f11c13fc0a84d022c823f0300890089003ac6d780170010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 3.654,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500004e013100007f11c2da0a00020f2c823f0300890089003ac87280180010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001"
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c210100003f0183b72c823f032c823f0208007000007700017878787878787878787878787878787878787878787878787878787878787878",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.028,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500003c011b00008001629d2c823f022c823f0300007800007700017878787878787878787878787878787878787878787878787878787878787878",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.312,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500004e011e0000801162782c823f022c823f0300890089003a691580100000000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.313,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500004e011f00008011c050c0a84d022c823f0300890089003ac6ed80110000000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.314,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500004e012000008011c1eb0a00020f2c823f0300890089003ac88880120000000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.351,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000dd012400008011bfbec0a84d022c823f010089008900c9c35180888400000000010000000020434b4141414141414141414141414141414141414141414141414141414141410000210001000000000041014e454f202020202020202020202020200c00525400000b0200000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 1.808,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500004e012800008011626e2c823f022c823f0300890089003a690280130010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 1.809,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500004e012900008011c046c0a84d022c823f0300890089003ac6da80140010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 1.81,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500004e012a00008011c1e10a00020f2c823f0300890089003ac87580150010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 3.308,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500004e012f0000801162672c823f022c823f0300890089003a68ff80160010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 3.31,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500004e013000008011c03fc0a84d022c823f0300890089003ac6d780170010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 3.311,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500004e013100008011c1da0a00020f2c823f0300890089003ac87280180010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F3b",
+   "case": "F3b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "TTL 2 forwarded as TTL 1",
+   "description": "fwd on: echo C->44.130.63.2 TTL 2 (forwarded with TTL 1)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c210200000201c0b62c823f032c823f0208006fff007700027878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.281,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500003c013600007f0163822c823f022c823f03000077ff007700027878787878787878787878787878787878787878787878787878787878787878"
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c210200000101c1b62c823f032c823f0208006fff007700027878787878787878787878787878787878787878787878787878787878787878",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.003,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500003c01360000800162822c823f022c823f03000077ff007700027878787878787878787878787878787878787878787878787878787878787878",
+     "fcs_ok": true
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F4",
+   "case": "F4",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "ICMP 11/0: source = host IP, TTL 32, IP ID copied, whole (small) original quoted",
+   "description": "fwd on: UDP C->44.130.63.2 TTL 1 (ICMP 11/0 to C: source H, TTL 32, ID copied, quote)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c220100000111c0a72c823f032c823f020fa0000700280000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc45000058220100002001a19c2c823f012c823f030b00f42f000000004500003c220100000111c0a72c823f032c823f020fa0000700280000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F13",
+   "case": "F13",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "echo request TTL 1 -> 11/0",
+   "description": "fwd on: echo request C->44.130.63.2 TTL 1",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c220200000101c0b62c823f032c823f0208006fff007700027878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc45000058220200002001a19b2c823f012c823f030b00f4ff000000004500003c220200000101c0b62c823f032c823f0208006fff007700027878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F14",
+   "case": "F14",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "ICMP 11/0 with TTL 1: no error about an error",
+   "description": "fwd on: ICMP time-exceeded (11/0) C->44.130.63.2 TTL 1 (no error about an error)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc45000038220300000101c0b92c823f032c823f020b00c0cb0000000071717171717171717171717171717171717171717171717171717171"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F14b",
+   "case": "F14b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "ICMP echo reply (type 0) with TTL 1 triggers 11/0",
+   "description": "fwd on: ICMP echo REPLY (type 0) C->44.130.63.2 TTL 1 (type 0 may trigger an error)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500002c220400000101c0c42c823f032c823f0200006bf40077000172727272727272727272727272727272"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc45000048220400002001a1a92c823f012c823f030b00f4ff000000004500002c220400000101c0c42c823f032c823f0200006bf40077000172727272727272727272727272727272"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F14c",
+   "case": "F14c",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "ICMP 3/1 with TTL 1: no ICMP",
+   "description": "fwd on: ICMP dest-unreachable (3/1) C->44.130.63.2 TTL 1 (error: no ICMP)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc45000038220500000101c0b72c823f032c823f020301c8ca0000000071717171717171717171717171717171717171717171717171717171"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F15",
+   "case": "F15",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "non-first fragment TTL 1: no ICMP",
+   "description": "fwd on: NON-first fragment (off 64, MF 0) C->44.130.63.2 TTL 1 (no ICMP)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc45000044220600080111c0922c823f032c823f020fa0000700300000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F15b",
+   "case": "F15b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "first fragment TTL 1: ICMP 11/0",
+   "description": "fwd on: FIRST fragment (off 0, MF 1) C->44.130.63.2 TTL 1 (control: ICMP expected)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc45000044220720000111a0992c823f032c823f020fa0000700300000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc45000060220700002001a18e2c823f012c823f030b0067970000000045000044220720000111a0992c823f032c823f020fa0000700300000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F15c",
+   "case": "F15c",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "datagram shorter than header+8, TTL 1: no ICMP",
+   "description": "fwd on: short datagram (IP payload 4 B < header+8) C->44.130.63.2 TTL 1 (no ICMP)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc45000018220800000111c0c42c823f032c823f020fa00007"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F4q",
+   "case": "F4q",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "not-run-as-specified",
+   "note": "the 600 B input exceeds the inbound UI limit (300 B info, see N1): no reaction at all",
+   "description": "fwd on: UDP 600 B C->44.130.63.2 TTL 1 (quote length cap 256?)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc45000258220900000111be832c823f032c823f020fa0000702440000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F9",
+   "case": "F9",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "not-run-as-specified",
+   "note": "600 B input dropped on input (N1); see F9c/F9e",
+   "description": "fwd on: UDP 600 B C->44.130.63.2 DF clear TTL 64 (fragments to N0IPB-1, TTL 63)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc450002582301000040117e8b2c823f032c823f020fa0000702440000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F10",
+   "case": "F10",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "not-run-as-specified",
+   "note": "600 B input dropped on input (N1); see F10e",
+   "description": "fwd on: UDP 600 B C->44.130.63.2 DF SET (ICMP 3/4 to C, dropped)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc450002582302400040113e8a2c823f032c823f020fa0000702440000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F10b",
+   "case": "F10b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "DF set, fits: forwarded with DF kept (DF cleared only on the host path)",
+   "description": "fwd on: UDP 100 B C->44.130.63.2 DF set, fits 256 (forwarded; DF kept?)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc45000064230340004011407d2c823f032c823f020fa0000700500000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4041424344454647"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.283,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc45000080013800007f01633c2c823f022c823f030303fbf00000000045000064230340003f11417d2c823f032c823f020fa0000700500000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4041424344454647"
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc45000064230340003f11417d2c823f032c823f020fa0000700500000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4041424344454647",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.004,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc45000080013800008001623c2c823f022c823f030303fbf00000000045000064230340003f11417d2c823f032c823f020fa0000700500000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4041424344454647",
+     "fcs_ok": true
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F5",
+   "case": "F5",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "non-44 destination dropped silently (2002)",
+   "description": "fwd on: UDP C->10.0.0.1 TTL 64 (2002: non-44 dropped silently)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c240100004011e12a2c823f030a0000010fa0000700280000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F5b",
+   "case": "F5b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "non-44 (a local IP of the host), learned source: dropped",
+   "description": "fwd on: echo C->192.168.77.1 (A's other local IP; non-44, source not permanent)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c240200004001dd902c823f03c0a84d0108006fff007700027878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F5c",
+   "case": "F5c",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "non-44, TTL 1: no ICMP (dropped before the TTL test)",
+   "description": "fwd on: UDP C->10.0.0.1 TTL 1 (non-44: no ICMP 11/0 expected in 2002)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c24030000011120292c823f030a0000010fa0000700280000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F1b",
+   "case": "F1b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "host IP still delivered with fwd on",
+   "description": "fwd on: echo C->H (still delivered)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c2404000040017fb52c823f032c823f0108006ffd007700047878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500003c02e70000800160d22c823f012c823f03000077fd007700047878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F18",
+   "case": "F18",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "deviates",
+   "note": "100 TTL-1 datagrams in 0.01 s: 96 ICMP 11/0, no rate limit; the LAST FOUR got no ICMP (cause unknown)",
+   "description": "fwd on: 100 x UDP TTL 1 in 0.01 s (count ICMP 11/0; no rate limit?)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500002c300000000111b2b82c823f032c823f020fa0000700180000000102030405060708090a0b0c0d0e0f"
+    },
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500002c300100000111b2b72c823f032c823f020fa0000700180000000102030405060708090a0b0c0d0e0f"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500004830000000200193ad2c823f012c823f030b00ad00000000004500002c300000000111b2b82c823f032c823f020fa0000700180000000102030405060708090a0b0c0d0e0f"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 0.001,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500004830010000200193ac2c823f012c823f030b00ad00000000004500002c300100000111b2b72c823f032c823f020fa0000700180000000102030405060708090a0b0c0d0e0f"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 0.002,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500004830020000200193ab2c823f012c823f030b00ad00000000004500002c300200000111b2b62c823f032c823f020fa0000700180000000102030405060708090a0b0c0d0e0f"
+    }
+   ],
+   "sent_n": 100,
+   "icmp_11_0": 96,
+   "send_seconds": 0.01,
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.N1a",
+   "case": "N1a",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "measured",
+   "note": "inbound UI with 256 B info accepted; the 256 B reply goes out unfragmented",
+   "description": "inbound UI with 256 B info (IP 256 B echo C->H)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc450001002501000040017df42c823f032c823f01080051e200770001787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc450001000349000080015fac2c823f012c823f03000059e200770001787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.N1b",
+   "case": "N1b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "measured",
+   "note": "inbound UI with 257 B info accepted (reply fragmented 252+25)",
+   "description": "inbound UI with 257 B info (IP 257 B echo C->H)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc450001012502000040017df22c823f032c823f010800d9e00077000278787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc450000fc034b200080013fae2c823f012c823f030000e1e0007700027878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 0.001,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc45000019034b001d800160742c823f012c823f037878787878"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F4q2",
+   "case": "F4q2",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "256 B original TTL 1: 11/0 quoting all 256 B; the 284 B ICMP is fragmented 252+52",
+   "description": "fwd on: UDP, IP 256 B, C->44.130.63.2 TTL 1 (ICMP quote length cap 256?)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc45000100250300000111bce12c823f032c823f020fa0000700ec0000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc450000fc2503200020017df62c823f012c823f030b005f760000000045000100250300000111bce12c823f032c823f020fa0000700ec0000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 0.001,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc450000342503001d20019ea12c823f012c823f03c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F9c",
+   "case": "F9c",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "256 B forwarded unfragmented",
+   "description": "fwd on: UDP, IP 256 B, DF clear, C->44.130.63.2 TTL 64 (re-fragmented to <= 252?)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc450001002504000040117de02c823f032c823f020fa0000700ec0000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.281,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc450000b0013c00007f0163082c823f022c823f0303030a4c0000000045000100250400003f117ee02c823f032c823f020fa0000700ec0000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f7071727374757677"
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc45000100250400003f117ee02c823f032c823f020fa0000700ec0000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.003,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000b0013c0000800162082c823f022c823f0303030a4c0000000045000100250400003f117ee02c823f032c823f020fa0000700ec0000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f7071727374757677",
+     "fcs_ok": true
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F10c",
+   "case": "F10c",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "256 B with DF forwarded (fits 256): no 3/4",
+   "description": "fwd on: UDP, IP 256 B, DF SET, C->44.130.63.2 TTL 64 (ICMP 3/4 to C?)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc450001002505400040113ddf2c823f032c823f020fa0000700ec0000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.282,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc450000b0013e00007f0163062c823f022c823f0303030a4c0000000045000100250540003f113edf2c823f032c823f020fa0000700ec0000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f7071727374757677"
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc45000100250540003f113edf2c823f032c823f020fa0000700ec0000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.003,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000b0013e0000800162062c823f022c823f0303030a4c0000000045000100250540003f113edf2c823f032c823f020fa0000700ec0000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f7071727374757677",
+     "fcs_ok": true
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F10d",
+   "case": "F10d",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "252 B with DF forwarded",
+   "description": "fwd on: UDP, IP 252 B, DF SET, C->44.130.63.2 TTL 64 (fits a fragment: forwarded?)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc450000fc2506400040113de22c823f032c823f020fa0000700e80000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.281,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc450000b0014000007f0163042c823f022c823f0303030a5000000000450000fc250640003f113ee22c823f032c823f020fa0000700e80000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f7071727374757677"
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000fc250640003f113ee22c823f032c823f020fa0000700e80000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.003,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000b001400000800162042c823f022c823f0303030a5000000000450000fc250640003f113ee22c823f032c823f020fa0000700e80000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f7071727374757677",
+     "fcs_ok": true
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F9d",
+   "case": "F9d",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "fragments forwarded as fragments, no reassembly, TTL-1",
+   "description": "fwd on: two IP fragments (MF/off 0 + off 232) C->44.130.63.2 (forwarded as fragments, no reassembly)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc450000fc2507200040115de12c823f032c823f020fa0000700e80000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf"
+    },
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c2507001d40117e842c823f032c823f02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.343,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc450000b0014200007f0163022c823f022c823f0303030a500000000045000124250700003f117eb92c823f032c823f020fa0000700e80000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f7071727374757677"
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000fc250720003f115ee12c823f032c823f020fa0000700e80000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.001,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c2507001d3f117f842c823f032c823f02000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f2021222324252627",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.004,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000b001420000800162022c823f022c823f0303030a500000000045000124250700003f117eb92c823f032c823f020fa0000700e80000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f7071727374757677",
+     "fcs_ok": true
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F4q3",
+   "case": "F4q3",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "300 B original TTL 1: quote capped at 256 B (ICMP 284 B, fragmented)",
+   "description": "fwd on: UDP, IP 300 B, C->44.130.63.2 TTL 1 (ICMP quote cap 256?)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500012c270100000111bab72c823f032c823f020fa0000701180000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc450000fc2701200020017bf82c823f012c823f030b005f4a000000004500012c270100000111bab72c823f032c823f020fa0000701180000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 0.001,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc450000342701001d20019ca32c823f012c823f03c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F9e",
+   "case": "F9e",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "300 B DF clear: forwarded as fragments 252+68",
+   "description": "fwd on: UDP, IP 300 B, DF clear, C->44.130.63.2 TTL 64 (fragmented to 252 + rest)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500012c2702000040117bb62c823f032c823f020fa0000701180000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.282,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc450000b0014400007f0163002c823f022c823f0303030a20000000004500012c270200003f117cb62c823f032c823f020fa0000701180000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f7071727374757677"
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000fc270220003f115ce62c823f032c823f020fa0000701180000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedf",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.001,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000442702001d3f117d812c823f032c823f02e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.004,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000b001440000800162002c823f022c823f0303030a20000000004500012c270200003f117cb62c823f032c823f020fa0000701180000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f7071727374757677",
+     "fcs_ok": true
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F10e",
+   "case": "F10e",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "300 B DF set: ICMP 3/4 (source host IP, TTL 32, ID copied, 256 B quote), dropped",
+   "description": "fwd on: UDP, IP 300 B, DF SET, C->44.130.63.2 TTL 64 (ICMP 3/4 to C, dropped)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": null
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500012c2703400040113bb52c823f032c823f020fa0000701180000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc450000fc2703200020017bf62c823f012c823f0303046746000000004500012c270340003f113cb52c823f032c823f020fa0000701180000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3"
+    },
+    {
+     "link": "A>C",
+     "t_rel": 0.001,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc450000342703001d20019ca12c823f012c823f03c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F7a",
+   "case": "F7a",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "queued without route/default; sent when the default appeared (+19.1 s)",
+   "description": "fwd on, no default: echo C->44.9.9.7 at t0; default route via N0IPB-1 set at t0+25 s",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": "none, then N0IPB-1 DG at +19 s"
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c280100004001b22b2c823f032c09090708007000007700017878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c280100003f01b32b2c823f032c09090708007000007700017878787878787878787878787878787878787878787878787878787878787878",
+     "fcs_ok": true
+    }
+   ],
+   "t_default_set": 24.5,
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T7c",
+   "case": "T7c",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "reply to the non-44 source goes to the DEFAULT route, not to the call it came from",
+   "description": "default via N0IPB-1: echo from N0IPE-1 / 10.9.9.9 to H (reply goes to default, not N0IPE-1?)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": "N0IPB-1 DG"
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a08a406303cc4500003c130300004001e9290a0909092c823f0108006ffe007700037878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c037200008001b8ba2c823f010a090909000077fe007700037878787878787878787878787878787878787878787878787878787878787878",
+     "fcs_ok": true
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T8",
+   "case": "T8",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "unrouted 44 destination from the host goes to the default route's call",
+   "description": "default via N0IPB-1: A pings unrouted 44.130.63.77 (static ARP)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": "N0IPB-1 DG"
+   },
+   "inputs": [],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c038c000080015fe32c823f012c823f4d0800415c040008006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.277,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500004e038f000080115fbe2c823f012c823f4d00890089003a683f809d0000000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.278,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500004e039000008011bd96c0a84d012c823f4d00890089003ac617809e0000000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.279,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500004e039100008011bf300a00020f2c823f4d00890089003ac7b1809f0000000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.493,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc450000fc0395200080119d2ec0a84d012c823f020089008901118e24801c8400000000010000000020434b414141414141414141414141414141414141414141414141414141414141000021000100000000009b064e454f202020202020202020202020000400574f524b47524f55502020202020200084004e454f202020202020202020202020200400574f524b47524f55502020202020201e8400574f524b47524f55502020202020201d040001025f5f4d5342524f5753455f5f02018400525400000a020000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.493,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003d0395001d8011bdd0c0a84d012c823f020000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 1.775,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500004e039c000080115fb12c823f012c823f4d00890089003a682c80a00010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 1.776,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500004e039d00008011bd89c0a84d012c823f4d00890089003ac60480a10010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 1.777,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500004e039e00008011bf230a00020f2c823f4d00890089003ac79e80a20010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 3.275,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500004e03a3000080115faa2c823f012c823f4d00890089003a682980a30010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 3.276,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500004e03a400008011bd82c0a84d012c823f4d00890089003ac60180a40010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 3.277,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500004e03a500008011bf1c0a00020f2c823f4d00890089003ac79b80a50010000100000000000020434b4141414141414141414141414141414141414141414141414141414141410000210001",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 5.401,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c03ac000080015fc32c823f012c823f4d0800405c040009006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    }
+   ],
+   "guest_out": [
+    "Request timed out.",
+    "Request timed out.",
+    "Packets: Sent = 2, Received = 0, Lost = 2 (100% loss),"
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F8",
+   "case": "F8",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "default route via the sender: sent back to the sender (no loop guard), TTL-1",
+   "description": "fwd on, default route via N0IPC-1 (C): echo C->44.9.9.6 (sent back to C, no loop guard)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": "N0IPC-1 DG via port 1"
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c290100004001b12c2c823f032c09090608007000007700017878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500003c290100003f01b22c2c823f032c09090608007000007700017878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F8b",
+   "case": "F8b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "TTL 2 sent back as TTL 1",
+   "description": "default via C: echo C->44.9.9.6 TTL 2 (back to C with TTL 1)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": "N0IPC-1 DG via port 1"
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c290200000201ef2b2c823f032c09090608006fff007700027878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500003c290200000101f02b2c823f032c09090608006fff007700027878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F7b",
+   "case": "F7b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "invalid",
+   "note": "a default route (via C) was still active: the datagram went straight back to C",
+   "description": "fwd on, no default: echo C->44.9.9.8 at t0; nothing for 70 s; default via N0IPB-1 set at t0+90 s",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": "N0IPC-1 DG via port 1"
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c2a0100004001b02a2c823f032c09090808007000007700017878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500003c2a0100003f01b12a2c823f032c09090808007000007700017878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "t_default_set": 89.8,
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F7b2",
+   "case": "F7b2",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "aged out: not sent when the default appeared; no ICMP",
+   "description": "fwd on, default cleared (empty call): echo C->44.9.9.9 at t0; default via N0IPB-1 set at t0+90 s (aged out after 59 s?)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": "none, then N0IPB-1 DG at ~+84 s"
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c2b0100004001af292c823f032c09090908007000007700017878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [],
+   "t_default_set": 89.6,
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F7c",
+   "case": "F7c",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "still queued at +41.1 s",
+   "description": "fwd on, no default: echo C->44.9.9.10 at t0; default via N0IPB-1 set at t0+46.5 s",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": "none, then N0IPB-1 DG at ~+41 s"
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c2c0100004001ae282c823f032c09090a08007000007700017878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c2c0100003f01af282c823f032c09090a08007000007700017878787878787878787878787878787878787878787878787878787878787878",
+     "fcs_ok": true
+    }
+   ],
+   "t_default_set": 46.5,
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F7d",
+   "case": "F7d",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "still queued at +57.1 s",
+   "description": "fwd on, no default: echo C->44.9.9.11 at t0; default via N0IPB-1 set at t0+62.6 s",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": "none, then N0IPB-1 DG at ~+57 s"
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c2d0100004001ad272c823f032c09090b08007000007700017878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c2d0100003f01ae272c823f032c09090b08007000007700017878787878787878787878787878787878787878787878787878787878787878",
+     "fcs_ok": true
+    }
+   ],
+   "t_default_set": 62.6,
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F7e",
+   "case": "F7e",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "gone by ~+65 s (lifetime 57.1 < L <= ~65 s; spec 59 s)",
+   "description": "fwd on, no default: echo C->44.9.9.12 at t0; default via N0IPB-1 set at t0+71.0 s",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": "none, then N0IPB-1 DG at ~+65 s"
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c2e0100004001ac262c823f032c09090c08007000007700017878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [],
+   "t_default_set": 71.0,
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F7f",
+   "case": "F7f",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "gone",
+   "description": "fwd on, no default: echo C->44.9.9.13 at t0; default via N0IPB-1 set at t0+78.6 s",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 learned N0IPC-1 port 1"
+    ],
+    "default": "none, then N0IPB-1 DG at ~+73 s"
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c2f0100004001ab252c823f032c09090d08007000007700017878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [],
+   "t_default_set": 78.6,
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F6",
+   "case": "F6",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "fwd off, PERMANENT source, non-44 destination: delivered to the host (XP answers)",
+   "description": "fwd OFF, C's route PERMANENT: echo C->192.168.77.1 (non-44; deliver to host?)",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 DG PERMANENT N0IPC-1 port 1"
+    ],
+    "default": "N0IPB-1 DG"
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c310100004001d0912c823f03c0a84d0108007000007700017878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500003c042000008001bd72c0a84d012c823f0300007800007700017878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F6b",
+   "case": "F6b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "fwd off, permanent source, 44 destination: not forwarded (handed to the host, which drops it)",
+   "description": "fwd OFF, C permanent: echo C->44.130.63.2 (deliver to A's host instead of drop?)",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 DG PERMANENT N0IPC-1 port 1"
+    ],
+    "default": "N0IPB-1 DG"
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c31020000400172b62c823f032c823f0208006fff007700027878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F6c",
+   "case": "F6c",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "as F6, another local IP of the host",
+   "description": "fwd OFF, C permanent: echo C->10.0.2.15 (A's user-net IP)",
+   "state": {
+    "fwd": false,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 DG PERMANENT N0IPC-1 port 1"
+    ],
+    "default": "N0IPB-1 DG"
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c310300004001d22a2c823f030a00020f08006ffe007700037878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500003c042200008001bf0b0a00020f2c823f03000077fe007700037878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F6d",
+   "case": "F6d",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "fwd on, permanent source, non-44: delivered to the host",
+   "description": "fwd ON, C permanent: echo C->192.168.77.1 (non-44: row 5 -> host)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 DG PERMANENT N0IPC-1 port 1"
+    ],
+    "default": "N0IPB-1 DG"
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c310400004001d08e2c823f03c0a84d0108006ffd007700047878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500003c042400008001bd6ec0a84d012c823f03000077fd007700047878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F6e",
+   "case": "F6e",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "fwd on, permanent source, 44: forwarded",
+   "description": "fwd ON, C permanent: echo C->44.130.63.2 (44: forwarded as before)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 DG permanent N0IPB-1",
+     ".3 DG PERMANENT N0IPC-1 port 1"
+    ],
+    "default": "N0IPB-1 DG"
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500003c31050000400172b32c823f032c823f0208006ffc007700057878787878787878787878787878787878787878787878787878787878787878"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.29,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc4500003c014e00007f01636a2c823f022c823f03000077fc007700057878787878787878787878787878787878787878787878787878787878787878"
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c310500003f0173b32c823f032c823f0208006ffc007700057878787878787878787878787878787878787878787878787878787878787878",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.012,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500003c014e00008001626a2c823f022c823f03000077fc007700057878787878787878787878787878787878787878787878787878787878787878",
+     "fcs_ok": true
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T4",
+   "case": "T4",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "VC route, 'Send UDP in VC' off: ICMP goes UI",
+   "description": "routes VC both ways, Send-UDP-in-VC off: A ping -n 2 44.130.63.2 (ICMP should go UI)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 VC permanent N0IPB-1",
+     ".3 DG permanent N0IPC-1 port 1"
+    ],
+    "default": "N0IPB-1 DG",
+    "routes_B": [
+     ".1 VC permanent N0IPA-1"
+    ]
+   },
+   "inputs": [],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c0444000080015f762c823f012c823f0208003f5c04000a006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.01,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500003c01520000800162682c823f022c823f010000475c04000a006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.998,
+     "frame_hex": "9c6092a08440e29c6092a082406303cc4500003c0446000080015f742c823f012c823f0208003e5c04000b006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 1.003,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500003c01540000800162662c823f022c823f010000465c04000b006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    }
+   ],
+   "guest_out": [
+    "Reply from 44.130.63.2: bytes=32 time=21ms TTL=128",
+    "Reply from 44.130.63.2: bytes=32 time=6ms TTL=128",
+    "Packets: Sent = 2, Received = 2, Lost = 0 (0% loss),"
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T3",
+   "case": "T3",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "TCP on a VC route: SABM/UA on demand, I-frames PID CC, datagrams > 256 B as PID 08 segments",
+   "description": "routes VC: A 'net view \\\\44.130.63.2' (TCP 139 over a connected link)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 VC permanent N0IPB-1",
+     ".3 DG permanent N0IPC-1 port 1"
+    ],
+    "default": "N0IPB-1 DG",
+    "routes_B": [
+     ".1 VC permanent N0IPA-1"
+    ]
+   },
+   "inputs": [],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a08240633f",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.009,
+     "frame_hex": "9c6092a08240629c6092a08440e373",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.032,
+     "frame_hex": "9c6092a08440e29c6092a082406300cc45000030045c000080065f652c823f012c823f02041701bdfab897820000000070024000d4080000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.033,
+     "frame_hex": "9c6092a08440e29c6092a082406302cc45000030045d000080065f642c823f012c823f020418008b2039eab500000000700240005c860000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.036,
+     "frame_hex": "9c6092a08240629c6092a08440e341",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.037,
+     "frame_hex": "9c6092a08440e29c6092a082406304cc45000030045e00008006bd3cc0a84d012c823f020419008bfbb67d2e00000000700240004c680000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.038,
+     "frame_hex": "9c6092a08440e29c6092a082406306cc45000030045f00008006bed60a00020f2c823f02041a008b91e4c73800000000700240006dca0000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.048,
+     "frame_hex": "9c6092a08240629c6092a08440e381",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.063,
+     "frame_hex": "9c6092a08440e29c6092a082406308cc45000070046500008006bcf5c0a84d012c823f020419008bfbb67d2f7bd340ff501844707fd600008100004420434b4644454e45434644454646434647414141414141414141414141414141410020454f45464550434143414341434143414341434143414341434143414341414100",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.065,
+     "frame_hex": "9c6092a08240629c6092a08440e3a1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.066,
+     "frame_hex": "9c6092a08240e29c6092a0844063a0cc4500003001580000800662692c823f022c823f0101bd0417c58f0837fab897837012447001c10000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.067,
+     "frame_hex": "9c6092a08240e29c6092a0844063a2cc45000030015a0000800662672c823f022c823f01008b0418eb1f83b72039eab670124470e92d0000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.068,
+     "frame_hex": "9c6092a08440629c6092a08240e341",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.078,
+     "frame_hex": "9c6092a08440e29c6092a08240634acc450000280468000080065f612c823f012c823f02041701bdfab89783c58f0838501044702e850000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.079,
+     "frame_hex": "9c6092a08440e29c6092a08240634ccc45000028046900008006bd39c0a84d012c823f020419008bfbb67d777bd341055010446bb7900000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.08,
+     "frame_hex": "9c6092a08440e29c6092a08240634ecc45000028046a000080065f5f2c823f012c823f020418008b2039eab62039eab650040000be560000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.081,
+     "frame_hex": "9c6092a08240629c6092a08440e3e1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.083,
+     "frame_hex": "9c6092a08240629c6092a08440e301",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.094,
+     "frame_hex": "9c6092a08440e29c6092a082406340cc45000028046e00008006bd34c0a84d012c823f020419008bfbb67d777bd3410550140000fbf70000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.096,
+     "frame_hex": "9c6092a08240629c6092a08440e321",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.22,
+     "frame_hex": "9c6092a08440e29c6092a082406342cc450000b1046f000080065ed12c823f012c823f02041701bdfab89783c58f08385018447065bd000000000085ff534d4272000000001853c80000000000000000000000000000fffe00000000006200025043204e4554574f524b2050524f4752414d20312e3000024c414e4d414e312e30000257696e646f777320666f7220576f726b67726f75707320332e316100024c4d312e325830303200024c414e4d414e322e3100024e54204c4d20302e313200",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.221,
+     "frame_hex": "9c6092a08240629c6092a08440e341",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.243,
+     "frame_hex": "9c6092a08240e29c6092a084406344cc45000081016600008006620a2c823f022c823f0101bd0417c58f0838fab8980c501843e7b4c0000000000055ff534d4272000000009853c80000000000000000000000000000fffe00000000110500030a000100041100000000010000000000fde30080da2cffd83d72dd01c4ff001000502948aee32cf347982a78af709320d3",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.244,
+     "frame_hex": "9c6092a08440629c6092a08240e361",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.266,
+     "frame_hex": "9c6092a08440e29c6092a082406364cc450000f60473000080065e882c823f012c823f02041701bdfab8980cc58f08915018441743f90000000000caff534d4273000000001807c80000000000000000000000000000fffe000010000cff00ca0004110a00000000000000280000000000d40000a08f004e544c4d5353500001000000078208a2000000000000000000000000000000000501280a0000000f00570069006e0064006f0077007300200032003000300032002000530065007200760069006300650020005000610063006b0020003300200032003600300030000000570069006e0064006f007700730020003200300030003200200035002e00310000000000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.268,
+     "frame_hex": "9c6092a08240629c6092a08440e361",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.291,
+     "frame_hex": "9c6092a08240e29c6092a0844063660881cc4500011301690000800661752c823f022c823f0101bd0417c58f0891fab898da5018431933c60000000000e7ff534d4273160000c09807c80000000000000000000000000000fffe0008100004ff00e70000007200bc004e544c4d5353500002000000060006003800000005828aa28d342f81c5d397530000000000000000340034003e0000000501",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.291,
+     "frame_hex": "9c6092a08240e29c6092a0844063680800280a0000000f4e0045004f00020006004e0045004f00010006004e0045004f00040006006e0065006f00030006006e0065006f0006000400010000000000000000570069006e0064006f0077007300200035002e0031000000570069006e0064006f00770073002000320030003000300020004c0041004e0020004d0061006e00610067006500720000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.292,
+     "frame_hex": "9c6092a08440629c6092a08240e3a1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.313,
+     "frame_hex": "9c6092a08440e29c6092a0824063a60881cc450001620476000080065e192c823f012c823f02041701bdfab898dac58f097c5018432c4834000000000136ff534d4273000000001807c80000000000000000000000000000fffe000820000cff00360104110a00000000000000940000000000d40000a0fb004e544c4d53535000030000001800180064000000180018007c0000000600060048000000100010004e000000060006005e0000000000000094000000058288a20501280a0000000f4e00",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.314,
+     "frame_hex": "9c6092a08240629c6092a08440e381",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.438,
+     "frame_hex": "9c6092a08440e29c6092a0824063a8080045004f0061006e0064006500720073006f006e004e0045004f00f18f77214fed674e0000000000000000000000000000000036021b8bc6d67fd935f6a274b354bc7bfddbf353d6c36c8600570069006e0064006f0077007300200032003000300032002000530065007200760069006300650020005000610063006b0020003300200032003600300030000000570069006e0064006f007700730020003200300030003200200035002e00310000000000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.439,
+     "frame_hex": "9c6092a08240629c6092a08440e3a1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.462,
+     "frame_hex": "9c6092a08240e29c6092a0844063aacc4500004f016e0000800662342c823f022c823f0101bd0417c58f097cfab89a14501841df8483000000000023ff534d42736d0000c09807c80000000000000000000000000000fffe00082000000000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.463,
+     "frame_hex": "9c6092a08440629c6092a08240e3c1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.656,
+     "frame_hex": "9c6092a08440e29c6092a0824063cacc45000028047f000080065f4a2c823f012c823f02041701bdfab89a14c58f09a3501043052bf40000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.658,
+     "frame_hex": "9c6092a08240629c6092a08440e3c1",
+     "fcs_ok": true
+    }
+   ],
+   "guest_out": [
+    "System error 5 has occurred.",
+    "rc=2  1:36:22,07"
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T3-idle",
+   "case": "T3-idle",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "measured",
+   "note": "idle link: RR polls every ~70 s; DISC ~180 s after the last data (sent by the passive side B here)",
+   "description": "VC link after T3: frames until teardown (t relative to the last T3 frame)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": false,
+    "routes_A": [
+     ".2 VC permanent N0IPB-1",
+     ".3 DG permanent N0IPC-1 port 1"
+    ],
+    "default": "N0IPB-1 DG",
+    "routes_B": [
+     ".1 VC permanent N0IPA-1"
+    ]
+   },
+   "inputs": [],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a0824063cccc450000280483000080065f462c823f012c823f02041701bdfab89a14c58f09a3501143052bf30000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.001,
+     "frame_hex": "9c6092a08240629c6092a08440e3e1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.009,
+     "frame_hex": "9c6092a08240e29c6092a0844063eccc4500002801720000800662572c823f022c823f0101bd0417c58f09a3fab89a15501141df2d180000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.01,
+     "frame_hex": "9c6092a08440629c6092a08240e3e1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.015,
+     "frame_hex": "9c6092a08440e29c6092a0824063eecc450000280486000080065f432c823f012c823f02041701bdfab89a15c58f09a4501043052bf20000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.016,
+     "frame_hex": "9c6092a08240629c6092a08440e301",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 69.704,
+     "frame_hex": "9c6092a08440e29c6092a0824063f1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 69.706,
+     "frame_hex": "9c6092a08240629c6092a08440e311",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 139.506,
+     "frame_hex": "9c6092a08440e29c6092a0824063f1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 139.508,
+     "frame_hex": "9c6092a08240629c6092a08440e311",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 180.384,
+     "frame_hex": "9c6092a08240e29c6092a084406353",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 180.385,
+     "frame_hex": "9c6092a08440629c6092a08240e373",
+     "fcs_ok": true
+    }
+   ],
+   "rel": [
+    11.2,
+    11.2,
+    11.2,
+    11.2,
+    11.2,
+    11.2,
+    80.9,
+    80.9,
+    150.7,
+    150.7,
+    191.6,
+    191.6
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T4b",
+   "case": "T4b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "'Send UDP in VC' on: ICMP over the link (B, switch off, answers UI)",
+   "description": "A Send-UDP-in-VC ON, route VC: A ping -n 2 44.130.63.2 (ICMP over the link?)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": true,
+    "routes_A": [
+     ".2 VC permanent N0IPB-1",
+     ".3 DG permanent N0IPC-1 port 1"
+    ],
+    "default": "N0IPB-1 DG",
+    "routes_B": [
+     ".1 VC permanent N0IPA-1"
+    ]
+   },
+   "inputs": [],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a08240633f",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.008,
+     "frame_hex": "9c6092a08240629c6092a08440e373",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.031,
+     "frame_hex": "9c6092a08440e29c6092a082406300cc4500003c04ad000080015f0d2c823f012c823f0208003d5c04000c006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.032,
+     "frame_hex": "9c6092a08240629c6092a08440e321",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.035,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500003c017a0000800162402c823f022c823f010000455c04000c006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.999,
+     "frame_hex": "9c6092a08440e29c6092a082406302cc4500003c04b0000080015f0a2c823f012c823f0208003c5c04000d006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 1.001,
+     "frame_hex": "9c6092a08240629c6092a08440e341",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 1.004,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc4500003c017d00008001623d2c823f022c823f010000445c04000d006162636465666768696a6b6c6d6e6f7071727374757677616263646566676869",
+     "fcs_ok": true
+    }
+   ],
+   "guest_out": [
+    "Reply from 44.130.63.2: bytes=32 time=47ms TTL=128",
+    "Reply from 44.130.63.2: bytes=32 time=20ms TTL=128",
+    "Packets: Sent = 2, Received = 2, Lost = 0 (0% loss),"
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.F11",
+   "case": "F11",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "forwarded 300 B UDP over the VC link as PID 08 segments (152+151)",
+   "description": "fwd on, UDP-in-VC on, B route VC: UDP IP 300 B C->44.130.63.2 (VC link, PID 08 segments?)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": true,
+    "routes_A": [
+     ".2 VC permanent N0IPB-1",
+     ".3 DG permanent N0IPC-1 port 1"
+    ],
+    "default": "N0IPB-1 DG",
+    "routes_B": [
+     ".1 VC permanent N0IPA-1"
+    ]
+   },
+   "inputs": [
+    {
+     "link": "C>A",
+     "frame_hex": "9c6092a08240e29c6092a086406303cc4500012c32010000401170b72c823f032c823f020fa0000701180000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f"
+    }
+   ],
+   "outputs": [
+    {
+     "link": "A>C",
+     "t_rel": 0.286,
+     "frame_hex": "9c6092a08640e29c6092a082406303cc450000b0018000007f0162c42c823f022c823f0303030a20000000004500012c320100003f1171b72c823f032c823f020fa0000701180000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f7071727374757677"
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a0824063040881cc4500012c320100003f1171b72c823f032c823f020fa0000701180000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70717273747576777879",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.001,
+     "frame_hex": "9c6092a08440e29c6092a08240630608007a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.002,
+     "frame_hex": "9c6092a08240629c6092a08440e381",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.006,
+     "frame_hex": "9c6092a08240e29c6092a084406303cc450000b001800000800161c42c823f022c823f0303030a20000000004500012c320100003f1171b72c823f032c823f020fa0000701180000000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f7071727374757677",
+     "fcs_ok": true
+    }
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T5",
+   "case": "T5",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "invalid",
+   "note": "ran on the link left over from T4b (VJ is set at link creation): no VJ",
+   "description": "routes VC+TCP compression (VJ) both ways: A 'net view \\\\44.130.63.2'",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": true,
+    "routes_A": [
+     ".2 VJ permanent N0IPB-1",
+     ".3 DG permanent N0IPC-1 port 1"
+    ],
+    "default": "N0IPB-1 DG",
+    "routes_B": [
+     ".1 VJ permanent N0IPA-1"
+    ]
+   },
+   "inputs": [],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a082406308cc450000300519000080065ea82c823f012c823f02041f01bdeaaa131c000000007002400068750000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.001,
+     "frame_hex": "9c6092a08440e29c6092a08240630acc45000030051a000080065ea72c823f012c823f020420008b5ec8de4800000000700240002a5c0000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.002,
+     "frame_hex": "9c6092a08440e29c6092a08240630ccc45000030051b00008006bc7fc0a84d012c823f020421008bffcda3b6000000007002400021c10000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.002,
+     "frame_hex": "9c6092a08240629c6092a08440e3c1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.003,
+     "frame_hex": "9c6092a08440e29c6092a08240630ecc45000030051c00008006be190a00020f2c823f020422008bf820d70d0000000070024000f7b00000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.003,
+     "frame_hex": "9c6092a08240629c6092a08440e3e1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.004,
+     "frame_hex": "9c6092a08240629c6092a08440e301",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.016,
+     "frame_hex": "9c6092a08440e29c6092a082406300cc45000070052100008006bc39c0a84d012c823f020421008bffcda3b7e4218d8850184470a05700008100004420434b4644454e45434644454646434647414141414141414141414141414141410020454f45464550434143414341434143414341434143414341434143414341414100",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.017,
+     "frame_hex": "9c6092a08240629c6092a08440e321",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.018,
+     "frame_hex": "9c6092a08240e29c6092a084406320cc45000030018600008006623b2c823f022c823f0101bd041f37747442eaaa131d70124470b83d0000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.021,
+     "frame_hex": "9c6092a08440629c6092a08240e321",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.022,
+     "frame_hex": "9c6092a08240e29c6092a084406322cc45000030018700008006623a2c823f022c823f01008b04208ba1459f5ec8de4970124470549a0000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.024,
+     "frame_hex": "9c6092a08440629c6092a08240e341",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.031,
+     "frame_hex": "9c6092a08440e29c6092a082406342cc45000028052300008006bc7fc0a84d012c823f020421008bffcda3ffe4218d8e5010446bd8110000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.031,
+     "frame_hex": "9c6092a08440e29c6092a082406344cc45000028052400008006bc7ec0a84d012c823f020421008bffcda3ffe4218d8e5011446bd8100000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.032,
+     "frame_hex": "9c6092a08440e29c6092a082406346cc450000280527000080065ea22c823f012c823f02041f01bdeaaa131d3774744350104470e5010000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.033,
+     "frame_hex": "9c6092a08240629c6092a08440e361",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.033,
+     "frame_hex": "9c6092a08440e29c6092a082406348cc450000280528000080065ea12c823f012c823f020420008b5ec8de495ec8de49500400005a0a0000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.034,
+     "frame_hex": "9c6092a08240629c6092a08440e3a1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.046,
+     "frame_hex": "9c6092a08440e29c6092a08240634acc450000b1052d000080065e132c823f012c823f02041f01bdeaaa131d37747443501844701c3a000000000085ff534d4272000000001853c80000000000000000000000000000fffe00000000006200025043204e4554574f524b2050524f4752414d20312e3000024c414e4d414e312e30000257696e646f777320666f7220576f726b67726f75707320332e316100024c4d312e325830303200024c414e4d414e322e3100024e54204c4d20302e313200",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.047,
+     "frame_hex": "9c6092a08240629c6092a08440e3c1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.055,
+     "frame_hex": "9c6092a08240e29c6092a0844063c4cc4500008101930000800661dd2c823f022c823f0101bd041f37747443eaaa13a6501843e73d25000000000055ff534d4272000000009853c80000000000000000000000000000fffe00000000110500030a000100041100000000010000000000fde30080367bd0a23e72dd01c4ff001000502948aee32cf347982a78af709320d3",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.056,
+     "frame_hex": "9c6092a08440629c6092a08240e361",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.078,
+     "frame_hex": "9c6092a08440e29c6092a08240636ccc450000f60530000080065dcb2c823f012c823f02041f01bdeaaa13a63774749c50184417fa750000000000caff534d4273000000001807c80000000000000000000000000000fffe000010000cff00ca0004110a00000000000000280000000000d40000a08f004e544c4d5353500001000000078208a2000000000000000000000000000000000501280a0000000f00570069006e0064006f0077007300200032003000300032002000530065007200760069006300650020005000610063006b0020003300200032003600300030000000570069006e0064006f007700730020003200300030003200200035002e00310000000000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.08,
+     "frame_hex": "9c6092a08240629c6092a08440e3e1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.086,
+     "frame_hex": "9c6092a08240e29c6092a0844063e60881cc4500011301960000800661482c823f022c823f0101bd041f3774749ceaaa147450184319c65c0000000000e7ff534d4273160000c09807c80000000000000000000000000000fffe0008100004ff00e70000007200bc004e544c4d5353500002000000060006003800000005828aa2ba2b675094df49a50000000000000000340034003e0000000501",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.087,
+     "frame_hex": "9c6092a08240e29c6092a0844063e80800280a0000000f4e0045004f00020006004e0045004f00010006004e0045004f00040006006e0065006f00030006006e0065006f0006000400010000000000000000570069006e0064006f0077007300200035002e0031000000570069006e0064006f00770073002000320030003000300020004c0041004e0020004d0061006e00610067006500720000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.088,
+     "frame_hex": "9c6092a08440629c6092a08240e3a1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.219,
+     "frame_hex": "9c6092a08440e29c6092a0824063ae0881cc450001620533000080065d5c2c823f012c823f02041f01bdeaaa1474377475875018432c31f4000000000136ff534d4273000000001807c80000000000000000000000000000fffe000820000cff00360104110a00000000000000940000000000d40000a0fb004e544c4d53535000030000001800180064000000180018007c0000000600060048000000100010004e000000060006005e0000000000000094000000058288a20501280a0000000f4e00",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.22,
+     "frame_hex": "9c6092a08440e29c6092a0824063a0080045004f0061006e0064006500720073006f006e004e0045004f001a5639a5720b881400000000000000000000000000000000927b57a9703725750f751141c4040849c9719265693f71a500570069006e0064006f0077007300200032003000300032002000530065007200760069006300650020005000610063006b0020003300200032003600300030000000570069006e0064006f007700730020003200300030003200200035002e00310000000000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.221,
+     "frame_hex": "9c6092a08240629c6092a08440e321",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.227,
+     "frame_hex": "9c6092a08240e29c6092a08440632acc4500004f019a0000800662082c823f022c823f0101bd041f37747587eaaa15ae501841df3b00000000000023ff534d42736d0000c09807c80000000000000000000000000000fffe00082000000000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.228,
+     "frame_hex": "9c6092a08440629c6092a08240e3c1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.437,
+     "frame_hex": "9c6092a08440e29c6092a0824063c2cc45000028053b000080065e8e2c823f012c823f02041f01bdeaaa15ae377475ae50104305e2700000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.438,
+     "frame_hex": "9c6092a08240629c6092a08440e341",
+     "fcs_ok": true
+    }
+   ],
+   "guest_out": [
+    "System error 5 has occurred.",
+    "rc=2  1:41:59,45"
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T13",
+   "case": "T13",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "measured",
+   "note": "11 SABMs, gaps 4.1..12.5 s growing ~x1.13, then silence; no ICMP to the host",
+   "description": "VC route 44.130.63.66 via N0NONE-1 (no such station): A pings once; SABM retries/timing",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": true,
+    "routes_A": [
+     "44.130.63.66 VC permanent N0NONE-1 (no such station)"
+    ],
+    "default": "N0IPB-1 DG",
+    "routes_B": [
+     ".1 VC permanent N0IPA-1"
+    ]
+   },
+   "inputs": [],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0NONE-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c609c9e9c8ae29c6092a08240633f",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0NONE-1 (lab)",
+     "t_rel": 4.091,
+     "frame_hex": "9c609c9e9c8ae29c6092a08240633f",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0NONE-1 (lab)",
+     "t_rel": 8.795,
+     "frame_hex": "9c609c9e9c8ae29c6092a08240633f",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0NONE-1 (lab)",
+     "t_rel": 14.092,
+     "frame_hex": "9c609c9e9c8ae29c6092a08240633f",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0NONE-1 (lab)",
+     "t_rel": 20.091,
+     "frame_hex": "9c609c9e9c8ae29c6092a08240633f",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0NONE-1 (lab)",
+     "t_rel": 26.889,
+     "frame_hex": "9c609c9e9c8ae29c6092a08240633f",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0NONE-1 (lab)",
+     "t_rel": 34.592,
+     "frame_hex": "9c609c9e9c8ae29c6092a08240633f",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0NONE-1 (lab)",
+     "t_rel": 43.295,
+     "frame_hex": "9c609c9e9c8ae29c6092a08240633f",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0NONE-1 (lab)",
+     "t_rel": 53.091,
+     "frame_hex": "9c609c9e9c8ae29c6092a08240633f",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0NONE-1 (lab)",
+     "t_rel": 64.201,
+     "frame_hex": "9c609c9e9c8ae29c6092a08240633f",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0NONE-1 (lab)",
+     "t_rel": 76.701,
+     "frame_hex": "9c609c9e9c8ae29c6092a08240633f",
+     "fcs_ok": true
+    }
+   ],
+   "guest_out": [
+    "Request timed out.",
+    "    Packets: Sent = 1, Received = 0, Lost = 1 (100% loss),"
+   ],
+   "rel": [
+    6.2,
+    10.3,
+    15.0,
+    20.3,
+    26.3,
+    33.1,
+    40.8,
+    49.5,
+    59.3,
+    70.4,
+    82.9
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  },
+  {
+   "id": "ip.T5b",
+   "case": "T5b",
+   "builds": [
+    "2002"
+   ],
+   "grade": "measured",
+   "verdict": "pass",
+   "note": "fresh link with VJ: PID 07 then PID 06 both ways; large compressed datagrams as PID 08 segments",
+   "description": "routes VJ both ways, fresh link: A 'net view \\\\44.130.63.2' (PID 07/06?)",
+   "state": {
+    "fwd": true,
+    "udp_in_vc": true,
+    "routes_A": [
+     ".2 VJ permanent N0IPB-1",
+     ".3 DG permanent N0IPC-1 port 1"
+    ],
+    "default": "N0IPB-1 DG",
+    "routes_B": [
+     ".1 VJ permanent N0IPA-1"
+    ]
+   },
+   "inputs": [],
+   "outputs": [
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.0,
+     "frame_hex": "9c6092a08440e29c6092a08240633f",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.004,
+     "frame_hex": "9c6092a08240629c6092a08440e373",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.01,
+     "frame_hex": "9c6092a08440e29c6092a082406300cc4500003005a9000080065e182c823f012c823f02042501bd09b93b44000000007002400021390000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.012,
+     "frame_hex": "9c6092a08240629c6092a08440e321",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.013,
+     "frame_hex": "9c6092a08440e29c6092a082406302cc4500003005ab000080065e162c823f012c823f020426008be681fe8f000000007002400082550000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.014,
+     "frame_hex": "9c6092a08240629c6092a08440e341",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.014,
+     "frame_hex": "9c6092a08440e29c6092a082406304cc4500003005ac00008006bbeec0a84d012c823f020427008b58d7b0cf0000000070024000bb980000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.014,
+     "frame_hex": "9c6092a08240629c6092a08440e361",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.026,
+     "frame_hex": "9c6092a08440e29c6092a082406306cc4500003005b000008006bd850a00020f2c823f020428008bdd7bfed40000000070024000ea880000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.027,
+     "frame_hex": "9c6092a08440e29c6092a082406308074500007005b100008002bba9c0a84d012c823f020427008b58d7b0d076b473d950184470c14b00008100004420434b4644454e45434644454646434647414141414141414141414141414141410020454f45464550434143414341434143414341434143414341434143414341414100",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.028,
+     "frame_hex": "9c6092a08240629c6092a08440e381",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.028,
+     "frame_hex": "9c6092a08240e29c6092a084406380cc4500003001b10000800662102c823f022c823f0101bd0425c778789009b93b4570124470dcae0000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.029,
+     "frame_hex": "9c6092a08240e29c6092a084406382cc4500003001b200008006620f2c823f022c823f01008b0426cddb42ace681fe90701244706d4c0000020405b401010402",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.03,
+     "frame_hex": "9c6092a08440629c6092a08240e341",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.03,
+     "frame_hex": "9c6092a08240629c6092a08440e3a1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.042,
+     "frame_hex": "9c6092a08440e29c6092a08240634a074500002805b5000080005e142c823f012c823f02042501bd09b93b45c77878915010447009730000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.043,
+     "frame_hex": "9c6092a08440e29c6092a08240634ccc4500002805b6000080065e132c823f012c823f020426008be681fe90e681fe90500400000a030000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.043,
+     "frame_hex": "9c6092a08440e29c6092a08240634e066e02f90500fffb064806",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.043,
+     "frame_hex": "9c6092a08240629c6092a08440e3c1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.044,
+     "frame_hex": "9c6092a08440e29c6092a082406340cc4500002805b800008006bbeac0a84d012c823f020427008b58d7b11876b473df501400003d6d0000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.045,
+     "frame_hex": "9c6092a08240629c6092a08440e321",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.074,
+     "frame_hex": "9c6092a08440e29c6092a08240634206500040ab00000085ff534d4272000000001853c80000000000000000000000000000fffe00000000006200025043204e4554574f524b2050524f4752414d20312e3000024c414e4d414e312e30000257696e646f777320666f7220576f726b67726f75707320332e316100024c4d312e325830303200024c414e4d414e322e3100024e54204c4d20302e313200",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.076,
+     "frame_hex": "9c6092a08240629c6092a08440e341",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.098,
+     "frame_hex": "9c6092a08240e29c6092a084406344074500008101be0000800061b22c823f022c823f0101bd0425c778789109b93bce501843e7665f000000000055ff534d4272000000009853c80000000000000000000000000000fffe00000000110500030a000100041100000000010000000000fde30080ccf9345b3f72dd01c4ff001000502948aee32cf347982a78af709320d3",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.215,
+     "frame_hex": "9c6092a08440629c6092a08240e361",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.23,
+     "frame_hex": "9c6092a08440e29c6092a082406364061e1ee700ffa75989000000caff534d4273000000001807c80000000000000000000000000000fffe000010000cff00ca0004110a00000000000000280000000000d40000a08f004e544c4d5353500001000000078208a2000000000000000000000000000000000501280a0000000f00570069006e0064006f0077007300200032003000300032002000530065007200760069006300650020005000610063006b0020003300200032003600300030000000570069006e0064006f007700730020003200300030003200200035002e00310000000000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.232,
+     "frame_hex": "9c6092a08240629c6092a08440e361",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.254,
+     "frame_hex": "9c6092a08240e29c6092a084406366061e797b00ff32ce59000000e7ff534d4273160000c09807c80000000000000000000000000000fffe0008100004ff00e70000007200bc004e544c4d5353500002000000060006003800000005828aa2567e97d1503a13e80000000000000000340034003e0000000501280a0000000f4e0045004f00020006004e0045004f00010006004e0045004f00040006006e0065006f00030006006e0065006f0006000400010000000000000000570069006e0064006f0077007300200035002e0031000000570069006e0064006f00770073002000320030003000300020004c0041004e0020004d0061006e00610067006500720000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.255,
+     "frame_hex": "9c6092a08440629c6092a08240e381",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.261,
+     "frame_hex": "9c6092a08440e29c6092a0824063860881061e37d400ff15ebce00000136ff534d4273000000001807c80000000000000000000000000000fffe000820000cff00360104110a00000000000000940000000000d40000a0fb004e544c4d53535000030000001800180064000000180018007c0000000600060048000000100010004e000000060006005e0000000000000094000000058288a20501280a0000000f4e0045004f0061006e006400650072007300",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.262,
+     "frame_hex": "9c6092a08440e29c6092a08240638808006f006e004e0045004f00730c259fa25a0e5d00000000000000000000000000000000da81b3557fa7205e5069f5c0159575c21cd2b91a7dc3e65800570069006e0064006f0077007300200032003000300032002000530065007200760069006300650020005000610063006b0020003300200032003600300030000000570069006e0064006f007700730020003200300030003200200035002e00310000000000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.263,
+     "frame_hex": "9c6092a08240629c6092a08440e3a1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.286,
+     "frame_hex": "9c6092a08240e29c6092a0844063a8061e5f7100fec600013aeb00000023ff534d42736d0000c09807c80000000000000000000000000000fffe00082000000000",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.287,
+     "frame_hex": "9c6092a08440629c6092a08240e3a1",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPA-1>N0IPB-1 (lab)",
+     "t_rel": 0.464,
+     "frame_hex": "9c6092a08440e29c6092a0824063aa060e06e200ffd92700013a",
+     "fcs_ok": true
+    },
+    {
+     "link": "N0IPB-1>N0IPA-1 (lab)",
+     "t_rel": 0.466,
+     "frame_hex": "9c6092a08240629c6092a08440e3c1",
+     "fcs_ok": true
+    }
+   ],
+   "guest_out": [
+    "System error 5 has occurred.",
+    "rc=2  1:47:08,29"
+   ],
+   "provenance": {
+    "grade": "measured",
+    "basis": "measured on the original 2002 build, two-station lab"
+   }
+  }
+ ]
+}
