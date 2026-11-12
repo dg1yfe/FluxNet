@@ -1,7 +1,10 @@
 defmodule FluxChannel.DamaVectorsTest do
   @moduledoc """
   The DAMA vectors measured on the original (`test/vectors/dama-vectors.json`,
-  both builds) replayed against FluxNet, ten times as fast (a 10 ms tick).
+  both builds) replayed against FluxNet on a simulated clock: the test
+  drives the DAMA scheduler's 100 ms tick itself (`tick: :external`) and
+  lets every process settle before the next one, so the result does not
+  depend on the OS timer resolution or load.
 
   FluxNet plays the original (calls N0FLX-1 / N0FLX-2 on a bus port with the
   vector's port mode); this test plays the scripted station:
@@ -24,8 +27,6 @@ defmodule FluxChannel.DamaVectorsTest do
   alias FluxCore.L2.Link
 
   @vectors Path.expand("../../../test/vectors/dama-vectors.json", __DIR__)
-  # the replay runs this many times faster than the recording
-  @speed 10
   @tol 0.4
 
   # Where FluxNet deviates, with the reason (docs/compatibility.md, FD-20).
@@ -51,7 +52,7 @@ defmodule FluxChannel.DamaVectorsTest do
 
   setup_all do
     prev = Application.get_env(:flux_core, :dama)
-    Application.put_env(:flux_core, :dama, tick_ms: div(100, @speed))
+    Application.put_env(:flux_core, :dama, tick: :external)
 
     on_exit(fn ->
       if prev,
@@ -72,26 +73,70 @@ defmodule FluxChannel.DamaVectorsTest do
 
   defp orig?(f), do: String.starts_with?(f["dir"], "orig")
 
-  # ---- the run --------------------------------------------------------------------
+  # ---- the run (simulated time: tick T is T x 100 ms) ------------------------------
   defp run(v) do
     {:ok, bus} = SharedBus.start_link()
-    mode = port_mode(v)
-    {:ok, g} = BusChannel.start_link(bus: bus, port_mode: mode)
+    {:ok, g} = BusChannel.start_link(bus: bus, port_mode: port_mode(v))
     {:ok, p} = BusChannel.start_link(bus: bus)
     :ok = SharedBus.link(bus, BusChannel.ref(g), BusChannel.ref(p))
-    t0 = System.monotonic_time(:millisecond)
+    coord = FluxChannel.PortMode.dama(g)
     me = self()
-
-    station = spawn_link(fn -> station_init(v, p, t0, me) end)
+    station = spawn_link(fn -> station_init(v, p, me) end)
     receive do: (:station_ready -> :ok)
 
-    links = actions(v, g, t0)
-    stop = Enum.max([horizon(v) | Enum.map(v["actions"], & &1["t_rel"])]) + 1.5
-    wait_until(t0, stop)
+    stop = tick_of(Enum.max([horizon(v) | Enum.map(v["actions"], & &1["t_rel"])]) + 1.5)
+    acts = for a <- v["actions"], w = String.split(a["app"]), do: {tick_of(action_t(v, a, w)), w}
+    base = [coord, g, p, bus, station]
+
+    {links, _} =
+      Enum.reduce(0..stop, {%{}, acts}, fn t, {links, acts} ->
+        {due, acts} = Enum.split_with(acts, fn {at, _} -> at <= t end)
+        links = Enum.reduce(due, links, fn {_, w}, links -> action(v, g, w, links) end)
+        pids = base ++ Map.values(links)
+        send(station, {:time, t})
+        settle(pids)
+        # the scheduler's tick first: what the station sends during tick t
+        # arrives between ticks and is seen at the next one, as on air
+        FluxChannel.Dama.tick(coord)
+        settle(pids)
+
+        send(station, {:vtick, t})
+        settle(pids)
+        {links, acts}
+      end)
+
     send(station, {:done, self()})
     got = receive do: ({:station_log, log} -> log)
+
+    if System.get_env("DAMA_DEBUG"),
+      do: for({t, f} <- got, do: IO.puts("#{t} #{f.type} #{f.pf}"))
+
     for {_, l} <- links, Process.alive?(l), do: Process.unlink(l) && Process.exit(l, :kill)
     got
+  end
+
+  defp tick_of(t), do: round(t * 10)
+
+  # Wait until none of these processes has anything left to do (twice in a row).
+  defp settle(pids, calm \\ 0)
+  defp settle(_pids, 2), do: :ok
+
+  defp settle(pids, calm) do
+    if Enum.all?(pids, &idle?/1) do
+      :erlang.yield()
+      settle(pids, calm + 1)
+    else
+      Process.sleep(0)
+      settle(pids, 0)
+    end
+  end
+
+  defp idle?(pid) do
+    case Process.info(pid, [:message_queue_len, :status]) do
+      nil -> true
+      [message_queue_len: 0, status: :waiting] -> true
+      _ -> false
+    end
   end
 
   defp port_mode(v) do
@@ -104,67 +149,55 @@ defmodule FluxChannel.DamaVectorsTest do
   defp horizon(v), do: Map.get(@horizon, v["case"], 1.0e9) |> min(last_t(v))
   defp last_t(v), do: v["frames"] |> Enum.map(& &1["t_rel"]) |> Enum.max(fn -> 0 end)
 
-  defp at(t0, t), do: t0 + round(t * 1000 / @speed)
-
-  defp wait_until(t0, t) do
-    left = at(t0, t) - System.monotonic_time(:millisecond)
-    if left > 0, do: Process.sleep(left)
-  end
-
-  # The application side, at the recorded times.
-  defp actions(v, g, t0) do
+  # The application side.
+  defp action(v, g, words, links) do
     line = v["frames"] |> Enum.find(&(orig?(&1) and &1["decoded"]["type"] == "I"))
     line_len = if line, do: byte_size(frame(line["frame_hex"]).info), else: 8
 
-    Enum.reduce(v["actions"], %{}, fn a, links ->
-      words = String.split(a["app"])
-      wait_until(t0, action_t(v, a, words))
+    case words do
+      ["conn", name, local, remote] ->
+        {:ok, l} =
+          Link.start_link(
+            local: local,
+            remote: remote,
+            tx: &BusChannel.send_frame(g, &1),
+            owner: spawn(fn -> Process.sleep(:infinity) end)
+          )
 
-      case words do
-        ["conn", name, local, remote] ->
-          {:ok, l} =
-            Link.start_link(
-              local: local,
-              remote: remote,
-              tx: &BusChannel.send_frame(g, &1),
-              owner: spawn(fn -> Process.sleep(:infinity) end)
-            )
+        :ok = BusChannel.attach(g, local, remote, l)
+        Link.connect(l)
+        Map.put(links, name, l)
 
-          :ok = BusChannel.attach(g, local, remote, l)
-          Link.connect(l)
-          Map.put(links, name, l)
+      ["send", name, n] ->
+        for i <- 1..String.to_integer(n),
+            do: Link.send_data(links[name], String.pad_trailing("line #{i}", line_len))
 
-        ["send", name, n] ->
-          for i <- 1..String.to_integer(n),
-              do: Link.send_data(links[name], String.pad_trailing("line #{i}", line_len))
+        links
 
-          links
+      ["send", name, n, size] ->
+        for _ <- 1..String.to_integer(n),
+            do: Link.send_data(links[name], :binary.copy("x", String.to_integer(size)))
 
-        ["send", name, n, size] ->
-          for _ <- 1..String.to_integer(n),
-              do: Link.send_data(links[name], :binary.copy("x", String.to_integer(size)))
+        links
 
-          links
+      ["disc", name] ->
+        Link.disconnect(links[name])
+        links
 
-        ["disc", name] ->
-          Link.disconnect(links[name])
-          links
+      ["ui", from, to] ->
+        ui = v["frames"] |> Enum.find(&(orig?(&1) and &1["decoded"]["type"] == "UI"))
+        info = if ui, do: frame(ui["frame_hex"]).info, else: "hello"
+        f = %Frame{Frame.ui(info, 0xF0) | src: Address.parse(from), dest: Address.parse(to)}
+        BusChannel.send_frame(g, Frame.encode(f))
+        links
 
-        ["ui", from, to] ->
-          ui = v["frames"] |> Enum.find(&(orig?(&1) and &1["decoded"]["type"] == "UI"))
-          info = if ui, do: frame(ui["frame_hex"]).info, else: "hello"
-          f = %Frame{Frame.ui(info, 0xF0) | src: Address.parse(from), dest: Address.parse(to)}
-          BusChannel.send_frame(g, Frame.encode(f))
-          links
+      ["mode", _port, hex] ->
+        FluxChannel.PortMode.put(g, String.to_integer(hex, 16))
+        links
 
-        ["mode", _port, hex] ->
-          FluxChannel.PortMode.put(g, String.to_integer(hex, 16))
-          links
-
-        _ ->
-          links
-      end
-    end)
+      _ ->
+        links
+    end
   end
 
   # A connect starts when the original's SABM went out (its own start-up
@@ -182,14 +215,12 @@ defmodule FluxChannel.DamaVectorsTest do
   defp action_t(_v, a, _words), do: a["t_rel"]
 
   # ---- the station ----------------------------------------------------------------
-  defp station_init(v, p, t0, parent) do
+  defp station_init(v, p, parent) do
     :ok = FluxChannel.Monitor.subscribe(p)
     stn = Enum.reject(v["frames"], &orig?/1)
 
-    # its own commands and unasked responses go out at their times
-    for f <- stn, timed?(f) do
-      Process.send_after(self(), {:timed, f}, max(at(t0, f["t_rel"]) - now(), 0))
-    end
+    # its own commands and unasked responses go out at their ticks
+    timed = for f <- stn, timed?(f), do: {tick_of(f["t_rel"]), f}
 
     # its answer to each of the original's polls (RR, RNR, I with P), in
     # order: the recorded RR/RNR with F before the next poll and its delay,
@@ -225,10 +256,19 @@ defmodule FluxChannel.DamaVectorsTest do
     uas = for f <- stn, f["decoded"]["type"] == "UA", do: f["decoded"]["dama_mark"]
 
     send(parent, :station_ready)
-    station(%{p: p, t0: t0, answers: answers, uas: uas, vr: %{}, vs: %{}, log: []})
-  end
 
-  defp now, do: System.monotonic_time(:millisecond)
+    station(%{
+      p: p,
+      t: 0,
+      timed: timed,
+      later: [],
+      answers: answers,
+      uas: uas,
+      vr: %{},
+      vs: %{},
+      log: []
+    })
+  end
 
   # RR/RNR responses with F answer a poll; UA answers SABM/DISC (generated)
   defp answer?(f) do
@@ -247,17 +287,24 @@ defmodule FluxChannel.DamaVectorsTest do
         station(s)
 
       {:ax25_monitor, %Frame{} = f} ->
-        t = (now() - s.t0) * @speed / 1000
-        s = %{s | log: [{t, f} | s.log]}
+        s = %{s | log: [{s.t / 10, f} | s.log]}
         station(react(s, f))
 
-      {:timed, rec} ->
-        station(send_timed(s, frame(rec["frame_hex"])))
+      {:time, t} ->
+        station(%{s | t: t})
 
-      {:answer, k, rec, f} ->
-        # N(R) as the station's state is when it answers
-        out(s, reply(%Frame{rec | nr: Map.get(s.vr, k, 0)}, f))
-        station(s)
+      {:vtick, t} ->
+        s = %{s | t: t}
+        {due, timed} = Enum.split_with(s.timed, fn {at, _} -> at <= t end)
+
+        s =
+          Enum.reduce(due, %{s | timed: timed}, fn {_, rec}, s ->
+            send_timed(s, frame(rec["frame_hex"]))
+          end)
+
+        {now, later} = Enum.split_with(s.later, fn {at, _} -> at <= t end)
+        for {_, a} <- now, do: answer(s, a)
+        station(%{s | later: later})
 
       {:done, to} ->
         send(to, {:station_log, Enum.reverse(s.log)})
@@ -300,8 +347,14 @@ defmodule FluxChannel.DamaVectorsTest do
       f.command and f.pf and f.type in [:i, :rr, :rnr, :rej] ->
         case s.answers do
           [{rec, delay} | rest] ->
-            Process.send_after(self(), {:answer, k, rec, f}, round(delay * 1000 / @speed))
-            %{s | answers: rest}
+            case tick_of(delay) do
+              0 ->
+                answer(s, {k, rec, f})
+                %{s | answers: rest}
+
+              d ->
+                %{s | answers: rest, later: s.later ++ [{s.t + d, {k, rec, f}}]}
+            end
 
           [nil | rest] ->
             %{s | answers: rest}
@@ -314,6 +367,9 @@ defmodule FluxChannel.DamaVectorsTest do
         s
     end
   end
+
+  # N(R) as the station's state is when it answers
+  defp answer(s, {k, rec, f}), do: out(s, reply(Map.put(rec, :nr, Map.get(s.vr, k, 0)), f))
 
   defp reply(%Frame{} = r, %Frame{src: src, dest: dest}),
     do: %{r | src: dest, dest: src, digis: []}
@@ -516,9 +572,10 @@ defmodule FluxChannel.DamaVectorsTest do
     :ok = SharedBus.link(bus, BusChannel.ref(g), BusChannel.ref(p))
     :ok = FluxChannel.Monitor.subscribe(p)
     FluxChannel.PortMode.put(g, 0x0400)
-    Process.sleep(50)
     ui = %Frame{Frame.ui("x", 0xF0) | src: Address.parse("N0FLX-1"), dest: Address.parse("CQ")}
     BusChannel.send_frame(g, Frame.encode(ui))
+    # a pass with nobody to poll lets the UI frame go
+    for _ <- 1..10, do: FluxChannel.Dama.tick(FluxChannel.PortMode.dama(g))
 
     receive do
       {:ax25_monitor, %Frame{dama: true}} -> :pass
