@@ -293,3 +293,27 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   The [user manual](user-manual.md) §5.6.1 lists the letters; the
   [compatibility matrix](compatibility.md) has their status.
 
+## FD-18 — WA8DED host mode for terminal programs
+- **Status:** Accepted (2026-11-12).
+- **Context:** Terminal programs such as TNT drive a TNC running TheFirmware (TF) in WA8DED host
+  mode (`JHOST1`) over a serial line. FluxNet has the AX.25 stack such a TNC provides; giving it
+  a host-mode side lets these programs use FluxNet's ports. It is not part of FlexNet/32. The
+  behaviour comes from a spec of TF 2.7b's host mode (observed and public material); no code
+  from TF, TFKISS or TNT.
+- **Decision:** A separate app, `flux_hostmode`, started by the station for each `[[hostmode]]`
+  entry, bound to one FluxNet port. Transports: TCP on every OS (one client at a time, default
+  127.0.0.1) and a pseudo-tty on macOS and Linux, created by a small native sidecar
+  (`flux_pty`) and published under a stable symlink path. Windows: TCP only; virtual COM ports
+  (com0com) and DOSBox's nullmodem are documented, not built. Channels 1..n (default 10) are L2
+  links on the port; channel 0 is unproto, the monitor and status. Every new TCP connection and
+  every new open of the pty starts a fresh session in terminal mode. `QRES` resets that session
+  only (its links disconnected, its settings back to defaults, terminal mode), never the
+  station. Frames are parsed strictly by length, with no timeout. The own call defaults to the
+  station's `mycall`. `F` and `N` set the T1 and N2 of the links host mode opens; the other TF
+  parameters are stored and reported only.
+- **Consequences:** The program's channel count (TNT: `tnc_channels`) must equal `channels`. A
+  node or the FlexNet-API shim on the same call compete for incoming connects; host mode wants
+  its own SSID. A pty starts cooked and macOS resets it on every first open, so the program must
+  set the line raw (serial programs do). The [user manual](user-manual.md) §6.5 has the setup;
+  the [compatibility matrix](compatibility.md) its status. A comparison with a live TF TNC is
+  still to come.

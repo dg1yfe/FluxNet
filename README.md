@@ -192,12 +192,14 @@ fluxnet/
     flux_client/         reference terminal + CLI (a modern flextalk)
     flux_station/        the always-on daemon / service
     flux_node/           the optional node/BBS personality
+    flux_hostmode/       WA8DED host mode for TNC terminal programs such as TNT
     flux_web/            the web console
   sidecar/             Rust helpers, each its own process:
     flux_rawfd/          privileged fd-passing helper for AXIP raw sockets (FD-12)
     flux_tun/            the TUN sidecar for IP over AX.25 (Linux, macOS, Windows)
     flux_as296/          the AATiS AS296 USB modem
     flux_flexapi/        Windows: the FlexNet-API shim (legacy-client compatibility server)
+    flux_pty/            macOS/Linux: the pseudo-tty for host mode
     flxapi32/            Windows: FluxNet's own client-side flxapi32.dll
     flux_launcher/       Windows: the tray launcher
   deploy/              systemd, launchd and Windows service files

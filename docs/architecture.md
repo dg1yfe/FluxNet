@@ -99,6 +99,8 @@ as an isolated sidecar. Everything else is idiomatic Elixir.
   (`circuits_uart`), **KISS over TCP** (`gen_tcp`), **AXUDP** (`gen_udp`), **AXIP** (raw `:socket`),
   **6PACK over serial** (`circuits_uart`).
 - **`flux_client`** — a reference terminal + CLI over the core API (a modern `flextalk`).
+- **`flux_hostmode`** — WA8DED host mode (`JHOST1`) on a port, over TCP or a pty
+  (`sidecar/flux_pty`), so terminal programs written for a TNC (TNT) can use FluxNet (FD-18).
 - **`sidecar/flux_rawfd`** (Rust) — the privileged fd-passing helper: opens the AXIP raw socket and
   hands its fd to the unprivileged core (FD-12); the only component that needs `CAP_NET_RAW`/root.
 - **`sidecar/flux_flexapi`** (Rust, Windows only) — the legacy-client compatibility surface (§7),

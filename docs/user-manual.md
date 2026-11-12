@@ -203,6 +203,7 @@ n2     = 4                 # max retransmission attempts before giving up
 | `vc_retry`, `vc_queue_max` | `[ip]` | s / count | `0`, `0` (off) | FluxNet additions: connect hold-off, per-destination queue cap (§5.7). |
 | `dest`, `via`, `digis`, `port`, `mode`, `vj`, `kind` | `[[ip.route]]` | see §5.7 | `vj`: `false`; `kind`: `"permanent"` | IP routes: destination → AX.25 station (§5.7); `vj` compresses TCP toward it; `kind = "manual"` lets learning replace the route. |
 | `vj_auto` | `[ip]` | bool | `false` | Compress toward a station once VJ from it has arrived, as FlexNet/32 always does (§5.7). |
+| `port`, `tcp`, `pty`, `channels`, `mycall` | `[[hostmode]]` | see §6.5 | `0`, —, —, `10`, mycall | WA8DED host mode for TNC terminal programs such as TNT (§6.5). |
 | `t1` | `[timing]` | integer (ms) | `3000` | Base retransmit/ack timer. |
 | `t3` | `[timing]` | integer (ms) | `180000` | Idle keepalive timer (3 minutes). |
 | `t1_max` | `[timing]` | integer (ms) | `30000` | Upper bound on the adaptive RTO. |
@@ -994,6 +995,56 @@ identical_strings = true
 
 Installer details, including the VirtualStore and `Home` handling: [`dist/README.md`](../dist/README.md)
 ("Upgrading: the FlexNet-API shim and the service").
+
+### 6.5 Terminal programs: WA8DED host mode (TNT)
+
+Programs written for a TNC running TheFirmware (TF) talk WA8DED host mode (`JHOST1`) over a
+serial line. FluxNet can stand in for that TNC: a `[[hostmode]]` entry gives one FluxNet port a
+host-mode endpoint, over TCP (every OS) and/or a pseudo-tty (macOS, Linux). TNT is the first
+program it was built for.
+
+```toml
+[[hostmode]]
+port     = 0                  # the FluxNet port (its [[port]] id)
+tcp      = 8100               # TCP on 127.0.0.1:8100; "0.0.0.0:8100" for every interface
+pty      = "~/.fluxnet/tnc0"  # macOS/Linux: a serial device at this path
+channels = 10                 # host channels 1..n; must equal TNT's tnc_channels
+mycall   = "N0CALL-2"         # the own call (default: the station's mycall)
+```
+
+- **Channels.** Channels 1..n are AX.25 links on that port; channel 0 carries unproto (UI,
+  `CQ` by default), the monitor and status texts. `channels` (1..254, default 10) must be the
+  same number as the program's channel count; TNT's is `tnc_channels` (default 10). TNT
+  rejects answers for any channel above it.
+- **One client at a time.** The TCP listener serves one connection; another one is closed at
+  once. Every new connection, and every new open of the pty, starts a fresh session in terminal
+  mode, as a TNC does after power-on. When the client goes, its links are disconnected.
+  `QRES` resets that session only (its links, its settings, back to terminal mode), never the
+  station.
+- **The own call** is the station's `mycall` unless the entry gives one; the program can change
+  it with `I`. Incoming connects to that call are taken on the lowest free channel. If the
+  node (`[node]`) or the FlexNet-API shim use the same call, they compete for its connects:
+  give host mode its own SSID.
+- **The pty.** The `flux_pty` sidecar (in the bundle next to `fluxnet/`; `FLUXNET_PTY` names
+  another) creates the device and the symlink at `pty`; the symlink is removed when the station
+  stops. A pseudo-tty starts in cooked mode, like a serial port, and macOS resets it whenever a
+  program opens it: the program must set the line raw, as serial terminal programs do. Baud
+  rate and handshake settings are accepted and have no effect.
+- **TNT.** Point TNT's serial `device` at the `pty` path and set `tnc_channels` to the entry's
+  `channels`. TNT also has a `soft_tnc` setting for a TNC emulated on the same computer; which
+  value suits FluxNet has not been tested yet. _TODO: verify the TNT settings in a live test._
+- **Windows** has no pseudo-ttys: use TCP. A program that needs a COM port can reach it
+  through a virtual null-modem pair (com0com) with a COM-to-TCP bridge on one side, and a DOS
+  program in DOSBox through a serial port set to `nullmodem` connecting to the TCP port. Neither
+  setup has been tested; the bridge must pass the bytes unchanged (DOSBox's nullmodem needs its
+  transparent option for that).
+
+What FluxNet does not do: most of a TF TNC's own parameters (`T`, `P`, `W`, `@T2` …) are stored
+and reported back but change nothing. `F` (FRACK, 10 ms units; default 500 = 5 s) and `N`
+(retries, default 10) set T1 and N2 of the links host mode opens; their other timing comes from
+`[timing]`. The monitor shows frames as TF does,
+without the `[DAMA]` tag (FluxNet does not keep the DAMA bit). See
+[decisions FD-18](decisions.md).
 
 ## 7. Running a node (the optional `flux_node` app)
 
