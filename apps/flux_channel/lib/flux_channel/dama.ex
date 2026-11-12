@@ -11,25 +11,27 @@ defmodule FluxChannel.Dama do
       SSID octet cleared): SABM, UA, DISC, RR, I, UI (measured). Digipeated
       frames (a digipeater with its H bit set) pass unchanged: whether the
       original marks them is not established (provisional).
-    * The poll scheduler. Each link has a credit (0..12: data queued by the
-      application sets 12, an in-sequence I-frame from the station +6, a poll
-      without I-frames -1), capped at 12 / n for the n links with credit to
-      the same next hop (recomputed every 15 ticks), and a selection
-      countdown (12; a new link starts at 0, so it is polled at once). When
-      the pass timer runs out, each link's countdown drops by 3, and every
-      link whose countdown is below its credit is polled (countdown back to
-      12): this polls a link every pass at credit 12-10, every 2nd at 9-7,
-      3rd at 6-4, 4th at 3-1, 5th at 0 (as measured).
-    * The pass timer: 6 ticks after a selection, and again when the poll
-      leaves (one tick after the selection); 6 + scale x 10 / 512 after a
-      pass that selected nobody; zeroed by any response with F (a UA too),
-      so a pass runs on the next tick. One fitted value remains: every
-      measured poll interval is 5 ticks longer than these rules give, so
-      after each poll sent the next pass waits longer
-      (`FluxCore.Dama.after_poll_ticks/0`, fitted, not derived).
-    * After a command with P has gone out the pass timer is 6 ticks and the
-      port holds its other commands for up to 10 ticks; an F from the station
-      or the next poll lifts that. Responses (an answer to a station's poll)
+    * The poll scheduler (the original's rules, tick-exact). Each link has a
+      credit (0..12: data queued by the application sets 12, an in-sequence
+      I-frame from the station +6, a poll without I-frames -1), capped at
+      12 / n for the n links with credit to the same next hop (recomputed
+      every 15 ticks), and a selection countdown (12; a new link starts at
+      0). A pass starts at the link after the last polled one (L), or at
+      the head with no L; each link passed counts down by 3, the first below
+      its credit is selected (countdown 12, it becomes L) and its poll
+      leaves on the next tick. A pass that reaches the end of the list
+      forgets L, lifts the post-poll TX block and re-arms the timer. With
+      the countdown this polls a link every pass at credit 12-10 ... every
+      5th at 0, and a single link's every poll is followed by one empty pass.
+    * The pass timer: 6 ticks at a selection and again when the poll leaves;
+      6 + scale x 10 / 512 after an empty pass; zeroed by any response with
+      F (a UA too), whose pass then runs on the next tick, never on the
+      arrival tick. A timer set to v during tick t runs its pass on tick
+      t + v. Single link, scale 0, the poll left at P: unanswered P + 37,
+      F at once P + 32, the decay after data P + 8, 14, 20, 26, 32; the first
+      poll after a UA at UA + 2 (as measured on both builds).
+    * After a poll has gone out the port holds its other commands until the
+      next pass (≈ 6 ticks, or 1 tick after an immediate F). Responses (an answer to a station's poll)
       are never held: they leave at once (measured).
     * The pass timer counts only while the channel is quiet (no DCD, PTT or
       receiving, from channel access; ports without it are always quiet).
@@ -92,8 +94,6 @@ defmodule FluxChannel.Dama do
        order: [],
        last: nil,
        pass_timer: D.pass_ticks(),
-       # the fitted ticks still to wait before the next pass (FluxCore.Dama.after_poll_ticks/0)
-       extra: 0,
        # polls of this pass still to go: [{link, ticks before it}]
        pending: [],
        # UI frames wait for the next poll (+ ui_release ticks)
@@ -101,7 +101,8 @@ defmodule FluxChannel.Dama do
        ui_release: nil,
        cap: %{},
        cap_tick: 0,
-       block: 0,
+       # the master's post-poll TX block (until the next pass)
+       blocked: false,
        held: :queue.new(),
        # ticks left of the slave port's exit hold, or nil
        slave_hold: nil,
@@ -146,7 +147,7 @@ defmodule FluxChannel.Dama do
        master: master?(s),
        slave_mode: slave_mode?(s),
        pass_timer: s.pass_timer,
-       blocked: s.block > 0,
+       blocked: s.blocked,
        held: :queue.len(s.held),
        links:
          for l <- s.order, e = s.links[l], e != nil do
@@ -223,10 +224,15 @@ defmodule FluxChannel.Dama do
 
     s =
       cond do
-        master?(s) -> master_tick(s)
-        slave_mode?(s) -> slave_tick(s)
+        master?(s) ->
+          master_tick(s)
+
+        slave_mode?(s) ->
+          slave_tick(s)
+
         # not (or no longer) DAMA: nothing is held
-        true -> s |> flush() |> Map.merge(%{block: 0, open: nil, ui_release: 0}) |> release_ui()
+        true ->
+          s |> flush() |> Map.merge(%{blocked: false, open: nil, ui_release: 0}) |> release_ui()
       end
 
     {:noreply, publish(s)}
@@ -265,7 +271,7 @@ defmodule FluxChannel.Dama do
       ui?(bytes) ->
         %{s | ui: :queue.in({bytes, fun}, s.ui)}
 
-      s.block > 0 ->
+      s.blocked ->
         %{s | held: :queue.in({bytes, fun}, s.held)}
 
       pf?(bytes) and poll_frame?(bytes) ->
@@ -273,19 +279,21 @@ defmodule FluxChannel.Dama do
         # other commands for a while; on a channel-access port the burst ends
         s = s |> go(bytes, fun) |> burst(false)
 
-        # a link that just sent its poll (its I-frames after the station's
-        # own, measured) needs no selected poll on top (D7: the next poll
-        # came a full pass later)
+        # a link that just sent a poll of its own (its I-frames right after
+        # the station's, measured) needs no selected poll on top, and it is
+        # the last polled link (_inferred_ from D7: the next poll came after
+        # the empty pass)
         to = dest_call(bytes)
         pending = Enum.reject(s.pending, fn {l, _} -> match?(%{hop: ^to}, s.links[l]) end)
 
-        %{
-          s
-          | pending: pending,
-            pass_timer: D.pass_ticks(),
-            extra: D.after_poll_ticks(),
-            block: D.block_ticks()
-        }
+        # the link that polled is the port's last polled link (L) now
+        last =
+          case Enum.find(s.order, fn l -> match?(%{hop: ^to, kind: :master}, s.links[l]) end) do
+            nil -> s.last
+            l -> l
+          end
+
+        %{s | pending: pending, last: last, pass_timer: D.pass_ticks(), blocked: true}
 
       true ->
         go(s, bytes, fun)
@@ -299,10 +307,9 @@ defmodule FluxChannel.Dama do
     # any frame from the station stops its link's T1
     s = update_link(s, link, &Map.put(&1, :t1, nil))
 
-    # any response with F (a UA too) zeroes the pass timer: a pass runs on
-    # the next tick; an answer to a poll also lifts the block
+    # any response with F (a UA too) zeroes the pass timer: its pass runs on
+    # the next tick (frames arrive between ticks), never on this one
     s = if not command?(bytes) and pf?(bytes), do: %{s | pass_timer: 0}, else: s
-    s = if not command?(bytes) and pf?(bytes) and supervisory?(bytes), do: unblock(s), else: s
 
     # counted here, judged at the tick: our answers leave within milliseconds
     if refuse?(s) and command?(bytes) and pf?(bytes) do
@@ -351,8 +358,6 @@ defmodule FluxChannel.Dama do
 
   defp master_tick(s) do
     s = count_t1(s)
-    s = if s.block > 0, do: %{s | block: s.block - 1}, else: s
-    s = if s.block == 0, do: flush(s), else: s
     s = if s.cap_tick <= 0, do: %{recompute_cap(s) | cap_tick: D.cap_ticks()}, else: s
     s = %{s | cap_tick: s.cap_tick - 1} |> too_many_polls() |> release_ui()
 
@@ -370,15 +375,11 @@ defmodule FluxChannel.Dama do
       true ->
         s = %{s | pass_timer: max(s.pass_timer - 1, 0)}
 
-        cond do
-          s.pass_timer > 0 -> s
-          s.extra > 0 -> %{s | extra: s.extra - 1}
-          true -> pass(s)
-        end
+        if s.pass_timer > 0, do: s, else: pass(s)
     end
   end
 
-  defp unblock(s), do: %{s | block: 0} |> flush()
+  defp unblock(s), do: %{s | blocked: false} |> flush()
 
   defp recompute_cap(s) do
     cap =
@@ -392,44 +393,42 @@ defmodule FluxChannel.Dama do
 
   defp credit(s, e), do: min(e.credit, div(D.credit_max(), max(Map.get(s.cap, e.hop, 1), 1)))
 
-  # One pass: each link's countdown drops by 3; every link whose countdown is
-  # below its credit is due (its countdown back to 12) and polled, from after
-  # the last polled link round to it: the first one tick later (when its poll
-  # leaves), the others 2 ticks apart (measured: two idle links alternate
-  # 0.8 s apart; a busy and an idle one due in the same pass go 0.2 s apart;
-  # _inferred_). The countdown gives the measured "every n-th pass" by credit.
+  # One pass (the original's scan): it starts at the link after the last
+  # polled one (L; L itself is skipped), or at the head of the list when
+  # there is no L. Each link passed counts down by 3; the first whose
+  # countdown is below its credit is selected (countdown back to 12, it
+  # becomes L) and its poll leaves on the next tick. A pass that reaches the
+  # end of the list selects nobody: it forgets L, lifts the post-poll TX
+  # block and re-arms the timer (6 + the scale term); the following pass
+  # starts at the head. So with one link every poll is followed by one empty
+  # pass, and a busy and an idle link due together go out 2 ticks apart.
   defp pass(s) do
     candidates = for l <- s.order, e = s.links[l], e.kind == :master and e.up, do: l
-
-    s =
-      Enum.reduce(candidates, s, fn l, s ->
-        update_link(s, l, &%{&1 | countdown: &1.countdown - D.countdown_step()})
-      end)
 
     order =
       case s.last && Enum.find_index(candidates, &(&1 == s.last)) do
         nil -> candidates
-        i -> Enum.drop(candidates, i + 1) ++ Enum.take(candidates, i + 1)
+        i -> Enum.drop(candidates, i + 1)
       end
 
-    due = for l <- order, e = s.links[l], e.countdown < credit(s, e), do: l
+    scan(s, order)
+  end
 
-    case due do
-      [] ->
-        # nobody to poll: a waiting UI frame goes now; the timer is re-armed
-        s = if :queue.is_empty(s.ui), do: s, else: %{s | ui_release: 0} |> release_ui()
-        %{s | pass_timer: D.idle_ticks(scale(s))}
+  defp scan(s, []) do
+    # the end of the list: a waiting UI frame goes now too
+    s = %{s | last: nil, pass_timer: D.idle_ticks(scale(s))} |> unblock()
+    if :queue.is_empty(s.ui), do: s, else: %{s | ui_release: 0} |> release_ui()
+  end
 
-      _ ->
-        s =
-          Enum.reduce(due, s, fn l, s ->
-            update_link(s, l, &%{&1 | countdown: D.countdown_start()})
-          end)
+  defp scan(s, [l | rest]) do
+    e = s.links[l]
+    e = %{e | countdown: e.countdown - D.countdown_step()}
 
-        pending =
-          due |> Enum.with_index() |> Enum.map(fn {l, i} -> {l, if(i == 0, do: 1, else: 2)} end)
-
-        %{s | last: List.last(due), pass_timer: D.pass_ticks(), pending: pending}
+    if e.countdown < credit(s, e) do
+      s = put_in(s.links[l], %{e | countdown: D.countdown_start()})
+      %{s | last: l, pass_timer: D.pass_ticks(), pending: [{l, 1}]}
+    else
+      scan(put_in(s.links[l], e), rest)
     end
   end
 
@@ -516,13 +515,6 @@ defmodule FluxChannel.Dama do
   defp ui?(bytes) do
     case ctrl(bytes) do
       {_, c, _} -> (c &&& 0xEF) == 0x03
-      nil -> false
-    end
-  end
-
-  defp supervisory?(bytes) do
-    case ctrl(bytes) do
-      {_, c, _} -> (c &&& 0x03) == 0x01
       nil -> false
     end
   end

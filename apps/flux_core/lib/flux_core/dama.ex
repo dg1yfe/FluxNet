@@ -71,20 +71,7 @@ defmodule FluxCore.Dama do
   def pass_ticks, do: 6
   def idle_ticks(scale), do: 6 + div(scale * 10, 512)
 
-  @doc """
-  **Fitted, not derived.** Every measured poll interval is 5 ticks longer
-  than the pass-timer rules give (unanswered 3.7 s for 3.2 s, answered at
-  once 3.2 s for 2.7 s, the decay steps 0.8/1.4/2.0/2.6/3.2 s for
-  0.3/0.9/1.5/2.1/2.7 s), the first poll after a UA excepted. The cause is
-  not established (a response delay, channel access or emulator timing are
-  candidates). FluxNet holds the next pass after each poll sent this long:
-  6 ticks in its tick loop, where a pass runs on the very tick its timer
-  runs out (the rules above count that tick one later, hence their 5); the
-  result is the measured intervals (3.7 s, 3.2 s, 0.8 s ... 3.2 s).
-  """
-  def after_poll_ticks, do: 6
-
-  @doc "The master's TX block after a command with P, ticks (an F lifts it)."
+  @doc "The final TX block when a port leaves slave mode, ticks."
   def block_ticks, do: 10
 
   @doc "The adaptive send window of a master link: start, ceiling."
