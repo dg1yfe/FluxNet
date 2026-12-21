@@ -1,3 +1,5 @@
+Code.require_file("version.exs", __DIR__)
+
 defmodule Fluxnet.MixProject do
   use Mix.Project
 
@@ -5,7 +7,7 @@ defmodule Fluxnet.MixProject do
   def project do
     [
       apps_path: "apps",
-      version: "0.1.0",
+      version: FluxNetVersion.semver(),
       start_permanent: Mix.env() == :prod,
       deps: deps(),
       aliases: aliases(),
@@ -21,7 +23,8 @@ defmodule Fluxnet.MixProject do
   defp releases do
     [
       fluxnet: [
-        version: "0.1.0",
+        # the release carries the version as users see it (YY-MM-NN[-pre])
+        version: FluxNetVersion.display(),
         # flux_node is a runtime-optional library (FluxStation starts FluxNode only
         # when [node] is configured); it must be bundled so the node is available.
         applications: [flux_station: :permanent, flux_node: :permanent, flux_web: :permanent]

@@ -12,13 +12,19 @@ use crate::protocol::FRAME_DESC_LEN;
 /// gateway command in the connected-mode terminal subset; connect/send *wrappers*
 /// (`l2_connect`, `l2_send_ui`, …) are client-side in `Flxapi32.dll` and decompose
 /// into these before they ever cross the mailbox, so they are not methods here.
+/// FluxNet's version as users see it (`YY-MM-NN[-pre]`), from the umbrella's
+/// `VERSION` file, the one place a release sets it.
+pub fn version() -> &'static str {
+    include_str!("../../../VERSION").trim()
+}
+
 pub trait CoreClient {
     fn ax_init(&mut self) -> u8;
     fn ax_exit(&mut self);
     /// Kernel version string clients show as "PC/FlexNet Kernel Version %s".
     /// NUL-terminated; a default (all cores share it) so it needs no per-impl code.
     fn l2_version(&self) -> Vec<u8> {
-        b"FluxNet 0.1.0\0".to_vec()
+        format!("FluxNet {}\0", crate::core::version()).into_bytes()
     }
     /// Build a 96-byte FRAME descriptor from a `"<call> <digis…>"` path string.
     /// `build_frame`: own call `s1` and path `s2` (the two request strings).
@@ -85,9 +91,10 @@ pub trait CoreClient {
     fn chused(&mut self, _chan: u8) -> u8 {
         0
     }
-    /// `l1_version` (0x2b): the channel driver's version text (ASCII, no NUL).
+    /// `l1_version` (0x2b): the channel driver's version text (ASCII, no NUL;
+    /// the client reads at most 19 chars): FluxNet's version.
     fn l1_version(&mut self, _chan: u8) -> Vec<u8> {
-        format!("FluxNet {}", env!("CARGO_PKG_VERSION")).into_bytes()
+        crate::core::version().as_bytes().to_vec()
     }
     /// `l1_sp` (0x37): signal the kernel's Device State event.
     fn l1_sp(&mut self) {}

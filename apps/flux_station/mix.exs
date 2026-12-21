@@ -1,3 +1,5 @@
+Code.require_file("../../version.exs", __DIR__)
+
 defmodule FluxStation.MixProject do
   use Mix.Project
 
@@ -7,7 +9,7 @@ defmodule FluxStation.MixProject do
   def project do
     [
       app: :flux_station,
-      version: "0.1.0",
+      version: FluxNetVersion.semver(),
       build_path: "../../_build",
       config_path: "../../config/config.exs",
       deps_path: "../../deps",

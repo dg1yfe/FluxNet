@@ -16,8 +16,9 @@ Write-Host '==> BEAM release (bundles ERTS + the NIF)'
 $env:MIX_ENV = 'prod'
 mix release --overwrite | Out-Null
 
-$vsn = (Get-ChildItem _build\prod\rel\fluxnet\releases -Directory |
-        Where-Object Name -match '^\d' | Select-Object -First 1).Name
+# The release's version (also a pre-release, e.g. 0.1.0-rc.1): start_erl.data
+# holds "<erts version> <release version>" of the release just built.
+$vsn = ((Get-Content _build\prod\rel\fluxnet\releases\start_erl.data -Raw).Trim() -split '\s+')[1]
 $arch = if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { 'arm64' } else { 'x64' }
 $bundle = "fluxnet-$vsn-windows-$arch"
 $out = "dist\out\$bundle"

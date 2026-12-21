@@ -14,8 +14,11 @@ dir=$(find "$tmp" -mindepth 1 -maxdepth 1 -type d -name 'fluxnet-*' | head -1)
 test -n "$dir" || { echo "no bundle directory in $tgz" >&2; exit 1; }
 cd "$dir"
 
-echo "==> launcher: version"
-fluxnet/bin/fluxnet version
+echo "==> launcher: version (as in the bundle's name)"
+want=$(basename "$dir" | sed -E 's/^fluxnet-(.+)-(linux|macos)-[^-]+$/\1/')
+got=$(fluxnet/bin/fluxnet version)
+echo "$got"
+[ "$got" = "fluxnet $want" ] || { echo "expected 'fluxnet $want'" >&2; exit 1; }
 
 echo "==> runtime: the NIF and crypto load (no station started)"
 out=$(env -u FLUXNET_CONFIG fluxnet/bin/fluxnet eval \

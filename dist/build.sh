@@ -27,7 +27,9 @@ esac
 echo "==> BEAM release (bundles ERTS + the NIF)"
 MIX_ENV=prod mix release --overwrite >/dev/null
 
-VSN=$(ls _build/prod/rel/fluxnet/releases | grep -E '^[0-9]' | head -1)
+# The release's version (also a pre-release, e.g. 0.1.0-rc.1): start_erl.data
+# holds "<erts version> <release version>" of the release just built.
+VSN=$(awk '{print $2}' _build/prod/rel/fluxnet/releases/start_erl.data)
 BUNDLE="fluxnet-${VSN}-${OS}-${ARCH}"
 OUT="dist/out/$BUNDLE"
 rm -rf "$OUT"; mkdir -p "$OUT/service"

@@ -4,8 +4,8 @@
 ; produced by dist\build.ps1) into a single FluxNet-Setup-<arch>.exe.
 ;
 ; Build (makensis runs on Windows or Linux):
-;   makensis -DVERSION=0.1.0 -DARCH=x64 \
-;            -DSRCDIR="..\out\fluxnet-0.1.0-windows-x64" \
+;   makensis -DVERSION=26-12-01-rc.1 -DARCH=x64 \
+;            -DSRCDIR="..\out\fluxnet-26-12-01-rc.1-windows-x64" \
 ;            -DLICENSE="..\..\LICENSE" fluxnet.nsi
 ;
 ; Ships UNSIGNED: SmartScreen shows "unknown publisher" (click More info -> Run).
@@ -24,9 +24,29 @@ Unicode true
 !include "flexapi-toml.nsh"
 
 ; ---- parameters (override with -D on the makensis command line) --------------
+; The version as users see it (YY-MM-NN[-pre], e.g. 26-12-01-rc.1): from the
+; umbrella's VERSION file unless given with -DVERSION.
 !ifndef VERSION
-  !define VERSION "0.1.0"
+  !define /file VERSION "..\..\VERSION"
 !endif
+; VIProductVersion takes four numbers only: YY.MM.NN.0 without leading zeros
+; (26-12-01-rc.1 -> 26.12.1.0). Zeros are cut as text: !define /math would
+; read 08 and 09 as octal. The pre-release suffix stays in the display strings
+; and file names.
+!searchparse "${VERSION}-" "" _V_YY "-" _V_MM "-" _V_NN "-"
+!macro _VNUM out in
+  !searchparse /noerrors "#${in}" "#0" _VNUM_T
+  !ifdef _VNUM_T
+    !define ${out} "${_VNUM_T}"
+    !undef _VNUM_T
+  !else
+    !define ${out} "${in}"
+  !endif
+!macroend
+!insertmacro _VNUM _V_Y ${_V_YY}
+!insertmacro _VNUM _V_M ${_V_MM}
+!insertmacro _VNUM _V_N ${_V_NN}
+!define VERSION_NUM "${_V_Y}.${_V_M}.${_V_N}.0"
 !ifndef ARCH
   !define ARCH "x64"
 !endif
@@ -66,7 +86,7 @@ InstallDirRegKey HKLM "Software\${APPNAME}" "InstallDir"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 
-VIProductVersion "${VERSION}.0"
+VIProductVersion "${VERSION_NUM}"
 VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "FileDescription" "FluxNet packet-radio station installer"
 VIAddVersionKey "FileVersion" "${VERSION}"

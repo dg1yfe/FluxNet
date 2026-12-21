@@ -1787,7 +1787,7 @@ impl CoreClient for BridgedCore {
     fn l2_version(&self) -> Vec<u8> {
         let st = self.state.lock().unwrap();
         let mut v = if !st.original_strings {
-            b"FluxNet 0.1.0".to_vec()
+            format!("FluxNet {}", crate::core::version()).into_bytes()
         } else if st.legacy {
             original_strings::L2_VERSION_2000.to_vec()
         } else {
@@ -1800,7 +1800,9 @@ impl CoreClient for BridgedCore {
     fn l1_version(&mut self, chan: u8) -> Vec<u8> {
         let st = self.lock();
         if !st.original_strings {
-            return format!("FluxNet {}", env!("CARGO_PKG_VERSION")).into_bytes();
+            // the channel driver's version: the client reads at most 19 chars,
+            // so the version alone ("FluxNet " is in the kernel version)
+            return crate::core::version().as_bytes().to_vec();
         }
         match chan {
             15 => original_strings::LOOP_VERSION.to_vec(),

@@ -713,7 +713,8 @@ mod tests {
         );
         // l1_version: ASCIIZ <= 20
         let v = dispatch(cmd::L1_VERSION, &[0], &mut core).data;
-        assert!(v.starts_with(b"FluxNet ") && v.len() <= 20 && v.last() == Some(&0));
+        assert!(v.len() <= 20 && v.last() == Some(&0));
+        assert_eq!(&v[..v.len() - 1], crate::core::version().as_bytes());
         // l2_report_mh: nothing heard -> status 0
         assert_eq!(
             dispatch(cmd::L2_REPORT_MH, &[0], &mut core).status,

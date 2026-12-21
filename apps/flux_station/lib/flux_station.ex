@@ -322,7 +322,7 @@ defmodule FluxStation do
       mycall: h.mycall,
       channels: h.channels,
       link_opts: link_timing(c),
-      version: "FluxNet #{Application.spec(:flux_hostmode, :vsn)}"
+      version: "FluxNet #{FluxCore.Version.display()}"
     ]
 
     tcp =
