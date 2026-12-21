@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
   "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  FluxNet as a launchd job. Expects the bundle unpacked as /opt/fluxnet and
+  owned by the user it runs as (its launcher is fluxnet/bin/fluxnet in it):
+    sudo mv fluxnet-<version>-macos-arm64 /opt/fluxnet
+    sudo chown -R "$USER" /opt/fluxnet
+  Elsewhere: change the /opt/fluxnet paths below to that folder.
+  Config, state and log stay in the bundle folder.
+-->
 <plist version="1.0">
 <dict>
   <key>Label</key>
@@ -8,16 +16,16 @@
 
   <key>ProgramArguments</key>
   <array>
-    <string>/opt/fluxnet/bin/fluxnet</string>
+    <string>/opt/fluxnet/fluxnet/bin/fluxnet</string>
     <string>start</string>
   </array>
 
   <key>EnvironmentVariables</key>
   <dict>
     <key>FLUXNET_CONFIG</key>
-    <string>/usr/local/etc/fluxnet/station.toml</string>
+    <string>/opt/fluxnet/station.toml</string>
     <key>FLUXNET_DATA</key>
-    <string>/usr/local/var/fluxnet</string>
+    <string>/opt/fluxnet/data</string>
   </dict>
 
   <key>RunAtLoad</key>
@@ -26,8 +34,8 @@
   <true/>
 
   <key>StandardOutPath</key>
-  <string>/usr/local/var/log/fluxnet.log</string>
+  <string>/opt/fluxnet/fluxnet.log</string>
   <key>StandardErrorPath</key>
-  <string>/usr/local/var/log/fluxnet.err</string>
+  <string>/opt/fluxnet/fluxnet.err</string>
 </dict>
 </plist>

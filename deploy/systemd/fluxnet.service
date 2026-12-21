@@ -1,18 +1,24 @@
 [Unit]
 Description=FluxNet AX.25 packet-radio station
-Documentation=https://github.com/  # set your repo URL
+Documentation=https://github.com/dg1yfe/FluxNet
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-# Adjust paths to where you installed the release and config.
-Environment=FLUXNET_CONFIG=/etc/fluxnet/station.toml
+# The bundle unpacked as /opt/fluxnet (its launcher is fluxnet/bin/fluxnet in
+# it; the sidecars sit next to fluxnet/), e.g.
+#   sudo mv fluxnet-<version>-linux-x86_64 /opt/fluxnet
+# Elsewhere: change ExecStart and FLUXNET_CONFIG to that folder.
+Environment=FLUXNET_CONFIG=/opt/fluxnet/station.toml
+# State lives in /var/lib/fluxnet, which systemd creates for the account below.
 Environment=FLUXNET_DATA=/var/lib/fluxnet
-ExecStart=/opt/fluxnet/bin/fluxnet start
+StateDirectory=fluxnet
+ExecStart=/opt/fluxnet/fluxnet/bin/fluxnet start
 Restart=on-failure
 RestartSec=5
 # Run as an unprivileged account (create it: useradd -r -s /usr/sbin/nologin fluxnet).
+# It needs to read /opt/fluxnet.
 User=fluxnet
 Group=fluxnet
 # The BEAM handles its own shutdown on SIGTERM.

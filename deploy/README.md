@@ -15,9 +15,12 @@ $ MIX_ENV=prod mix release
 # → _build/prod/rel/fluxnet
 ```
 
-Copy `_build/prod/rel/fluxnet` to the target host (e.g. `/opt/fluxnet`). The
+Copy `_build/prod/rel/fluxnet` to the target host as `/opt/fluxnet/fluxnet`, the
+layout of a downloaded bundle (the launcher is then `/opt/fluxnet/fluxnet/bin/fluxnet`,
+the sidecars and `station.toml` go next to `fluxnet/` in `/opt/fluxnet`). The
 release bundles the Erlang runtime and the compiled Rust NIF — no Elixir/Rust
-toolchain needed on the target.
+toolchain needed on the target. Easier: build the whole bundle with
+`dist/build.sh` (or download it) and unpack it as `/opt/fluxnet`.
 
 > Cross-platform note: a release is built **on the target OS/arch** (the BEAM and
 > the NIF are native). Build on Linux for Linux, macOS for macOS, Windows for
@@ -44,13 +47,17 @@ port = 8001
 
 ## 3. Run / install as a service
 
-Foreground (test): `FLUXNET_CONFIG=/etc/fluxnet/station.toml bin/fluxnet start`
-(`bin/fluxnet.bat start` on Windows). Then per platform:
+Foreground (test): `/opt/fluxnet/start` (or `FLUXNET_CONFIG=/opt/fluxnet/station.toml
+/opt/fluxnet/fluxnet/bin/fluxnet start`; `bin\fluxnet.bat start` on Windows). The
+units below expect the bundle at `/opt/fluxnet` with `station.toml` in it; for
+another folder change their paths. Then per platform:
 
 - **Linux (systemd):** see [`systemd/fluxnet.service`](systemd/fluxnet.service) —
-  copy to `/etc/systemd/system/`, then `systemctl enable --now fluxnet`.
+  runs as the account `fluxnet`, state in `/var/lib/fluxnet`; copy to
+  `/etc/systemd/system/`, then `systemctl enable --now fluxnet`.
 - **macOS (launchd):** see [`launchd/de.eligs.fluxnet.plist`](launchd/de.eligs.fluxnet.plist) —
-  copy to `~/Library/LaunchAgents/` (or `/Library/LaunchDaemons/`) and `launchctl load` it.
+  runs as you, state and log in `/opt/fluxnet` (make it yours: `sudo chown -R "$USER"
+  /opt/fluxnet`); copy to `~/Library/LaunchAgents/` and `launchctl load` it.
 - **Windows (erlsrv):** see [`windows/README.md`](windows/README.md) — the release
   provides `bin\fluxnet.bat install` which registers a Windows service via `erlsrv`.
 
