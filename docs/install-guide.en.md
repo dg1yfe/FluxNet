@@ -1,0 +1,656 @@
+# FluxNet: Installation and Setup Guide
+
+*For radio amateurs who want to get a packet-radio station running. Release candidate 26-12-01-rc.1.*
+
+[Deutsche Version](install-guide.de.md)
+
+This guide takes you from the download to a working station. You do not need to be a programmer. Where something is not yet documented or not yet tested, the guide says so plainly.
+
+## Contents
+
+1. [What FluxNet is and what you need](#1-what-fluxnet-is-and-what-you-need)
+2. [Download and check](#2-download-and-check)
+3. [Installation](#3-installation)
+   - [Windows (installer)](#31-windows-with-the-installer)
+   - [Windows (portable ZIP)](#32-windows-portable-zip)
+   - [Linux](#33-linux)
+   - [macOS](#34-macos)
+4. [First configuration (`station.toml`)](#4-first-configuration-stationtoml)
+5. [The web console](#5-the-web-console)
+6. [Using FluxNet](#6-using-fluxnet)
+7. [Optional features](#7-optional-features)
+8. [Updating and uninstalling](#8-updating-and-uninstalling)
+9. [Troubleshooting](#9-troubleshooting)
+10. [Known limitations of this release candidate](#10-known-limitations-of-this-release-candidate)
+
+---
+
+## 1. What FluxNet is and what you need
+
+**FluxNet** is a 64-bit packet-radio station, router and node for Windows, Linux and macOS. It speaks AX.25, the standard packet-radio protocol, and it is compatible on the air with FlexNet. Legacy FlexNet Windows programs (for example Paxon) can run on it. Terminal programs written for a TNC (for example TNT) can attach to it as if it were a TNC.
+
+A few terms you will meet:
+
+- **AX.25**: the protocol that packet radio uses on the air.
+- **TNC**: a "terminal node controller", the modem box between computer and radio. A soundcard program such as Direwolf can play the same role (a "soft modem").
+- **KISS**: a simple way for the computer to hand raw packets to a TNC or soft modem, over a serial cable or over a TCP connection.
+- **AXUDP**: AX.25 packets sent over the internet inside UDP datagrams. It links you to partner stations without a radio.
+- **Port**: one connection of the station to the outside world, for example "the TNC on COM3" or "the internet link to DB0ABC". A station can have several.
+
+**What you need**
+
+| | Requirement |
+|---|---|
+| Windows | Windows 10 version 1511 or later, 64-bit (also Windows Server 2016 or later). Windows 7 and 8.x cannot run it. |
+| Linux | A current 64-bit distribution on x86_64 or arm64 (for example a Raspberry Pi 4/5 with a 64-bit system). The downloads are built on Ubuntu 24.04 and use the system's C library and OpenSSL, so a much older distribution may not run them. |
+| macOS | Apple Silicon (M1 or later). There is no bundle for Intel Macs. |
+| A way onto the air or the net | A KISS TNC (serial), a soft modem such as Direwolf (KISS over TCP), an AATiS AS296 USB modem, or just an internet connection for AXUDP links. |
+
+FluxNet needs no other software: the runtime is inside the download.
+
+---
+
+## 2. Download and check
+
+1. Open the releases page of the project: <https://github.com/dg1yfe/FluxNet/releases>
+2. Open release **26-12-01-rc.1** (it is marked as a pre-release) and download **one** file:
+
+| Your system | File |
+|---|---|
+| Windows, with installer (recommended) | `FluxNet-Setup-x64.exe` |
+| Windows, portable (copy and run) | `fluxnet-26-12-01-rc.1-windows-x64.zip` |
+| Linux, 64-bit PC | `fluxnet-26-12-01-rc.1-linux-x86_64.tar.gz` |
+| Linux, 64-bit ARM (Raspberry Pi 4/5) | `fluxnet-26-12-01-rc.1-linux-arm64.tar.gz` |
+| macOS, Apple Silicon | `fluxnet-26-12-01-rc.1-macos-arm64.tar.gz` |
+
+**Optional: check the SHA-256 checksum.** A checksum is a fingerprint of a file; if it matches the published one, the download is complete and unchanged. The release workflow of this candidate does not attach a checksum list, so there is no list to compare against in the downloads themselves. If the release page shows a SHA-256 value next to a file, compare it with the value you compute:
+
+```powershell
+# Windows (PowerShell)
+Get-FileHash .\FluxNet-Setup-x64.exe -Algorithm SHA256
+```
+
+```sh
+# Linux
+sha256sum fluxnet-26-12-01-rc.1-linux-x86_64.tar.gz
+# macOS
+shasum -a 256 fluxnet-26-12-01-rc.1-macos-arm64.tar.gz
+```
+
+> **The binaries are not signed.** Windows SmartScreen and macOS Gatekeeper will warn you. How to continue is explained in the sections below.
+
+---
+
+## 3. Installation
+
+### 3.1 Windows with the installer
+
+1. Double-click `FluxNet-Setup-x64.exe`. The installer asks for administrator rights (the Windows security prompt).
+2. **SmartScreen warning ("unknown publisher")?** Click **More info**, then **Run anyway**. This is expected: the installer is not signed yet.
+3. Go through the installer pages. The installer is in English.
+
+| Page | What to do |
+|---|---|
+| **Welcome** | Click Next. |
+| **Licence** | The licence of FluxNet is the BSD 3-Clause licence. Read it and accept. |
+| **Components** | Choose what to install, see the table below. |
+| **Install location** | The default is `C:\Program Files\FluxNet`. Change it only if you have a reason. |
+| **Installing** | Wait until it is done. |
+| **Finish** | You can tick "Open the Quick-Start (README.txt)". |
+
+The **Components** page (hover over a line to see its description):
+
+| Component | Ticked by default? | What it does |
+|---|---|---|
+| **FluxNet (required)** | always | The station itself, the tray launcher and the files for FlexNet programs. |
+| **Import my existing FlexNet config** | only if the installer finds an old FlexNet on this PC | Reads the channels of your old FlexNet installation from the Windows registry and writes a starting `station.toml` from them. It never overwrites an existing `station.toml`. If the import fails, you get the normal starter file instead and a message. See the note below. |
+| **Start Menu & Desktop shortcuts** | yes | Shortcuts for the launcher, the web console, "Edit station.toml" and the uninstaller. |
+| **Run as a Windows service (start at boot)** | no (yes if FluxNet is already installed as a service) | FluxNet then runs in the background without a window and starts with Windows. Choose this for a permanent node or digipeater. |
+| **Start the tray launcher at login** | no | Starts the tray icon when you log in. For desktop use. |
+| **Support FlexNet apps (Paxon, flextalk, ...)** | no (yes if the installer detects FlexNet) | Lets unmodified FlexNet programs use FluxNet. See [section 6.2](#62-windows-flexnet-programs-such-as-paxon). |
+
+**Service or tray launcher?** Pick one way of running FluxNet and do not run both against the same station. The *launcher* is for a PC at your desk: no service, no admin rights, a tray icon. The *service* is for a PC that should run on its own. IP over AX.25 on Windows works only with the service (see [section 7.2](#72-ip-over-ax25)).
+
+**About the import of an old FlexNet configuration.** The importer turns the channels it understands (6PACK, KISS, AXUDP, AS296) into ports of `station.toml`. Channels it cannot translate (soundcard, IPX, node) are written as comments for you to review; nothing is silently dropped. Treat the result as a starting point and read it through.
+
+4. **After the installation**, edit `station.toml` (see [section 4](#4-first-configuration-stationtoml)). The Start Menu entry **Edit station.toml** opens it in Notepad. The file is in the install folder, `C:\Program Files\FluxNet\station.toml`. If Windows will not let you save there, start your editor as administrator.
+5. **Start FluxNet:**
+   - With the service: it is started by the installer and at every boot.
+   - Without the service: use the **FluxNet** shortcut (the tray launcher). A flux-capacitor icon appears in the tray; double-click it to open the web console. Right-click offers *Open Console*, *Start Station*, *Stop Station* and *Quit Launcher*. Note: *Quit Launcher* only removes the icon, the station keeps running. Use *Stop Station* to stop it.
+
+If you change `station.toml` while FluxNet runs, restart FluxNet so that it reads the file again.
+
+### 3.2 Windows, portable ZIP
+
+For people who do not want an installer.
+
+1. Unpack `fluxnet-26-12-01-rc.1-windows-x64.zip` into a folder of your choice, for example `C:\fluxnet`.
+2. Edit `station.toml` in that folder.
+3. Double-click `flux_launcher.exe` (tray launcher), or run `start.bat` from a command prompt (`stop.bat` stops it). State is kept in the `data` folder next to it.
+4. For an always-on service without the installer, follow `service\README.md` in the folder. It uses the Windows tool `erlsrv` and needs an administrator command prompt.
+5. For FlexNet programs without the installer you have to enter one registry value by hand, see [section 6.2](#62-windows-flexnet-programs-such-as-paxon).
+
+### 3.3 Linux
+
+1. Unpack the file and go into the folder:
+
+```sh
+tar xzf fluxnet-26-12-01-rc.1-linux-x86_64.tar.gz
+cd fluxnet-26-12-01-rc.1-linux-x86_64
+```
+
+2. Edit `station.toml` in that folder (your callsign and your TNC; see [section 4](#4-first-configuration-stationtoml)).
+3. Start it:
+
+```sh
+./start      # runs in the foreground; stop it with Ctrl-C
+```
+
+   From a second terminal, `./stop` stops it. The web console is then at <http://localhost:8080>. The station keeps its config in `station.toml` and its data in the `data` folder, both inside the bundle folder.
+
+FluxNet runs as a normal user. **Only some optional parts need a one-time step as root**, and only if you use them:
+
+| You use | One-time step |
+|---|---|
+| **AXIP** (`type = "axip"`, the older IP-protocol-93 internet link; most people use AXUDP instead) | Give the helper `flux_rawfd` its privilege: `sudo setcap cap_net_raw+ep flux_rawfd` (run inside the bundle folder). |
+| **IP over AX.25** | Create a TUN device (a virtual network card) for your user, see [section 7.2](#72-ip-over-ax25). |
+| **AS296 USB modem** | Add a udev rule so your user may open the modem, see [section 4.5](#45-aatis-as296-usb-modem). |
+| **TNT over a pty** (see [section 6.3](#63-tnt-and-other-terminal-programs-host-mode)) | Nothing extra. |
+
+**Run as a service (systemd).** For a station that starts at boot:
+
+1. Create an unprivileged account (the template names it `fluxnet`): `sudo useradd -r -s /usr/sbin/nologin fluxnet`. It must be able to read the bundle folder and write to the data folder.
+2. Open `service/fluxnet.service` in the bundle. Set `ExecStart` to the bundle's launcher followed by `start`, that is `<bundle folder>/fluxnet/bin/fluxnet start`, and set the two `Environment=` lines (`FLUXNET_CONFIG` for your `station.toml`, `FLUXNET_DATA` for a writable data folder). The template's default `/opt/fluxnet/...` is only a placeholder.
+3. Install and start it:
+
+```sh
+sudo cp service/fluxnet.service /etc/systemd/system/
+sudo systemctl enable --now fluxnet
+```
+
+The unit restarts FluxNet if it fails and stops it cleanly on shutdown. If your serial TNC needs group access, see [section 9](#9-troubleshooting).
+
+### 3.4 macOS
+
+1. Unpack the file. **Before the first start, clear the quarantine flag** that macOS puts on downloaded files. Gatekeeper blocks downloaded programs that are not notarised, and FluxNet is not:
+
+```sh
+tar xzf fluxnet-26-12-01-rc.1-macos-arm64.tar.gz
+xattr -dr com.apple.quarantine fluxnet-26-12-01-rc.1-macos-arm64
+cd fluxnet-26-12-01-rc.1-macos-arm64
+```
+
+2. Edit `station.toml` in that folder.
+3. Start it:
+
+```sh
+./start      # foreground; Ctrl-C stops it, or run ./stop from another terminal
+```
+
+   The web console is at <http://localhost:8080>.
+
+**One-time step as root** (only for IP over AX.25): the helper `flux_tun_helper` must be made setuid root and get a small config file. See [section 7.2](#72-ip-over-ax25). The AS296 modem needs no setup on macOS. AXIP needs `sudo chown root flux_rawfd && sudo chmod u+s flux_rawfd`.
+
+**Run as a service (launchd).**
+
+1. Open `service/de.eligs.fluxnet.plist` and set `ProgramArguments` to `<bundle folder>/fluxnet/bin/fluxnet` and `start`, and set the `FLUXNET_CONFIG` and `FLUXNET_DATA` paths. The template's `/opt/fluxnet` and `/usr/local/...` paths are placeholders.
+2. Install and load it:
+
+```sh
+cp service/de.eligs.fluxnet.plist ~/Library/LaunchAgents/
+launchctl load ~/Library/LaunchAgents/de.eligs.fluxnet.plist
+```
+
+   (In `~/Library/LaunchAgents` it runs for your user. For a system-wide service use `/Library/LaunchDaemons/` instead.) The template starts it at load, restarts it if it stops, and writes its log to `/usr/local/var/log/fluxnet.log` and `fluxnet.err` in the same folder.
+
+---
+
+## 4. First configuration (`station.toml`)
+
+FluxNet is configured with one text file, **`station.toml`**. Open it in any plain-text editor. Lines starting with `#` are comments. Everything is optional; a missing line means the default.
+
+**Where the file lives**
+
+| System | Location |
+|---|---|
+| Windows (installer) | `C:\Program Files\FluxNet\station.toml` (or the folder you chose) |
+| Windows (ZIP) | next to `flux_launcher.exe` |
+| Linux, macOS | inside the unpacked bundle folder; as a service, the path you set in `FLUXNET_CONFIG` |
+
+FluxNet reads the file when it starts. After a change, restart FluxNet.
+
+Unknown or misspelled keys are silently ignored, so if a setting seems to do nothing, check the spelling. If the file has a syntax error, FluxNet reports a "config error" with the path and the reason.
+
+### 4.1 Your callsign
+
+```toml
+mycall = "N0CALL-1"          # your callsign, with an SSID if you like (-1 ... -15)
+```
+
+Replace `N0CALL-1` with your own callsign. The default is `N0CALL`, which is only a placeholder. An **SSID** is the number after the dash; it lets one operator run several stations.
+
+You can also set an outgoing digipeater path (the stations that should repeat your frames):
+
+```toml
+path = ["DB0REL-1"]
+```
+
+### 4.2 One port: examples
+
+For a single port, a `[transport]` section is enough. Choose the example that fits you (use only one).
+
+**a) KISS TNC on a serial port**
+
+```toml
+mycall = "N0CALL-1"
+
+[transport]
+type   = "serial"
+serial = "/dev/ttyUSB0"      # Windows: "COM3"; macOS: "/dev/tty.usbserial-XXXX"
+speed  = 9600                # baud rate of the serial line (default 9600)
+```
+
+Typical device names: `/dev/ttyUSB0` or `/dev/ttyACM0` (Linux), `/dev/tty.usbserial-XXXX` (macOS), `COM3` (Windows). If your TNC uses a link checksum, add `crc = "rmnc"` or `crc = "smack"`; leave it out (`"none"`) for a plain KISS TNC.
+
+> Not yet tried with real TNC hardware (see [section 10](#10-known-limitations-of-this-release-candidate)).
+
+**b) KISS over TCP, for example Direwolf**
+
+Start Direwolf first; its default KISS port is 8001 (the `KISSPORT` line in its config).
+
+```toml
+mycall = "N0CALL-1"
+
+[transport]
+type = "tcp"
+host = "127.0.0.1"           # the PC where Direwolf runs
+port = 8001
+```
+
+This is also what FluxNet uses if you give no `type` at all. If Direwolf restarts, FluxNet reconnects by itself.
+
+**c) AXUDP to an internet partner**
+
+```toml
+mycall = "N0CALL-1"
+
+[transport]
+type  = "axudp"
+port  = 10093                           # the UDP port FluxNet listens on here
+peers = ["partner.example.net:10093"]   # who you talk to: "host:port"
+```
+
+`peers` lists the partner stations. FluxNet sends only to them and accepts packets only from them (checked by sender address and port). If you leave out the port of a peer, 93 is used. `port` is your own listening port: 93 is the standard AXUDP port but, on Linux and macOS, ports below 1024 need special privileges, so the examples use 10093. Your partner must send to the port you choose, and your firewall or router must let UDP packets to that port through.
+
+**d) AATiS AS296 USB modem**
+
+The AS296 is a self-build USB modem from AATiS (9k6 and 4k8 FSK, 1k2 AFSK). It is set up as a `[[port]]` entry (see the note on `[[port]]` below):
+
+```toml
+mycall = "N0CALL-1"
+
+[[port]]
+type    = "as296"
+mode    = 0            # 0 = 9k6 both ways (default); other modes in the table below
+txd9600 = 12           # transmit delays in units of 10 ms (these are the defaults)
+txd4800 = 16
+txd1200 = 25
+```
+
+| `mode` | Meaning |
+|---|---|
+| 0 | send 9600 / receive 9600 (default) |
+| 1 | send 9600 / receive 1200 |
+| 2 | send 1200 / receive 9600 |
+| 3 | send 1200 / receive 1200 |
+| 4 | send 4800 / receive 4800 (CPU 1.0b and later) |
+| 5, 6 | POCSAG paging receive only (normal / inverted), no sending |
+
+FluxNet needs no driver for the modem on Windows, and no driver swap. Linux and macOS: see [section 4.5](#45-aatis-as296-usb-modem). Not tried with a real AS296 yet; the AS607 variant (`pid = 0x0607`) is also untested.
+
+### 4.3 Several ports
+
+To work several frequencies or links at once, drop `[transport]` and write one `[[port]]` block per port (double square brackets). The ports are numbered 0, 1, 2 ... in the order you write them.
+
+```toml
+mycall = "N0CALL-1"
+
+[[port]]                     # port 0: 2 m soft modem
+type = "tcp"
+host = "127.0.0.1"
+port = 8001
+digipeat = true              # repeat other stations' frames on this port
+
+[[port]]                     # port 1: 70 cm TNC
+type   = "serial"
+serial = "/dev/ttyUSB0"
+speed  = 9600
+
+[[port]]                     # port 2: internet link
+type  = "axudp"
+port  = 10093
+peers = ["partner.example.net:10093"]
+```
+
+There is no fixed limit on the number of ports. Inside a `[[port]]` block you use the same keys as in `[transport]` (`type`, `host`, `port`, `serial`, `speed`, `crc`, `peers`).
+
+### 4.4 Timing (normally leave alone)
+
+The defaults suit most links. On a slow or crowded channel you can raise them:
+
+```toml
+[timing]
+t1     = 3000      # milliseconds to wait for an acknowledgement before asking again (default 3000)
+t1_max = 30000     # upper limit for that wait (default 30000)
+t3     = 180000    # idle check on a quiet link, ms (default 180000 = 3 minutes)
+n2     = 4         # how many tries before a link is declared dead (default 4)
+```
+
+### 4.5 AATiS AS296 USB modem
+
+- **Linux:** the modem shows up as a `/dev/hidraw*` device that only root may open. As root, create `/etc/udev/rules.d/60-aatis-as296.rules` with these two lines:
+
+```
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="7355", ATTRS{idProduct}=="0296", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+SUBSYSTEM=="hidraw", ATTRS{idVendor}=="7355", ATTRS{idProduct}=="0607", MODE="0660", GROUP="plugdev", TAG+="uaccess"
+```
+
+  Then run `sudo udevadm control --reload-rules && sudo udevadm trigger` and unplug and replug the modem. If you are logged in on the desktop this is enough. For a service account, put it in the `plugdev` group (the group name differs between distributions).
+- **macOS:** nothing to set up.
+- **Windows:** do not run the original FlexNet with its AS296 driver at the same time as a FluxNet AS296 port. Both would use the modem and corrupt each other's traffic. Stop FlexNet first. Adding `refuse_on_flexnet = true` to the port makes FluxNet refuse to open the modem while an original FlexNet kernel is running.
+
+---
+
+## 5. The web console
+
+As soon as FluxNet runs, open **<http://localhost:8080>** in a browser on the same PC. (On Windows, double-click the tray icon, or use the Start Menu entry "FluxNet Console".)
+
+By default the console is reachable from this computer only. To use another port number, set the environment variable `FLUX_WEB_PORT` before starting FluxNet.
+
+What you see:
+
+- **Channels**: a table of your ports with name, transport, mode, status and peer. For an AS296 modem it also shows the modem state.
+- **Links / QSOs**: the connections that are currently up.
+- **Monitor**: the frames FluxNet hears and sends, with a link **full trace** to a page (`/trace`) with all of them.
+- **Node**: the state of the node, if you run one.
+- **IP page** (`/ip`): the IP gateway, its routes and counters, if you use IP over AX.25. You can add, change and delete routes there while the station runs.
+
+---
+
+## 6. Using FluxNet
+
+### 6.1 The built-in terminal
+
+The manual of this release describes a console terminal for chatting and beaconing, but it is started from the source tree with developer tools, and the downloadable bundles do not document it. This guide therefore does not cover it. To connect to other stations, use a terminal program through host mode ([section 6.3](#63-tnt-and-other-terminal-programs-host-mode)) or a FlexNet program ([section 6.2](#62-windows-flexnet-programs-such-as-paxon)), or run a node ([section 7.1](#71-digipeater-and-node)) that others can connect to.
+
+### 6.2 Windows FlexNet programs such as Paxon
+
+FluxNet can stand in for the FlexNet kernel, so unmodified 32-bit FlexNet programs (Paxon, flextalk, ...) work against it. Without this, such a program reports "Kernel nicht geladen" (kernel not loaded).
+
+**With the installer:** tick **Support FlexNet apps (Paxon, flextalk, ...)** on the Components page. The installer then:
+
+- adds a `[flexapi]` section to `station.toml` (an existing `[flexapi]` section is left alone),
+- points the registry value `HKLM\Software\FlexNet\Home` at the FluxNet folder, so that FlexNet programs load FluxNet's own `flxapi32.dll`. The old value is saved and put back when you uninstall.
+
+FluxNet does not ship any original FlexNet programs. Paxon and the others stay where they are, and you start them as before.
+
+**Service or desktop? The "profile" in plain words.** The `[flexapi]` section has a `profile` line that says where FlexNet programs can find FluxNet:
+
+| `profile` | Use it when | Meaning |
+|---|---|---|
+| `"nt"` | FluxNet runs as the **Windows service** | Visible to all Windows sessions. This is the normal setting, and the service needs it. |
+| `"legacy"` | FluxNet runs from the **tray launcher** on your desktop | Visible only to programs in your own session. This is what you get when you leave out the line. |
+
+The installer chooses for you: service ticked gives `nt`, otherwise `legacy`.
+
+> **Pitfall when you go back from the service to the tray launcher.** Unticking the service later does **not** switch the profile back. A tray station started without administrator rights cannot use `nt` (this comes from Windows' rules and is not tested live yet), and Paxon then says "Kernel nicht geladen". If you stop using the service, edit `station.toml` yourself:
+>
+> ```toml
+> [flexapi]
+> executable = 'C:\Program Files\FluxNet\flux_flexapi.exe'
+> profile = "legacy"
+> ```
+>
+> Going back to the service: set `profile = "nt"` again, or tick "Run as a Windows service" in the installer.
+
+**Original FlexNet must not run at the same time.** With the `nt` profile, FluxNet takes the place of the FlexNet kernel, so a still-installed original FlexNet kernel service must be stopped and disabled.
+
+**Programs that bring their own `flxapi32.dll`.** Paxon loads the DLL named in the registry value above. Some programs (flextalk is one) load the `FLXAPI32.dll` that sits in their own folder first, and so keep talking to the old kernel. If the program says the kernel is not loaded although everything else is right, close it, rename its old `FLXAPI32.dll` to `FLXAPI32.dll.orig`, and copy FluxNet's `flxapi32.dll` (from `C:\Program Files\FluxNet`) into the program's folder. To go back, delete the copy and rename the `.orig` file back. Repeat the copy after a FluxNet upgrade.
+
+**Old FlexNet settings in the "VirtualStore".** If your old FlexNet was configured without administrator rights, Windows may have saved its settings in your user's private "VirtualStore", and there a leftover `Home` value wins over the real one, so FlexNet programs started without administrator rights load the old DLL. The installer fixes this for the user who runs it. Any other user runs this once in a normal (not elevated) command prompt:
+
+```bat
+reg delete "HKCU\Software\Classes\VirtualStore\MACHINE\SOFTWARE\WOW6432Node\FlexNet" /v Home /f
+```
+
+**Without the installer (ZIP)**, put the lines above into `station.toml` yourself (set `executable` to the full path of `flux_flexapi.exe` in your folder) and set the registry value from an administrator command prompt. First note the old value:
+
+```bat
+reg query "HKLM\SOFTWARE\FlexNet" /v Home /reg:32
+reg add "HKLM\SOFTWARE\FlexNet" /v Home /t REG_SZ /d "C:\fluxnet" /f /reg:32
+```
+
+(`C:\fluxnet` stands for the folder that contains `flxapi32.dll`. `/reg:32` is needed because 32-bit programs read the 32-bit view of the registry.)
+
+**Silent installation** with the FlexNet part: `FluxNet-Setup-x64.exe /S /FLEXAPPS`. (`/NOFLEXAPPS` switches the FlexNet part off even if FlexNet is detected.)
+
+### 6.3 TNT and other terminal programs (host mode)
+
+Terminal programs written for a TNC with the "WA8DED host mode" (such as **TNT**) can use FluxNet as if it were a TNC. You add a `[[hostmode]]` block to `station.toml`:
+
+```toml
+[[hostmode]]
+port     = 0                  # which FluxNet port it serves (the number of the port)
+tcp      = 8100               # listen on 127.0.0.1, TCP port 8100
+pty      = "~/.fluxnet/tnc0"  # Linux/macOS only: a virtual serial device at this path
+channels = 10                # number of host channels; must match TNT's tnc_channels
+mycall   = "N0CALL-2"        # call used by the program; default: your mycall
+```
+
+You need `tcp`, `pty` or both. Details:
+
+- **Channels:** channels 1 to `channels` are packet links; channel 0 carries beacons (unproto), the monitor and status texts. `channels` can be 1 to 254, default 10, and must be the same number as in your program (in TNT: `tnc_channels`, default 10).
+- **One program at a time.** A second connection is closed at once. Every new connection starts a fresh session, as a TNC does after power-on; when the program disconnects, its links are released.
+- **Own SSID:** if you also run a node or the FlexNet programs interface, give host mode its own SSID (as in `N0CALL-2` above); otherwise they compete for the same connects.
+- **TCP or pty?** TCP works on every system. A pty (a pseudo serial port) is available on Linux and macOS only; Windows has none, so use TCP there.
+
+**TNT settings** (tested with TNT 1.9.2), in TNT's configuration:
+
+| Connection | TNT lines |
+|---|---|
+| over TCP | `soft_tnc 2` and `device 127.0.0.1:8100` |
+| over the pty (Linux/macOS) | `soft_tnc 0` and `device /home/you/.fluxnet/tnc0` (the path of the `pty` link) |
+
+In both cases also set `tnc_channels` to the same value as `channels`.
+
+Programs that need a real COM port on Windows, or DOS programs, could be reached through a virtual serial pair or DOSBox, but this is untested. Most TNC parameters of the host mode (`T`, `P`, `W` ...) are accepted but have no effect; `F` (frame wait, 10 ms units) and `N` (retries) do change the timers of the links.
+
+---
+
+## 7. Optional features
+
+### 7.1 Digipeater and node
+
+**Digipeater.** A *digipeater* repeats other stations' frames to extend their range. For a single-port station:
+
+```toml
+mycall   = "DB0XYZ-1"
+digipeat = true
+```
+
+With several ports, write `digipeat = true` inside the `[[port]]` blocks that should repeat.
+
+**Node.** A *node* lets other stations connect to your station and be routed onward. Add a `[node]` section:
+
+```toml
+[node]
+call     = "DB0XYZ"          # base callsign (default: the call part of mycall)
+ssid_lo  = 0                 # it answers SSIDs from ssid_lo ...
+ssid_hi  = 15                # ... to ssid_hi (default 0 to 15)
+neighbors = ["DB0REL-1"]     # neighbouring nodes to exchange routes with
+```
+
+The node listens on every port and passes a connect on through whichever port reaches the target. With several ports, give `neighbors` inside the `[[port]]` block of the port on which that neighbour can be reached. Users get the commands `CONNECT` (`C`), `FIND` (`F`), `NODES` (`N`), `USERS` (`U`), `MHEARD` (`MH`), `INFO` (`I`), `HELP` (`H`) and `BYE` (`B`); short forms are accepted. The exchange of routes with other nodes follows FlexNet. The command texts are FluxNet's own and not identical to those of a FlexNet node. The node has not been tried on real radio yet.
+
+Leave out `[node]` for a plain station.
+
+### 7.2 IP over AX.25
+
+This carries ordinary TCP/IP traffic (IPv4) over packet radio; your computer sees a normal network card. **You need it only** if you want to run internet-style traffic (for example with amateur-radio network addresses in 44.x.x.x) over your radio ports. If you just chat, connect and digipeat, skip this.
+
+Forwarding of other stations' IP traffic is **off** by default.
+
+**Basic configuration**
+
+```toml
+[ip]
+address = "44.130.63.47"       # your computer's address on this network (example!)
+call    = "N0CALL-10"          # callsign for IP traffic; give it an SSID of its own
+port    = 0                    # default radio port
+# mtu = 576                    # default 576; must match the network card's setting
+
+[[ip.route]]
+dest  = "44.130.20.78"         # an address, a prefix like "44.130.20.0/24", or "default"
+via   = "DB0BM-8"              # the station that reaches it
+mode  = "ui"                   # "ui" = single datagrams, "vc" = TCP over a connected link
+```
+
+Add more `[[ip.route]]` blocks as needed (optionally `digis = ["DB0TTM"]` for a path). A route you write here is permanent: automatically learned routes never replace it. Routes can also be changed on the web console's IP page while the station runs.
+
+**One-time setup by system**
+
+- **Linux** (as root, once; use the account that runs FluxNet, `fluxnet` here):
+
+```sh
+ip tuntap add dev fluxnet0 mode tun user fluxnet
+ip addr add 44.130.63.47/32 dev fluxnet0
+ip link set fluxnet0 mtu 576 up
+ip route add 44.130.0.0/16 dev fluxnet0
+sysctl -w net.ipv6.conf.fluxnet0.disable_ipv6=1
+```
+
+  The device is called `fluxnet0` by default (`tun = "fluxnet0"` in `[ip]`). Route only the address ranges you really reach by radio. **Never route all of 44.0.0.0/8** there: the block 44.192.0.0/10 is ordinary internet space today. To keep the device after a reboot, use your distribution's network configuration.
+
+- **macOS** (as root, once; run inside the bundle folder):
+
+```sh
+sudo chown root:staff flux_tun_helper && sudo chmod 4750 flux_tun_helper
+sudo mkdir -p /etc/fluxnet
+sudo tee /etc/fluxnet/tun.conf >/dev/null <<'CONF'
+address = 44.130.63.47
+mtu     = 576
+route   = 44.130.0.0/16
+CONF
+```
+
+  Replace `staff` by the group of your user. The same rule applies: never route all of 44.0.0.0/8. On macOS the `tun` key is not used.
+
+- **Windows:** IP over AX.25 works only when FluxNet runs as the **service** (it needs to create a network adapter). The installer includes the adapter driver library `wintun.dll`. Add to `[ip]`:
+
+```toml
+[ip]
+address     = "44.130.63.47"
+tun         = "FluxNet"                # name of the adapter
+host_routes = ["44.130.0.0/16"]        # what goes over the radio
+```
+
+Further settings (connected mode, forwarding, header compression, "FlexNet-identical" behaviour) exist; they are described in the user manual (`docs/user-manual.md`, section 5.7), and `flexnet_identical` has a warning there: read it before using it.
+
+### 7.3 DAMA and port mode letters
+
+**DAMA** is a polling scheme: one station (the *master*) asks its connected stations one by one when they may transmit, so they do not interfere. You normally need nothing for the *slave* side. **A port that is polled by a DAMA master becomes a slave on its own** and then transmits only when polled.
+
+Port mode letters are written per port as `port_mode`:
+
+```toml
+[[port]]
+type      = "serial"
+serial    = "/dev/ttyUSB0"
+port_mode = "su"
+```
+
+The letters that do something in FluxNet:
+
+| Letter | Effect |
+|---|---|
+| `m` | This port is a **DAMA master**: it polls its connected stations in turn. |
+| `u` | **Refuse a DAMA master**: a station that polls us as master is told "DAMA master not allowed" and disconnected. |
+| `s` | **Shared transmitter**: ports with `s` take turns, only one transmits at a time (for ports with channel access: KISS serial, 6PACK, AS296). |
+| `d` | Full duplex (no carrier sense). `duplex = true` does the same. |
+| `c` | KISS with the RMNC checksum. `crc = "rmnc"` does the same. |
+| `x` | **TX off**: nothing goes on the air, receiving continues. |
+| `-` | **Port off.** |
+
+Other letters (`p`, `a`, `y`, `t`, `r`, `z`) are stored and shown but do nothing, and FluxNet warns about them. Unknown letters are ignored with a warning. DAMA has been verified over the internet (AXUDP) link only, not on a radio channel (see [section 10](#10-known-limitations-of-this-release-candidate)).
+
+---
+
+## 8. Updating and uninstalling
+
+### Windows
+
+- **Update:** run the new `FluxNet-Setup-x64.exe` over the old installation. The installer stops the running FluxNet (and the service) first, replaces the program files and **keeps your `station.toml` and the `data` folder**. An existing service is registered again with the new version. An existing `[flexapi]` section stays; with the service ticked, its profile is set to `nt`.
+- **Uninstall:** use **Apps > Installed apps** (or Add/Remove Programs), or the Start Menu entry "Uninstall FluxNet". The uninstaller stops FluxNet and removes the service. It **keeps** `station.toml` and `data`; delete the install folder by hand if you do not need them. The `HKLM\Software\FlexNet\Home` value is put back as it was.
+- **ZIP:** stop FluxNet, unpack the new ZIP into a new folder and copy `station.toml` (and `data`) over. To uninstall, stop it and delete the folder (and remove a service you registered).
+
+### Linux and macOS
+
+- **Update:** stop FluxNet (`./stop`, or stop the service). Unpack the new bundle in a new folder, copy your `station.toml` and `data` folder from the old one, and update your service file so it points at the new folder. The new folder has new helper files, so repeat the one-time root steps you use (for example `setcap` for AXIP, the setuid step on macOS).
+- **Uninstall:** stop and remove the service (Linux: `sudo systemctl disable --now fluxnet`, then delete `/etc/systemd/system/fluxnet.service`; macOS: `launchctl unload ~/Library/LaunchAgents/de.eligs.fluxnet.plist`, then delete that file). Then delete the bundle folder, and any root-level leftovers you created (the TUN device, `/etc/fluxnet/tun.conf`, the udev rule).
+
+---
+
+## 9. Troubleshooting
+
+**The station does not start, "config error ..." is shown.** `station.toml` has a syntax problem or cannot be read; the message names the file and the reason. Check quotes around text (`"..."`), lists written as `["DB0REL-1"]`, and section headers like `[transport]`.
+
+**A setting seems to be ignored.** Misspelled keys are ignored without a message. Compare with the examples here. Also remember to restart FluxNet after editing.
+
+**"Connection refused" with KISS over TCP.** Direwolf (or your soft modem) is not running or not listening on that port. Check the `KISSPORT` line in Direwolf's config (default 8001), and that `host` and `port` in `[transport]` match. FluxNet reconnects automatically when the soft modem comes back.
+
+**No TNC found / the serial port will not open.** Check the exact device name (`/dev/ttyUSB0`, `/dev/ttyACM0`, `/dev/tty.usbserial-XXXX`, `COM3`), that the cable is plugged in, that no other program uses the port, and that `speed` matches your TNC.
+
+**Linux: permission denied on the serial port.** Normal users usually may not open serial ports. On many distributions you must be in the `dialout` group: `sudo usermod -aG dialout <your user>`, then log out and in again (for a service, add the service account to the group). The group name can differ between distributions.
+
+**Linux: AXIP does not come up.** The helper `flux_rawfd` needs its privilege (`sudo setcap cap_net_raw+ep flux_rawfd`). AXIP does not exist on Windows; use AXUDP there.
+
+**A port number is already in use.** Something else already uses the TCP port of the web console (8080), your AXUDP `port`, or the TCP port of a `[[hostmode]]` entry. Pick a free port. For the web console use `FLUX_WEB_PORT`. Also check that you do not have two FluxNet instances running (for example tray launcher and service together).
+
+**AXUDP: nothing arrives.** Check that the partner has your address and your port, that your firewall or router allows UDP to your `port`, and that the partner's address and port are in your `peers` list. Packets from addresses not listed in `peers` are dropped.
+
+**Windows: SmartScreen warns about the installer.** The installer is not signed. Click **More info**, then **Run anyway**.
+
+**Windows: Firewall.** The web console and FluxNet's internal connections stay on this computer, so no Windows Firewall prompt for the Erlang runtime is expected. For AXUDP, allow incoming UDP on the `port` you configured if Windows blocks it (general Windows behaviour, not specific to FluxNet).
+
+**Windows: Paxon says "Kernel nicht geladen".** Check that "Support FlexNet apps" was installed, that the profile matches how FluxNet runs (service: `nt`, tray: `legacy`, see [section 6.2](#62-windows-flexnet-programs-such-as-paxon)), that FluxNet is actually running, and that the original FlexNet kernel is stopped.
+
+**macOS: "cannot be opened because it is from an unidentified developer" or the program is killed.** Gatekeeper blocks the download. Run `xattr -dr com.apple.quarantine <bundle folder>` once on the unpacked folder.
+
+**macOS / Linux: IP over AX.25 does not start.** Check that the one-time root steps of [section 7.2](#72-ip-over-ax25) are done, and that the TUN device or helper belongs to the right user.
+
+**Where are the logs?**
+
+- Started with `./start` or `start.bat`: in the terminal window.
+- Linux service: `journalctl -u fluxnet` (the standard systemd log).
+- macOS launchd with the template: `/usr/local/var/log/fluxnet.log` and `/usr/local/var/log/fluxnet.err`.
+- Windows service and tray launcher: where they write a log is not documented yet. If the station crashes as a service, a crash file (`erl_crash.dump`) is written into the `data` folder.
+- The web console shows live traffic on its Monitor and `/trace` pages.
+
+---
+
+## 10. Known limitations of this release candidate
+
+This is the **first release candidate**. Please tell us what works and what does not.
+
+- **No tests with real radio hardware yet.** FluxNet has been tested against software counterparts (soft modems, AXUDP links, other FluxNet stations). KISS, 6PACK and the AS296 on real TNCs and modems are still to be tried. The node has not been used on real radio either.
+- **DAMA is verified over the internet (AXUDP) link only**, not yet on a radio channel.
+- **The binaries are not signed.** Windows SmartScreen shows "unknown publisher" and macOS Gatekeeper blocks the download until you clear the quarantine flag (see sections 3.1 and 3.4).
+- **Older Linux distributions** may not run the bundles (built on Ubuntu 24.04).
+- **No bundle for Intel Macs**, and no `.deb` or `.pkg` package yet.
+- **AXIP (raw IP) works on Linux and macOS only**, not on Windows.
+- **IPv6 is not carried** over AX.25.
+- The node's command texts are FluxNet's own, not identical to a FlexNet node's.
+
+For more detail see `docs/user-manual.md` (the full manual) and `docs/compatibility.md` (what is compatible with FlexNet and at what level).
+
+73 and good packet!

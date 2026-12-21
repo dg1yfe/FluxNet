@@ -4,6 +4,8 @@
 
 **A modern, cross-platform AX.25 packet-radio stack — bridging packet radio's past to the present.**
 
+**Installation guide:** [English](docs/install-guide.en.md) | [Deutsch](docs/install-guide.de.md)
+
 FluxNet is a clean, from-scratch implementation of the classic AX.25 packet-radio protocol stack,
 router and node — the kind of software that ran amateur-radio networks for decades — rebuilt for
 64-bit Windows, Linux and macOS on a runtime designed for exactly this job.
