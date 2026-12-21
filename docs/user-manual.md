@@ -7,11 +7,12 @@ implementation of the kind of software that ran amateur packet networks for deca
 64-bit Windows, Linux and macOS. It speaks the same on-air protocol as the classic stations still out
 there, so you can connect, chat, digipeat and route with the existing packet world.
 
-This manual is written for a **ham-radio operator**. You do *not* need to be an Elixir programmer to
-use FluxNet — but because it currently runs from a source checkout (or an OTP release you build once),
-you will meet a few `mix` commands along the way. Every command, flag, config key and default in this
-document has been checked against the actual source; where something is planned but not yet wired up,
-it says so plainly.
+This manual is written for a **ham-radio operator** and goes into detail. **To install and set up
+FluxNet from a download, start with the install guide** ([English](install-guide.en.md),
+[Deutsch](install-guide.de.md)): no `mix`, no build, just the release files. This manual also covers
+building from source and the `mix` commands for that and for development. Every command, flag,
+config key and default in it has been checked against the actual source; where something is planned
+but not yet wired up, it says so plainly.
 
 ---
 
@@ -45,6 +46,8 @@ depend on any operating-system AX.25 stack. Today it can:
 
 **What you need**
 
+- To **run** FluxNet: a downloaded release for your system (Windows installer or zip, Linux or macOS
+  bundle; see the install guide or §2.4). Nothing else to install.
 - To **build** FluxNet from source: an **Elixir / OTP** toolchain and a **Rust** toolchain. (An OTP
   release, once built, bundles the runtime and a precompiled native library, so a target machine that
   only *runs* the release needs neither.)
@@ -150,8 +153,8 @@ installing. The Linux bundles are built on Ubuntu 24.04 and use the system's C l
 so an older distribution may not run them; build your own with `dist/build.sh` there (§2.3).
 
 ```console
-$ tar xzf fluxnet-26-12-01-rc.1-linux-x86_64.tar.gz
-$ cd fluxnet-26-12-01-rc.1-linux-x86_64
+$ tar xzf fluxnet-26-12-01-rc.2-linux-x86_64.tar.gz
+$ cd fluxnet-26-12-01-rc.2-linux-x86_64
 $ $EDITOR station.toml            # your call, your TNC or soundmodem (§3)
 $ ./start                         # foreground; ./stop, ./console; web console on :8080
 ```
@@ -218,7 +221,7 @@ n2     = 4                 # max retransmission attempts before giving up
 | `monitor` | *(top level)* | boolean | `false` | Print all heard frames (the terminal's monitor). |
 | `digipeat` | *(top level)* | boolean | `false` | Daemon: run a standalone digipeater on the channel (requires `mycall`). |
 | `data_dir` | *(top level)* | string | `nil` | Reserved. See the note below — the data directory is currently set by `FLUXNET_DATA`, not by this key. |
-| `type` | `[transport]` | `"tcp"` / `"serial"` / `"axudp"` / `"axip"` / `"6pack"` / `"as296"` (`[[port]]` only) | `"tcp"` | Which transport. If omitted, FluxNet infers `serial` when a `serial` device is given, else `tcp`. |
+| `type` | `[transport]` | `"tcp"` / `"serial"` / `"axudp"` / `"axip"` / `"6pack"` / `"as296"` (`[[port]]` only) | `"tcp"` | Which transport. If omitted, FluxNet infers `serial` when a `serial` device is given, else `tcp`. `"sixpack"` is accepted as another spelling of `"6pack"`. |
 | `host` | `[transport]` | string | `"127.0.0.1"` | KISS-over-TCP host. |
 | `port` | `[transport]` | integer | `8001` | KISS-over-TCP port; for `axudp`, the **local UDP bind** port (93 is the AXUDP port but privileged). |
 | `serial` | `[transport]` | string | `nil` | Serial device path (e.g. `/dev/ttyUSB0`, `COM3`) — for `serial` and `6pack`. |
@@ -227,12 +230,16 @@ n2     = 4                 # max retransmission attempts before giving up
 | `peers` | `[transport]` | list of `"host:port"` | `[]` | `axudp`/`axip`: peers to transmit to and accept datagrams from (`axudp` authenticates source IP:port, `axip` source IP — its port is ignored). |
 | `channel` | `[transport]` | integer 0–7 | `0` | `6pack`: the 6PACK channel / TNC address. |
 | `txd` | `[transport]` | integer | `0` | `6pack`: TX-delay sent with each packet (10 ms units). |
+| `id` | `[[port]]` | integer | its position (0, 1, 2, …) | The port's number: what `[[hostmode]] port`, the node, the FlexNet-API and the console use to name it. |
+| `name` | `[[port]]` | string | none | A label for your own notes. FluxNet does not show or use it yet. |
+| `paclen` | `[transport]`, `[[port]]` | integer | `256` | The most info bytes in one I-frame (AX.25 N1) on the links the node and FlexNet applications open on that port; longer data is split (other links split at 256). Lower it if a partner drops long frames. |
 | `baud` | `[[port]]` | integer | `nil` (6PACK: 1200, FluxNet's own default) | `6pack`: the radio's bit rate; sizes channel access's base wait (§5.6). The TNC does not report it. |
 | `duplex` | `[[port]]` | boolean | `false` | KISS serial / `6pack` / `as296`: FlexNet's duplex port mode — no carrier sense, short backoff (§5.6). Same as `d` in `port_mode`. |
 | `port_mode` | `[[port]]` | letters | `""` | FlexNet's port mode letters (`x`, `-`, `s`, `u`, `d`, `c`, …), §5.6.1. |
 | `channel_access` | `[[port]]` | `"flexnet"` / `"none"` | `"flexnet"` (KISS serial) | `"none"` writes KISS-serial frames at once, without the post-burst wait (§5.6). |
 | `mode`, `txd9600`, `txd4800`, `txd1200`, `pid`, `usb_serial`, `hid_path`, `executable`, `refuse_on_flexnet` | `[[port]]` (`type = "as296"`) | see §5.5 | `0`, `12`, `16`, `25`, `0x0296`, —, —, next to the release, `false` | The AS296 modem (§5.5). |
 | `address`/`addresses`, `call`, `port`, `mtu`, `tun`, `executable` | `[ip]` | see §5.7 | —, mycall, `0`, `576` (1500 with `flexnet_identical`), `"fluxnet0"`, next to the release | IP over AX.25 (§5.7). |
+| `enabled` | `[ip]` | boolean | `true` | `false` keeps an `[ip]` section in the file without starting IP over AX.25. |
 | `host_routes` | `[ip]` | list of prefixes | `[]` | Windows: prefixes routed to the Wintun adapter (§5.7). Linux and macOS set routes at install. |
 | `prefix`, `note` | `[[ip.learn]]`, `[[ip.routed]]` | string | both: 44.0.0.0/9 + 44.128.0.0/10 (`learn = []` / `routed = []`: none) | Where routes may be learned; what may be forwarded (§5.7). |
 | `forwarding`, `deliver_from_permanent`, `icmp_rate`, `icmp_burst` | `[ip]` | bool / bool / per s / count | `false`, `false`, `1` (`0` = no limit; `0` with `flexnet_identical`), `3` | Forwarding radio to radio and its ICMP errors ([FD-15](decisions.md), §5.7). |
@@ -980,9 +987,12 @@ settings come from the TOML file.
 
 ### 6.2 As a real service (build the release)
 
-Build the release once (see [§2.3](#23-build-a-release-for-a-permanent-station)), copy
-`_build/prod/rel/fluxnet` to the host (e.g. `/opt/fluxnet`), and point it at your config and data via
-environment variables:
+Use a downloaded bundle (§2.4) or build one with `dist/build.sh`, and put the bundle folder at
+`/opt/fluxnet`, where the service templates expect it: the launcher is then
+`/opt/fluxnet/fluxnet/bin/fluxnet`, the config `/opt/fluxnet/station.toml`, and the sidecars sit next
+to `fluxnet/`. (A bare release from [§2.3](#23-build-a-release-for-a-permanent-station) goes to
+`/opt/fluxnet/fluxnet`, the same layout.) The daemon finds its config and data via environment
+variables:
 
 | Variable | Meaning |
 |----------|---------|
@@ -992,25 +1002,28 @@ environment variables:
 A quick foreground test of the release:
 
 ```console
-$ FLUXNET_CONFIG=/etc/fluxnet/station.toml _build/prod/rel/fluxnet/bin/fluxnet start
+$ /opt/fluxnet/start          # = FLUXNET_CONFIG=/opt/fluxnet/station.toml /opt/fluxnet/fluxnet/bin/fluxnet start
 ```
 
 Then install it per platform (unit files and full steps are in **[`deploy/`](../deploy/)**):
 
-- **Linux — systemd.** Copy [`deploy/systemd/fluxnet.service`](../deploy/systemd/fluxnet.service) to
-  `/etc/systemd/system/`, adjust the paths and the `User`/`Group`, then:
+- **Linux — systemd.** Create the account it runs as (`sudo useradd -r -s /usr/sbin/nologin
+  fluxnet`), copy [`deploy/systemd/fluxnet.service`](../deploy/systemd/fluxnet.service) (the bundle's
+  `service/fluxnet.service`) to `/etc/systemd/system/` (change its `/opt/fluxnet` paths if the bundle
+  is elsewhere), then:
 
   ```console
   $ sudo systemctl enable --now fluxnet
   ```
 
-  The unit sets `FLUXNET_CONFIG` and `FLUXNET_DATA`, restarts on failure, and stops gracefully on
-  `SIGTERM`.
+  The unit sets `FLUXNET_CONFIG` and `FLUXNET_DATA` (`/var/lib/fluxnet`, created by systemd),
+  restarts on failure, and stops gracefully on `SIGTERM`. Its log is in the journal
+  (`journalctl -u fluxnet`).
 
-- **macOS — launchd.** Copy [`deploy/launchd/de.eligs.fluxnet.plist`](../deploy/launchd/de.eligs.fluxnet.plist)
-  to `~/Library/LaunchAgents/` (or `/Library/LaunchDaemons/` for a system-wide service) and
-  `launchctl load` it. It runs at load, keeps the service alive, and logs to
-  `/usr/local/var/log/fluxnet.log`.
+- **macOS — launchd.** Make `/opt/fluxnet` yours (`sudo chown -R "$USER" /opt/fluxnet`), copy
+  [`deploy/launchd/de.eligs.fluxnet.plist`](../deploy/launchd/de.eligs.fluxnet.plist) to
+  `~/Library/LaunchAgents/` and `launchctl load` it. It runs as you at load, keeps the service alive,
+  and keeps its data and log in `/opt/fluxnet` (`data/`, `fluxnet.log`, `fluxnet.err`).
 
 - **Windows — erlsrv.** The installer's "Run as a Windows service" option does all of this. By
   hand, from an elevated Command Prompt in the release directory, register the service, hand it

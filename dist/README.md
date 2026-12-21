@@ -29,7 +29,8 @@ release notes.
 hand) builds them on native runners and attaches them to the GitHub Release:
 `fluxnet-<ver>-linux-x86_64.tar.gz`, `fluxnet-<ver>-linux-arm64.tar.gz`,
 `fluxnet-<ver>-macos-arm64.tar.gz`, `fluxnet-<ver>-windows-x64.zip` and
-`FluxNet-Setup-x64.exe`. Each Linux/macOS tarball is checked by `dist/smoke-test.sh`
+`FluxNet-Setup-x64.exe`, plus `SHA256SUMS` with the SHA-256 checksums of them all
+(`sha256sum -c SHA256SUMS --ignore-missing`). Each Linux/macOS tarball is checked by `dist/smoke-test.sh`
 before it is uploaded: unpacked into a temporary directory, its launcher runs
 (`version`), the runtime loads the NIF and crypto, the files and this OS's sidecars
 are there, nothing Windows-only is in it, and on macOS no binary links a library
@@ -156,7 +157,7 @@ by hand**, from an elevated prompt (note the old value first, to put it back lat
 
 ```bat
 reg query "HKLM\SOFTWARE\FlexNet" /v Home /reg:32
-reg add "HKLM\SOFTWARE\FlexNet" /v Home /t REG_SZ /d "C:\fluxnet\fluxnet-26-12-01-rc.1-windows-x64" /f /reg:32
+reg add "HKLM\SOFTWARE\FlexNet" /v Home /t REG_SZ /d "C:\fluxnet\fluxnet-26-12-01-rc.2-windows-x64" /f /reg:32
 ```
 
 (`/d` is the folder that contains `flxapi32.dll`; `/reg:32` is what puts it in the view
@@ -182,13 +183,13 @@ From the umbrella root, on the target OS:
 ```console
 # Linux / macOS
 $ dist/build.sh
-# → dist/out/fluxnet-26-12-01-rc.1-linux-x86_64/  (+ .tar.gz)
+# → dist/out/fluxnet-26-12-01-rc.2-linux-x86_64/  (+ .tar.gz)
 ```
 
 ```powershell
 # Windows (a shell where mix + cargo work)
 PS> dist\build.ps1
-# → dist\out\fluxnet-26-12-01-rc.1-windows-x64\  (+ .zip)
+# → dist\out\fluxnet-26-12-01-rc.2-windows-x64\  (+ .zip)
 ```
 
 Each script: builds `MIX_ENV=prod mix release`, builds that OS's sidecars, copies
@@ -316,8 +317,8 @@ The copy-and-run `.zip` remains the portable/advanced option.
 Build it (needs the staged bundle; `makensis` runs on Windows *or* Linux):
 
 ```console
-$ makensis -DVERSION=26-12-01-rc.1 -DARCH=x64 \
-    -DSRCDIR="dist/out/fluxnet-26-12-01-rc.1-windows-x64" -DLICENSE="LICENSE" \
+$ makensis -DVERSION=26-12-01-rc.2 -DARCH=x64 \
+    -DSRCDIR="dist/out/fluxnet-26-12-01-rc.2-windows-x64" -DLICENSE="LICENSE" \
     dist/windows/fluxnet.nsi          # → FluxNet-Setup-x64.exe
 ```
 
@@ -325,6 +326,6 @@ CI does this automatically: `.github/workflows/release.yml` (on a `v*` tag or
 manual dispatch) builds the bundle on a Windows runner, runs `makensis`, and
 attaches `FluxNet-Setup-x64.exe` + the `.zip` to the GitHub Release.
 
-> **Unsigned.** SmartScreen will show *"unknown publisher"* (click **More info →
-> Run**). Sign later with a code-signing cert — free for open source via
+> **Unsigned.** SmartScreen will show *"unknown publisher"* (click **More info**,
+> then **Run anyway**). Sign later with a code-signing cert — free for open source via
 > **SignPath** or **Azure Trusted Signing** — to remove the warning.

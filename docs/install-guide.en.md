@@ -1,6 +1,6 @@
 # FluxNet: Installation and Setup Guide
 
-*For radio amateurs who want to get a packet-radio station running. Release candidate 26-12-01-rc.1.*
+*For radio amateurs who want to get a packet-radio station running. Release candidate 26-12-01-rc.2.*
 
 [Deutsche Version](install-guide.de.md)
 
@@ -53,29 +53,33 @@ FluxNet needs no other software: the runtime is inside the download.
 ## 2. Download and check
 
 1. Open the releases page of the project: <https://github.com/dg1yfe/FluxNet/releases>
-2. Open release **26-12-01-rc.1** (it is marked as a pre-release) and download **one** file:
+2. Open release **26-12-01-rc.2** (it is marked as a pre-release) and download **one** file:
 
 | Your system | File |
 |---|---|
 | Windows, with installer (recommended) | `FluxNet-Setup-x64.exe` |
-| Windows, portable (copy and run) | `fluxnet-26-12-01-rc.1-windows-x64.zip` |
-| Linux, 64-bit PC | `fluxnet-26-12-01-rc.1-linux-x86_64.tar.gz` |
-| Linux, 64-bit ARM (Raspberry Pi 4/5) | `fluxnet-26-12-01-rc.1-linux-arm64.tar.gz` |
-| macOS, Apple Silicon | `fluxnet-26-12-01-rc.1-macos-arm64.tar.gz` |
+| Windows, portable (copy and run) | `fluxnet-26-12-01-rc.2-windows-x64.zip` |
+| Linux, 64-bit PC | `fluxnet-26-12-01-rc.2-linux-x86_64.tar.gz` |
+| Linux, 64-bit ARM (Raspberry Pi 4/5) | `fluxnet-26-12-01-rc.2-linux-arm64.tar.gz` |
+| macOS, Apple Silicon | `fluxnet-26-12-01-rc.2-macos-arm64.tar.gz` |
 
-**Optional: check the SHA-256 checksum.** A checksum is a fingerprint of a file; if it matches the published one, the download is complete and unchanged. The release workflow of this candidate does not attach a checksum list, so there is no list to compare against in the downloads themselves. If the release page shows a SHA-256 value next to a file, compare it with the value you compute:
-
-```powershell
-# Windows (PowerShell)
-Get-FileHash .\FluxNet-Setup-x64.exe -Algorithm SHA256
-```
+**Optional: check the SHA-256 checksum.** A checksum is a fingerprint of a file; if it matches the published one, the download is complete and unchanged. Each release lists the checksums of all its files in `SHA256SUMS` (from 26-12-01-rc.2 on; rc.1 has none). Download it next to your file, then:
 
 ```sh
-# Linux
-sha256sum fluxnet-26-12-01-rc.1-linux-x86_64.tar.gz
-# macOS
-shasum -a 256 fluxnet-26-12-01-rc.1-macos-arm64.tar.gz
+# Linux: checks every listed file you have downloaded
+sha256sum -c SHA256SUMS --ignore-missing
+# macOS: compute it, then compare with the file's line in SHA256SUMS
+shasum -a 256 fluxnet-<version>-macos-arm64.tar.gz
+grep macos-arm64 SHA256SUMS
 ```
+
+```powershell
+# Windows (PowerShell): compute it, then compare with the file's line in SHA256SUMS
+Get-FileHash .\FluxNet-Setup-x64.exe -Algorithm SHA256
+Select-String Setup SHA256SUMS
+```
+
+`Get-FileHash` prints the value in capital letters, `SHA256SUMS` in small ones; that does not matter.
 
 > **The binaries are not signed.** Windows SmartScreen and macOS Gatekeeper will warn you. How to continue is explained in the sections below.
 
@@ -124,7 +128,7 @@ If you change `station.toml` while FluxNet runs, restart FluxNet so that it read
 
 For people who do not want an installer.
 
-1. Unpack `fluxnet-26-12-01-rc.1-windows-x64.zip` into a folder of your choice, for example `C:\fluxnet`.
+1. Unpack `fluxnet-26-12-01-rc.2-windows-x64.zip` into a folder of your choice, for example `C:\fluxnet`.
 2. Edit `station.toml` in that folder.
 3. Double-click `flux_launcher.exe` (tray launcher), or run `start.bat` from a command prompt (`stop.bat` stops it). State is kept in the `data` folder next to it.
 4. For an always-on service without the installer, follow `service\README.md` in the folder. It uses the Windows tool `erlsrv` and needs an administrator command prompt.
@@ -135,8 +139,8 @@ For people who do not want an installer.
 1. Unpack the file and go into the folder:
 
 ```sh
-tar xzf fluxnet-26-12-01-rc.1-linux-x86_64.tar.gz
-cd fluxnet-26-12-01-rc.1-linux-x86_64
+tar xzf fluxnet-26-12-01-rc.2-linux-x86_64.tar.gz
+cd fluxnet-26-12-01-rc.2-linux-x86_64
 ```
 
 2. Edit `station.toml` in that folder (your callsign and your TNC; see [section 4](#4-first-configuration-stationtoml)).
@@ -159,12 +163,14 @@ FluxNet runs as a normal user. **Only some optional parts need a one-time step a
 
 **Run as a service (systemd).** For a station that starts at boot:
 
-1. Create an unprivileged account (the template names it `fluxnet`): `sudo useradd -r -s /usr/sbin/nologin fluxnet`. It must be able to read the bundle folder and write to the data folder.
-2. Open `service/fluxnet.service` in the bundle. Set `ExecStart` to the bundle's launcher followed by `start`, that is `<bundle folder>/fluxnet/bin/fluxnet start`, and set the two `Environment=` lines (`FLUXNET_CONFIG` for your `station.toml`, `FLUXNET_DATA` for a writable data folder). The template's default `/opt/fluxnet/...` is only a placeholder.
+1. Put the bundle folder at `/opt/fluxnet`, where the template expects it (its launcher is then `/opt/fluxnet/fluxnet/bin/fluxnet` and its config `/opt/fluxnet/station.toml`). To keep it elsewhere, change the `/opt/fluxnet` paths in `service/fluxnet.service`.
+2. Create an unprivileged account (the template names it `fluxnet`). It must be able to read `/opt/fluxnet`; its data goes to `/var/lib/fluxnet`, which systemd creates.
 3. Install and start it:
 
 ```sh
-sudo cp service/fluxnet.service /etc/systemd/system/
+sudo mv fluxnet-<version>-linux-x86_64 /opt/fluxnet
+sudo useradd -r -s /usr/sbin/nologin fluxnet
+sudo cp /opt/fluxnet/service/fluxnet.service /etc/systemd/system/
 sudo systemctl enable --now fluxnet
 ```
 
@@ -175,9 +181,9 @@ The unit restarts FluxNet if it fails and stops it cleanly on shutdown. If your 
 1. Unpack the file. **Before the first start, clear the quarantine flag** that macOS puts on downloaded files. Gatekeeper blocks downloaded programs that are not notarised, and FluxNet is not:
 
 ```sh
-tar xzf fluxnet-26-12-01-rc.1-macos-arm64.tar.gz
-xattr -dr com.apple.quarantine fluxnet-26-12-01-rc.1-macos-arm64
-cd fluxnet-26-12-01-rc.1-macos-arm64
+tar xzf fluxnet-26-12-01-rc.2-macos-arm64.tar.gz
+xattr -dr com.apple.quarantine fluxnet-26-12-01-rc.2-macos-arm64
+cd fluxnet-26-12-01-rc.2-macos-arm64
 ```
 
 2. Edit `station.toml` in that folder.
@@ -193,15 +199,17 @@ cd fluxnet-26-12-01-rc.1-macos-arm64
 
 **Run as a service (launchd).**
 
-1. Open `service/de.eligs.fluxnet.plist` and set `ProgramArguments` to `<bundle folder>/fluxnet/bin/fluxnet` and `start`, and set the `FLUXNET_CONFIG` and `FLUXNET_DATA` paths. The template's `/opt/fluxnet` and `/usr/local/...` paths are placeholders.
+1. Put the bundle folder at `/opt/fluxnet`, where the template expects it, and make it yours: the service runs as you and keeps its data (`data/`) and log (`fluxnet.log`, `fluxnet.err`) there. To keep the folder elsewhere, change the `/opt/fluxnet` paths in `service/de.eligs.fluxnet.plist`.
 2. Install and load it:
 
 ```sh
-cp service/de.eligs.fluxnet.plist ~/Library/LaunchAgents/
+sudo mv fluxnet-<version>-macos-arm64 /opt/fluxnet
+sudo chown -R "$USER" /opt/fluxnet
+cp /opt/fluxnet/service/de.eligs.fluxnet.plist ~/Library/LaunchAgents/
 launchctl load ~/Library/LaunchAgents/de.eligs.fluxnet.plist
 ```
 
-   (In `~/Library/LaunchAgents` it runs for your user. For a system-wide service use `/Library/LaunchDaemons/` instead.) The template starts it at load, restarts it if it stops, and writes its log to `/usr/local/var/log/fluxnet.log` and `fluxnet.err` in the same folder.
+   It runs for your user, starts at load and is restarted if it stops.
 
 ---
 
@@ -595,7 +603,7 @@ Other letters (`p`, `a`, `y`, `t`, `r`, `z`) are stored and shown but do nothing
 
 ### Linux and macOS
 
-- **Update:** stop FluxNet (`./stop`, or stop the service). Unpack the new bundle in a new folder, copy your `station.toml` and `data` folder from the old one, and update your service file so it points at the new folder. The new folder has new helper files, so repeat the one-time root steps you use (for example `setcap` for AXIP, the setuid step on macOS).
+- **Update:** stop FluxNet (`./stop`, or stop the service). Unpack the new bundle in a new folder and copy your `station.toml` and `data` folder from the old one. If you run it as a service from `/opt/fluxnet`, move the old folder away and put the new one there instead (the Linux service keeps its data in `/var/lib/fluxnet`, which stays). The new folder has new helper files, so repeat the one-time root steps you use (for example `setcap` for AXIP, the setuid step on macOS).
 - **Uninstall:** stop and remove the service (Linux: `sudo systemctl disable --now fluxnet`, then delete `/etc/systemd/system/fluxnet.service`; macOS: `launchctl unload ~/Library/LaunchAgents/de.eligs.fluxnet.plist`, then delete that file). Then delete the bundle folder, and any root-level leftovers you created (the TUN device, `/etc/fluxnet/tun.conf`, the udev rule).
 
 ---
@@ -632,7 +640,7 @@ Other letters (`p`, `a`, `y`, `t`, `r`, `z`) are stored and shown but do nothing
 
 - Started with `./start` or `start.bat`: in the terminal window.
 - Linux service: `journalctl -u fluxnet` (the standard systemd log).
-- macOS launchd with the template: `/usr/local/var/log/fluxnet.log` and `/usr/local/var/log/fluxnet.err`.
+- macOS launchd with the template: `/opt/fluxnet/fluxnet.log` and `/opt/fluxnet/fluxnet.err`.
 - Windows service and tray launcher: where they write a log is not documented yet. If the station crashes as a service, a crash file (`erl_crash.dump`) is written into the `data` folder.
 - The web console shows live traffic on its Monitor and `/trace` pages.
 

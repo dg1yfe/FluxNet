@@ -1,6 +1,6 @@
 # FluxNet: Installations- und Einrichtungsanleitung
 
-*Für Funkamateure, die eine Packet-Radio-Station in Betrieb nehmen wollen. Release Candidate 26-12-01-rc.1.*
+*Für Funkamateure, die eine Packet-Radio-Station in Betrieb nehmen wollen. Release Candidate 26-12-01-rc.2.*
 
 [English version](install-guide.en.md)
 
@@ -53,29 +53,33 @@ Weitere Software braucht FluxNet nicht: Die Laufzeitumgebung steckt im Download.
 ## 2. Download und Prüfung
 
 1. Öffne die Release-Seite des Projekts: <https://github.com/dg1yfe/FluxNet/releases>
-2. Öffne das Release **26-12-01-rc.1** (es ist als Vorabversion markiert) und lade **eine** Datei herunter:
+2. Öffne das Release **26-12-01-rc.2** (es ist als Vorabversion markiert) und lade **eine** Datei herunter:
 
 | Dein System | Datei |
 |---|---|
 | Windows, mit Installer (empfohlen) | `FluxNet-Setup-x64.exe` |
-| Windows, portabel (kopieren und starten) | `fluxnet-26-12-01-rc.1-windows-x64.zip` |
-| Linux, 64-Bit-PC | `fluxnet-26-12-01-rc.1-linux-x86_64.tar.gz` |
-| Linux, 64-Bit-ARM (Raspberry Pi 4/5) | `fluxnet-26-12-01-rc.1-linux-arm64.tar.gz` |
-| macOS, Apple Silicon | `fluxnet-26-12-01-rc.1-macos-arm64.tar.gz` |
+| Windows, portabel (kopieren und starten) | `fluxnet-26-12-01-rc.2-windows-x64.zip` |
+| Linux, 64-Bit-PC | `fluxnet-26-12-01-rc.2-linux-x86_64.tar.gz` |
+| Linux, 64-Bit-ARM (Raspberry Pi 4/5) | `fluxnet-26-12-01-rc.2-linux-arm64.tar.gz` |
+| macOS, Apple Silicon | `fluxnet-26-12-01-rc.2-macos-arm64.tar.gz` |
 
-**Optional: SHA-256-Prüfsumme prüfen.** Eine Prüfsumme ist ein Fingerabdruck der Datei. Stimmt sie mit der veröffentlichten überein, ist der Download vollständig und unverändert. Der Release-Ablauf dieses Kandidaten legt keine Prüfsummenliste bei; in den Downloads selbst gibt es also nichts zum Vergleichen. Zeigt die Release-Seite neben einer Datei einen SHA-256-Wert an, vergleiche ihn mit dem, den Du selbst berechnest:
-
-```powershell
-# Windows (PowerShell)
-Get-FileHash .\FluxNet-Setup-x64.exe -Algorithm SHA256
-```
+**Optional: SHA-256-Prüfsumme prüfen.** Eine Prüfsumme ist ein Fingerabdruck der Datei. Stimmt sie mit der veröffentlichten überein, ist der Download vollständig und unverändert. Jedes Release führt die Prüfsummen aller seiner Dateien in `SHA256SUMS` (ab 26-12-01-rc.2; rc.1 hat keine). Lade sie neben Deine Datei, dann:
 
 ```sh
-# Linux
-sha256sum fluxnet-26-12-01-rc.1-linux-x86_64.tar.gz
-# macOS
-shasum -a 256 fluxnet-26-12-01-rc.1-macos-arm64.tar.gz
+# Linux: prüft jede aufgeführte Datei, die Du heruntergeladen hast
+sha256sum -c SHA256SUMS --ignore-missing
+# macOS: berechnen und mit der Zeile der Datei in SHA256SUMS vergleichen
+shasum -a 256 fluxnet-<Version>-macos-arm64.tar.gz
+grep macos-arm64 SHA256SUMS
 ```
+
+```powershell
+# Windows (PowerShell): berechnen und mit der Zeile der Datei in SHA256SUMS vergleichen
+Get-FileHash .\FluxNet-Setup-x64.exe -Algorithm SHA256
+Select-String Setup SHA256SUMS
+```
+
+`Get-FileHash` zeigt den Wert in Großbuchstaben, `SHA256SUMS` in Kleinbuchstaben; das spielt keine Rolle.
 
 > **Die Programme sind nicht signiert.** Windows SmartScreen und der macOS-Gatekeeper warnen Dich deshalb. Wie Du trotzdem weitermachst, steht in den Abschnitten unten.
 
@@ -124,7 +128,7 @@ Wenn Du die `station.toml` änderst, während FluxNet läuft, starte FluxNet neu
 
 Für alle, die keinen Installer wollen.
 
-1. Entpacke `fluxnet-26-12-01-rc.1-windows-x64.zip` in einen Ordner Deiner Wahl, zum Beispiel `C:\fluxnet`.
+1. Entpacke `fluxnet-26-12-01-rc.2-windows-x64.zip` in einen Ordner Deiner Wahl, zum Beispiel `C:\fluxnet`.
 2. Bearbeite die `station.toml` in diesem Ordner.
 3. Starte per Doppelklick `flux_launcher.exe` (Tray-Launcher) oder `start.bat` in einer Eingabeaufforderung (`stop.bat` beendet). Zustandsdaten liegen im Ordner `data` daneben.
 4. Für einen Dauerbetrieb als Dienst ohne Installer folge der Datei `service\README.md` im Ordner. Sie benutzt das Windows-Werkzeug `erlsrv` und braucht eine Eingabeaufforderung als Administrator.
@@ -135,8 +139,8 @@ Für alle, die keinen Installer wollen.
 1. Entpacke die Datei und wechsle in den Ordner:
 
 ```sh
-tar xzf fluxnet-26-12-01-rc.1-linux-x86_64.tar.gz
-cd fluxnet-26-12-01-rc.1-linux-x86_64
+tar xzf fluxnet-26-12-01-rc.2-linux-x86_64.tar.gz
+cd fluxnet-26-12-01-rc.2-linux-x86_64
 ```
 
 2. Bearbeite die `station.toml` in diesem Ordner (Dein Rufzeichen und Dein TNC; siehe [Abschnitt 4](#4-erste-konfiguration-stationtoml)).
@@ -159,12 +163,14 @@ FluxNet läuft als normaler Benutzer. **Nur einige optionale Teile brauchen einm
 
 **Als Dienst laufen lassen (systemd).** Für eine Station, die beim Booten startet:
 
-1. Lege ein Konto ohne Sonderrechte an (die Vorlage nennt es `fluxnet`): `sudo useradd -r -s /usr/sbin/nologin fluxnet`. Es muss den Paketordner lesen und den Datenordner beschreiben dürfen.
-2. Öffne `service/fluxnet.service` im Paket. Setze `ExecStart` auf das Startprogramm des Pakets mit dem Zusatz `start`, also `<Paketordner>/fluxnet/bin/fluxnet start`, und setze die beiden `Environment=`-Zeilen (`FLUXNET_CONFIG` für Deine `station.toml`, `FLUXNET_DATA` für einen beschreibbaren Datenordner). Die Vorgabe `/opt/fluxnet/...` in der Vorlage ist nur ein Platzhalter.
+1. Lege den Paketordner als `/opt/fluxnet` ab, dort erwartet ihn die Vorlage (das Startprogramm ist dann `/opt/fluxnet/fluxnet/bin/fluxnet`, die Konfiguration `/opt/fluxnet/station.toml`). Soll er woanders liegen, ändere die Pfade `/opt/fluxnet` in `service/fluxnet.service`.
+2. Lege ein Konto ohne Sonderrechte an (die Vorlage nennt es `fluxnet`). Es muss `/opt/fluxnet` lesen dürfen; seine Daten kommen nach `/var/lib/fluxnet`, das systemd anlegt.
 3. Installieren und starten:
 
 ```sh
-sudo cp service/fluxnet.service /etc/systemd/system/
+sudo mv fluxnet-<Version>-linux-x86_64 /opt/fluxnet
+sudo useradd -r -s /usr/sbin/nologin fluxnet
+sudo cp /opt/fluxnet/service/fluxnet.service /etc/systemd/system/
 sudo systemctl enable --now fluxnet
 ```
 
@@ -175,9 +181,9 @@ Die Unit startet FluxNet nach einem Fehler neu und beendet es beim Herunterfahre
 1. Entpacke die Datei. **Entferne vor dem ersten Start das Quarantäne-Kennzeichen**, das macOS an heruntergeladene Dateien hängt. Der Gatekeeper blockiert heruntergeladene Programme, die nicht notarisiert sind, und FluxNet ist es nicht:
 
 ```sh
-tar xzf fluxnet-26-12-01-rc.1-macos-arm64.tar.gz
-xattr -dr com.apple.quarantine fluxnet-26-12-01-rc.1-macos-arm64
-cd fluxnet-26-12-01-rc.1-macos-arm64
+tar xzf fluxnet-26-12-01-rc.2-macos-arm64.tar.gz
+xattr -dr com.apple.quarantine fluxnet-26-12-01-rc.2-macos-arm64
+cd fluxnet-26-12-01-rc.2-macos-arm64
 ```
 
 2. Bearbeite die `station.toml` in diesem Ordner.
@@ -193,15 +199,17 @@ cd fluxnet-26-12-01-rc.1-macos-arm64
 
 **Als Dienst laufen lassen (launchd).**
 
-1. Öffne `service/de.eligs.fluxnet.plist` und setze `ProgramArguments` auf `<Paketordner>/fluxnet/bin/fluxnet` und `start`, außerdem die Pfade `FLUXNET_CONFIG` und `FLUXNET_DATA`. Die Pfade `/opt/fluxnet` und `/usr/local/...` in der Vorlage sind Platzhalter.
+1. Lege den Paketordner als `/opt/fluxnet` ab, dort erwartet ihn die Vorlage, und mach ihn zu Deinem: Der Dienst läuft unter Deinem Benutzer und legt dort seine Daten (`data/`) und sein Log (`fluxnet.log`, `fluxnet.err`) ab. Soll der Ordner woanders liegen, ändere die Pfade `/opt/fluxnet` in `service/de.eligs.fluxnet.plist`.
 2. Installieren und laden:
 
 ```sh
-cp service/de.eligs.fluxnet.plist ~/Library/LaunchAgents/
+sudo mv fluxnet-<Version>-macos-arm64 /opt/fluxnet
+sudo chown -R "$USER" /opt/fluxnet
+cp /opt/fluxnet/service/de.eligs.fluxnet.plist ~/Library/LaunchAgents/
 launchctl load ~/Library/LaunchAgents/de.eligs.fluxnet.plist
 ```
 
-   (In `~/Library/LaunchAgents` läuft er für Deinen Benutzer. Für einen systemweiten Dienst nimm `/Library/LaunchDaemons/`.) Die Vorlage startet ihn beim Laden, startet ihn neu, wenn er endet, und schreibt das Log nach `/usr/local/var/log/fluxnet.log` und `fluxnet.err` im selben Ordner.
+   Er läuft für Deinen Benutzer, startet beim Laden und wird neu gestartet, wenn er endet.
 
 ---
 
@@ -595,7 +603,7 @@ Andere Buchstaben (`p`, `a`, `y`, `t`, `r`, `z`) werden gespeichert und angezeig
 
 ### Linux und macOS
 
-- **Update:** Beende FluxNet (`./stop` oder den Dienst stoppen). Entpacke das neue Paket in einen neuen Ordner, kopiere `station.toml` und den Ordner `data` aus dem alten hinein und passe Deine Dienstdatei auf den neuen Ordner an. Der neue Ordner enthält neue Hilfsprogramme, also wiederhole die einmaligen Root-Schritte, die Du benutzt (zum Beispiel `setcap` für AXIP, den setuid-Schritt unter macOS).
+- **Update:** Beende FluxNet (`./stop` oder den Dienst stoppen). Entpacke das neue Paket in einen neuen Ordner und kopiere `station.toml` und den Ordner `data` aus dem alten hinein. Läuft er als Dienst aus `/opt/fluxnet`, verschiebe den alten Ordner und lege den neuen an seine Stelle (der Linux-Dienst behält seine Daten in `/var/lib/fluxnet`, die bleiben). Der neue Ordner enthält neue Hilfsprogramme, also wiederhole die einmaligen Root-Schritte, die Du benutzt (zum Beispiel `setcap` für AXIP, den setuid-Schritt unter macOS).
 - **Deinstallieren:** Dienst stoppen und entfernen (Linux: `sudo systemctl disable --now fluxnet`, dann `/etc/systemd/system/fluxnet.service` löschen; macOS: `launchctl unload ~/Library/LaunchAgents/de.eligs.fluxnet.plist`, dann die Datei löschen). Danach den Paketordner löschen, außerdem alles, was Du als root angelegt hast (das TUN-Gerät, `/etc/fluxnet/tun.conf`, die udev-Regel).
 
 ---
@@ -632,7 +640,7 @@ Andere Buchstaben (`p`, `a`, `y`, `t`, `r`, `z`) werden gespeichert und angezeig
 
 - Mit `./start` oder `start.bat` gestartet: im Terminalfenster.
 - Linux-Dienst: `journalctl -u fluxnet` (das übliche systemd-Log).
-- macOS-launchd mit der Vorlage: `/usr/local/var/log/fluxnet.log` und `/usr/local/var/log/fluxnet.err`.
+- macOS-launchd mit der Vorlage: `/opt/fluxnet/fluxnet.log` und `/opt/fluxnet/fluxnet.err`.
 - Windows-Dienst und Tray-Launcher: Wohin sie ein Log schreiben, ist noch nicht dokumentiert. Stürzt die Station als Dienst ab, wird eine Absturzdatei (`erl_crash.dump`) in den Ordner `data` geschrieben.
 - Die Web-Konsole zeigt den laufenden Verkehr auf den Seiten Monitor und `/trace`.
 
