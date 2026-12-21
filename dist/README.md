@@ -11,6 +11,20 @@ runtime and all native code are inside the bundle — on Windows that includes t
 - **Linux / macOS:** `dist/build.sh`
 - **Windows:** `dist/build.ps1`
 
+**The version.** One file sets it: `VERSION` at the umbrella root, e.g.
+`26-12-01-rc.1`. The scheme is `YY-MM-NN[-pre]`: the year, the month, the
+release's number in that month, and `-rc.N` for a release candidate. That
+string is what users see: the bundle and archive names, `fluxnet version`, the
+installer's display strings, the Release title. Where a format is enforced it is
+derived from it mechanically: Mix needs SemVer, so the apps' versions are
+`YY.MM.N[-pre]` without leading zeros (`26.12.1-rc.1`, `version.exs`); the
+installer's `VIProductVersion` needs four numbers, `YY.MM.N.0` (`26.12.1.0`,
+`dist/windows/fluxnet.nsi`). A release tag is `v` + the version
+(`v26-12-01-rc.1`); the release workflow refuses a tag that does not match
+`VERSION`, makes it a pre-release when it contains `-rc`, and takes the text
+from `dist/RELEASE-NOTES.md`. For the next release, edit `VERSION` and the
+release notes.
+
 **Downloads.** The `release` workflow (`.github/workflows/release.yml`, on a `v*` tag or by
 hand) builds them on native runners and attaches them to the GitHub Release:
 `fluxnet-<ver>-linux-x86_64.tar.gz`, `fluxnet-<ver>-linux-arm64.tar.gz`,
@@ -142,7 +156,7 @@ by hand**, from an elevated prompt (note the old value first, to put it back lat
 
 ```bat
 reg query "HKLM\SOFTWARE\FlexNet" /v Home /reg:32
-reg add "HKLM\SOFTWARE\FlexNet" /v Home /t REG_SZ /d "C:\fluxnet\fluxnet-0.1.0-windows-x64" /f /reg:32
+reg add "HKLM\SOFTWARE\FlexNet" /v Home /t REG_SZ /d "C:\fluxnet\fluxnet-26-12-01-rc.1-windows-x64" /f /reg:32
 ```
 
 (`/d` is the folder that contains `flxapi32.dll`; `/reg:32` is what puts it in the view
@@ -168,13 +182,13 @@ From the umbrella root, on the target OS:
 ```console
 # Linux / macOS
 $ dist/build.sh
-# → dist/out/fluxnet-0.1.0-linux-x86_64/  (+ .tar.gz)
+# → dist/out/fluxnet-26-12-01-rc.1-linux-x86_64/  (+ .tar.gz)
 ```
 
 ```powershell
 # Windows (a shell where mix + cargo work)
 PS> dist\build.ps1
-# → dist\out\fluxnet-0.1.0-windows-x64\  (+ .zip)
+# → dist\out\fluxnet-26-12-01-rc.1-windows-x64\  (+ .zip)
 ```
 
 Each script: builds `MIX_ENV=prod mix release`, builds that OS's sidecars, copies
@@ -302,8 +316,8 @@ The copy-and-run `.zip` remains the portable/advanced option.
 Build it (needs the staged bundle; `makensis` runs on Windows *or* Linux):
 
 ```console
-$ makensis -DVERSION=0.1.0 -DARCH=x64 \
-    -DSRCDIR="dist/out/fluxnet-0.1.0-windows-x64" -DLICENSE="LICENSE" \
+$ makensis -DVERSION=26-12-01-rc.1 -DARCH=x64 \
+    -DSRCDIR="dist/out/fluxnet-26-12-01-rc.1-windows-x64" -DLICENSE="LICENSE" \
     dist/windows/fluxnet.nsi          # → FluxNet-Setup-x64.exe
 ```
 

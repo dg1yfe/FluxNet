@@ -150,8 +150,8 @@ installing. The Linux bundles are built on Ubuntu 24.04 and use the system's C l
 so an older distribution may not run them; build your own with `dist/build.sh` there (§2.3).
 
 ```console
-$ tar xzf fluxnet-0.1.0-linux-x86_64.tar.gz
-$ cd fluxnet-0.1.0-linux-x86_64
+$ tar xzf fluxnet-26-12-01-rc.1-linux-x86_64.tar.gz
+$ cd fluxnet-26-12-01-rc.1-linux-x86_64
 $ $EDITOR station.toml            # your call, your TNC or soundmodem (§3)
 $ ./start                         # foreground; ./stop, ./console; web console on :8080
 ```
