@@ -5,6 +5,11 @@ name: release
 # (FluxNet-Setup-x64.exe), and the Linux (x86_64, arm64) and macOS (arm64)
 # bundles (.tar.gz, dist/build.sh). Runs on a version tag (v*) or on demand; on
 # a tag it also attaches the artifacts to a GitHub Release. Not on every push.
+#
+# The version is the VERSION file (YY-MM-NN[-pre], e.g. 26-12-01-rc.1, see
+# dist/README.md); a release tag is "v" + that (v26-12-01-rc.1). The Release is
+# titled with the version, is a pre-release when it contains "-rc", and takes
+# its text from dist/RELEASE-NOTES.md.
 on:
   push:
     tags: ["v*"]
@@ -18,8 +23,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      prerelease: ${{ steps.v.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # A tag must be "v" + the VERSION file, so the Release, its title and the
+      # file names agree.
+      - id: v
+        run: |
+          vsn=$(tr -d ' \r\n' < VERSION)
+          echo "$vsn" | grep -Eq '^[0-9]{2}-[0-9]{2}-[0-9]{2}(-[0-9A-Za-z.]+)?$' ||
+            { echo "VERSION '$vsn' is not YY-MM-NN[-pre]"; exit 1; }
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v$vsn" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match VERSION $vsn (expected v$vsn)"; exit 1
+          fi
+          case "$vsn" in *-rc*) pre=true ;; *) pre=false ;; esac
+          echo "version=$vsn" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$pre" >> "$GITHUB_OUTPUT"
+
   windows-installer:
     name: Windows bundle + installer
+    needs: version
     runs-on: windows-latest
     env:
       MIX_ENV: prod
@@ -92,6 +121,9 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ needs.version.outputs.version }}
+          prerelease: ${{ needs.version.outputs.prerelease == 'true' }}
+          body_path: dist/RELEASE-NOTES.md
           files: |
             FluxNet-Setup-x64.exe
             fluxnet-*-windows-x64.zip
@@ -102,6 +134,7 @@ jobs:
   # builds cached.
   unix-bundle:
     name: ${{ matrix.name }} bundle
+    needs: version
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -156,12 +189,13 @@ jobs:
       - name: Stage the bundle
         run: bash dist/build.sh
 
+      # The name carries the version (dashes and all: 26-12-01-rc.1).
       - name: Find the tarball
         run: |
-          tgz=$(ls dist/out/fluxnet-*-${{ matrix.name }}.tar.gz)
-          test -f "$tgz"
+          vsn='${{ needs.version.outputs.version }}'
+          tgz="dist/out/fluxnet-${vsn}-${{ matrix.name }}.tar.gz"
+          test -f "$tgz" || { echo "no $tgz"; ls dist/out; exit 1; }
           echo "tgz=$tgz" >> "$GITHUB_ENV"
-          vsn=$(basename "$tgz" | sed -E 's/^fluxnet-(.+)-${{ matrix.name }}\.tar\.gz$/\1/')
           echo "vsn=$vsn" >> "$GITHUB_ENV"
 
       # A broken bundle fails here: unpack it elsewhere and run it, no network.
@@ -179,4 +213,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
+          name: ${{ needs.version.outputs.version }}
+          prerelease: ${{ needs.version.outputs.prerelease == 'true' }}
+          body_path: dist/RELEASE-NOTES.md
           files: ${{ env.tgz }}
