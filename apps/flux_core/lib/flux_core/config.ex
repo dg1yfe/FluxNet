@@ -276,8 +276,11 @@ defmodule FluxCore.Config do
     # The multi-port list is authoritative; mirror port 0 into the top-level
     # transport fields (for CLI merge + single-port consumers like flux_client),
     # and default node_neighbors to the union across ports (search-list default).
-    ports = build_ports(map, base)
+    ports = map |> build_ports(base) |> Enum.map(&check_neighbors(&1, Map.has_key?(map, "port")))
     p0 = hd(ports)
+
+    {search, search_warnings} =
+      check_calls(base.node_search_neighbors, "[node] search_neighbors")
 
     {routes, route_warnings} =
       FluxCore.StaticRoute.parse(Map.get(map, "route"), Enum.map(ports, & &1.id))
@@ -286,7 +289,8 @@ defmodule FluxCore.Config do
       base
       | ports: ports,
         routes: routes,
-        route_warnings: route_warnings,
+        route_warnings: route_warnings ++ search_warnings,
+        node_search_neighbors: search,
         transport: p0.transport,
         host: p0.host,
         port: p0.port,
@@ -302,6 +306,23 @@ defmodule FluxCore.Config do
         node_neighbors: Enum.flat_map(ports, & &1.neighbors)
     }
   end
+
+  defp check_neighbors(%Port{} = p, multi?) do
+    where = if multi?, do: "[[port]] #{p.id}: neighbors", else: "[node] neighbors"
+    {calls, warnings} = check_calls(p.neighbors, where)
+    %{p | neighbors: calls, warnings: p.warnings ++ warnings}
+  end
+
+  # an entry that is no callsign is skipped with a warning, like in other tables
+  defp check_calls(nil, _where), do: {nil, []}
+
+  defp check_calls(list, where) when is_list(list) do
+    {good, bad} = Enum.split_with(list, &FluxCore.AX25.Address.valid?/1)
+    {good, Enum.map(bad, &"#{where}: #{inspect(&1)} is not a callsign; skipped")}
+  end
+
+  defp check_calls(other, where),
+    do: {[], ["#{where}: #{inspect(other)} is not a list of callsigns; ignored"]}
 
   # `[[port]]` array → [%Port{}]; a lone `[transport]` (no [[port]]) becomes a
   # single port 0 synthesised from the top-level transport + digipeat + neighbours.

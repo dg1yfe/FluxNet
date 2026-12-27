@@ -1309,6 +1309,9 @@ neighbors        = ["DB0REL-1"]   # inter-node routing links (bit-exact FlexNet 
 search_neighbors = ["DB0REL-1"]   # FlexNet-Search flood list (default: = neighbors)
 ```
 
+A `neighbors` or `search_neighbors` entry that is no callsign (say, an SSID other than 0..15) is skipped
+with a warning in the log.
+
 Omit `[node]` for a plain station. `FIND <call>` answers from the route table, else floods a
 `FlexNet-Search` toward `search_neighbors` (relaying inbound ones it can't satisfy, loop-prevented). A
 few honest caveats remain:

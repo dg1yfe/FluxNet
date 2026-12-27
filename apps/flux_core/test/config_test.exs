@@ -3,6 +3,33 @@ defmodule FluxCore.ConfigTest do
   alias FluxCore.Config
 
   describe "from_map/1" do
+    test "a neighbour that is no callsign is skipped with a warning" do
+      c =
+        Config.from_map(%{
+          "port" => [
+            %{"type" => "tcp", "neighbors" => ["N0AAA-A", "N0BBB-1", 7, "N0CCC-16"]},
+            %{"type" => "tcp", "neighbors" => "N0DDD"}
+          ]
+        })
+
+      assert Enum.map(Config.ports(c), & &1.neighbors) == [["N0BBB-1"], []]
+      assert c.node_neighbors == ["N0BBB-1"]
+      [p0, p1] = Config.ports(c)
+      assert length(p0.warnings) == 3
+      assert Enum.any?(p0.warnings, &(&1 =~ "N0AAA-A"))
+      assert [_] = p1.warnings
+
+      single =
+        Config.from_map(%{
+          "node" => %{"neighbors" => ["N0AAA-A"], "search_neighbors" => ["N0X-Y", "N0EEE"]}
+        })
+
+      assert hd(Config.ports(single)).neighbors == []
+      assert hd(Config.ports(single)).warnings != []
+      assert single.node_search_neighbors == ["N0EEE"]
+      assert Enum.any?(single.route_warnings, &(&1 =~ "N0X-Y"))
+    end
+
     test "fills defaults from a partial map" do
       c = Config.from_map(%{"mycall" => "N0CALL-1"})
       assert c.mycall == "N0CALL-1"

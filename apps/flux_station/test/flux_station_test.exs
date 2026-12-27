@@ -303,4 +303,21 @@ defmodule FluxStationTest do
       assert [] = FluxStation.flexapi_specs(Config.from_map(%{"mycall" => "N0CALL"}))
     end
   end
+
+  test "a neighbour that is no callsign does not stop the station, with or without a node" do
+    for extra <- [%{}, %{"node" => %{}}] do
+      config =
+        Config.from_map(
+          Map.merge(
+            %{
+              "mycall" => "N0CALL",
+              "port" => [%{"type" => "axudp", "port" => 0, "neighbors" => ["N0NBR-A"]}]
+            },
+            extra
+          )
+        )
+
+      assert {:ok, _} = FluxStation.init(config)
+    end
+  end
 end
