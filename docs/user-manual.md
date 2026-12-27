@@ -1086,12 +1086,14 @@ marks the "has-been-repeated" bit and re-sends it. Marking that bit is what natu
 
 **With several ports** (`digipeat = true` in more than one `[[port]]`), a frame can leave on another port
 than the one it came in on. FluxNet looks at the **next station**, which is the next digipeater still to
-be passed, else the destination, and finds its port the way the node does (§7.3: static route, routing
-table, stations heard). If that is another port **and both ports have `digipeat = true`**, the frame goes
-out there. In every other case (station unknown, on the same port, digipeating off there) it is repeated
-on the receiving port, so beacons to `APRS`, `CQ` and the like stay where they are. A frame is sent on one
-port only, and its path is not changed: a `via` of a static route is not added to it. This works without
-`[node]`; the stations heard are kept in memory, so after a restart a station has to be heard again.
+be passed, else the destination. The frame changes port only if that station is reached **directly** on
+another port — by a static route without `via`, or because it was heard there — and has **not** been
+heard directly on the receiving port, **and both ports have `digipeat = true`**. In every other case it
+is repeated on the receiving port, so beacons to `APRS`, `CQ` and the like stay where they are. The
+routing table is not used here: a station known only from a neighbour, or behind the `via` of a static
+route, would need a digipeater the frame does not name. A frame is sent on one port only, and its path is
+not changed. This works without `[node]`; the stations heard are kept in memory, so after a restart a
+station has to be heard again.
 
 > **Provisional.** How FlexNet chooses the port in this case is not confirmed. The rule may change.
 

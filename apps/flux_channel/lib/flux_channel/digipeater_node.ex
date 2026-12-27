@@ -20,7 +20,7 @@ defmodule FluxChannel.DigipeaterNode do
     * `:port_id` — the port this channel is (default 0)
     * `:ports` — `%{port_id => %{mod, channel}}` of the ports with digipeating
       (default none: always the same channel)
-    * `:reach` — `FluxCore.Reach`, the lookup of the next station's port
+    * `:reach` — `FluxCore.Reach`, where the next station is (`out_port/4`)
   """
   use GenServer
   alias FluxChannel.Claims
@@ -71,16 +71,22 @@ defmodule FluxChannel.DigipeaterNode do
   The port a repeated frame goes out on. PROVISIONAL: how FlexNet chooses it is
   not confirmed, so the whole decision is here, to be changed in one place.
 
-  The next station is the next un-repeated digipeater, else the destination. If
-  it is found (`FluxCore.Reach`: static route, routing table, heard list) on
-  another port that has digipeating on, that port; in every other case (unknown,
-  same port, digipeating off there) the receiving port. `ports` are the
-  digipeating ports; the path is not changed.
+  The next station is the next un-repeated digipeater, else the destination.
+  The frame changes port only if that station is reached **directly** on another
+  port (`FluxCore.Reach.direct_port/2`: a static route without `via`, or heard
+  there) and has not been heard directly on the receiving port. In every other
+  case it is repeated on the receiving port: the path is not changed, so a
+  station that needs a digipeater the frame does not name would be missed on
+  another port. `ports` are the ports a frame may go to.
   """
   def out_port(%Frame{} = repeated, rx_port, ports, %Reach{} = reach) do
-    next = Enum.find(repeated.digis, repeated.dest, &(not Address.repeated?(&1)))
+    next =
+      repeated.digis
+      |> Enum.find(repeated.dest, &(not Address.repeated?(&1)))
+      |> Address.to_string()
 
-    with {:ok, %{port: port}} <- Reach.locate(reach, Address.to_string(next)),
+    with port when port not in [nil, rx_port] <- Reach.direct_port(reach, next),
+         false <- Reach.heard_on?(reach, next, rx_port),
          true <- Map.has_key?(ports, rx_port) and Map.has_key?(ports, port) do
       port
     else

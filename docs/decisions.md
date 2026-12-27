@@ -403,8 +403,8 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
     user's inbound digipeaters are not carried on. `FluxChannel.Claims` records these links: only
     frames that reached our hop go to them, the digipeater leaves connected-mode answers alone, a DAMA
     master still marks what they send, and the same user gets one connect per target.
-  - **One lookup** (`FluxCore.Reach`) for node and digipeater: static route, routing table, stations
-    heard directly with their port (`FluxCore.PortHeard`, in memory only, no ageing). Heard through a
+  - **One lookup** (`FluxCore.Reach`) for the node: static route, routing table, stations heard
+    directly with their port (`FluxCore.PortHeard`, in memory only, no ageing). Heard through a
     digipeater is not reachable directly.
   - **Static routes** (`[[route]]`) are local: never advertised, not used to answer a neighbour's
     search.
@@ -414,8 +414,10 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
     link is the one link between the two node calls, so connects that cross end up as one (both
     answer UA). Ten lines in a row that are no command end a user session.
   - **Cross-port digipeating** (`DigipeaterNode.out_port/4`, provisional: FlexNet's rule is not
-    confirmed): the next station's port, only if the receiving **and** the sending port digipeat;
-    otherwise the receiving port. One port per frame, path unchanged.
+    confirmed): another port only if the next station is reached **directly** there (static route
+    without `via`, or heard there), has not been heard directly on the receiving port, and both ports
+    digipeat; otherwise the receiving port. The routing table is not used: the frame does not name the
+    neighbour, so nobody there would repeat it. One port per frame, path unchanged.
   - **AXUDP names** are looked up again every `peer_refresh` seconds (300), a name without an address
     every 30 s; lookups run outside the channel process, a failure keeps the last address.
 - **Consequences:** a target behind a node now sees the user's call, so anything that expected the

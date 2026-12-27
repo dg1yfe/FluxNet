@@ -76,4 +76,53 @@ defmodule FluxChannel.DigipeatCrossPortTest do
     # known on the receiving port (the sender of the frames above)
     assert out(ctx, ui("USR", "USR2", ["DIGI"])) == [0]
   end
+
+  test "the port changes only for a next station reached there without a digipeater", ctx do
+    alias FluxCore.L3.Router
+    {:ok, router} = Router.start_link(advertise_ms: 60_000)
+    :ok = Router.add_neighbor(router, "NBR", cost: 1)
+    Router.learn(router, "NBR", [{"LEARNED", 3}])
+
+    {routes, []} =
+      StaticRoute.parse(
+        [
+          %{"dest" => "BEHIND", "port" => 1, "via" => ["RELAY"]},
+          %{"dest" => "BOTH", "port" => 1}
+        ],
+        [0, 1]
+      )
+
+    reach = %Reach{routes: routes, router: router, neighbor_port: %{"NBR" => 1}, heard: ctx.heard}
+    ports = %{0 => :port0, 1 => :port1}
+
+    out_port = fn dest, via ->
+      {:repeat, f} = FluxCore.AX25.Digipeater.repeat(ui(dest, "USR", ["DIGI" | via]), "DIGI")
+      DigipeaterNode.out_port(f, 0, ports, reach)
+    end
+
+    # the frame does not name the neighbour, so nobody would repeat it there
+    assert out_port.("LEARNED", []) == 0
+    # nor the digipeater of a static route
+    assert out_port.("BEHIND", []) == 0
+    assert out_port.("NBR", []) == 0
+
+    # heard directly on the other port: there
+    PortHeard.record(ctx.heard, 1, ui("CQ", "LEARNED"))
+    PortHeard.record(ctx.heard, 1, ui("CQ", "NBR"))
+    assert out_port.("LEARNED", []) == 1
+    assert out_port.("LEARNED", ["NBR"]) == 1
+
+    # also heard directly on the receiving port, before or after: stay
+    PortHeard.record(ctx.heard, 0, ui("CQ", "TWICE"))
+    PortHeard.record(ctx.heard, 1, ui("CQ", "TWICE"))
+    assert out_port.("TWICE", []) == 0
+    PortHeard.record(ctx.heard, 0, ui("CQ", "LEARNED"))
+    PortHeard.record(ctx.heard, 1, ui("CQ", "LEARNED"))
+    assert out_port.("LEARNED", []) == 0
+
+    # a static route without via, unless the station is heard here
+    assert out_port.("BOTH", []) == 1
+    PortHeard.record(ctx.heard, 0, ui("CQ", "BOTH"))
+    assert out_port.("BOTH", []) == 0
+  end
 end

@@ -1,7 +1,8 @@
 defmodule FluxCore.Reach do
   @moduledoc """
-  Where is a station, and how is it reached? The one lookup the node (CONNECT,
-  FIND) and the cross-port digipeater share. In this order:
+  Where is a station, and how is it reached? The lookup of the node (CONNECT,
+  FIND); the cross-port digipeater asks only for direct reach (`direct_port/2`).
+  `locate/2` goes in this order:
 
     1. the static routes (`:routes`, `FluxCore.StaticRoute`),
     2. the routing table (`:router`, with `:neighbor_port` giving each routing
@@ -32,6 +33,37 @@ defmodule FluxCore.Reach do
     with :unknown <- from_static(r, call),
          :unknown <- from_route(r, call),
          do: from_heard(r, call)
+  end
+
+  @doc """
+  The port on which `call` is reached **without any digipeater**: that of a static
+  route without `via`, else the one it was last heard on directly; `nil` if
+  neither. The routing table does not count here.
+  """
+  @spec direct_port(t(), String.t()) :: non_neg_integer() | nil
+  def direct_port(%__MODULE__{} = r, call) do
+    call = call |> Address.parse() |> Address.to_string()
+
+    case StaticRoute.find(r.routes, call) do
+      %{via: [], port: port} ->
+        port
+
+      _ ->
+        case from_heard(r, call) do
+          {:ok, %{port: port}} -> port
+          :unknown -> nil
+        end
+    end
+  end
+
+  @doc "Has `call` been heard directly on port `port`?"
+  @spec heard_on?(t(), String.t(), non_neg_integer()) :: boolean()
+  def heard_on?(%__MODULE__{heard: nil}, _call, _port), do: false
+
+  def heard_on?(%__MODULE__{heard: heard}, call, port) do
+    PortHeard.heard_on?(heard, call, port)
+  catch
+    :exit, _ -> false
   end
 
   defp from_static(r, call) do

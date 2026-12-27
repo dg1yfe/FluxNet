@@ -25,6 +25,10 @@ defmodule FluxCore.PortHeard do
   @doc "The port `call` (with SSID) was last heard on directly, or `nil`."
   def port_of(server, call), do: GenServer.call(server, {:port_of, norm(call)})
 
+  @doc "Has `call` (with SSID) been heard directly on port `port_id` at all?"
+  def heard_on?(server, call, port_id),
+    do: GenServer.call(server, {:heard_on?, norm(call), port_id})
+
   @doc "The call of the station that transmitted `frame`."
   def transmitter(%Frame{src: src, digis: digis}) do
     (digis |> Enum.filter(&Address.repeated?/1) |> List.last() || src)
@@ -38,7 +42,7 @@ defmodule FluxCore.PortHeard do
        own: opts |> Keyword.get(:own, []) |> Enum.map(&norm/1) |> MapSet.new(),
        limit: Keyword.get(opts, :limit, 500),
        seq: 0,
-       # call => {port_id, seq}
+       # call => {last port_id, seq, every port_id}
        heard: %{}
      }}
   end
@@ -48,7 +52,8 @@ defmodule FluxCore.PortHeard do
     if MapSet.member?(s.own, call) do
       {:noreply, s}
     else
-      heard = Map.put(s.heard, call, {port_id, s.seq})
+      {_, _, ports} = Map.get(s.heard, call, {nil, nil, MapSet.new()})
+      heard = Map.put(s.heard, call, {port_id, s.seq, MapSet.put(ports, port_id)})
       {:noreply, %{s | heard: cap(heard, s.limit), seq: s.seq + 1}}
     end
   end
@@ -56,15 +61,22 @@ defmodule FluxCore.PortHeard do
   @impl true
   def handle_call({:port_of, call}, _from, s) do
     case s.heard do
-      %{^call => {port_id, _}} -> {:reply, port_id, s}
+      %{^call => {port_id, _, _}} -> {:reply, port_id, s}
       _ -> {:reply, nil, s}
+    end
+  end
+
+  def handle_call({:heard_on?, call, port_id}, _from, s) do
+    case s.heard do
+      %{^call => {_, _, ports}} -> {:reply, MapSet.member?(ports, port_id), s}
+      _ -> {:reply, false, s}
     end
   end
 
   defp cap(heard, limit) when map_size(heard) <= limit, do: heard
 
   defp cap(heard, _limit) do
-    {oldest, _} = Enum.min_by(heard, fn {_call, {_port, seq}} -> seq end)
+    {oldest, _} = Enum.min_by(heard, fn {_call, {_port, seq, _ports}} -> seq end)
     Map.delete(heard, oldest)
   end
 
