@@ -91,4 +91,25 @@ defmodule FluxCore.AX25Test do
       end
     end
   end
+
+  test "a callsign with a '-' on air is no callsign: the frame does not decode" do
+    good = %{Frame.ui("x") | dest: Address.parse("N0TGT"), src: Address.parse("N0USR")}
+    odd = %Address{call: "A-B", ssid: 0}
+
+    for f <- [%{good | dest: odd}, %{good | src: odd}, %{good | digis: [odd]}] do
+      assert Frame.decode(Frame.encode(f)) == {:error, :bad_address}
+    end
+  end
+
+  test "routing entries that are no callsigns are left out, the others learned" do
+    alias FluxCore.L3.Protocol.FlexNet
+    alias FluxCore.L3.RouteTable
+
+    advert = "3" <> "A-B   005 " <> "A-3   555 " <> "\xFF\xFE    004 " <> "N0XA  003 "
+    assert FlexNet.decode_advert(advert) == [{"N0XA", 3}]
+
+    table = RouteTable.learn(RouteTable.new(), "N0NBR", [{"A-B", 1}, {"N0XA", 1}], 1, 0)
+    assert Map.keys(table) == ["N0XA"]
+    assert RouteTable.best(table, "DB0-X") == nil
+  end
 end

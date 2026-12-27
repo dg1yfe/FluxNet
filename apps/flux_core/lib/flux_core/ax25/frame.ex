@@ -80,29 +80,36 @@ defmodule FluxCore.AX25.Frame do
     end)
   end
 
-  @doc "Decode on-air bytes into a frame struct."
+  @doc """
+  Decode on-air bytes into a frame struct. A frame with a "-" in one of its
+  callsigns is `{:error, :bad_address}`: as text ("CALL-SSID") such a call
+  cannot be told from another station's.
+  """
   @spec decode(binary()) :: {:ok, t()} | {:error, atom()}
   def decode(bin) when is_binary(bin) do
     case decode_addresses(bin, []) do
-      {:ok, [dest, src | digis], <<ctrl, tail::binary>>} ->
+      {:ok, [dest, src | digis] = all, <<ctrl, tail::binary>>} ->
         base = classify(ctrl, tail)
 
-        {:ok,
-         %__MODULE__{
-           dest: dest,
-           src: src,
-           digis: digis,
-           command: dest.command,
-           type: base.type,
-           pf: base.pf,
-           ns: Map.get(base, :ns, 0),
-           nr: Map.get(base, :nr, 0),
-           pid: Map.get(base, :pid, @pid_no_l3),
-           info: Map.get(base, :info, <<>>),
-           src_c: src.command,
-           ctrl: ctrl,
-           dama: FluxCore.Dama.marked?(bin)
-         }}
+        frame = %__MODULE__{
+          dest: dest,
+          src: src,
+          digis: digis,
+          command: dest.command,
+          type: base.type,
+          pf: base.pf,
+          ns: Map.get(base, :ns, 0),
+          nr: Map.get(base, :nr, 0),
+          pid: Map.get(base, :pid, @pid_no_l3),
+          info: Map.get(base, :info, <<>>),
+          src_c: src.command,
+          ctrl: ctrl,
+          dama: FluxCore.Dama.marked?(bin)
+        }
+
+        if Enum.any?(all, &String.contains?(&1.call, "-")),
+          do: {:error, :bad_address},
+          else: {:ok, frame}
 
       _ ->
         {:error, :malformed}

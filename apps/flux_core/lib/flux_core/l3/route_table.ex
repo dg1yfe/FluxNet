@@ -45,7 +45,8 @@ defmodule FluxCore.L3.RouteTable do
   Distance-vector update from `neighbor`'s advertisement.
 
   `advertised` is a list of `{dest, adv_cost}`; `link_cost` is the base cost to
-  reach `neighbor`. Each route is considered at `link_cost + adv_cost`.
+  reach `neighbor`. Each route is considered at `link_cost + adv_cost`. A `dest`
+  that is no callsign is ignored.
   """
   @spec learn(t(), String.t(), [{String.t(), non_neg_integer()}], non_neg_integer(), integer()) ::
           t()
@@ -55,7 +56,7 @@ defmodule FluxCore.L3.RouteTable do
     Enum.reduce(advertised, table, fn {dest, adv_cost}, acc ->
       cost = link_cost + adv_cost
 
-      if cost >= @infinity do
+      if cost >= @infinity or not Address.valid?(dest) do
         acc
       else
         accept(acc, %Route{dest: norm(dest), next_hop: n, cost: cost, updated_at: now})
@@ -63,9 +64,9 @@ defmodule FluxCore.L3.RouteTable do
     end)
   end
 
-  @doc "The best route to `dest`, or `nil`."
+  @doc "The best route to `dest`, or `nil` (also if `dest` is no callsign)."
   @spec best(t(), String.t()) :: Route.t() | nil
-  def best(table, dest), do: Map.get(table, norm(dest))
+  def best(table, dest), do: if(Address.valid?(dest), do: Map.get(table, norm(dest)))
 
   @doc """
   The advertisement to send to neighbour `to`, as `{dest, cost}` — with

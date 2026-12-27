@@ -179,9 +179,17 @@ defmodule FluxCore.L3.Protocol.FlexNet do
         Enum.reverse(acc)
 
       {digits, rest2} ->
-        dest = Address.to_string(%Address{call: String.trim_trailing(call), ssid: ssidb &&& 0x0F})
+        name = String.trim_trailing(call)
+        dest = Address.to_string(%Address{call: name, ssid: ssidb &&& 0x0F})
         entry = {dest, maxb &&& 0x0F, String.to_integer(digits)}
-        parse_entries(skip_space(rest2), [entry | acc])
+
+        # an entry that names no callsign is left out
+        acc =
+          if Address.valid?(name) and not String.contains?(name, "-"),
+            do: [entry | acc],
+            else: acc
+
+        parse_entries(skip_space(rest2), acc)
     end
   end
 

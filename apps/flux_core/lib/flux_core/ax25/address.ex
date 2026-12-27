@@ -14,6 +14,17 @@ defmodule FluxCore.AX25.Address do
 
   @type t :: %__MODULE__{call: String.t(), ssid: 0..15, command: boolean(), last: boolean()}
 
+  @valid ~r/\A[A-Za-z0-9]{1,6}(-([0-9]|1[0-5]))?\z/
+
+  @doc """
+  Is `text` a callsign, with or without SSID (`-0`..`-15`)? Ask this about any
+  text from a user, a file or the air before `parse/1`, which raises on a "-"
+  that is not followed by a number.
+  """
+  @spec valid?(term()) :: boolean()
+  def valid?(text) when is_binary(text), do: Regex.match?(@valid, text)
+  def valid?(_), do: false
+
   @doc "Parse `\"CALL[-SSID]\"` text into an address (SSID defaults to 0)."
   @spec parse(String.t()) :: t()
   def parse(str) when is_binary(str) do
