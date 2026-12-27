@@ -23,7 +23,7 @@ defmodule FluxNode.Listener do
   alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.L3.Protocol.FlexNet
   alias FluxCore.L3.Router
-  alias FluxCore.PortHeard
+  alias FluxCore.{PortHeard, Reach}
   alias FluxNode.{MHeard, Session}
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
@@ -150,7 +150,8 @@ defmodule FluxNode.Listener do
 
   # ---- FlexNet-Search: flood / relay / answer ---------------------------------
   # Emit a FlexNet-Search UI frame (searching for `dest`) toward each search
-  # neighbour except `exclude`; mark the search seen for loop prevention.
+  # neighbour except `exclude`, each on that neighbour's own port; mark the
+  # search seen for loop prevention.
   defp flood(dest, s, exclude) do
     ex = if exclude, do: up(exclude), else: nil
 
@@ -158,10 +159,27 @@ defmodule FluxNode.Listener do
     |> Enum.reject(&(up(&1) == ex))
     |> Enum.each(fn nb ->
       frame = dest |> FlexNet.find_frame(s.node_call, [nb]) |> Frame.encode()
-      s.mod.send_frame(s.channel, frame)
+      %{mod: mod, channel: channel} = neighbor_channel(nb, s)
+      mod.send_frame(channel, frame)
     end)
 
     mark_seen(dest, s)
+  end
+
+  # The port configured for this neighbour, else where the lookup finds it, else
+  # the port this listener serves.
+  defp neighbor_channel(nb, s) do
+    Map.get(s.ports, neighbor_port_id(key(nb), s), %{mod: s.mod, channel: s.channel})
+  end
+
+  defp neighbor_port_id(nb, s) do
+    with nil <- Map.get(s.reach.neighbor_port, nb),
+         {:ok, %{port: port}} <- Reach.locate(s.reach, nb) do
+      port
+    else
+      :unknown -> nil
+      port -> port
+    end
   end
 
   # An inbound FlexNet-Search: if we can reach it we are a flood endpoint (no

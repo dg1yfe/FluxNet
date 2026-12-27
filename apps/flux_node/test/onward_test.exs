@@ -230,4 +230,33 @@ defmodule FluxNode.OnwardTest do
     Link.send_data(user, "I\r")
     await_data(user, "uptime")
   end
+
+  test "FIND asks each neighbour on that neighbour's own port", ctx do
+    {node0, far0} = medium()
+    {node1, far1} = medium()
+    {node2, far2} = medium()
+    :ok = Router.add_neighbor(ctx.router, "NBR-1", cost: 1)
+    :ok = Router.add_neighbor(ctx.router, "NBR-2", cost: 1)
+
+    start_node(ctx, [node0, node1, node2],
+      neighbor_port: %{"NBR-1" => 1, "NBR-2" => 2},
+      search_neighbors: ["NBR-1", "nbr-2"]
+    )
+
+    user = login(far0, "USR-7")
+    for ch <- [far0, far1, far2], do: :ok = BusChannel.monitor(ch, self())
+    Link.send_data(user, "FIND ZZ9ZZZ\r")
+    await_data(user, "searching for ZZ9ZZZ")
+
+    searches = Enum.filter(heard(), &(&1.type == :ui))
+    asked = Enum.map(searches, &Address.to_string(hd(&1.digis)))
+    assert Enum.sort(asked) == ["NBR-1", "NBR-2"]
+
+    # one frame per medium, none on the asking user's
+    :ok = FluxChannel.Monitor.unsubscribe(far1)
+    :ok = FluxChannel.Monitor.unsubscribe(far2)
+    Link.send_data(user, "FIND ZZ8ZZZ\r")
+    await_data(user, "searching for ZZ8ZZZ")
+    assert Enum.filter(heard(), &(&1.type == :ui)) == []
+  end
 end
