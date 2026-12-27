@@ -161,6 +161,28 @@ defmodule FluxNode.RobustnessTest do
     assert length(heard()) == 4
   end
 
+  test "a connect still on its way through a digipeater is not answered", ctx do
+    {node_ch, far_ch} = medium()
+    start_node(ctx, [node_ch])
+    :ok = BusChannel.monitor(far_ch, self())
+
+    sabm = %{
+      Frame.sabm(true)
+      | dest: Address.parse("NODE"),
+        src: Address.parse("N0USR"),
+        digis: [Address.parse("N0DIG")]
+    }
+
+    BusChannel.send_frame(far_ch, Frame.encode(sabm))
+    assert heard() == []
+    assert FluxNode.users() == []
+
+    # once repeated it is for us, and the answer takes the way back
+    passed = %{sabm | digis: [%{Address.parse("N0DIG") | command: true}]}
+    BusChannel.send_frame(far_ch, Frame.encode(passed))
+    assert [%{type: :ua, digis: [%{call: "N0DIG", command: false}]} | _] = heard()
+  end
+
   # send every text straight back; how many came before the node hung up
   defp echo_until_disconnected(link, n) do
     receive do

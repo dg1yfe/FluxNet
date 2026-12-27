@@ -136,7 +136,7 @@ defmodule FluxNode.Listener do
   defp maybe_accept(%Frame{type: :sabm, dest: dest, src: src} = f, s) do
     remote = Address.to_string(src)
 
-    if for_us?(dest, s) and not routing_link?(dest, remote, s) and
+    if for_us?(dest, s) and arrived?(f) and not routing_link?(dest, remote, s) and
          not Map.has_key?(s.sessions, remote) do
       me = self()
 
@@ -238,6 +238,9 @@ defmodule FluxNode.Listener do
 
   defp for_us?(%Address{call: call, ssid: ssid}, s),
     do: up(call) == s.node_call and ssid >= s.lo and ssid <= s.hi
+
+  # a frame with a digipeater still to pass is on its way, not yet for us
+  defp arrived?(%Frame{digis: digis}), do: Enum.all?(digis, &Address.repeated?/1)
 
   defp routing_link?(dest, remote, s),
     do: Address.same?(dest, s.own) and MapSet.member?(s.routing_peers, remote)

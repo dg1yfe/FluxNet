@@ -1222,6 +1222,8 @@ command shell; leave it out (the default) and you have a plain station. Nothing 
   (`ssid_lo`..`ssid_hi`, default **0..15**). This is how a node and an ordinary terminal can share one
   station: the node picks up connects addressed to a call **within its SSID range**, and connects to
   *other* SSIDs are left for whichever client owns them.
+- **Answers a connect only once it has arrived:** while a digipeater in its path still has to repeat
+  it, the node stays silent.
 - **Greets each user** with a banner and a `=>` prompt, then runs a command shell. Ten lines in a row
   that are no command (blank lines included) end the session, so that a machine on the other end
   cannot keep it going for ever.
