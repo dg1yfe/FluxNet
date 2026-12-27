@@ -53,8 +53,13 @@ defmodule FluxChannel.Claims do
     end
   end
 
-  @doc "Is this received frame for one of the claimed links?"
+  @doc """
+  Is this received frame for one of the claimed links? A UI frame never is: it
+  is no part of a connection and is digipeated as usual.
+  """
   @spec claimed?(Frame.t()) :: boolean()
+  def claimed?(%Frame{type: :ui}), do: false
+
   def claimed?(%Frame{} = f) do
     case next_digi(f) do
       nil -> false

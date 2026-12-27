@@ -27,6 +27,9 @@ defmodule FluxChannel.ClaimsTest do
       assert Claims.claimed?(f) == expected
     end
 
+    # unproto between the same two is digipeated as usual
+    refute Claims.claimed?(%{answer | type: :ui})
+
     # an unclaimed link takes anything
     assert Claims.accepts?(self(), Frame.encode(direct))
   end
