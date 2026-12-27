@@ -8,6 +8,7 @@ defmodule FluxNode.OnwardTest do
   alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.L2.Link
   alias FluxCore.L3.Router
+  alias FluxCore.StaticRoute
 
   setup do
     dir = Path.join(System.tmp_dir!(), "fluxnet_onward_#{System.unique_integer([:positive])}")
@@ -258,5 +259,28 @@ defmodule FluxNode.OnwardTest do
     Link.send_data(user, "FIND ZZ8ZZZ\r")
     await_data(user, "searching for ZZ8ZZZ")
     assert Enum.filter(heard(), &(&1.type == :ui)) == []
+  end
+
+  test "a static route wins over a learned one and is listed", ctx do
+    {node0, far0} = medium()
+    {node1, _far1} = medium()
+    {node2, far2} = medium()
+    :ok = Router.add_neighbor(ctx.router, "DL1XYZ-4", cost: 1)
+
+    {routes, []} =
+      StaticRoute.parse([%{"dest" => "dl1xyz", "port" => 2, "via" => ["db0abc"]}], [2])
+
+    start_node(ctx, [node0, node1, node2], neighbor_port: %{"DL1XYZ-4" => 1}, routes: routes)
+
+    user = login(far0, "USR-7")
+    Link.send_data(user, "N\r")
+    listing = await_data(user, "(static)")
+    assert listing =~ "DL1XYZ port 2 via DB0ABC (static)"
+
+    :ok = BusChannel.monitor(far2, self())
+    Link.send_data(user, "C DL1XYZ-4\r")
+    await_data(user, "trying DL1XYZ-4")
+    sabm = Enum.find(heard(), &(&1.type == :sabm))
+    assert path(sabm) == [{"NODE-1", true}, {"DB0ABC", false}]
   end
 end

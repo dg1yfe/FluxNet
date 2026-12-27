@@ -10,6 +10,7 @@ defmodule FluxNode.Commands do
   """
   alias FluxCore.AX25.Address
   alias FluxCore.L3.Route
+  alias FluxCore.StaticRoute
 
   @commands [
     {"CONNECT", :connect},
@@ -64,8 +65,6 @@ defmodule FluxNode.Commands do
     end)
   end
 
-  @call ~r/^[A-Z0-9]{1,6}(-([0-9]|1[0-5]))?$/
-
   @doc """
   The arguments of `CONNECT`: `<call>` or `<call> via <digi> [<digi> …]`
   (`v` will do, digipeaters separated by spaces or commas). Returns normalised
@@ -81,7 +80,7 @@ defmodule FluxNode.Commands do
         _ -> []
       end
 
-    case Enum.reject([call | digis], &Regex.match?(@call, &1)) do
+    case Enum.reject([call | digis], &StaticRoute.call?/1) do
       [] -> {:ok, norm(call), Enum.map(digis, &norm/1)}
       [bad | _] -> {:error, "invalid callsign #{bad}"}
     end
@@ -121,16 +120,21 @@ defmodule FluxNode.Commands do
       "uptime: #{format_uptime(uptime_s)}\r"
   end
 
-  @doc "Destinations from the route table (`[%Route{}]`)."
-  def nodes([]), do: "no destinations\r"
+  @doc "Destinations from the route table (`[%Route{}]`) and the static routes."
+  def nodes(routes, static \\ [])
+  def nodes([], []), do: "no destinations\r"
 
-  def nodes(routes) do
-    body =
-      Enum.map_join(routes, "\r", fn %Route{} = r ->
-        "  #{r.dest} via #{via(r.next_hop)} (#{r.cost})"
-      end)
+  def nodes(routes, static) do
+    learned =
+      Enum.map(routes, fn %Route{} = r -> "  #{r.dest} via #{via(r.next_hop)} (#{r.cost})" end)
 
-    "Destinations:\r" <> body <> "\r"
+    "Destinations:\r" <> Enum.join(Enum.map(static, &static_line/1) ++ learned, "\r") <> "\r"
+  end
+
+  defp static_line(%StaticRoute{} = r) do
+    dest = if r.ssid == nil, do: r.call, else: "#{r.call}-#{r.ssid}"
+    via = if r.via == [], do: "", else: " via #{Enum.join(r.via, " ")}"
+    "  #{dest} port #{r.port}#{via} (static)"
   end
 
   @doc "Connected users (`[{call, _}]`)."

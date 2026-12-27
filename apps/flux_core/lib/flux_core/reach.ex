@@ -3,29 +3,42 @@ defmodule FluxCore.Reach do
   Where is a station, and how is it reached? The one lookup the node (CONNECT,
   FIND) and the cross-port digipeater share. In this order:
 
-    1. the routing table (`:router`, with `:neighbor_port` giving each routing
+    1. the static routes (`:routes`, `FluxCore.StaticRoute`),
+    2. the routing table (`:router`, with `:neighbor_port` giving each routing
        neighbour's port),
-    2. the stations heard directly (`:heard`, a `FluxCore.PortHeard`).
+    3. the stations heard directly (`:heard`, a `FluxCore.PortHeard`).
 
   A result names the port (`nil`: no particular one, use the caller's own) and
   the digipeaters still needed on the way (`via`).
   """
   alias FluxCore.AX25.Address
   alias FluxCore.L3.Router
-  alias FluxCore.PortHeard
+  alias FluxCore.{PortHeard, StaticRoute}
 
-  defstruct router: nil, neighbor_port: %{}, heard: nil
+  defstruct routes: [], router: nil, neighbor_port: %{}, heard: nil
 
   @type t :: %__MODULE__{}
-  @type hit :: %{port: non_neg_integer() | nil, via: [String.t()], source: :route | :heard}
+  @type hit :: %{
+          port: non_neg_integer() | nil,
+          via: [String.t()],
+          source: :static | :route | :heard
+        }
 
   @doc "Look `call` up."
   @spec locate(t(), String.t()) :: {:ok, hit()} | :unknown
   def locate(%__MODULE__{} = r, call) do
     call = call |> Address.parse() |> Address.to_string()
 
-    with :unknown <- from_route(r, call),
+    with :unknown <- from_static(r, call),
+         :unknown <- from_route(r, call),
          do: from_heard(r, call)
+  end
+
+  defp from_static(r, call) do
+    case StaticRoute.find(r.routes, call) do
+      nil -> :unknown
+      s -> {:ok, %{port: s.port, via: s.via, source: :static}}
+    end
   end
 
   defp from_route(%{router: nil}, _call), do: :unknown

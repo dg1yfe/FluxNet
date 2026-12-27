@@ -55,6 +55,8 @@ defmodule FluxStation do
 
   @impl true
   def init(%Config{} = config) do
+    for w <- config.route_warnings, do: Logger.warning(w)
+
     children =
       Enum.flat_map(Config.ports(config), &port_children(&1, config)) ++
         node_specs(config) ++
@@ -176,6 +178,7 @@ defmodule FluxStation do
           {FluxNode,
            channels: channels,
            neighbor_port: neighbor_port,
+           routes: c.routes,
            router: @router,
            node_call: node_call,
            ssid_lo: c.node_ssid_lo,

@@ -79,6 +79,9 @@ defmodule FluxCore.Config do
       port  = 93
       peers = ["44.0.0.1:93"]
 
+  `[[route]]` entries (`FluxCore.StaticRoute`) name the port, and optionally the
+  digipeaters, for a destination.
+
   A `[node]` section turns on the node personality (the station auto-starts a
   router + `flux_node`); omit it for a plain station. The node listens on every
   port and routes a CONNECT out the port its next-hop is on:
@@ -146,6 +149,9 @@ defmodule FluxCore.Config do
             # [flexapi] identical_strings: the original's version/ident texts
             flexapi_identical_strings: false,
             paclen: 256,
+            # [[route]] (FluxCore.StaticRoute) and what was wrong with entries
+            routes: [],
+            route_warnings: [],
             # [ip] (FluxCore.IP.Config), nil without the section
             ip: nil,
             # [[hostmode]] (FluxCore.HostmodeConfig)
@@ -269,9 +275,14 @@ defmodule FluxCore.Config do
     ports = build_ports(map, base)
     p0 = hd(ports)
 
+    {routes, route_warnings} =
+      FluxCore.StaticRoute.parse(Map.get(map, "route"), Enum.map(ports, & &1.id))
+
     %{
       base
       | ports: ports,
+        routes: routes,
+        route_warnings: route_warnings,
         transport: p0.transport,
         host: p0.host,
         port: p0.port,

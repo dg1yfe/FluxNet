@@ -17,6 +17,7 @@ defmodule FluxNode do
     * `:neighbor_port` — `%{neighbour_call => port_id}`: a routed CONNECT is relayed
       out the port its next-hop neighbour is reachable on (cross-port routing).
       A station no route names is reached on the port it was heard on directly.
+    * `:routes` — static routes (`FluxCore.StaticRoute`), ahead of learned ones
     * `:heard` — the station's `FluxCore.PortHeard` (default: one of the node's own)
     * `:router` — the L3 router (resolve CONNECT targets)
     * `:node_call` — base callsign; `:ssid_lo`/`:ssid_hi` — served SSID range
@@ -55,6 +56,7 @@ defmodule FluxNode do
     heard = Keyword.get(opts, :heard, @heard)
 
     reach = %FluxCore.Reach{
+      routes: Keyword.get(opts, :routes, []),
       router: router,
       neighbor_port: Keyword.get(opts, :neighbor_port, %{}),
       heard: heard

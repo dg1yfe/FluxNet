@@ -146,7 +146,10 @@ defmodule FluxNode.Session do
 
   # ---- command dispatch -------------------------------------------------------
   defp dispatch(:info, s), do: reply(s, info_text(s))
-  defp dispatch(:nodes, s), do: reply(s, Commands.nodes(Router.routes(s.router)))
+
+  defp dispatch(:nodes, s),
+    do: reply(s, Commands.nodes(Router.routes(s.router), s.reach.routes))
+
   defp dispatch(:users, s), do: reply(s, Commands.users(s.users_fun.()))
   defp dispatch(:mheard, s), do: reply(s, Commands.mheard(mheard_list(s)))
   defp dispatch(:help, s), do: reply(s, Commands.help())
