@@ -121,7 +121,14 @@ defmodule FluxStation do
   end
 
   defp channel_spec(%Port{transport: :axudp} = p, _c),
-    do: {AXUDP, [port: p.port, peers: p.peers, name: channel_name(p.id)]}
+    do:
+      {AXUDP,
+       [
+         port: p.port,
+         peers: p.peers,
+         refresh_ms: p.peer_refresh * 1_000,
+         name: channel_name(p.id)
+       ]}
 
   defp channel_spec(%Port{transport: :axip} = p, _c),
     do: {AXIP, [peers: p.peers, name: channel_name(p.id), helper: rawfd_executable()]}
