@@ -10,7 +10,8 @@ defmodule FluxCore.Reach do
     3. the stations heard directly (`:heard`, a `FluxCore.PortHeard`).
 
   A result names the port (`nil`: no particular one, use the caller's own) and
-  the digipeaters still needed on the way (`via`).
+  the digipeaters still needed on the way (`via`); one from the routing table
+  also its next hop (`hop`, `:local` for our own destinations).
   """
   alias FluxCore.AX25.Address
   alias FluxCore.L3.Router
@@ -20,9 +21,10 @@ defmodule FluxCore.Reach do
 
   @type t :: %__MODULE__{}
   @type hit :: %{
-          port: non_neg_integer() | nil,
-          via: [String.t()],
-          source: :static | :route | :heard
+          required(:port) => non_neg_integer() | nil,
+          required(:via) => [String.t()],
+          required(:source) => :static | :route | :heard,
+          optional(:hop) => String.t() | :local
         }
 
   @doc "Look `call` up."
@@ -78,11 +80,11 @@ defmodule FluxCore.Reach do
   defp from_route(r, call) do
     case Router.resolve(r.router, call) do
       {:ok, %{next_hop: :local}} ->
-        {:ok, %{port: nil, via: [], source: :route}}
+        {:ok, %{port: nil, via: [], source: :route, hop: :local}}
 
       {:ok, %{next_hop: hop}} ->
         via = if hop == call, do: [], else: [hop]
-        {:ok, %{port: Map.get(r.neighbor_port, hop), via: via, source: :route}}
+        {:ok, %{port: Map.get(r.neighbor_port, hop), via: via, source: :route, hop: hop}}
 
       :no_route ->
         :unknown

@@ -1245,7 +1245,7 @@ Commands are **prefix-matched** and case-insensitive, exactly as on FlexNet — 
 |---------|--------------|--------------|
 | `CONNECT <call>` | `C <call>` | Connect to another station via the node. |
 | `CONNECT <call> via <digi> [<digi> …]` | `C <call> v <digi>` | The same through digipeaters; the port is that of the first one. |
-| `FIND <call>` | `F <call>` | Locate a station: answer from the route table, else flood a `FlexNet-Search` toward the node's search neighbours. |
+| `FIND <call>` | `F <call>` | Locate a station where `CONNECT` would look (§7.3), else flood a `FlexNet-Search` toward the node's search neighbours. |
 | `NODES` (or `DESTINATIONS`) | `N` | List the static routes and the destinations of the route table. |
 | `USERS` | `U` | List users currently connected to the node. |
 | `MHEARD` | `MH` | List stations the node has heard. |
@@ -1319,7 +1319,8 @@ search_neighbors = ["DB0REL-1"]   # FlexNet-Search flood list (default: = neighb
 A `neighbors` or `search_neighbors` entry that is no callsign (say, an SSID other than 0..15) is skipped
 with a warning in the log.
 
-Omit `[node]` for a plain station. `FIND <call>` answers from the route table, else floods a
+Omit `[node]` for a plain station. `FIND <call>` answers from the static routes, the route table and
+the stations heard, else floods a
 `FlexNet-Search` toward `search_neighbors` (relaying inbound ones it can't satisfy, loop-prevented). A
 few honest caveats remain:
 

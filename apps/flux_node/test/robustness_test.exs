@@ -6,6 +6,7 @@ defmodule FluxNode.RobustnessTest do
   alias FluxCore.L2.Link
   alias FluxCore.L3.Protocol.FlexNet
   alias FluxCore.L3.Router
+  alias FluxCore.StaticRoute
 
   setup do
     dir = Path.join(System.tmp_dir!(), "fluxnet_robust_#{System.unique_integer([:positive])}")
@@ -181,6 +182,39 @@ defmodule FluxNode.RobustnessTest do
     passed = %{sabm | digis: [%{Address.parse("N0DIG") | command: true}]}
     BusChannel.send_frame(far_ch, Frame.encode(passed))
     assert [%{type: :ua, digis: [%{call: "N0DIG", command: false}]} | _] = heard()
+  end
+
+  test "FIND knows the stations CONNECT reaches: static and heard", ctx do
+    {node0, far0} = medium()
+    {node1, far1} = medium()
+
+    {routes, []} =
+      StaticRoute.parse(
+        [
+          %{"dest" => "N0STA", "port" => 1},
+          %{"dest" => "N0VIA", "port" => 1, "via" => ["N0DIG"]}
+        ],
+        [0, 1]
+      )
+
+    # as a station's router has it: our own call, a neighbour and what that knows
+    :ok = Router.add_local(ctx.router, "NODE")
+    :ok = Router.add_neighbor(ctx.router, "N0NBR", cost: 1)
+    Router.learn(ctx.router, "N0NBR", [{"N0FAR", 2}])
+    start_node(ctx, [node0, node1], routes: routes)
+    user = login(far0, "N0USR")
+
+    ui = %{Frame.ui("x") | dest: Address.parse("CQ"), src: Address.parse("N0HRD")}
+    BusChannel.send_frame(far1, Frame.encode(ui))
+    Process.sleep(100)
+
+    command(user, "F N0STA", "N0STA found here")
+    command(user, "F n0hrd", "N0HRD found here")
+    command(user, "F N0VIA", "N0VIA found via N0DIG")
+    command(user, "F N0FAR", "N0FAR found via N0NBR")
+    command(user, "F N0NBR", "N0NBR found via N0NBR")
+    command(user, "F NODE", "NODE found here")
+    command(user, "F N0NONE", "no route to N0NONE")
   end
 
   # send every text straight back; how many came before the node hung up

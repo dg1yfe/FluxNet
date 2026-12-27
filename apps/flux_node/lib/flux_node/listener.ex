@@ -41,7 +41,8 @@ defmodule FluxNode.Listener do
   def users(listener), do: GenServer.call(listener, :users)
 
   @doc """
-  Locate `dest`: `{:found, dest, next_hop}` from the route table, else flood a
+  Locate `dest` the way CONNECT does (`FluxCore.Reach`): `{:found, dest,
+  next_hop}` (`:local`: reached from here), else flood a
   `FlexNet-Search` toward the search neighbours and return `{:searching, dest, n}`
   — or `{:no_route, dest}` when there is nothing to flood to.
   `{:invalid, dest}` if `dest` is no callsign.
@@ -60,7 +61,7 @@ defmodule FluxNode.Listener do
        channel: channel,
        port_id: Keyword.get(opts, :port_id, 0),
        ports: Keyword.get(opts, :ports, %{}),
-       reach: Keyword.get(opts, :reach, %FluxCore.Reach{}),
+       reach: Keyword.get_lazy(opts, :reach, fn -> %Reach{router: opts[:router]} end),
        router: Keyword.fetch!(opts, :router),
        node_call: opts |> Keyword.fetch!(:node_call) |> up(),
        # the call of our routing links, SSID and all
@@ -115,12 +116,15 @@ defmodule FluxNode.Listener do
 
   def handle_info(_msg, s), do: {:noreply, s}
 
+  # the same lookup as CONNECT: static routes, routing table, heard stations
   defp find(dest, s) do
-    case Router.resolve(s.router, dest) do
-      {:ok, route} ->
-        {:reply, {:found, dest, route.next_hop}, s}
+    dest = key(dest)
 
-      :no_route ->
+    case Reach.locate(s.reach, dest) do
+      {:ok, hit} ->
+        {:reply, {:found, dest, next_hop(hit)}, s}
+
+      :unknown ->
         if s.search_neighbors == [] do
           {:reply, {:no_route, dest}, s}
         else
@@ -131,6 +135,10 @@ defmodule FluxNode.Listener do
         end
     end
   end
+
+  defp next_hop(%{source: :route, hop: hop}), do: hop
+  defp next_hop(%{via: []}), do: :local
+  defp next_hop(%{via: [digi | _]}), do: digi
 
   # ---- accept an incoming connect to our SSID range ---------------------------
   defp maybe_accept(%Frame{type: :sabm, dest: dest, src: src} = f, s) do
