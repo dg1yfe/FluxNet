@@ -34,6 +34,7 @@ defmodule FluxNode do
   @mheard FluxNode.MHeard
   @heard FluxNode.PortHeard
   @session_sup FluxNode.SessionSup
+  @seen FluxNode.Seen
 
   def start_link(opts),
     do: Supervisor.start_link(__MODULE__, opts, name: Keyword.get(opts, :name, __MODULE__))
@@ -74,7 +75,8 @@ defmodule FluxNode do
       own_heard ++
         [
           {FluxNode.MHeard, Keyword.get(opts, :mheard_opts, []) ++ [name: @mheard]},
-          {DynamicSupervisor, name: @session_sup, strategy: :one_for_one}
+          {DynamicSupervisor, name: @session_sup, strategy: :one_for_one},
+          {FluxNode.Seen, name: @seen}
         ]
 
     neighbors =
@@ -98,6 +100,7 @@ defmodule FluxNode do
             ssid_hi: Keyword.get(opts, :ssid_hi, 15),
             mheard: @mheard,
             session_sup: @session_sup,
+            seen: @seen,
             link_opts: Keyword.get(opts, :link_opts, []),
             search_neighbors: Keyword.get(opts, :search_neighbors, []),
             ports: ports,

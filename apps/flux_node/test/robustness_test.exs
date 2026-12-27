@@ -2,7 +2,9 @@ defmodule FluxNode.RobustnessTest do
   @moduledoc "What users and the air may send a node without breaking it."
   use ExUnit.Case, async: false
   alias FluxChannel.{BusChannel, SharedBus}
+  alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.L2.Link
+  alias FluxCore.L3.Protocol.FlexNet
   alias FluxCore.L3.Router
 
   setup do
@@ -126,6 +128,37 @@ defmodule FluxNode.RobustnessTest do
     assert_receive {:l2, ^echo, :connected}, 2_000
     # the banner, ten answers, the last word
     assert echo_until_disconnected(echo, 0) <= 12
+  end
+
+  # the frames heard so far on the monitored channel
+  defp heard(acc \\ []) do
+    receive do
+      {:ax25_monitor, %Frame{} = f} -> heard([f | acc])
+    after
+      300 -> Enum.reverse(acc)
+    end
+  end
+
+  test "a search heard on two ports is relayed once", ctx do
+    {node0, far0} = medium()
+    {node1, far1} = medium()
+    {node2, far2} = medium()
+    :ok = Router.add_neighbor(ctx.router, "N0NBR", cost: 1)
+
+    start_node(ctx, [node0, node1, node2],
+      neighbor_port: %{"N0NBR" => 2},
+      search_neighbors: ["N0NBR"]
+    )
+
+    :ok = BusChannel.monitor(far2, self())
+
+    for target <- ["N0FAR-0", "N0FAR-1", "N0FAR-2", "N0FAR-3"] do
+      search = target |> FlexNet.find_frame("N0ASK", ["NODE"]) |> Frame.encode()
+      BusChannel.send_frame(far0, search)
+      BusChannel.send_frame(far1, search)
+    end
+
+    assert length(heard()) == 4
   end
 
   # send every text straight back; how many came before the node hung up

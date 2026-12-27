@@ -1296,7 +1296,8 @@ port = 2                     # the port's id (0 = the first [[port]])
 They win over learned routes, are shown by `NODES` as `(static)`, and are not advertised to neighbours.
 An invalid entry is skipped with a warning in the log.
 
-**FIND** sends its search to each neighbour on that neighbour's own port.
+**FIND** sends its search to each neighbour on that neighbour's own port. A search from outside that
+is heard on several ports is passed on once.
 
 ### 7.4 Current limitations / not yet wired
 
