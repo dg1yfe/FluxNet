@@ -12,6 +12,8 @@ defmodule FluxStation do
       (`KISS.TCP` reconnecting / `KISS.Serial` / `AXUDP` / `AXIP` /
       `SixPack.Serial`); plus a `FluxChannel.DigipeaterNode`
       (`FluxStation.Digipeater<id>`) for each port with `digipeat = true`.
+    * a `FluxCore.PortHeard` (`FluxStation.Heard`): the port each station was
+      heard on, shared by the digipeaters (cross-port digipeating) and the node
     * (if `config.node`) an `FluxCore.L3.Router` (`FluxStation.Router`), one
       `FluxCore.L3.Neighbor` per **(port, neighbour)** bound to that port's channel,
       and the `FluxNode` personality — which **listens on every port** and relays a
@@ -34,9 +36,11 @@ defmodule FluxStation do
   alias FluxCore.AX25.Address
   alias FluxCore.Config
   alias FluxCore.Config.Port
+  alias FluxCore.{PortHeard, Reach}
   alias FluxCore.L3.{Neighbor, Protocol, Router}
 
   @router FluxStation.Router
+  @heard FluxStation.Heard
   @flexapi FluxStation.FlexApi
 
   def start_link(%Config{} = config),
@@ -58,7 +62,8 @@ defmodule FluxStation do
     for w <- config.route_warnings, do: Logger.warning(w)
 
     children =
-      Enum.flat_map(Config.ports(config), &port_children(&1, config)) ++
+      [{PortHeard, name: @heard, own: heard_exclude(config)}] ++
+        Enum.flat_map(Config.ports(config), &port_children(&1, config)) ++
         node_specs(config) ++
         flexapi_specs(config) ++
         ip_specs(config) ++
@@ -141,7 +146,7 @@ defmodule FluxStation do
       {KISS.TCP,
        [host: p.host, port: p.port, crc: p.kiss_crc, reconnect: true, name: channel_name(p.id)]}
 
-  defp digipeater_spec(%Port{digipeat: true, id: id, transport: t}, %Config{mycall: mycall})
+  defp digipeater_spec(%Port{digipeat: true, id: id, transport: t}, %Config{mycall: mycall} = c)
        when is_binary(mycall) do
     [
       Supervisor.child_spec(
@@ -150,6 +155,9 @@ defmodule FluxStation do
            mod: transport_mod(t),
            channel: channel_name(id),
            mycall: mycall,
+           port_id: id,
+           ports: digipeat_ports(c),
+           reach: reach(c),
            name: digipeater_name(id)
          ]},
         id: {:digipeater, id}
@@ -158,6 +166,33 @@ defmodule FluxStation do
   end
 
   defp digipeater_spec(_port, _config), do: []
+
+  # where a cross-port digipeated frame may go
+  defp digipeat_ports(c) do
+    for p <- Config.ports(c), p.digipeat, into: %{} do
+      {p.id, %{mod: transport_mod(p.transport), channel: channel_name(p.id)}}
+    end
+  end
+
+  # the lookup the digipeaters share with the node (FluxCore.Reach)
+  defp reach(c) do
+    %Reach{
+      routes: c.routes,
+      router: if(c.node, do: @router),
+      neighbor_port: neighbor_port(c),
+      heard: @heard
+    }
+  end
+
+  # which port each routing neighbour is reachable on
+  defp neighbor_port(c),
+    do: for(p <- Config.ports(c), nb <- p.neighbors, into: %{}, do: {norm(nb), p.id})
+
+  # our own transmissions, heard on another port, are no station
+  defp heard_exclude(c) do
+    node = if c.node, do: [c.node_call || base_call(c.mycall)], else: []
+    own_calls(c) ++ node
+  end
 
   # ---- node personality (auto-start from config) ------------------------------
   defp node_specs(%Config{node: false}), do: []
@@ -169,22 +204,23 @@ defmodule FluxStation do
       # One channel entry per port for the node's per-port listeners + egress.
       channels = node_channels(c)
 
-      # Which port each neighbour is reachable on — a routed CONNECT egresses there.
-      neighbor_port = for p <- Config.ports(c), nb <- p.neighbors, into: %{}, do: {norm(nb), p.id}
-
       [{Router, locals: [node_call], name: @router}] ++
         neighbor_specs(c, node_call) ++
         [
-          {FluxNode,
-           channels: channels,
-           neighbor_port: neighbor_port,
-           routes: c.routes,
-           router: @router,
-           node_call: node_call,
-           ssid_lo: c.node_ssid_lo,
-           ssid_hi: c.node_ssid_hi,
-           link_opts: link_timing(c),
-           search_neighbors: search_list(c)}
+          {
+            FluxNode,
+            # a routed CONNECT egresses the next-hop neighbour's port
+            channels: channels,
+            neighbor_port: neighbor_port(c),
+            routes: c.routes,
+            heard: @heard,
+            router: @router,
+            node_call: node_call,
+            ssid_lo: c.node_ssid_lo,
+            ssid_hi: c.node_ssid_hi,
+            link_opts: link_timing(c),
+            search_neighbors: search_list(c)
+          }
         ]
     else
       Logger.warning(
