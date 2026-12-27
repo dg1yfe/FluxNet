@@ -92,6 +92,69 @@ defmodule FluxCore.AX25Test do
     end
   end
 
+  describe "raw frame preservation" do
+    # N0BBB <- N0AAA via N0DIG. Command, DAMA-marked source, one unrepeated hop.
+    @raw_header Base.decode16!("9C6084848440E09C6082828240409C6088928E4061")
+    @repeated_header Base.decode16!("9C6084848440E09C6082828240409C6088928E40E1")
+
+    test "every control and arbitrary following bytes survive repetition" do
+      for ctrl <- 0..255, tail <- [<<>>, <<0>>, <<0xFF, 0x00, 0x80, 0xF0, 0x7F>>] do
+        raw = @raw_header <> <<ctrl>> <> tail
+        assert {:ok, frame} = Frame.decode(raw)
+        assert Frame.encode(frame) == raw
+
+        assert {:repeat, out} = FluxCore.AX25.Digipeater.repeat(frame, "N0DIG")
+        assert Frame.encode(out) == @repeated_header <> <<ctrl>> <> tail
+      end
+    end
+
+    test "FRMR, SREJ and unsupported U controls retain their decoded information" do
+      info = <<0xFF, 0x12, 0x34>>
+
+      for {ctrl, type} <- [
+            {0x97, :frmr},
+            {0xBD, :srej},
+            {0x7F, :unknown},
+            {0xBF, :unknown},
+            {0xF3, :unknown},
+            {0x57, :unknown}
+          ] do
+        raw = @raw_header <> <<ctrl>> <> info
+        assert {:ok, %Frame{type: ^type, ctrl: ^ctrl, pf: true, info: ^info}} = Frame.decode(raw)
+      end
+    end
+
+    test "edits to control fields and payload are reflected on air" do
+      assert {:ok, i} = Frame.decode(@raw_header <> <<0x24, 0xCC, 0x01>>)
+
+      edited = %{i | ns: 7, nr: 6, pf: true, pid: 0xCF, info: <<0xFF, 0>>}
+      assert Frame.encode(edited) == @raw_header <> <<0xDE, 0xCF, 0xFF, 0>>
+
+      assert {:ok, srej} = Frame.decode(@raw_header <> <<0xBD>>)
+      assert Frame.encode(%{srej | nr: 2, pf: false}) == @raw_header <> <<0x4D>>
+
+      assert {:ok, xid} = Frame.decode(@raw_header <> <<0xAF, 0xAA>>)
+      assert Frame.encode(%{xid | pf: true, info: <<0xBB>>}) == @raw_header <> <<0xBF, 0xBB>>
+
+      assert {:ok, frmr} = Frame.decode(@raw_header <> <<0x87, 0x12, 0x34, 0x56>>)
+
+      assert Frame.encode(%{frmr | pf: true, info: <<0xAB, 0xCD, 0xEF>>}) ==
+               @raw_header <> <<0x97, 0xAB, 0xCD, 0xEF>>
+    end
+
+    test "I/UI frames received without PID can still be edited to include PID and data" do
+      for ctrl <- [0x00, 0x03] do
+        raw = @raw_header <> <<ctrl>>
+        assert {:ok, frame} = Frame.decode(raw)
+        assert Frame.encode(frame) == raw
+
+        assert Frame.encode(%{frame | info: <<0xAB>>}) == raw <> <<0xF0, 0xAB>>
+        assert Frame.encode(%{frame | pid: 0xCC}) == raw <> <<0xCC>>
+        assert Frame.encode(%{frame | pid: 0xCC, info: <<0xAB>>}) == raw <> <<0xCC, 0xAB>>
+      end
+    end
+  end
+
   test "a callsign with a '-' on air is no callsign: the frame does not decode" do
     good = %{Frame.ui("x") | dest: Address.parse("N0TGT"), src: Address.parse("N0USR")}
     odd = %Address{call: "A-B", ssid: 0}

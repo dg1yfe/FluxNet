@@ -6,6 +6,8 @@ defmodule FluxCore.AX25.Frame do
   Supported control types: `:i` (information), `:rr`/`:rnr`/`:rej` (supervisory),
   and the unnumbered frames `:sabm`/`:disc`/`:ua`/`:dm`/`:ui`/`:frmr`. Only the
   no-layer-3 PID `0xF0` is used by the L2 engine; other PIDs round-trip verbatim.
+  The codec also preserves SREJ and unrecognised unnumbered controls and their
+  following bytes for digipeating.
 
   Command/response encoding follows AX.25 v2.2: in a *command* frame the
   destination C-bit is 1 and the source C-bit is 0; in a *response* it is
@@ -28,9 +30,11 @@ defmodule FluxCore.AX25.Frame do
             nr: 0,
             pid: @pid_no_l3,
             info: <<>>,
+            # a received I/UI frame may be missing its PID byte
+            missing_pid: false,
             # the source C-bit as received (decode/1); nil for frames built here
             src_c: nil,
-            # the control byte as received (decode/1), for monitors
+            # the control byte as received (decode/1), for monitors and unknown U frames
             ctrl: nil,
             # DAMA-marked: bit 0x20 of the source SSID octet clear (FluxCore.Dama)
             dama: false
@@ -48,14 +52,19 @@ defmodule FluxCore.AX25.Frame do
     digi_bin = encode_digis(digis)
     ctrl = control_encode(f)
 
-    tail =
-      case f.type do
-        t when t in [:i, :ui] -> <<f.pid || @pid_no_l3>> <> (f.info || <<>>)
-        _ -> <<>>
-      end
-
-    dest <> src <> digi_bin <> <<ctrl>> <> tail
+    dest <> src <> digi_bin <> <<ctrl>> <> encode_tail(f)
   end
+
+  # Preserve an absent PID when repeating a received frame. If an editor adds
+  # information or changes the PID, the edited frame gets its PID on air.
+  defp encode_tail(%{type: t, missing_pid: true, pid: @pid_no_l3, info: <<>>})
+       when t in [:i, :ui],
+       do: <<>>
+
+  defp encode_tail(%{type: t, pid: pid, info: info}) when t in [:i, :ui],
+    do: <<pid || @pid_no_l3>> <> (info || <<>>)
+
+  defp encode_tail(%{info: info}), do: info || <<>>
 
   # v2 frames have opposite C-bits (derived from :command). A received AX.25
   # v1 frame has equal ones; keep them so a decoded frame re-encodes byte for
@@ -102,6 +111,7 @@ defmodule FluxCore.AX25.Frame do
           nr: Map.get(base, :nr, 0),
           pid: Map.get(base, :pid, @pid_no_l3),
           info: Map.get(base, :info, <<>>),
+          missing_pid: base.type in [:i, :ui] and tail == <<>>,
           src_c: src.command,
           ctrl: ctrl,
           dama: FluxCore.Dama.marked?(bin)
@@ -147,6 +157,7 @@ defmodule FluxCore.AX25.Frame do
   defp control_encode(%{type: :rr, nr: nr, pf: pf}), do: (nr &&& 7) <<< 5 ||| pfbit(pf) ||| 0x01
   defp control_encode(%{type: :rnr, nr: nr, pf: pf}), do: (nr &&& 7) <<< 5 ||| pfbit(pf) ||| 0x05
   defp control_encode(%{type: :rej, nr: nr, pf: pf}), do: (nr &&& 7) <<< 5 ||| pfbit(pf) ||| 0x09
+  defp control_encode(%{type: :srej, nr: nr, pf: pf}), do: (nr &&& 7) <<< 5 ||| pfbit(pf) ||| 0x0D
 
   defp control_encode(%{type: :sabm, pf: pf}), do: 0x2F ||| pfbit(pf)
   defp control_encode(%{type: :disc, pf: pf}), do: 0x43 ||| pfbit(pf)
@@ -154,6 +165,7 @@ defmodule FluxCore.AX25.Frame do
   defp control_encode(%{type: :dm, pf: pf}), do: 0x0F ||| pfbit(pf)
   defp control_encode(%{type: :ui, pf: pf}), do: 0x03 ||| pfbit(pf)
   defp control_encode(%{type: :frmr, pf: pf}), do: 0x87 ||| pfbit(pf)
+  defp control_encode(%{type: :unknown, ctrl: ctrl, pf: pf}), do: (ctrl &&& 0xEF) ||| pfbit(pf)
 
   defp pfbit(true), do: 0x10
   defp pfbit(false), do: 0x00
@@ -188,7 +200,7 @@ defmodule FluxCore.AX25.Frame do
         }
 
       (ctrl &&& 3) == 1 ->
-        %{type: s_type(ctrl >>> 2 &&& 3), pf: pf?(ctrl), nr: ctrl >>> 5 &&& 7}
+        %{type: s_type(ctrl >>> 2 &&& 3), pf: pf?(ctrl), nr: ctrl >>> 5 &&& 7, info: tail}
 
       true ->
         case u_type(ctrl &&& 0xEF) do
@@ -196,12 +208,8 @@ defmodule FluxCore.AX25.Frame do
             {pid, info} = split_pid(tail)
             %{type: :ui, pf: pf?(ctrl), pid: pid, info: info}
 
-          :frmr ->
-            # the three FRMR info bytes, for monitors
-            %{type: :frmr, pf: pf?(ctrl), info: tail}
-
           other ->
-            %{type: other, pf: pf?(ctrl)}
+            %{type: other, pf: pf?(ctrl), info: tail}
         end
     end
   end
