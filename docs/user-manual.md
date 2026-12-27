@@ -228,6 +228,8 @@ n2     = 4                 # max retransmission attempts before giving up
 | `speed` | `[transport]` | integer | `9600` | Serial baud rate. |
 | `crc` | `[transport]` | `"none"`/`"rmnc"`/`"smack"` | `"none"` | KISS link CRC (`tcp`/`serial`): host↔TNC integrity check. `rmnc` = RMNC/FlexNet CRC, `smack` = SMACK (CRC-16/ARC). Leave `none` for a plain KISS TNC/soundmodem. |
 | `peers` | `[transport]` | list of `"host:port"` | `[]` | `axudp`/`axip`: peers to transmit to and accept datagrams from (`axudp` authenticates source IP:port, `axip` source IP — its port is ignored). |
+| `peer_refresh` | `[transport]`, `[[port]]` | integer (s) | `300` | `axudp`: how often peers given by **name** are looked up again (§5.4). |
+| `dest`, `port`, `via` | `[[route]]` | callsign, port `id`, list of callsigns | —, —, `[]` | A static route (§7.3): `dest` (without an SSID: all SSIDs) is reached on `port`, optionally through the digipeaters `via`. |
 | `channel` | `[transport]` | integer 0–7 | `0` | `6pack`: the 6PACK channel / TNC address. |
 | `txd` | `[transport]` | integer | `0` | `6pack`: TX-delay sent with each packet (10 ms units). |
 | `id` | `[[port]]` | integer | its position (0, 1, 2, …) | The port's number: what `[[hostmode]] port`, the node, the FlexNet-API and the console use to name it. |
@@ -463,6 +465,12 @@ type  = "axudp"
 port  = 10093               # local UDP bind (93 is the AXUDP port, but privileged)
 peers = ["44.0.0.1:93", "gw.example.net:10093"]
 ```
+
+A peer given by **name** (dynamic DNS) is looked up again every `peer_refresh` seconds (default 300),
+in the background, and sending and accepting follow the current address. If a lookup fails, the last
+address stays in use. If a name cannot be resolved when the station starts, the port starts anyway and
+the name is tried again every 30 seconds; nothing is sent to or accepted from that peer until then.
+The log reports changes only. Peers given as IP addresses are used as they are.
 
 **AXIP — AX.25 over raw IP.** The older internet-link encapsulation: the same payload as AXUDP but
 carried directly in IP datagrams (**IP protocol 93**, no UDP header), so peers are plain IPs (no
@@ -1076,6 +1084,20 @@ With `digipeat = true` and a callsign set, the daemon starts a standalone digipe
 It watches every heard frame and, whenever your station is the next un-repeated hop in a frame's path,
 marks the "has-been-repeated" bit and re-sends it. Marking that bit is what naturally prevents loops.
 
+**With several ports** (`digipeat = true` in more than one `[[port]]`), a frame can leave on another port
+than the one it came in on. FluxNet looks at the **next station**, which is the next digipeater still to
+be passed, else the destination, and finds its port the way the node does (§7.3: static route, routing
+table, stations heard). If that is another port **and both ports have `digipeat = true`**, the frame goes
+out there. In every other case (station unknown, on the same port, digipeating off there) it is repeated
+on the receiving port, so beacons to `APRS`, `CQ` and the like stay where they are. A frame is sent on one
+port only, and its path is not changed: a `via` of a static route is not added to it. This works without
+`[node]`; the stations heard are kept in memory, so after a restart a station has to be heard again.
+
+> **Provisional.** How FlexNet chooses the port in this case is not confirmed. The rule may change.
+
+Frames that answer one of the node's onward connects (`TARGET > USER via NODE`) belong to that link and
+are not digipeated as well. UI (unproto) frames are never held back.
+
 ---
 
 ### 6.4 FlexNet apps and the `[flexapi]` profile
@@ -1195,8 +1217,9 @@ command shell; leave it out (the default) and you have a plain station. Nothing 
   station: the node picks up connects addressed to a call **within its SSID range**, and connects to
   *other* SSIDs are left for whichever client owns them.
 - **Greets each user** with a banner and a `=>` prompt, then runs a command shell.
-- **Relays routed connects.** `CONNECT <call>` asks the L3 router to resolve the destination and, if
-  reachable, opens an outbound link and splices the two connections together until either side drops.
+- **Relays connects.** `CONNECT <call>` looks the destination up (§7.3), opens an outbound link with
+  the **user's** callsign on the port that reaches it and splices the two connections together until
+  either side drops.
 - **Tracks heard stations** (MHeard), persisted via the data store.
 
 ### 7.2 The on-air command set your users see
@@ -1206,9 +1229,10 @@ Commands are **prefix-matched** and case-insensitive, exactly as on FlexNet — 
 
 | Command | Abbreviation | What it does |
 |---------|--------------|--------------|
-| `CONNECT <call>` | `C <call>` | Connect (routed) to another station via the node. |
+| `CONNECT <call>` | `C <call>` | Connect to another station via the node. |
+| `CONNECT <call> via <digi> [<digi> …]` | `C <call> v <digi>` | The same through digipeaters; the port is that of the first one. |
 | `FIND <call>` | `F <call>` | Locate a station: answer from the route table, else flood a `FlexNet-Search` toward the node's search neighbours. |
-| `NODES` (or `DESTINATIONS`) | `N` | List known destinations from the route table. |
+| `NODES` (or `DESTINATIONS`) | `N` | List the static routes and the destinations of the route table. |
 | `USERS` | `U` | List users currently connected to the node. |
 | `MHEARD` | `MH` | List stations the node has heard. |
 | `INFO` | `I` | Node information (callsign, served SSID range, uptime). |
@@ -1230,7 +1254,39 @@ uptime: 0d 3h 12m
 73!
 ```
 
-### 7.3 Current limitations / not yet wired
+### 7.3 Onward connects and static routes
+
+**Whose callsign.** As in FlexNet, an onward connect carries the **user's** callsign (SSID unchanged),
+and the node's call is a digipeater that has already been passed: the target sees `USER via NODE*`, and
+answers `TARGET > USER via NODE`. Through a routing neighbour the path is `NODE*, NEIGHBOUR`. Two users
+may connect to the same target; the same callsign can hold only one onward connect to a target at a
+time (`can't connect twice`). Digipeaters the user came through on the way to the node are not part of
+the onward path.
+
+**Where the node looks**, in this order:
+
+1. static routes (`[[route]]`),
+2. the routing table (learned from neighbours),
+3. the stations heard, on the port each was last heard on **directly**. A station heard only through a
+   digipeater does not count; connect to it with `via`.
+
+Otherwise the answer is `no route to <call>`.
+
+**Static routes** name the port for a destination, and if needed the digipeaters:
+
+```toml
+[[route]]
+dest = "DL1XYZ"              # without an SSID: all SSIDs of this call
+port = 2                     # the port's id (0 = the first [[port]])
+# via = ["DB0ABC"]           # optional digipeaters
+```
+
+They win over learned routes, are shown by `NODES` as `(static)`, and are not advertised to neighbours.
+An invalid entry is skipped with a warning in the log.
+
+**FIND** sends its search to each neighbour on that neighbour's own port.
+
+### 7.4 Current limitations / not yet wired
 
 The node **auto-starts from the station config**: add a `[node]` section and the daemon brings up an
 L3 router, one inter-node routing link per `neighbors` entry, and the node personality — all on the

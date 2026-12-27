@@ -290,6 +290,8 @@ peers = ["partner.example.net:10093"]   # who you talk to: "host:port"
 
 `peers` lists the partner stations. FluxNet sends only to them and accepts packets only from them (checked by sender address and port). If you leave out the port of a peer, 93 is used. `port` is your own listening port: 93 is the standard AXUDP port but, on Linux and macOS, ports below 1024 need special privileges, so the examples use 10093. Your partner must send to the port you choose, and your firewall or router must let UDP packets to that port through.
 
+If your partner's address changes (dynamic DNS), write the name in `peers`. FluxNet looks it up again every 5 minutes (`peer_refresh = 300`, in seconds) and uses the new address without a restart. If the name cannot be found when FluxNet starts, the port starts anyway and FluxNet tries again every 30 seconds.
+
 **d) AATiS AS296 USB modem**
 
 The AS296 is a self-build USB modem from AATiS (9k6 and 4k8 FSK, 1k2 AFSK). It is set up as a `[[port]]` entry (see the note on `[[port]]` below):
@@ -488,6 +490,8 @@ digipeat = true
 
 With several ports, write `digipeat = true` inside the `[[port]]` blocks that should repeat.
 
+With several ports, a repeated frame can also cross from one port to another. FluxNet sends it to the port where the next station was last heard (or to the port of a static route, see below), but only if both ports have `digipeat = true`. If it does not know the station, the frame stays on the port it came from. It is never sent on two ports. This rule is provisional and may change.
+
 **Node.** A *node* lets other stations connect to your station and be routed onward. Add a `[node]` section:
 
 ```toml
@@ -498,9 +502,18 @@ ssid_hi  = 15                # ... to ssid_hi (default 0 to 15)
 neighbors = ["DB0REL-1"]     # neighbouring nodes to exchange routes with
 ```
 
-The node listens on every port and passes a connect on through whichever port reaches the target. With several ports, give `neighbors` inside the `[[port]]` block of the port on which that neighbour can be reached. Users get the commands `CONNECT` (`C`), `FIND` (`F`), `NODES` (`N`), `USERS` (`U`), `MHEARD` (`MH`), `INFO` (`I`), `HELP` (`H`) and `BYE` (`B`); short forms are accepted. The exchange of routes with other nodes follows FlexNet. The command texts are FluxNet's own and not identical to those of a FlexNet node. The node has not been tried on real radio yet.
+The node listens on every port and passes a connect on through whichever port reaches the target. The target sees the **user's** callsign, with your node as a digipeater (`USER via DB0XYZ*`). The node finds the target in your static routes, then in the routes learned from neighbours, then among the stations it has heard directly. Use `C <call> via <digipeater>` to go through a digipeater. With several ports, give `neighbors` inside the `[[port]]` block of the port on which that neighbour can be reached. Users get the commands `CONNECT` (`C`), `FIND` (`F`), `NODES` (`N`), `USERS` (`U`), `MHEARD` (`MH`), `INFO` (`I`), `HELP` (`H`) and `BYE` (`B`); short forms are accepted. The exchange of routes with other nodes follows FlexNet. The command texts are FluxNet's own and not identical to those of a FlexNet node. The node has not been tried on real radio yet.
 
 Leave out `[node]` for a plain station.
+
+**Fixed routes.** If FluxNet has not heard a station, or you want it reached in a certain way, add a route. `port` is the number of the `[[port]]` block (the first is 0). Without an SSID, `dest` covers all SSIDs.
+
+```toml
+[[route]]
+dest = "DL1XYZ"
+port = 2
+# via = ["DB0ABC"]           # optional digipeaters
+```
 
 ### 7.2 IP over AX.25
 

@@ -392,3 +392,28 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   - `*** too many polls` (port `m` + `u`) is code-only: answers leave at once, so it cannot be
     triggered, as on the original.
   - User manual §5.6.1; compatibility rows for `m` and the slave.
+
+## FD-21 — Node and digipeater across several ports
+- **Status:** Accepted (2026-12-27); the digipeating port rule is **provisional**.
+- **Context:** A station with several ports (radio and internet links) has to work across them: the
+  node's onward connects, FIND, the digipeater, and links to partners with changing addresses.
+- **Decision:**
+  - **Onward connect**, as FlexNet: the source is the user's callsign, the node's call a digipeater
+    already passed (`USER > TARGET via NODE*`; `NODE*, NEIGHBOUR` through a routing neighbour). The
+    user's inbound digipeaters are not carried on. `FluxChannel.Claims` records these links: only
+    frames that reached our hop go to them, the digipeater leaves connected-mode answers alone, a DAMA
+    master still marks what they send, and the same user gets one connect per target.
+  - **One lookup** (`FluxCore.Reach`) for node and digipeater: static route, routing table, stations
+    heard directly with their port (`FluxCore.PortHeard`, in memory only, no ageing). Heard through a
+    digipeater is not reachable directly.
+  - **Static routes** (`[[route]]`) are local: never advertised, not used to answer a neighbour's
+    search.
+  - **FIND** goes to each neighbour on its own port.
+  - **Cross-port digipeating** (`DigipeaterNode.out_port/4`, provisional: FlexNet's rule is not
+    confirmed): the next station's port, only if the receiving **and** the sending port digipeat;
+    otherwise the receiving port. One port per frame, path unchanged.
+  - **AXUDP names** are looked up again every `peer_refresh` seconds (300), a name without an address
+    every 30 s; lookups run outside the channel process, a failure keeps the last address.
+- **Consequences:** a target behind a node now sees the user's call, so anything that expected the
+  node's call there has to be adjusted. AXIP peer names are still resolved at start only.
+

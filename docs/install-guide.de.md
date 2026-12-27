@@ -290,6 +290,8 @@ peers = ["partner.example.net:10093"]   # mit wem Du sprichst: "Host:Port"
 
 `peers` listet die Partnerstationen. FluxNet sendet nur an sie und nimmt nur Pakete von ihnen an (geprüft an Absenderadresse und Port). Lässt Du bei einem Partner den Port weg, gilt 93. `port` ist Dein eigener Empfangsport: 93 ist der Standard-AXUDP-Port, aber unter Linux und macOS brauchen Ports unter 1024 besondere Rechte, deshalb benutzen die Beispiele 10093. Dein Partner muss an den von Dir gewählten Port senden, und Firewall oder Router müssen UDP auf diesen Port durchlassen.
 
+Ändert sich die Adresse Deines Partners (DynDNS), trage in `peers` den Namen ein. FluxNet schlägt ihn alle 5 Minuten neu nach (`peer_refresh = 300`, in Sekunden) und benutzt die neue Adresse ohne Neustart. Lässt sich der Name beim Start nicht auflösen, startet der Port trotzdem, und FluxNet versucht es alle 30 Sekunden erneut.
+
 **d) AATiS-AS296-USB-Modem**
 
 Das AS296 ist ein Selbstbau-USB-Modem von AATiS (9k6- und 4k8-FSK, 1k2-AFSK). Es wird als `[[port]]`-Eintrag eingerichtet (siehe Hinweis zu `[[port]]` unten):
@@ -488,6 +490,8 @@ digipeat = true
 
 Bei mehreren Ports schreibst Du `digipeat = true` in die `[[port]]`-Blöcke, die weitergeben sollen.
 
+Bei mehreren Ports kann ein weitergegebener Frame auch von einem Port auf einen anderen wechseln. FluxNet schickt ihn auf den Port, auf dem die nächste Station zuletzt gehört wurde (oder auf den Port einer festen Route, siehe unten), aber nur, wenn beide Ports `digipeat = true` haben. Kennt FluxNet die Station nicht, bleibt der Frame auf dem Port, auf dem er kam. Er wird nie auf zwei Ports gesendet. Diese Regel ist vorläufig und kann sich noch ändern.
+
 **Node.** Ein *Node* lässt andere Stationen auf Deine Station connecten und von dort weiterleiten. Ergänze einen Abschnitt `[node]`:
 
 ```toml
@@ -498,9 +502,18 @@ ssid_hi  = 15                # ... bis ssid_hi (Vorgabe 0 bis 15)
 neighbors = ["DB0REL-1"]     # Nachbar-Nodes, mit denen Routen getauscht werden
 ```
 
-Der Node hört auf allen Ports und gibt einen Connect über den Port weiter, der das Ziel erreicht. Bei mehreren Ports schreibst Du `neighbors` in den `[[port]]`-Block des Ports, auf dem dieser Nachbar erreichbar ist. Die Benutzer haben die Befehle `CONNECT` (`C`), `FIND` (`F`), `NODES` (`N`), `USERS` (`U`), `MHEARD` (`MH`), `INFO` (`I`), `HELP` (`H`) und `BYE` (`B`); Kurzformen werden akzeptiert. Der Austausch der Routen mit anderen Nodes folgt FlexNet. Die Befehlstexte sind FluxNets eigene und nicht identisch mit denen eines FlexNet-Nodes. Der Node wurde noch nicht auf echtem Funk ausprobiert.
+Der Node hört auf allen Ports und gibt einen Connect über den Port weiter, der das Ziel erreicht. Das Ziel sieht das Rufzeichen des **Benutzers**, mit Deinem Node als Digipeater (`USER via DB0XYZ*`). Der Node sucht das Ziel zuerst in Deinen festen Routen, dann in den von Nachbarn gelernten Routen, dann unter den direkt gehörten Stationen. Mit `C <Rufzeichen> via <Digipeater>` gehst Du über einen Digipeater. Bei mehreren Ports schreibst Du `neighbors` in den `[[port]]`-Block des Ports, auf dem dieser Nachbar erreichbar ist. Die Benutzer haben die Befehle `CONNECT` (`C`), `FIND` (`F`), `NODES` (`N`), `USERS` (`U`), `MHEARD` (`MH`), `INFO` (`I`), `HELP` (`H`) und `BYE` (`B`); Kurzformen werden akzeptiert. Der Austausch der Routen mit anderen Nodes folgt FlexNet. Die Befehlstexte sind FluxNets eigene und nicht identisch mit denen eines FlexNet-Nodes. Der Node wurde noch nicht auf echtem Funk ausprobiert.
 
 Ohne `[node]` hast Du eine einfache Station.
+
+**Feste Routen.** Hat FluxNet eine Station noch nicht gehört, oder soll sie auf einem bestimmten Weg erreicht werden, trage eine Route ein. `port` ist die Nummer des `[[port]]`-Blocks (der erste ist 0). Ohne SSID gilt `dest` für alle SSIDs.
+
+```toml
+[[route]]
+dest = "DL1XYZ"
+port = 2
+# via = ["DB0ABC"]           # Digipeater, falls nötig
+```
 
 ### 7.2 IP über AX.25
 

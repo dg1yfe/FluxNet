@@ -37,6 +37,15 @@ port = 8001
 #                                #   below 1024 needs privileges on Linux/macOS)
 #   peers = ["44.0.0.1:10093"]   # "host:port" of each partner
 #   neighbors = ["DB0FBB-1"]
+#   # peer_refresh = 300         # s; partner names (dynamic DNS) are looked up again
+#
+# With digipeat = true on several ports, a digipeated frame leaves on the port of
+# the next station, if that is known (user manual §6.3, provisional).
+
+# [[route]]                      # static route, for the node and the digipeater
+# dest = "DL1XYZ"                # without an SSID: all SSIDs
+# port = 2                       # the port it is reached on (0 = the first [[port]])
+# via  = ["DB0ABC"]              # optional digipeaters
 
 [timing]
 t1 = 3000
