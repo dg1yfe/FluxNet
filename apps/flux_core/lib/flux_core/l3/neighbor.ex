@@ -10,6 +10,7 @@ defmodule FluxCore.L3.Neighbor do
       (`Router.learn`).
     * On connect, triggers an immediate advertisement round (fast convergence);
       on disconnect, retries the link.
+    * Registers again when a restarted router is back (`:router` given by name).
 
   The caller supplies the link's `:tx` (channel send) and an `:on_link` hook to
   wire the channel's RX routing to the link (e.g. `KISS.TCP.attach/4`).
@@ -36,6 +37,7 @@ defmodule FluxCore.L3.Neighbor do
 
   @inter_node_pid 0xCE
   @reconnect_ms 2_000
+  @register_retry_ms 100
   @default_rtt_sample_ms 30_000
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
@@ -71,24 +73,35 @@ defmodule FluxCore.L3.Neighbor do
 
     if cb = Keyword.get(opts, :on_link), do: cb.(link)
 
-    :ok =
-      Router.add_neighbor(router, neighbor,
+    s =
+      register(%{
+        router: router,
+        router_ref: nil,
+        neighbor: neighbor,
+        link: link,
+        protocol: protocol,
         cost: base_cost,
-        send: fn adv -> push(link, protocol, adv) end
-      )
+        rtt?: rtt?,
+        rtt_sample_ms: sample_ms
+      })
 
     Link.connect(link)
     if rtt?, do: Process.send_after(self(), :sample_rtt, sample_ms)
 
-    {:ok,
-     %{
-       router: router,
-       neighbor: neighbor,
-       link: link,
-       protocol: protocol,
-       rtt?: rtt?,
-       rtt_sample_ms: sample_ms
-     }}
+    {:ok, s}
+  end
+
+  # tell the router about this neighbour, and notice when the router goes
+  defp register(%{link: link, protocol: protocol} = s) do
+    ref = Process.monitor(s.router)
+
+    :ok =
+      Router.add_neighbor(s.router, s.neighbor,
+        cost: s.cost,
+        send: fn adv -> push(link, protocol, adv) end
+      )
+
+    %{s | router_ref: ref}
   end
 
   @impl true
@@ -97,8 +110,25 @@ defmodule FluxCore.L3.Neighbor do
   @impl true
   def handle_info({:l2, link, :connected}, %{link: link} = s) do
     # push our table to the neighbour right away
-    Router.advertise_now(s.router)
+    if s.router_ref, do: Router.advertise_now(s.router)
     {:noreply, s}
+  end
+
+  def handle_info({:DOWN, ref, :process, _, _}, %{router_ref: ref} = s) do
+    Process.send_after(self(), :register, @register_retry_ms)
+    {:noreply, %{s | router_ref: nil}}
+  end
+
+  # the router is back (its supervisor restarted it): it knows no neighbours
+  def handle_info(:register, s) do
+    if GenServer.whereis(s.router) do
+      s = register(s)
+      if Link.state(s.link) in [:connected, :timer_recovery], do: Router.advertise_now(s.router)
+      {:noreply, s}
+    else
+      Process.send_after(self(), :register, @register_retry_ms)
+      {:noreply, s}
+    end
   end
 
   def handle_info({:l2, link, {:data, bytes}}, %{link: link} = s) do
@@ -119,9 +149,9 @@ defmodule FluxCore.L3.Neighbor do
   # cost: :rtt — re-cost the neighbour from the link's smoothed SRTT (100 ms units).
   def handle_info(:sample_rtt, %{rtt?: true} = s) do
     ticks = max(1, div(Link.srtt(s.link) + 50, 100))
-    Router.set_neighbor_cost(s.router, s.neighbor, ticks)
+    if s.router_ref, do: Router.set_neighbor_cost(s.router, s.neighbor, ticks)
     Process.send_after(self(), :sample_rtt, s.rtt_sample_ms)
-    {:noreply, s}
+    {:noreply, %{s | cost: ticks}}
   end
 
   def handle_info(_msg, s), do: {:noreply, s}

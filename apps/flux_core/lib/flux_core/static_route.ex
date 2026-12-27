@@ -17,13 +17,11 @@ defmodule FluxCore.StaticRoute do
 
   @type t :: %__MODULE__{}
 
-  @call ~r/^[A-Z0-9]{1,6}(-([0-9]|1[0-5]))?$/
   # AX.25 takes 8 digipeaters; one is the node itself
   @max_via 7
 
   @doc "Is `text` a callsign, with or without SSID?"
-  def call?(text) when is_binary(text), do: Regex.match?(@call, String.upcase(text))
-  def call?(_), do: false
+  def call?(text), do: Address.valid?(text)
 
   @doc """
   Parse the decoded `[[route]]` list: `{routes, warnings}`. An invalid entry is

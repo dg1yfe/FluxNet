@@ -35,6 +35,7 @@ defmodule FluxNode.Listener do
   Locate `dest`: `{:found, dest, next_hop}` from the route table, else flood a
   `FlexNet-Search` toward the search neighbours and return `{:searching, dest, n}`
   — or `{:no_route, dest}` when there is nothing to flood to.
+  `{:invalid, dest}` if `dest` is no callsign.
   """
   def search(listener, dest), do: GenServer.call(listener, {:search, dest})
 
@@ -72,17 +73,9 @@ defmodule FluxNode.Listener do
   end
 
   def handle_call({:search, dest}, _from, s) do
-    case Router.resolve(s.router, dest) do
-      {:ok, route} ->
-        {:reply, {:found, dest, route.next_hop}, s}
-
-      :no_route ->
-        if s.search_neighbors == [] do
-          {:reply, {:no_route, dest}, s}
-        else
-          {:reply, {:searching, dest, length(s.search_neighbors)}, flood(dest, s, nil)}
-        end
-    end
+    if Address.valid?(dest),
+      do: find(dest, s),
+      else: {:reply, {:invalid, dest}, s}
   end
 
   @impl true
@@ -104,6 +97,20 @@ defmodule FluxNode.Listener do
   end
 
   def handle_info(_msg, s), do: {:noreply, s}
+
+  defp find(dest, s) do
+    case Router.resolve(s.router, dest) do
+      {:ok, route} ->
+        {:reply, {:found, dest, route.next_hop}, s}
+
+      :no_route ->
+        if s.search_neighbors == [] do
+          {:reply, {:no_route, dest}, s}
+        else
+          {:reply, {:searching, dest, length(s.search_neighbors)}, flood(dest, s, nil)}
+        end
+    end
+  end
 
   # ---- accept an incoming connect to our SSID range ---------------------------
   defp maybe_accept(%Frame{type: :sabm, dest: dest, src: src} = f, s) do
@@ -187,6 +194,7 @@ defmodule FluxNode.Listener do
   # relay it onward, loop-prevented by the seen set.
   defp inbound_find(searched, f, s) do
     cond do
+      not Address.valid?(searched) -> s
       seen?(searched, s) -> s
       reachable?(searched, s) -> found_here(searched, s)
       s.search_neighbors == [] -> mark_seen(searched, s)

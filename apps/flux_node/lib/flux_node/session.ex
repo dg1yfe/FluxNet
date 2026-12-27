@@ -163,8 +163,10 @@ defmodule FluxNode.Session do
   end
 
   defp dispatch({:find, target}, s) do
-    call = target |> String.split(~r/\s+/) |> hd()
-    reply(s, Commands.find_result(s.search_fun.(call)))
+    case Commands.find_args(target) do
+      {:ok, call} -> reply(s, Commands.find_result(s.search_fun.(call)))
+      {:error, msg} -> reply(s, "*** #{msg}\r")
+    end
   end
 
   defp dispatch({:connect, target}, s) do

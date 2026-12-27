@@ -79,6 +79,15 @@ defmodule FluxNode.Commands do
     end
   end
 
+  @doc "The argument of `FIND`: its first word, a callsign (returned normalised)."
+  @spec find_args(String.t()) :: {:ok, String.t()} | {:error, String.t()}
+  def find_args(rest) do
+    case String.split(rest, ~r/[\s,]+/, trim: true) do
+      [] -> {:error, "find what?"}
+      [call | _] -> with {:ok, call, []} <- checked(call, []), do: {:ok, call}
+    end
+  end
+
   defp checked(call, digis) do
     case Enum.reject([call | digis], &StaticRoute.call?/1) do
       [] -> {:ok, norm(call), Enum.map(digis, &norm/1)}
@@ -113,6 +122,7 @@ defmodule FluxNode.Commands do
     do: "*** searching for #{dest} (#{n} neighbour#{if n == 1, do: "", else: "s"})\r"
 
   def find_result({:no_route, dest}), do: "*** no route to #{dest}\r"
+  def find_result({:invalid, dest}), do: "*** invalid callsign #{dest}\r"
 
   @doc "Node info block."
   def info(node_call, ssid_lo, ssid_hi, uptime_s) do
