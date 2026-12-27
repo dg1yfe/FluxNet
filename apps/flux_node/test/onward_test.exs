@@ -172,4 +172,62 @@ defmodule FluxNode.OnwardTest do
     Link.send_data(again, "C DEST-1\r")
     await_data(again, "trying DEST-1")
   end
+
+  # a UI frame from `from`, as heard on the far side of a port
+  defp beacon(ch, from, digis \\ []) do
+    digis = Enum.map(digis, fn {call, passed} -> %{Address.parse(call) | command: passed} end)
+
+    f = %{
+      Frame.ui("beacon")
+      | dest: Address.parse("BEACON"),
+        src: Address.parse(from),
+        digis: digis
+    }
+
+    :ok = BusChannel.send_frame(ch, Frame.encode(f))
+    Process.sleep(50)
+  end
+
+  test "a station only heard is called on the port it was heard on", ctx do
+    {node0, far0} = medium()
+    {node1, far1} = medium()
+    start_node(ctx, [node0, node1])
+    user = login(far0, "USR-7")
+    dest = station(far1, "HRD-2", "USR-7")
+    beacon(far1, "HRD-2")
+
+    Link.send_data(user, "C HRD-2\r")
+    assert_receive {:l2, ^dest, :connected}, 2_000
+    await_data(user, "connected to HRD-2")
+  end
+
+  test "heard through a digipeater only is not reachable; `via` finds the digi's port", ctx do
+    {node0, far0} = medium()
+    {node1, far1} = medium()
+    start_node(ctx, [node0, node1])
+    user = login(far0, "USR-7")
+    beacon(far1, "HID-2", [{"DIGI-1", true}])
+
+    Link.send_data(user, "C HID-2\r")
+    await_data(user, "no route to HID-2")
+    Link.send_data(user, "C HID-2 via NOONE\r")
+    await_data(user, "no route to NOONE")
+
+    :ok = BusChannel.monitor(far1, self())
+    Link.send_data(user, "C HID-2 v DIGI-1\r")
+    await_data(user, "trying HID-2")
+    sabm = Enum.find(heard(), &(&1.type == :sabm))
+    assert Address.to_string(sabm.src) == "USR-7"
+    assert path(sabm) == [{"NODE-1", true}, {"DIGI-1", false}]
+  end
+
+  test "an invalid callsign is refused, not fatal", ctx do
+    {node0, far0} = medium()
+    start_node(ctx, [node0])
+    user = login(far0, "USR-7")
+    Link.send_data(user, "C FOO-99\r")
+    await_data(user, "invalid callsign FOO-99")
+    Link.send_data(user, "I\r")
+    await_data(user, "uptime")
+  end
 end

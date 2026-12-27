@@ -22,6 +22,7 @@ defmodule FluxNode.Session do
   alias FluxCore.AX25.Address
   alias FluxCore.L2.Link
   alias FluxCore.L3.Router
+  alias FluxCore.Reach
   alias FluxNode.{Commands, MHeard}
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
@@ -37,7 +38,10 @@ defmodule FluxNode.Session do
     link_opts = Keyword.get(opts, :link_opts, [])
 
     {:ok, user} =
-      Link.start_link([local: node_call, remote: remote, owner: self(), tx: tx] ++ link_opts)
+      Link.start_link(
+        [local: node_call, remote: remote, owner: self(), tx: tx] ++
+          port_link_opts(link_opts, Map.get(Keyword.get(opts, :ports, %{}), opts[:port_id]))
+      )
 
     attach.(user, node_call, remote)
     if sabm = Keyword.get(opts, :sabm), do: Link.deliver(user, sabm)
@@ -52,7 +56,9 @@ defmodule FluxNode.Session do
        remote: remote,
        tx: tx,
        attach: attach,
-       egress: Keyword.get(opts, :egress, fn _ -> nil end),
+       port_id: Keyword.get(opts, :port_id, 0),
+       ports: Keyword.get(opts, :ports, %{}),
+       reach: Keyword.get(opts, :reach, %FluxCore.Reach{}),
        link_opts: link_opts,
        router: Keyword.fetch!(opts, :router),
        mheard: Keyword.get(opts, :mheard),
@@ -159,23 +165,34 @@ defmodule FluxNode.Session do
   end
 
   defp dispatch({:connect, target}, s) do
-    call = target |> String.split(~r/\s+/) |> hd()
+    case Commands.connect_args(target) do
+      {:ok, call, digis} -> connect(call, digis, s)
+      {:error, msg} -> reply(s, "*** #{msg}\r")
+    end
+  end
 
-    case Router.resolve(s.router, call) do
-      {:ok, route} ->
-        # Relay out the next hop's egress port (cross-port routing); fall back to
-        # this session's own inbound port for :local / same-port destinations.
-        {tx, attach} = egress(route, s)
-        onward(call, route_via(route, call), tx, attach, s)
+  # Find the port and the digipeaters to `call`. With `via` given by the user,
+  # the first of those digipeaters is what has to be found.
+  defp connect(call, digis, s) do
+    first = List.first(digis, call)
 
-      :no_route ->
-        reply(s, "*** no route to #{call}\r")
+    case Reach.locate(s.reach, first) do
+      {:ok, hit} ->
+        via = Enum.reject(hit.via ++ digis, &(&1 == s.node_call))
+
+        if length(via) > 7,
+          do: reply(s, "*** too many digipeaters\r"),
+          else: onward(call, via, hit.port, s)
+
+      :unknown ->
+        reply(s, "*** no route to #{first}\r")
     end
   end
 
   # Onward connect: the source is the user's call (SSID unchanged), the node's
   # call leads the path, already passed; `via` are the digipeaters still ahead.
-  defp onward(call, via, tx, attach, s) do
+  defp onward(call, via, port_id, s) do
+    %{mod: mod, channel: ch} = port = egress_port(s, port_id)
     node = %{Address.parse(s.node_call) | command: true}
 
     {:ok, out} =
@@ -184,15 +201,15 @@ defmodule FluxNode.Session do
           local: s.remote,
           remote: call,
           owner: self(),
-          tx: tx,
+          tx: fn b -> mod.send_frame(ch, b) end,
           path: [node | Enum.map(via, &Address.parse/1)],
           own_digi: s.node_call
-        ] ++ s.link_opts
+        ] ++ port_link_opts(s.link_opts, port)
       )
 
     case Claims.claim(out, s.remote, call, s.node_call) do
       :ok ->
-        attach.(out, s.remote, call)
+        mod.attach(ch, s.remote, call, out)
         Link.connect(out)
         send_line(s, "*** trying #{call} ...\r")
         %{s | out: out, dest: call, mode: :connecting}
@@ -203,17 +220,12 @@ defmodule FluxNode.Session do
     end
   end
 
-  # A route through a routing neighbour names it as the next digipeater.
-  defp route_via(%{next_hop: hop}, call) do
-    if hop == :local or hop == Address.to_string(Address.parse(call)), do: [], else: [hop]
-  end
+  # the port `id`, else (none named) the one this session came in on
+  defp egress_port(s, id), do: Map.get(s.ports, id) || Map.fetch!(s.ports, s.port_id)
 
-  defp egress(%{next_hop: next_hop}, s) do
-    case s.egress.(next_hop) do
-      {tx, attach} -> {tx, attach}
-      _ -> {s.tx, s.attach}
-    end
-  end
+  # the egress port's own paclen (N1), not the inbound one's
+  defp port_link_opts(opts, %{paclen: n}) when is_integer(n), do: Keyword.put(opts, :paclen, n)
+  defp port_link_opts(opts, _port), do: opts
 
   # ---- helpers ----------------------------------------------------------------
   defp info_text(s) do

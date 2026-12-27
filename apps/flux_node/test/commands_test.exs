@@ -37,6 +37,23 @@ defmodule FluxNode.CommandsTest do
     end
   end
 
+  describe "connect_args/1" do
+    test "target, optionally through digipeaters" do
+      assert Commands.connect_args("db0abc") == {:ok, "DB0ABC", []}
+
+      assert Commands.connect_args("DB0ABC-0 via db0rel,db0two-1") ==
+               {:ok, "DB0ABC", ["DB0REL", "DB0TWO-1"]}
+
+      assert Commands.connect_args("DB0ABC v DB0REL") == {:ok, "DB0ABC", ["DB0REL"]}
+      assert Commands.connect_args("DB0ABC DB0REL") == {:ok, "DB0ABC", []}
+    end
+
+    test "refuses what is no callsign" do
+      assert Commands.connect_args("DB0ABC-16") == {:error, "invalid callsign DB0ABC-16"}
+      assert Commands.connect_args("DB0ABC via ??") == {:error, "invalid callsign ??"}
+    end
+  end
+
   describe "renderers" do
     test "find_result phrasing for each outcome" do
       assert Commands.find_result({:found, "DB0ABC-2", "DB0REL-1"}) ==

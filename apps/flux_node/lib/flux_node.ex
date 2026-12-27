@@ -16,6 +16,8 @@ defmodule FluxNode do
       `FluxNode.Listener` per channel, so it accepts connects on **every** port.
     * `:neighbor_port` — `%{neighbour_call => port_id}`: a routed CONNECT is relayed
       out the port its next-hop neighbour is reachable on (cross-port routing).
+      A station no route names is reached on the port it was heard on directly.
+    * `:heard` — the station's `FluxCore.PortHeard` (default: one of the node's own)
     * `:router` — the L3 router (resolve CONNECT targets)
     * `:node_call` — base callsign; `:ssid_lo`/`:ssid_hi` — served SSID range
     * `:search_neighbors` — neighbour callsigns to flood a `FIND`/`FlexNet-Search`
@@ -27,6 +29,7 @@ defmodule FluxNode do
   use Supervisor
 
   @mheard FluxNode.MHeard
+  @heard FluxNode.PortHeard
   @session_sup FluxNode.SessionSup
 
   def start_link(opts),
@@ -48,19 +51,34 @@ defmodule FluxNode do
     channels = Keyword.fetch!(opts, :channels)
     router = Keyword.fetch!(opts, :router)
     node_call = Keyword.fetch!(opts, :node_call)
-    egress = build_egress(channels, Keyword.get(opts, :neighbor_port, %{}))
+    ports = Map.new(channels, &{&1.port_id, &1})
+    heard = Keyword.get(opts, :heard, @heard)
 
-    shared = [
-      {FluxNode.MHeard, Keyword.get(opts, :mheard_opts, []) ++ [name: @mheard]},
-      {DynamicSupervisor, name: @session_sup, strategy: :one_for_one}
-    ]
+    reach = %FluxCore.Reach{
+      router: router,
+      neighbor_port: Keyword.get(opts, :neighbor_port, %{}),
+      heard: heard
+    }
+
+    # a station hands in its own port-aware heard list; alone, the node keeps one
+    own_heard =
+      if heard == @heard,
+        do: [{FluxCore.PortHeard, name: @heard, own: [node_call]}],
+        else: []
+
+    shared =
+      own_heard ++
+        [
+          {FluxNode.MHeard, Keyword.get(opts, :mheard_opts, []) ++ [name: @mheard]},
+          {DynamicSupervisor, name: @session_sup, strategy: :one_for_one}
+        ]
 
     listeners =
-      for %{port_id: id, mod: mod, channel: ch} = c <- channels do
+      for %{port_id: id, mod: mod, channel: ch} <- channels do
         Supervisor.child_spec(
           {
             FluxNode.Listener,
-            # the port's paclen (N1) for every link a session opens on it
+            # every port, for links that leave another one (each with its paclen)
             mod: mod,
             channel: ch,
             port_id: id,
@@ -70,9 +88,10 @@ defmodule FluxNode do
             ssid_hi: Keyword.get(opts, :ssid_hi, 15),
             mheard: @mheard,
             session_sup: @session_sup,
-            link_opts: Keyword.get(opts, :link_opts, []) ++ paclen_opt(c),
+            link_opts: Keyword.get(opts, :link_opts, []),
             search_neighbors: Keyword.get(opts, :search_neighbors, []),
-            egress: egress,
+            ports: ports,
+            reach: reach,
             name: listener_name(id)
           },
           id: {FluxNode.Listener, id}
@@ -80,29 +99,5 @@ defmodule FluxNode do
       end
 
     Supervisor.init(shared ++ listeners, strategy: :one_for_one)
-  end
-
-  defp paclen_opt(%{paclen: n}) when is_integer(n), do: [paclen: n]
-  defp paclen_opt(_), do: []
-
-  # A route's `next_hop` (a normalised neighbour call) → the `{tx, attach}` funs of
-  # its egress port. `:local`, or an unknown next hop, → nil, so the session relays
-  # out its own inbound port (same-port).
-  defp build_egress(channels, neighbor_port) do
-    by_port = Map.new(channels, fn %{port_id: id} = c -> {id, c} end)
-
-    fn
-      next_hop when is_binary(next_hop) ->
-        with port_id when not is_nil(port_id) <- Map.get(neighbor_port, next_hop),
-             %{mod: mod, channel: ch} <- Map.get(by_port, port_id) do
-          {fn b -> mod.send_frame(ch, b) end,
-           fn link, local, rem -> mod.attach(ch, local, rem, link) end}
-        else
-          _ -> nil
-        end
-
-      _ ->
-        nil
-    end
   end
 end

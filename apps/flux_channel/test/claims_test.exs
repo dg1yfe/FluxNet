@@ -49,4 +49,26 @@ defmodule FluxChannel.ClaimsTest do
     assert Claims.claimed?(frame(c.user, c.target, [digi(c.node, false)]))
     assert :ok = Claims.claim(other, c.user, c.target, c.node)
   end
+
+  test "a link reset by the target keeps our hop passed in the replies", c do
+    me = self()
+
+    {:ok, l} =
+      FluxCore.L2.Link.start_link(
+        local: c.user,
+        remote: c.target,
+        owner: me,
+        tx: &send(me, {:sent, &1}),
+        own_digi: c.node
+      )
+
+    # TARGET > USER via DB0ABC*, NODE: answered USER > TARGET via NODE*, DB0ABC
+    sabm = frame(c.user, c.target, [digi("DB0ABC", true), digi(c.node, false)])
+    FluxCore.L2.Link.deliver(l, Frame.encode(sabm))
+    assert_receive {:sent, bytes}
+    {:ok, ua} = Frame.decode(bytes)
+
+    assert Enum.map(ua.digis, &{Address.to_string(&1), Address.repeated?(&1)}) ==
+             [{c.node, true}, {"DB0ABC", false}]
+  end
 end

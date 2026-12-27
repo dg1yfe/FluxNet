@@ -23,6 +23,7 @@ defmodule FluxNode.Listener do
   alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.L3.Protocol.FlexNet
   alias FluxCore.L3.Router
+  alias FluxCore.PortHeard
   alias FluxNode.{MHeard, Session}
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
@@ -48,7 +49,8 @@ defmodule FluxNode.Listener do
        mod: mod,
        channel: channel,
        port_id: Keyword.get(opts, :port_id, 0),
-       egress: Keyword.get(opts, :egress, fn _ -> nil end),
+       ports: Keyword.get(opts, :ports, %{}),
+       reach: Keyword.get(opts, :reach, %FluxCore.Reach{}),
        router: Keyword.fetch!(opts, :router),
        node_call: opts |> Keyword.fetch!(:node_call) |> up(),
        lo: Keyword.get(opts, :ssid_lo, 0),
@@ -86,6 +88,7 @@ defmodule FluxNode.Listener do
   @impl true
   def handle_info({:ax25_monitor, %Frame{} = f}, s) do
     if s.mheard, do: MHeard.record(s.mheard, Address.to_string(f.src))
+    if s.reach.heard, do: PortHeard.record(s.reach.heard, s.port_id, f)
 
     s =
       case FlexNet.find_target(f) do
@@ -116,7 +119,9 @@ defmodule FluxNode.Listener do
          sabm: Frame.encode(f),
          tx: fn b -> s.mod.send_frame(s.channel, b) end,
          attach: fn link, local, rem -> s.mod.attach(s.channel, local, rem, link) end,
-         egress: s.egress,
+         port_id: s.port_id,
+         ports: s.ports,
+         reach: s.reach,
          router: s.router,
          mheard: s.mheard,
          users_fun: fn -> users(me) end,

@@ -8,6 +8,7 @@ defmodule FluxNode.Commands do
   pure so it is exhaustively unit-testable; `FluxNode.Session` wires it to a live
   link, the router, MHeard and the users list.
   """
+  alias FluxCore.AX25.Address
   alias FluxCore.L3.Route
 
   @commands [
@@ -63,12 +64,38 @@ defmodule FluxNode.Commands do
     end)
   end
 
+  @call ~r/^[A-Z0-9]{1,6}(-([0-9]|1[0-5]))?$/
+
+  @doc """
+  The arguments of `CONNECT`: `<call>` or `<call> via <digi> [<digi> …]`
+  (`v` will do, digipeaters separated by spaces or commas). Returns normalised
+  calls. Other words after the target are ignored.
+  """
+  @spec connect_args(String.t()) :: {:ok, String.t(), [String.t()]} | {:error, String.t()}
+  def connect_args(rest) do
+    [call | more] = rest |> String.upcase() |> String.split(~r/[\s,]+/, trim: true)
+
+    digis =
+      case more do
+        [v | digis] when v in ["V", "VIA"] -> digis
+        _ -> []
+      end
+
+    case Enum.reject([call | digis], &Regex.match?(@call, &1)) do
+      [] -> {:ok, norm(call), Enum.map(digis, &norm/1)}
+      [bad | _] -> {:error, "invalid callsign #{bad}"}
+    end
+  end
+
+  defp norm(call), do: call |> Address.parse() |> Address.to_string()
+
   # ---- renderers --------------------------------------------------------------
   @doc "Help text."
   def help do
     """
     Commands (abbreviations ok):
       C(onnect) <call>   connect to a station (routed)
+      C <call> via <digi> [<digi>...]   ... through digipeaters
       F(ind) <call>      locate a station (route, else flood a search)
       N(odes)            known destinations
       U(sers)            connected users
