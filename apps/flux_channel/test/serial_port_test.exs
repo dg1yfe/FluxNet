@@ -1,0 +1,247 @@
+defmodule FluxChannel.SerialPortTest do
+  @moduledoc """
+  Serial-device resolution, the non-fatal down/retry behaviour of the serial
+  channels, and the 6PACK address assignment, without hardware (a fake UART).
+  """
+  use ExUnit.Case, async: true
+  import ExUnit.CaptureLog
+  import Bitwise
+  alias FluxChannel.{FakeUART, SerialPort, SixPack}
+  alias FluxChannel.SixPack.Serial
+  alias FluxCore.AX25.{Address, Frame}
+
+  @moduletag :unix
+
+  setup do
+    d = Path.join("/tmp", "fn#{System.unique_integer([:positive])}")
+    File.mkdir_p!(d)
+    on_exit(fn -> File.rm_rf!(d) end)
+    %{tmp_dir: d}
+  end
+
+  defp wait_until(fun, tries \\ 100) do
+    cond do
+      fun.() -> :ok
+      tries == 0 -> flunk("condition not reached")
+      true -> Process.sleep(20) && wait_until(fun, tries - 1)
+    end
+  end
+
+  describe "resolve/1" do
+    test "Windows names and plain devices are untouched", %{tmp_dir: d} do
+      assert {:ok, "COM3"} = SerialPort.resolve("COM3")
+      File.write!(Path.join(d, "ttyX"), "")
+      assert {:ok, p} = SerialPort.resolve(Path.join(d, "ttyX"))
+      assert p == Path.join(d, "ttyX")
+    end
+
+    test "follows relative links and chains", %{tmp_dir: d} do
+      File.write!(Path.join(d, "real"), "")
+      File.ln_s!("real", Path.join(d, "l1"))
+      File.mkdir_p!(Path.join(d, "sub"))
+      File.ln_s!("../l1", Path.join(d, "sub/l2"))
+      File.ln_s!(Path.join(d, "sub/l2"), Path.join(d, "l3"))
+      assert {:ok, p} = SerialPort.resolve(Path.join(d, "l3"))
+      assert p == Path.join(d, "real")
+    end
+
+    test "a link loop and a missing device give a message naming the configured path",
+         %{tmp_dir: d} do
+      File.ln_s!("b", Path.join(d, "a"))
+      File.ln_s!("a", Path.join(d, "b"))
+      assert {:error, msg} = SerialPort.resolve(Path.join(d, "a"))
+      assert msg =~ Path.join(d, "a")
+      assert {:error, msg} = SerialPort.resolve(Path.join(d, "nope"))
+      assert msg =~ "does not exist" and msg =~ Path.join(d, "nope")
+    end
+
+    test "a name that is still too long is reported, not passed on", %{tmp_dir: d} do
+      long = Path.join(d, String.duplicate("x", 70))
+      File.write!(long, "")
+      File.ln_s!(long, Path.join(d, "short"))
+      assert {:error, msg} = SerialPort.resolve(Path.join(d, "short"))
+      assert msg =~ "longer than 63" and msg =~ Path.join(d, "short")
+    end
+  end
+
+  describe "a missing or unplugged port" do
+    defp start(mod, extra \\ []) do
+      {:ok, pid} =
+        mod.start_link([device: "/dev/null", reopen_ms: 30, uart_mod: FakeUART] ++ extra)
+
+      uart = :sys.get_state(pid).uart
+      {pid, uart}
+    end
+
+    test "KISS: the channel stays up, retries, reconnects, and drops frames while down" do
+      {pid, uart} = start(FluxChannel.KISS.Serial, [])
+      # the fake is open from the start; take it down first
+      FakeUART.set_result(uart, {:error, :enoent})
+      send(pid, {:circuits_uart, "x", {:error, :eio}})
+      wait_until(fn -> not :sys.get_state(pid).up end)
+      GenServer.cast(pid, {:tx, "ignored while down"})
+      assert FakeUART.written(uart) == []
+      FakeUART.set_result(uart, :ok)
+      wait_until(fn -> :sys.get_state(pid).up end)
+      assert Process.alive?(pid)
+    end
+
+    test "the failure is logged once per state change, not per retry" do
+      log =
+        capture_log(fn ->
+          {pid, uart} = start(FluxChannel.KISS.Serial, [])
+          FakeUART.set_result(uart, {:error, :enoent})
+          send(pid, {:circuits_uart, "x", {:error, :eio}})
+          Process.sleep(300)
+          GenServer.stop(pid)
+        end)
+
+      assert length(Regex.scan(~r/lost/, log)) == 1
+      assert length(Regex.scan(~r/cannot open serial device/, log)) == 1
+    end
+  end
+
+  describe "6PACK address assignment" do
+    test "0xE8 goes out at once and the reply is tracked" do
+      log =
+        capture_log(fn ->
+          {pid, uart} = start(Serial)
+          wait_until(fn -> FakeUART.written(uart) == [<<0xE8>>] end)
+          send(pid, :ring_tick)
+          wait_until(fn -> length(FakeUART.written(uart)) >= 2 end)
+          assert :sys.get_state(pid).ring == :waiting
+          send(pid, {:circuits_uart, "x", <<0xE9>>})
+          wait_until(fn -> :sys.get_state(pid).ring == :answered end)
+          assert :sys.get_state(pid).ring_tncs == 1
+          GenServer.stop(pid)
+        end)
+
+      assert log =~ "answered the address assignment (1 on the ring)"
+    end
+
+    test "no answer for about 4 s warns once; an answer later logs the change" do
+      log =
+        capture_log(fn ->
+          {pid, _uart} = start(Serial)
+
+          :sys.replace_state(
+            pid,
+            &%{&1 | ring_since: System.monotonic_time(:millisecond) - 5_000}
+          )
+
+          send(pid, :ring_tick)
+          send(pid, :ring_tick)
+          wait_until(fn -> :sys.get_state(pid).ring == :silent end)
+          send(pid, {:circuits_uart, "x", <<0xE9>>})
+          wait_until(fn -> :sys.get_state(pid).ring == :answered end)
+          GenServer.stop(pid)
+        end)
+
+      assert length(Regex.scan(~r/no answer to the address assignment/, log)) == 1
+      assert log =~ "answered"
+    end
+
+    test "after a reconnect the assignment starts again" do
+      {pid, uart} = start(Serial)
+      wait_until(fn -> FakeUART.written(uart) == [<<0xE8>>] end)
+      send(pid, {:circuits_uart, "x", {:error, :eio}})
+      wait_until(fn -> FakeUART.written(uart) == [<<0xE8>>, <<0xE8>>] end)
+      GenServer.stop(pid)
+    end
+  end
+
+  describe "deframer and 0xE9" do
+    defp ax25(text) do
+      %{Frame.ui(text, 0xF0) | dest: Address.parse("N0BBB"), src: Address.parse("N0CALL")}
+      |> Frame.encode()
+    end
+
+    test "0xE9 and priority bytes between and inside frames do not disturb them" do
+      one = SixPack.frame(ax25("first frame"), priority: false)
+      two = SixPack.frame(ax25("second frame"), priority: false)
+      mid = div(byte_size(one), 2)
+      <<h::binary-size(^mid), t::binary>> = one
+      stream = <<0xE9>> <> h <> <<0xE9, 0xA8, 0x88>> <> t <> <<0xE9>> <> two <> <<0xE9>>
+      {frames, events, _} = SixPack.deframe_events(SixPack.new(), stream)
+      assert length(frames) == 2
+      assert Enum.all?(frames, &match?({:ok, _}, FluxNative.sixpack_decode(&1)))
+      assert Enum.count(events, &(&1 == {:ring, 1})) == 4
+    end
+  end
+
+  describe "dropped frames" do
+    # 6-bit pack, the inverse of the TNC-side unpack, to build a wire frame with any sum
+    defp pack(bytes) do
+      n = byte_size(bytes)
+      padded = bytes <> <<0, 0>>
+
+      groups =
+        for <<b0, b1, b2 <- padded>> do
+          [
+            b0 &&& 0x3F,
+            (b0 >>> 6) <<< 4 ||| (b1 &&& 0x0F),
+            (b1 >>> 4) <<< 2 ||| (b2 &&& 0x03),
+            b2 >>> 2
+          ]
+        end
+
+      take = div(n * 4 + 2, 3)
+      groups |> List.flatten() |> Enum.take(take) |> :binary.list_to_bin()
+    end
+
+    # channel 0; payload TXD :: AX.25; the checksum byte makes the sum `sum`
+    defp wire(payload, sum) do
+      cs = sum - Enum.sum(:binary.bin_to_list(payload)) &&& 0xFF
+      <<0x40>> <> pack(payload <> <<cs>>) <> <<0x40>>
+    end
+
+    defp state do
+      {:ok, pid} = Serial.start_link(device: "/dev/null", uart_mod: FakeUART)
+      s = :sys.get_state(pid)
+      GenServer.stop(pid)
+      s
+    end
+
+    test "the helper builds frames the decoder accepts and rejects as intended" do
+      payload = <<5>> <> ax25("hello")
+      assert {:ok, {0, ^payload}} = FluxNative.sixpack_decode(wire(payload, 0xFF))
+      assert {:error, :bad_checksum} = FluxNative.sixpack_decode(wire(payload, 0xF7))
+      assert SixPack.wire_sum(wire(payload, 0xF7)) == 0xF7
+      assert SixPack.wire_sum(wire(payload, 0xFF)) == 0xFF
+    end
+
+    test "sum 0xF7 is rejected, counted and hinted; the same frame with a good sum is delivered" do
+      payload = <<5>> <> ax25("hello")
+      s = state()
+      now = fn -> System.monotonic_time(:millisecond) end
+
+      log =
+        capture_log(fn ->
+          s = Serial.on_bytes(s, wire(payload, 0xF7))
+          assert s.drops == %{checksum_f7: 1}
+          assert FluxChannel.ChannelAccess.heard_count(s.tq.ca, now.()) == 0
+          # within a minute: counted, not logged again
+          s = Serial.on_bytes(s, wire(payload, 0xF7))
+          assert s.drops == %{checksum_f7: 2}
+          send(self(), {:s, s})
+        end)
+
+      assert length(Regex.scan(~r/dropped undecodable/, log)) == 1
+      assert log =~ "not been assigned an address"
+
+      s = Serial.on_bytes(s, wire(payload, 0xFF))
+      assert FluxChannel.ChannelAccess.heard_count(s.tq.ca, now.()) == 1
+    end
+
+    test "other checksum errors are counted separately, without the hint" do
+      payload = <<5>> <> ax25("hello")
+
+      log =
+        capture_log(fn -> send(self(), {:s, Serial.on_bytes(state(), wire(payload, 0x10))}) end)
+
+      assert_received {:s, s}
+      assert s.drops == %{bad_checksum: 1}
+      refute log =~ "address"
+    end
+  end
+end

@@ -19,8 +19,24 @@ defmodule FluxChannel.SixPack.Serial do
       count above 0 counts as our own PTT.
   The gate holds while DCD or an announced RX is set. Slot = `:txd` x 10 ms;
   scale = `6144 / (baud / 100)` from the configured **on-air** `:baud`.
-  The ring auto-config, LED, calibration and TNC-alive watchdog are not
-  modelled.
+  LED, calibration and the TNC-alive watchdog are not modelled.
+
+  ## Address assignment (ring auto-config)
+  After power-up a TNC has **no address**. It takes it from the auto-config byte
+  `0xE8` (`1110 1ccc`, ccc = 0) and passes on `0xE8 | (ccc+1)`; with one TNC the
+  host reads back `0xE9`, and `0xE8 | n` means n TNCs on the ring. Until then the
+  TNC does not transmit frames sent to it, and everything it receives arrives
+  with a checksum that is off by exactly 8 (sum `0xF7` instead of `0xFF`).
+  So `0xE8` is sent as soon as the port is open and then **every second** for as
+  long as it is open (a TNC may be power-cycled at any time). The reply is
+  tracked: the first answer is logged with the TNC count, and a warning is
+  logged when there has been no answer for about 4 s; further log lines only on a
+  change of state. A checksum of `0xF7` is **not** accepted as valid: that would
+  hide the unassigned state while transmit stays dead.
+
+  Frames that cannot be decoded are not silently dropped: they are counted per
+  reason (`drops/1`) and a warning is logged at most once a minute; for a sum of
+  exactly `0xF7` it says that the TNC probably has no address yet.
 
   ## Options (`start_link/1`)
     * `:device` — port name, e.g. `"/dev/ttyUSB0"`, `"COM3"`, or a PTY (required)
@@ -34,6 +50,12 @@ defmodule FluxChannel.SixPack.Serial do
       the channel there. **The default 1200 is FluxNet's own**: FlexNet has none.
     * `:duplex` — FlexNet's duplex port mode: no carrier sense (default false)
     * `:own_calls` — this station's calls, for the heard-station count
+    * `:reopen_ms` — retry interval while the port is missing or unplugged
+      (default 5000). The channel and the station keep running with the port
+      "down" (frames to it are dropped, as `KISS.TCP` does while disconnected);
+      state changes are logged once. After a reconnect the address assignment
+      starts again. A symlink such as `/dev/serial/by-id/...` is resolved on each
+      attempt (`FluxChannel.SerialPort`).
     * `:name` — optional GenServer name
 
   > Not yet exercised against physical 6PACK hardware — the datapath is
@@ -42,9 +64,14 @@ defmodule FluxChannel.SixPack.Serial do
   """
   @behaviour FluxChannel
   use GenServer
+  require Logger
   alias Circuits.UART
-  alias FluxChannel.{SixPack, TxQueue}
+  alias FluxChannel.{SerialPort, SixPack, TxQueue}
   alias FluxCore.AX25.Address
+
+  @ring_ms 1_000
+  @ring_silent_ms 4_000
+  @drop_log_ms 60_000
 
   # ---- API ---------------------------------------------------------------------
   def start_link(opts) do
@@ -66,6 +93,9 @@ defmodule FluxChannel.SixPack.Serial do
   """
   def monitor(channel, pid), do: FluxChannel.Monitor.subscribe(channel, pid)
 
+  @doc "Frames dropped as undecodable so far, per reason: `%{reason => count}`."
+  def drops(channel), do: GenServer.call(channel, :drops)
+
   # ---- GenServer ---------------------------------------------------------------
   @impl GenServer
   def init(opts) do
@@ -84,39 +114,115 @@ defmodule FluxChannel.SixPack.Serial do
         own_calls: Keyword.get(opts, :own_calls, [])
       )
 
-    {:ok, uart} = UART.start_link()
+    uart_mod = Keyword.get(opts, :uart_mod, UART)
+    {:ok, uart} = uart_mod.start_link()
 
-    case UART.open(uart, device, speed: speed, active: true, framing: UART.Framing.None) do
-      :ok ->
-        {:ok,
-         %{
-           uart: uart,
-           parser: SixPack.new(),
-           channel: channel,
-           txd: txd,
-           routes: %{},
-           tq: tq,
-           dcd: false,
-           tx_pending: 0,
-           rx_announced: 0,
-           rx_timer: nil
-         }}
+    {:ok,
+     %{
+       uart_mod: uart_mod,
+       uart: uart,
+       device: device,
+       speed: speed,
+       uart_opts: [framing: UART.Framing.None],
+       reopen_ms: Keyword.get(opts, :reopen_ms, 5_000),
+       up: false,
+       last_err: nil,
+       parser: SixPack.new(),
+       channel: channel,
+       txd: txd,
+       routes: %{},
+       tq: tq,
+       dcd: false,
+       tx_pending: 0,
+       rx_announced: 0,
+       rx_timer: nil,
+       # address assignment: :waiting | :answered | :silent
+       ring: :waiting,
+       ring_tncs: nil,
+       ring_since: 0,
+       ring_reply_at: nil,
+       ring_timer: nil,
+       drops: %{},
+       drops_pending: %{},
+       drop_logged_at: nil
+     }, {:continue, :open}}
+  end
 
-      {:error, reason} ->
-        {:stop, {:uart_open, reason}}
+  @impl GenServer
+  def handle_continue(:open, s), do: {:noreply, open_port(s)}
+
+  defp open_port(s) do
+    s = SerialPort.connect(s)
+    if s.up, do: start_ring(s), else: s
+  end
+
+  # ---- address assignment ------------------------------------------------------
+  # 0xE8 right after the open and then every second while the port is open.
+  defp start_ring(s) do
+    if s.ring_timer, do: Process.cancel_timer(s.ring_timer)
+
+    s = %{
+      s
+      | ring: :waiting,
+        ring_tncs: nil,
+        ring_since: now(),
+        ring_reply_at: nil,
+        parser: SixPack.new()
+    }
+
+    send_ring(s)
+  end
+
+  defp send_ring(s) do
+    SerialPort.write(s, <<0xE8>>)
+    %{s | ring_timer: Process.send_after(self(), :ring_tick, @ring_ms)}
+  end
+
+  defp ring_check(s) do
+    silent_for = now() - (s.ring_reply_at || s.ring_since)
+
+    cond do
+      s.ring != :silent and silent_for >= @ring_silent_ms ->
+        Logger.warning(
+          "6PACK #{s.device}: no answer to the address assignment (0xE8) for " <>
+            "#{div(silent_for, 1000)} s; the TNC is not connected, off, or not running 6PACK " <>
+            "firmware. Nothing can be sent to it until it answers."
+        )
+
+        %{s | ring: :silent}
+
+      true ->
+        s
     end
   end
+
+  defp on_ring(n, s) do
+    if s.ring != :answered or s.ring_tncs != n do
+      Logger.info("6PACK #{s.device}: TNC answered the address assignment (#{n} on the ring)")
+    end
+
+    %{s | ring: :answered, ring_tncs: n, ring_reply_at: now()}
+  end
+
+  defp now, do: System.monotonic_time(:millisecond)
 
   @impl GenServer
   def handle_call({:attach, k, link}, _from, s),
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
 
+  def handle_call(:drops, _from, s), do: {:reply, s.drops, s}
+
   @impl GenServer
+  def handle_cast({:tx, _ax25}, %{up: false} = s), do: {:noreply, s}
   def handle_cast({:tx, ax25}, s), do: {:noreply, push(s, ax25)}
 
   @impl GenServer
-  def handle_info({:circuits_uart, _device, data}, s) when is_binary(data),
+  def handle_info({:circuits_uart, _device, data}, %{up: true} = s) when is_binary(data),
     do: {:noreply, on_bytes(s, data)}
+
+  def handle_info(:ring_tick, %{up: true} = s), do: {:noreply, s |> ring_check() |> send_ring()}
+
+  def handle_info(:reopen, %{up: false} = s), do: {:noreply, open_port(s)}
 
   def handle_info({:tx_queue, :tick}, s),
     do: {:noreply, with_tq(s, &TxQueue.tick(&1, sender(&2)))}
@@ -137,15 +243,20 @@ defmodule FluxChannel.SixPack.Serial do
   def handle_info({:dama_now, on?}, s),
     do: {:noreply, with_tq(s, &TxQueue.dama_now(&1, on?, sender(&2)))}
 
-  def handle_info({:circuits_uart, _device, {:error, reason}}, s),
-    do: {:stop, {:uart_error, reason}, s}
+  def handle_info({:circuits_uart, _device, {:error, reason}}, %{up: true} = s) do
+    if s.ring_timer, do: Process.cancel_timer(s.ring_timer)
+    {:noreply, %{SerialPort.lost(s, reason) | ring_timer: nil, parser: SixPack.new()}}
+  end
+
+  # stale port messages (down, or a timer that fired after reconnecting)
+  def handle_info(_msg, s), do: {:noreply, s}
 
   @doc false
   # The receive path, public for tests (no serial port needed): feed `bytes`
   # as if read from the TNC.
   def on_bytes(s, bytes) do
     {frames, events, parser} = SixPack.deframe_events(s.parser, bytes)
-    s = Enum.reduce(events, %{s | parser: parser}, &on_priority/2)
+    s = Enum.reduce(events, %{s | parser: parser}, &on_event/2)
     s = Enum.reduce(frames, s, &handle_frame/2)
     with_tq(sync_state(s), &TxQueue.drain(&1, sender(&2)))
   end
@@ -161,13 +272,18 @@ defmodule FluxChannel.SixPack.Serial do
     me = self()
 
     fn ax25 ->
-      :ok = UART.write(s.uart, SixPack.frame(ax25, channel: s.channel, txd: s.txd))
-      FluxChannel.Monitor.tx(ax25)
-      # The priority byte 0xA0|ch announces one more TX: count it once sent.
-      send(me, {:sixpack_tx_sent})
+      if SerialPort.write(s, SixPack.frame(ax25, channel: s.channel, txd: s.txd)) == :ok do
+        FluxChannel.Monitor.tx(ax25)
+        # The priority byte 0xA0|ch announces one more TX: count it once sent.
+        send(me, {:sixpack_tx_sent})
+      end
+
       :sent
     end
   end
+
+  defp on_event({:ring, n}, s), do: on_ring(n, s)
+  defp on_event(event, s), do: on_priority(event, s)
 
   defp on_priority({:priority, ch, tx, rx, dcd}, %{channel: ch} = s) do
     s = %{s | dcd: dcd}
@@ -201,9 +317,46 @@ defmodule FluxChannel.SixPack.Serial do
       {:ok, {_ch, <<_txd, ax25::binary>>}} ->
         dispatch(ax25, %{s | rx_announced: max(s.rx_announced - 1, 0)})
 
-      _ ->
-        s
+      {:error, reason} ->
+        drop(s, drop_reason(reason, wire))
     end
+  end
+
+  # A checksum sum of exactly 0xF7 is the unassigned-TNC signature (off by 8).
+  defp drop_reason(:bad_checksum, wire),
+    do: if(SixPack.wire_sum(wire) == 0xF7, do: :checksum_f7, else: :bad_checksum)
+
+  defp drop_reason(reason, _wire), do: reason
+
+  # Count per reason; warn at most once a minute with the counts since the last warning.
+  defp drop(s, reason) do
+    s = %{
+      s
+      | drops: Map.update(s.drops, reason, 1, &(&1 + 1)),
+        drops_pending: Map.update(s.drops_pending, reason, 1, &(&1 + 1))
+    }
+
+    if s.drop_logged_at == nil or now() - s.drop_logged_at >= @drop_log_ms do
+      log_drops(s)
+      %{s | drops_pending: %{}, drop_logged_at: now()}
+    else
+      s
+    end
+  end
+
+  defp log_drops(s) do
+    counts = Enum.map_join(s.drops_pending, ", ", fn {r, n} -> "#{n}x #{r}" end)
+
+    hint =
+      if Map.has_key?(s.drops_pending, :checksum_f7),
+        do:
+          " The checksum is off by exactly 8 (sum 0xF7): the TNC has probably not been " <>
+            "assigned an address yet (no answer to 0xE8)."
+
+    Logger.warning(
+      "6PACK #{s.device}: dropped undecodable frame(s): #{counts} " <>
+        "(total #{s.drops |> Map.values() |> Enum.sum()}).#{hint}"
+    )
   end
 
   defp dispatch(<<>>, s), do: s

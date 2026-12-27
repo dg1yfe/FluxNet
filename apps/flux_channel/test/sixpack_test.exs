@@ -85,11 +85,10 @@ defmodule FluxChannel.SixPackTest do
       assert is_map(Circuits.UART.enumerate())
     end
 
-    test "opening a nonexistent device fails gracefully" do
-      Process.flag(:trap_exit, true)
-
-      assert {:error, {:uart_open, _reason}} =
-               Serial.start_link(device: "/dev/tty.fluxnet-6pack-nope")
+    test "a nonexistent device leaves the channel up and down, not crashed" do
+      {:ok, pid} = Serial.start_link(device: "/dev/tty.fluxnet-6pack-nope")
+      assert %{up: false} = :sys.get_state(pid)
+      GenServer.stop(pid)
     end
   end
 
@@ -120,7 +119,16 @@ defmodule FluxChannel.SixPackTest do
         dcd: false,
         tx_pending: 0,
         rx_announced: 0,
-        rx_timer: nil
+        rx_timer: nil,
+        device: "/dev/ttyTEST",
+        ring: :waiting,
+        ring_tncs: nil,
+        ring_since: 0,
+        ring_reply_at: nil,
+        ring_timer: nil,
+        drops: %{},
+        drops_pending: %{},
+        drop_logged_at: nil
       }
     end
 
