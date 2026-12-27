@@ -506,6 +506,22 @@ the host keeps real-time channel access (DCD/PTT are signalled continuously) and
 HDLC/modem work. FluxNet packs each frame into a 6PACK channel-data packet (6-bit packing + additive
 checksum) and emits the PTT/priority byte; on receive it verifies the checksum and routes the frame.
 
+A freshly powered TNC has **no address** and does not transmit frames sent to it. FluxNet therefore
+sends the auto-config byte `0xE8` as soon as the port is open and then once a second for as long as
+it stays open (a TNC may be power-cycled at any time). The TNC takes its address from it and passes
+on `0xE8 | n`; with one TNC the answer is `0xE9`. FluxNet logs once when the TNC answers (with the
+number of TNCs on the ring) and warns when there has been no answer for about 4 s. Until the TNC
+has an address, everything it receives arrives with a checksum that is off by exactly 8; FluxNet does
+**not** accept such frames. Frames it cannot decode are counted per reason and logged as a warning at
+most once a minute (for that case with the hint that the TNC has probably not been assigned an address).
+
+A serial device that is missing at start, or unplugged while running, does not stop the station: the
+port stays "down" (frames for it are dropped), FluxNet retries every 5 s and logs only the changes.
+The 6PACK address assignment starts again after a reconnect. A device name that is a symlink (for
+example `/dev/serial/by-id/usb-...`) is resolved on every attempt; the serial driver itself accepts
+names of at most 63 characters, so an unresolved long name cannot be used. This applies to KISS
+serial too.
+
 ```toml
 mycall = "N0CALL-1"
 [transport]
@@ -522,9 +538,9 @@ baud    = 1200              # the radio's bit rate (sizes channel access, §5.6)
 > datagrams, and the `flux_rawfd` fd-passing handoff is tested end-to-end against the real helper in
 > its `--udp` mode; the privileged raw socket itself isn't exercised in CI (it needs root); IPv4 only.
 > The 6PACK codec is golden-vector tested and round-trips through its deframer, but has **not yet been
-> driven by physical 6PACK hardware**. FluxNet reads the TNC's DCD and RX announcements for channel
-> access (§5.6); the rest of the real-time handshake (ring auto-config, LEDs, calibration, the TNC
-> watchdog) is not modelled.
+> driven by physical 6PACK hardware**; the address assignment above was added after a first test on a
+> real TNC failed without it and has not yet been confirmed on one. FluxNet reads the TNC's DCD and
+> RX announcements for channel access (§5.6); LEDs, calibration and the TNC watchdog are not modelled.
 
 ### 5.5 The AATiS AS296 USB modem (and the AS607)
 

@@ -616,7 +616,9 @@ Other letters (`p`, `a`, `y`, `t`, `r`, `z`) are stored and shown but do nothing
 
 **"Connection refused" with KISS over TCP.** Direwolf (or your soft modem) is not running or not listening on that port. Check the `KISSPORT` line in Direwolf's config (default 8001), and that `host` and `port` in `[transport]` match. FluxNet reconnects automatically when the soft modem comes back.
 
-**No TNC found / the serial port will not open.** Check the exact device name (`/dev/ttyUSB0`, `/dev/ttyACM0`, `/dev/tty.usbserial-XXXX`, `COM3`), that the cable is plugged in, that no other program uses the port, and that `speed` matches your TNC.
+**No TNC found / the serial port will not open.** Check the exact device name (`/dev/ttyUSB0`, `/dev/ttyACM0`, `/dev/tty.usbserial-XXXX`, `COM3`), that the cable is plugged in, that no other program uses the port, and that `speed` matches your TNC. A missing or unplugged port does not stop the station: the port stays "down", FluxNet retries every 5 seconds and logs only when the state changes. A long name such as `/dev/serial/by-id/usb-...` is followed to the real device on every attempt (the serial driver cannot open names longer than 63 characters); if the name is still too long, use a shorter symlink.
+
+**6PACK: the TNC receives but nothing is sent, or the log says "dropped undecodable frame(s)" with a checksum that is off by exactly 8 (0xF7).** The TNC has probably not been assigned an address. FluxNet sends the auto-config byte `0xE8` once a second and expects `0xE9` (one TNC) back. If the log warns about "no answer to the address assignment", check the cable, the TNC's power and that it runs 6PACK firmware. This was added after a first test on a real TNC and has not yet been confirmed on one.
 
 **Linux: permission denied on the serial port.** Normal users usually may not open serial ports. On many distributions you must be in the `dialout` group: `sudo usermod -aG dialout <your user>`, then log out and in again (for a service, add the service account to the group). The group name can differ between distributions.
 
