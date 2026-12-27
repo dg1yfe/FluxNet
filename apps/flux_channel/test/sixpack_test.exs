@@ -120,6 +120,8 @@ defmodule FluxChannel.SixPackTest do
         tx_pending: 0,
         rx_announced: 0,
         rx_timer: nil,
+        tx_timer: nil,
+        tx_timeout_ms: 20_000,
         device: "/dev/ttyTEST",
         ring: :waiting,
         ring_tncs: nil,

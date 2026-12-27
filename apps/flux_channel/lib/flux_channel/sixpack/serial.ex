@@ -19,6 +19,11 @@ defmodule FluxChannel.SixPack.Serial do
       count above 0 counts as our own PTT.
   The gate holds while DCD or an announced RX is set. Slot = `:txd` x 10 ms;
   scale = `6144 / (baud / 100)` from the configured **on-air** `:baud`.
+  With no "TX done" from the TNC for 20 s after the last frame sent, the TX count
+  is set back to 0 and a warning is logged. TX count, announced RX and DCD are
+  also reset when the port is lost or (re)opened and when the TNC (re)answers the
+  address assignment, as a TNC that was off will not report their end.
+
   LED, calibration and the TNC-alive watchdog are not modelled.
 
   ## Address assignment (ring auto-config)
@@ -56,6 +61,7 @@ defmodule FluxChannel.SixPack.Serial do
       state changes are logged once. After a reconnect the address assignment
       starts again. A symlink such as `/dev/serial/by-id/...` is resolved on each
       attempt (`FluxChannel.SerialPort`).
+    * `:tx_timeout_ms` — the "TX done" timeout above (default 20000)
     * `:name` — optional GenServer name
 
   > Not yet exercised against physical 6PACK hardware — the datapath is
@@ -136,6 +142,8 @@ defmodule FluxChannel.SixPack.Serial do
        tx_pending: 0,
        rx_announced: 0,
        rx_timer: nil,
+       tx_timer: nil,
+       tx_timeout_ms: Keyword.get(opts, :tx_timeout_ms, 20_000),
        # address assignment: :waiting | :answered | :silent
        ring: :waiting,
        ring_tncs: nil,
@@ -160,6 +168,7 @@ defmodule FluxChannel.SixPack.Serial do
   # 0xE8 right after the open and then every second while the port is open.
   defp start_ring(s) do
     if s.ring_timer, do: Process.cancel_timer(s.ring_timer)
+    s = reset_modem(s)
 
     s = %{
       s
@@ -201,7 +210,17 @@ defmodule FluxChannel.SixPack.Serial do
       Logger.info("6PACK #{s.device}: TNC answered the address assignment (#{n} on the ring)")
     end
 
+    s = if s.ring == :answered, do: s, else: reset_modem(s)
     %{s | ring: :answered, ring_tncs: n, ring_reply_at: now()}
+  end
+
+  # Forget what the TNC reported or still owes us: it will not report the end of
+  # a transmission or carrier it forgot (unplug, power cycle).
+  defp reset_modem(s) do
+    if s.rx_timer, do: Process.cancel_timer(s.rx_timer)
+    if s.tx_timer, do: :erlang.cancel_timer(s.tx_timer)
+
+    sync_state(%{s | dcd: false, tx_pending: 0, rx_announced: 0, rx_timer: nil, tx_timer: nil})
   end
 
   defp now, do: System.monotonic_time(:millisecond)
@@ -227,8 +246,24 @@ defmodule FluxChannel.SixPack.Serial do
   def handle_info({:tx_queue, :tick}, s),
     do: {:noreply, with_tq(s, &TxQueue.tick(&1, sender(&2)))}
 
-  def handle_info({:sixpack_tx_sent}, s),
-    do: {:noreply, %{s | tx_pending: s.tx_pending + 1} |> sync_state()}
+  def handle_info({:sixpack_tx_sent}, %{up: true} = s) do
+    if s.tx_timer, do: :erlang.cancel_timer(s.tx_timer)
+    t = :erlang.start_timer(s.tx_timeout_ms, self(), :tx_done)
+    {:noreply, sync_state(%{s | tx_pending: s.tx_pending + 1, tx_timer: t})}
+  end
+
+  # No "TX done" for the frame(s) sent: do not keep seeing our own PTT for good.
+  def handle_info({:timeout, t, :tx_done}, %{tx_timer: t} = s) do
+    if s.tx_pending > 0 do
+      Logger.warning(
+        "6PACK #{s.device}: no \"TX done\" from the TNC for " <>
+          "#{s.tx_timeout_ms / 1000} s; assuming the transmitter is off"
+      )
+    end
+
+    s = sync_state(%{s | tx_pending: 0, tx_timer: nil})
+    {:noreply, with_tq(s, &TxQueue.drain(&1, sender(&2)))}
+  end
 
   # No RX followed an announcement within 20 s (FlexNet's 6PACK driver's timeout).
   def handle_info(:rx_announce_timeout, s),
@@ -245,7 +280,8 @@ defmodule FluxChannel.SixPack.Serial do
 
   def handle_info({:circuits_uart, _device, {:error, reason}}, %{up: true} = s) do
     if s.ring_timer, do: Process.cancel_timer(s.ring_timer)
-    {:noreply, %{SerialPort.lost(s, reason) | ring_timer: nil, parser: SixPack.new()}}
+    s = reset_modem(%{SerialPort.lost(s, reason) | ring_timer: nil, parser: SixPack.new()})
+    {:noreply, with_tq(s, &TxQueue.drain(&1, sender(&2)))}
   end
 
   # stale port messages (down, or a timer that fired after reconnecting)
@@ -287,11 +323,22 @@ defmodule FluxChannel.SixPack.Serial do
 
   defp on_priority({:priority, ch, tx, rx, dcd}, %{channel: ch} = s) do
     s = %{s | dcd: dcd}
-    s = if tx, do: %{s | tx_pending: max(s.tx_pending - 1, 0)}, else: s
+    s = if tx, do: tx_done(s), else: s
     if rx, do: announce(s), else: s
   end
 
   defp on_priority(_other_channel, s), do: s
+
+  defp tx_done(s) do
+    s = %{s | tx_pending: max(s.tx_pending - 1, 0)}
+
+    if s.tx_pending == 0 and s.tx_timer do
+      :erlang.cancel_timer(s.tx_timer)
+      %{s | tx_timer: nil}
+    else
+      s
+    end
+  end
 
   defp announce(s) do
     if s.rx_timer, do: Process.cancel_timer(s.rx_timer)

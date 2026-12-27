@@ -150,6 +150,63 @@ defmodule FluxChannel.SerialPortTest do
     end
   end
 
+  describe "modem state is forgotten" do
+    defp frames(uart), do: Enum.filter(FakeUART.written(uart), &(byte_size(&1) > 1))
+
+    defp ui do
+      %{Frame.ui("hi", 0xF0) | dest: Address.parse("N0BBB"), src: Address.parse("N0CALL")}
+      |> Frame.encode()
+    end
+
+    defp tx(pid), do: GenServer.cast(pid, {:tx, ui()})
+
+    test "TX works again after an unplug with DCD set" do
+      {pid, uart} = start(Serial)
+      wait_until(fn -> :sys.get_state(pid).up end)
+      send(pid, {:circuits_uart, "x", <<0x88>>})
+      tx(pid)
+      assert :sys.get_state(pid).tq.ca.dcd
+      assert frames(uart) == []
+      send(pid, {:circuits_uart, "x", {:error, :eio}})
+      wait_until(fn -> :sys.get_state(pid).up end)
+      refute :sys.get_state(pid).tq.ca.dcd
+      tx(pid)
+      wait_until(fn -> frames(uart) != [] end)
+      GenServer.stop(pid)
+    end
+
+    test "a power cycle with a pending TX resets it" do
+      {pid, uart} = start(Serial)
+      send(pid, {:circuits_uart, "x", <<0xE9>>})
+      tx(pid)
+      wait_until(fn -> :sys.get_state(pid).tx_pending == 1 end)
+      :sys.replace_state(pid, &%{&1 | ring: :silent})
+      send(pid, {:circuits_uart, "x", <<0xE9>>})
+      s = :sys.get_state(pid)
+      assert s.tx_pending == 0 and not s.tq.ca.ptt
+      tx(pid)
+      wait_until(fn -> length(frames(uart)) == 2 end)
+      GenServer.stop(pid)
+    end
+
+    test "no TX done: the count is cleared after the timeout, with one warning" do
+      log =
+        capture_log(fn ->
+          {pid, uart} = start(Serial, tx_timeout_ms: 50)
+          tx(pid)
+          tx(pid)
+          wait_until(fn -> length(frames(uart)) == 2 end)
+          wait_until(fn -> :sys.get_state(pid).tx_pending == 0 end)
+          refute :sys.get_state(pid).tq.ca.ptt
+          tx(pid)
+          wait_until(fn -> length(frames(uart)) == 3 end)
+          GenServer.stop(pid)
+        end)
+
+      assert log =~ "TX done"
+    end
+  end
+
   describe "deframer and 0xE9" do
     defp ax25(text) do
       %{Frame.ui(text, 0xF0) | dest: Address.parse("N0BBB"), src: Address.parse("N0CALL")}
