@@ -11,9 +11,8 @@ defmodule FluxStation do
       `FluxStation.Channel<id>`, each with the transport of its `[[port]]`
       (`KISS.TCP` reconnecting / `KISS.Serial` / `AXUDP` / `AXIP` /
       `SixPack.Serial`); plus a `FluxChannel.DigipeaterNode`
-      (`FluxStation.Digipeater<id>`) for each port with `digipeat = true`, and
-      with a node for every port: it passes on the connected-mode frames that
-      name the node call.
+      (`FluxStation.Digipeater<id>`) for each port with `digipeat = true`;
+      with a node it also repeats connected-mode frames naming the node call.
     * a `FluxCore.PortHeard` (`FluxStation.Heard`): the port each station was
       heard on, shared by the digipeaters (cross-port digipeating) and the node
     * (if `config.node`) an `FluxCore.L3.Router` (`FluxStation.Router`), one
@@ -155,10 +154,10 @@ defmodule FluxStation do
       {KISS.TCP,
        [host: p.host, port: p.port, crc: p.kiss_crc, reconnect: true, name: channel_name(p.id)]}
 
-  # The port's digipeater (`digipeat = true`), and the node's share of it: a
-  # running node passes on connections that name its call, on every port.
-  defp digipeater_spec(%Port{id: id, transport: t} = p, %Config{} = c) do
-    mycall = if p.digipeat and is_binary(c.mycall), do: c.mycall
+  # A running node listens on every port. Only ports with `digipeat = true`
+  # get a digipeater for either the station or the node call.
+  defp digipeater_spec(%Port{id: id, transport: t, digipeat: true}, %Config{} = c) do
+    mycall = if is_binary(c.mycall), do: c.mycall
     node = if c.node and Code.ensure_loaded?(FluxNode), do: node_call(c)
 
     if mycall || node do
@@ -171,8 +170,7 @@ defmodule FluxStation do
              mycall: mycall,
              node_call: node,
              port_id: id,
-             ports: port_map(Enum.filter(Config.ports(c), & &1.digipeat)),
-             node_ports: port_map(Config.ports(c)),
+             ports: port_map(Enum.filter(Config.ports(c), &(&1.digipeat == true))),
              reach: reach(c),
              name: digipeater_name(id)
            ]},
@@ -183,6 +181,8 @@ defmodule FluxStation do
       []
     end
   end
+
+  defp digipeater_spec(_port, _config), do: []
 
   # where a cross-port digipeated frame may go
   defp port_map(ports) do

@@ -7,8 +7,8 @@ defmodule FluxChannel.DigipeaterNode do
   provisional), else on the same channel. A frame goes out once, on one port.
 
   With a `:node_call` it does the same for **connected-mode** frames naming that
-  call: the path a neighbour node sends a connect over. That needs no
-  digipeater to be enabled, and may leave on any port (`:node_ports`).
+  call: the path a neighbour node sends a connect over. Both calls require
+  digipeating to be enabled on the receiving and transmitting ports.
 
   Frames for one of the node's onward links (`FluxChannel.Claims`) are not
   repeated: they are for this station.
@@ -20,14 +20,14 @@ defmodule FluxChannel.DigipeaterNode do
   ## Options
     * `:mod` — the channel module (e.g. `FluxChannel.KISS.TCP`)
     * `:channel` — the channel pid/name
-    * `:mycall` — this digipeater's callsign, e.g. `"DB0REL-1"` (default none:
-      no digipeater on this port)
+    * `:mycall` — the station callsign, e.g. `"DB0REL-1"` (default none)
     * `:node_call` — the running node's call (default none)
-    * `:node_ports` — like `:ports`, the ports a frame naming the node may go to
     * `:port_id` — the port this channel is (default 0)
     * `:ports` — `%{port_id => %{mod, channel}}` of the ports with digipeating
       (default none: always the same channel)
     * `:reach` — `FluxCore.Reach`, where the next station is (`out_port/4`)
+
+  Start this process only on ports that have digipeating enabled.
   """
   use GenServer
   alias FluxChannel.Claims
@@ -56,7 +56,6 @@ defmodule FluxChannel.DigipeaterNode do
        node_call: Keyword.get(opts, :node_call),
        port_id: Keyword.get(opts, :port_id, 0),
        ports: Keyword.get(opts, :ports, %{}),
-       node_ports: Keyword.get(opts, :node_ports, %{}),
        reach: Keyword.get(opts, :reach, %Reach{})
      }}
   end
@@ -65,11 +64,11 @@ defmodule FluxChannel.DigipeaterNode do
   def handle_info({:ax25_monitor, %Frame{} = frame}, s) do
     if s.reach.heard, do: PortHeard.record(s.reach.heard, s.port_id, frame)
 
-    with {:repeat, repeated, ports} <- repeat(frame, s),
+    with {:repeat, repeated} <- repeat(frame, s),
          # a frame for one of the node's onward links ends here
          false <- Claims.claimed?(frame) do
-      port = out_port(repeated, s.port_id, ports, s.reach)
-      %{mod: mod, channel: channel} = Map.get(ports, port, s)
+      port = out_port(repeated, s.port_id, s.ports, s.reach)
+      %{mod: mod, channel: channel} = Map.get(s.ports, port, s)
       mod.send_frame(channel, Frame.encode(repeated))
     end
 
@@ -78,23 +77,19 @@ defmodule FluxChannel.DigipeaterNode do
 
   def handle_info(_msg, s), do: {:noreply, s}
 
-  # the repeated frame and the ports it may go to: as the node, else as digipeater
+  # Try the node call first, then the station call, using the same port map.
   defp repeat(frame, s) do
     with :ignore <- as_node(frame, s), do: as_digipeater(frame, s)
   end
 
-  defp as_node(%Frame{type: type} = f, %{node_call: call} = s)
+  defp as_node(%Frame{type: type} = f, %{node_call: call})
        when is_binary(call) and type in @connected_mode,
-       do: hop(f, call, s.node_ports)
+       do: Digipeater.repeat(f, call)
 
   defp as_node(_frame, _s), do: :ignore
 
   defp as_digipeater(_frame, %{mycall: nil}), do: :ignore
-  defp as_digipeater(frame, s), do: hop(frame, s.mycall, s.ports)
-
-  defp hop(frame, call, ports) do
-    with {:repeat, repeated} <- Digipeater.repeat(frame, call), do: {:repeat, repeated, ports}
-  end
+  defp as_digipeater(frame, s), do: Digipeater.repeat(frame, s.mycall)
 
   @doc """
   The port a repeated frame goes out on. PROVISIONAL: how FlexNet chooses it is

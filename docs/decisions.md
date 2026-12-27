@@ -418,11 +418,37 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
     without `via`, or heard there), has not been heard directly on the receiving port, and both ports
     digipeat; otherwise the receiving port. The routing table is not used: the frame does not name the
     neighbour, so nobody there would repeat it. One port per frame, path unchanged.
-  - **The node call as digipeater**: with a node, every port passes on connected-mode frames that name
-    the node call as the next digipeater (no `digipeat = true` needed, any port by the rule above).
-    Neighbours are configured by node call, so this is how a connect routed through us arrives.
+  - **The node call as digipeater** (permission rule superseded by FD-22). Neighbours use
+    the node call as the next digipeater for connects routed through this station.
   - **AXUDP names** are looked up again every `peer_refresh` seconds (300), a name without an address
     every 30 s; lookups run outside the channel process, a failure keeps the last address.
 - **Consequences:** a target behind a node now sees the user's call, so anything that expected the
   node's call there has to be adjusted. AXIP peer names are still resolved at start only.
+
+## FD-22 — Frame preservation and permission to repeat
+
+The station operator chooses which ports may repeat third-party frames. The node-call
+exception in FD-21 could put traffic from an internet link onto a radio without the
+operator enabling the digipeater. The following cases supersede that exception.
+They describe FluxNet policy. Full node interoperability remains unverified.
+
+Assume N0AAA on port 0, N0BBB heard directly on port 1 only, and an unrelated peer
+on port 2. The station call is N0DIG and the node call is N0NOD. A star marks a
+repeated hop. Each case starts with no connection between the end stations.
+
+1. Both ports enabled. For N0AAA to N0BBB via N0DIG on port 0, repeat once on
+   port 1 via N0DIG*. Preserve the control and all following bytes, including
+   FRMR information, SREJ, SABME, XID and TEST. Forwarding a control does not
+   imply that the local link layer implements it. Send nothing on ports 0 and 2.
+2. With the same settings, a SABM via N0NOD takes the same path via N0NOD*.
+   The answer from N0BBB via N0NOD on port 1 goes to N0AAA on port 0 via N0NOD*.
+   An ordinary UI via N0NOD alone is ignored unless that is also the station call.
+3. If port 0 has digipeating disabled, repeat neither kind of traffic received there.
+   If only port 1 is disabled, never repeat on port 1. An enabled input may still
+   repeat on its own port under the direct-reach rule in FD-21.
+4. An unanswered or unrecognised frame must leave the repeater running. If the
+   incoming frame cannot be decoded, do not repeat it or respond. There are no
+   probes, retries, or periodic frames from the repeater itself.
+5. Local sessions and their explicit CONNECT commands remain independent of
+   digipeating. Do not repeat replies belonging to an onward link.
 

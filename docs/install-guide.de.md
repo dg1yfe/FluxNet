@@ -490,7 +490,15 @@ digipeat = true
 
 Bei mehreren Ports schreibst Du `digipeat = true` in die `[[port]]`-Blöcke, die weitergeben sollen.
 
-Bei mehreren Ports kann ein weitergegebener Frame auch von einem Port auf einen anderen wechseln. FluxNet schickt ihn auf den Port, auf dem die nächste Station zuletzt gehört wurde (oder auf den Port einer festen Route, siehe unten), aber nur, wenn beide Ports `digipeat = true` haben. Kennt FluxNet die Station nicht, bleibt der Frame auf dem Port, auf dem er kam. Er wird nie auf zwei Ports gesendet. Diese Regel ist vorläufig und kann sich noch ändern.
+Ein Frame wechselt nur dann den Port, wenn **auf beiden Ports `digipeat = true`** steht.
+Das gilt auch für Verbindungen über das Node-Rufzeichen. Die nächste Station muss auf dem
+anderen Port direkt erreichbar sein (dort gehört oder feste Route ohne `via`). Auf dem
+Empfangsport darf sie noch nicht direkt gehört worden sein. Andernfalls gibt der
+eingeschaltete Digipeater den Frame nur auf dem Empfangsport weiter.
+
+Wenn Du AXUDP und Funk für die Weitergabe freischaltest, können AXUDP-Frames auf Funk
+gesendet werden. Auch bei ausgeschaltetem Digipeater kann ein am Node angemeldeter
+Benutzer mit `CONNECT` eine weitere Verbindung aufbauen.
 
 **Node.** Ein *Node* lässt andere Stationen auf Deine Station connecten und von dort weiterleiten. Ergänze einen Abschnitt `[node]`:
 

@@ -39,8 +39,9 @@ port = 8001
 #   neighbors = ["DB0FBB-1"]
 #   # peer_refresh = 300         # s; partner names (dynamic DNS) are looked up again
 #
-# With digipeat = true on several ports, a digipeated frame leaves on the port of
-# the next station, if that is known (user manual §6.3, provisional).
+# Cross-port repeating requires digipeat = true on both ports, even via the node
+# call. Enabling AXUDP and radio ports can put AXUDP traffic on air. A logged-in
+# user's CONNECT command is independent of this setting (user manual §§6.3, 7.3).
 
 # [[route]]                      # static route, for the node and the digipeater
 # dest = "DL1XYZ"                # without an SSID: all SSIDs

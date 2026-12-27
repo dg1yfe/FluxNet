@@ -1100,9 +1100,18 @@ station has to be heard again.
 Frames that answer one of the node's onward connects (`TARGET > USER via NODE`) belong to that link and
 are not digipeated as well. UI (unproto) frames are never held back.
 
-**With a node** (`[node]`), connected-mode frames that name the **node call** (exactly, SSID included)
-as the next digipeater are passed on without `digipeat = true`, on any port by the rule above. This is
-the path a neighbour node's connects take. UI frames are not passed on this way.
+**With a node** (`[node]`), the same port permissions apply when a connected-mode frame
+names the **node call** as its next digipeater. The SSID must match. Enable digipeating
+on both ports if a neighbour should be able to route a connect through your station.
+UI frames still require the station call. If both calls match, the frame goes out once.
+
+**Internet and radio ports.** Enabling both lets AXUDP peers cause radio transmissions.
+Leaving digipeating off blocks third-party repeating on that port. The node still accepts
+local connections there. A logged-in user's `CONNECT` command can open an onward radio
+link independently of the digipeater setting.
+
+The digipeater preserves the control and information bytes, including FRMR diagnostics.
+It can forward SABME, XID, TEST and SREJ even though the station's own links use modulo 8.
 
 ---
 

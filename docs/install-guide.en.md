@@ -490,7 +490,13 @@ digipeat = true
 
 With several ports, write `digipeat = true` inside the `[[port]]` blocks that should repeat.
 
-With several ports, a repeated frame can also cross from one port to another. FluxNet sends it to the port where the next station was last heard (or to the port of a static route, see below), but only if both ports have `digipeat = true`. If it does not know the station, the frame stays on the port it came from. It is never sent on two ports. This rule is provisional and may change.
+A frame can cross ports only when **both have `digipeat = true`**, including connects via
+the node call. The next station must be directly reachable on the other port (heard there
+or a static route without `via`) and must not have been heard directly on the receiving port.
+Otherwise an enabled digipeater repeats on the receiving port only.
+
+Enabling both AXUDP and radio ports can put AXUDP traffic on air. Even with digipeating
+off, a logged-in node user can open an onward connection with `CONNECT`.
 
 **Node.** A *node* lets other stations connect to your station and be routed onward. Add a `[node]` section:
 
