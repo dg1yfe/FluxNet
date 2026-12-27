@@ -49,6 +49,7 @@ defmodule FluxNode.CommandsTest do
     end
 
     test "refuses what is no callsign" do
+      assert Commands.connect_args(",") == {:error, "connect to?"}
       assert Commands.connect_args("DB0ABC-16") == {:error, "invalid callsign DB0ABC-16"}
       assert Commands.connect_args("DB0ABC via ??") == {:error, "invalid callsign ??"}
     end

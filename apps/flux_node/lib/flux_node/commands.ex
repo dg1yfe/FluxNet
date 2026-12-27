@@ -72,14 +72,14 @@ defmodule FluxNode.Commands do
   """
   @spec connect_args(String.t()) :: {:ok, String.t(), [String.t()]} | {:error, String.t()}
   def connect_args(rest) do
-    [call | more] = rest |> String.upcase() |> String.split(~r/[\s,]+/, trim: true)
+    case rest |> String.upcase() |> String.split(~r/[\s,]+/, trim: true) do
+      [] -> {:error, "connect to?"}
+      [call, v | digis] when v in ["V", "VIA"] -> checked(call, digis)
+      [call | _] -> checked(call, [])
+    end
+  end
 
-    digis =
-      case more do
-        [v | digis] when v in ["V", "VIA"] -> digis
-        _ -> []
-      end
-
+  defp checked(call, digis) do
     case Enum.reject([call | digis], &StaticRoute.call?/1) do
       [] -> {:ok, norm(call), Enum.map(digis, &norm/1)}
       [bad | _] -> {:error, "invalid callsign #{bad}"}
