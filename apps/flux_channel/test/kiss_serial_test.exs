@@ -12,10 +12,9 @@ defmodule FluxChannel.KISS.SerialTest do
     assert is_map(Circuits.UART.enumerate())
   end
 
-  test "opening a nonexistent device fails gracefully" do
-    Process.flag(:trap_exit, true)
-
-    assert {:error, {:uart_open, _reason}} =
-             Serial.start_link(device: "/dev/tty.fluxnet-does-not-exist")
+  test "a nonexistent device leaves the channel up and down, not crashed" do
+    {:ok, pid} = Serial.start_link(device: "/dev/tty.fluxnet-does-not-exist")
+    assert %{up: false} = :sys.get_state(pid)
+    GenServer.stop(pid)
   end
 end

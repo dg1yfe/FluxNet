@@ -20,6 +20,12 @@ defmodule FluxChannel.KISS.Serial do
     * `:duplex` — FlexNet's duplex port mode: backoff `slot x 2 + 100` ms
       (default false)
     * `:own_calls` — this station's calls, for the heard-station count
+    * `:reopen_ms` — retry interval while the port is missing or unplugged
+      (default 5000). A port that cannot be opened does **not** stop the channel
+      or the station: the channel stays up, "down" (frames to it are dropped,
+      like `KISS.TCP` with `reconnect`), and retries; state changes are logged
+      once. A symlink such as `/dev/serial/by-id/...` is resolved on each attempt
+      (`FluxChannel.SerialPort`).
     * `:name` — optional GenServer name
 
   FluxNet sends **no KISS parameter frames** (TXDELAY, P, SlotTime, …), like
@@ -31,7 +37,7 @@ defmodule FluxChannel.KISS.Serial do
   @behaviour FluxChannel
   use GenServer
   alias Circuits.UART
-  alias FluxChannel.{KISS, TxQueue}
+  alias FluxChannel.{KISS, SerialPort, TxQueue}
   alias FluxCore.AX25.Address
 
   # ---- API ---------------------------------------------------------------------
@@ -74,23 +80,38 @@ defmodule FluxChannel.KISS.Serial do
           ),
         else: nil
 
-    {:ok, uart} = UART.start_link()
+    uart_mod = Keyword.get(opts, :uart_mod, UART)
+    {:ok, uart} = uart_mod.start_link()
 
-    # framing None: KISS framing is done here, not by the UART layer.
-    case UART.open(uart, device, speed: speed, active: true, framing: UART.Framing.None) do
-      :ok ->
-        {:ok, %{uart: uart, buf: <<>>, routes: %{}, crc: crc, tq: tq}}
-
-      {:error, reason} ->
-        {:stop, {:uart_open, reason}}
-    end
+    {:ok,
+     %{
+       uart_mod: uart_mod,
+       uart: uart,
+       device: device,
+       speed: speed,
+       # framing None: KISS framing is done here, not by the UART layer.
+       uart_opts: [framing: UART.Framing.None],
+       reopen_ms: Keyword.get(opts, :reopen_ms, 5_000),
+       up: false,
+       last_err: nil,
+       buf: <<>>,
+       routes: %{},
+       crc: crc,
+       tq: tq
+     }, {:continue, :open}}
   end
+
+  @impl GenServer
+  def handle_continue(:open, s), do: {:noreply, SerialPort.connect(s)}
 
   @impl GenServer
   def handle_call({:attach, k, link}, _from, s),
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
 
   @impl GenServer
+  # Port down: drop, like KISS.TCP while disconnected.
+  def handle_cast({:tx, _ax25}, %{up: false} = s), do: {:noreply, s}
+
   def handle_cast({:tx, ax25}, %{tq: nil} = s) do
     write(s, ax25)
     {:noreply, s}
@@ -99,8 +120,7 @@ defmodule FluxChannel.KISS.Serial do
   def handle_cast({:tx, ax25}, s), do: {:noreply, %{s | tq: TxQueue.push(s.tq, ax25, sender(s))}}
 
   defp write(s, ax25) do
-    :ok = UART.write(s.uart, KISS.frame(ax25, s.crc))
-    FluxChannel.Monitor.tx(ax25)
+    if SerialPort.write(s, KISS.frame(ax25, s.crc)) == :ok, do: FluxChannel.Monitor.tx(ax25)
   end
 
   defp sender(s) do
@@ -111,7 +131,7 @@ defmodule FluxChannel.KISS.Serial do
   end
 
   @impl GenServer
-  def handle_info({:circuits_uart, _device, data}, s) when is_binary(data) do
+  def handle_info({:circuits_uart, _device, data}, %{up: true} = s) when is_binary(data) do
     {frames, rest} = KISS.deframe(s.buf <> data, s.crc)
 
     s =
@@ -134,8 +154,13 @@ defmodule FluxChannel.KISS.Serial do
   def handle_info({:tx_queue, :tick}, %{tq: tq} = s) when tq != nil,
     do: {:noreply, %{s | tq: TxQueue.tick(tq, sender(s))}}
 
-  def handle_info({:circuits_uart, _device, {:error, reason}}, s),
-    do: {:stop, {:uart_error, reason}, s}
+  def handle_info({:circuits_uart, _device, {:error, reason}}, %{up: true} = s),
+    do: {:noreply, %{SerialPort.lost(s, reason) | buf: <<>>}}
+
+  def handle_info(:reopen, %{up: false} = s), do: {:noreply, SerialPort.connect(s)}
+
+  # stale port messages (down, or a timer that fired after reconnecting)
+  def handle_info(_msg, s), do: {:noreply, s}
 
   # ---- routing + monitor (same as KISS.TCP) -----------------------------------
   defp dispatch(<<>>, s), do: s
