@@ -8,6 +8,9 @@ defmodule FluxNode.Session do
   **relays** the two connections (data both ways) until either drops — then
   returns the user to the command prompt.
 
+  The onward link keeps the **user's** callsign, with the node's call as a passed
+  digipeater (`USER > TARGET via NODE*`), so the target sees who is calling.
+
   The session is transport-agnostic: the caller (the listener) supplies `:tx`
   (channel send) and `:attach` (wire a link into the channel's routing). It is
   created in response to an incoming SABM, which it feeds to the user link to
@@ -15,6 +18,8 @@ defmodule FluxNode.Session do
   """
   # a finished session (BYE / disconnect) must not be restarted
   use GenServer, restart: :temporary
+  alias FluxChannel.Claims
+  alias FluxCore.AX25.Address
   alias FluxCore.L2.Link
   alias FluxCore.L3.Router
   alias FluxNode.{Commands, MHeard}
@@ -62,8 +67,14 @@ defmodule FluxNode.Session do
     cond do
       link == s.user -> from_user(event, s)
       link == s.out -> from_out(event, s)
-      true -> {:noreply, s}
+      true -> {:noreply, stray(link, event, s)}
     end
+  end
+
+  # an onward link that was given up: stop it once late frames are over
+  def handle_info({:drop_link, link}, s) do
+    if Process.alive?(link), do: Link.release(link)
+    {:noreply, s}
   end
 
   def handle_info(_msg, s), do: {:noreply, s}
@@ -111,11 +122,21 @@ defmodule FluxNode.Session do
   end
 
   defp from_out({:disconnected, reason}, s) do
+    Claims.release(s.out)
+    Process.send_after(self(), {:drop_link, s.out}, Claims.linger_ms())
     reply(s, "*** disconnected from #{s.dest} (#{inspect(reason)})\r")
     {:noreply, %{s | out: nil, dest: nil, mode: :command}}
   end
 
   defp from_out(_event, s), do: {:noreply, s}
+
+  # a given-up onward link that the target connects again is closed again
+  defp stray(link, :connected, s) do
+    Link.disconnect(link)
+    s
+  end
+
+  defp stray(_link, _event, s), do: s
 
   # ---- command dispatch -------------------------------------------------------
   defp dispatch(:info, s), do: reply(s, info_text(s))
@@ -145,20 +166,46 @@ defmodule FluxNode.Session do
         # Relay out the next hop's egress port (cross-port routing); fall back to
         # this session's own inbound port for :local / same-port destinations.
         {tx, attach} = egress(route, s)
-
-        {:ok, out} =
-          Link.start_link(
-            [local: s.node_call, remote: call, owner: self(), tx: tx] ++ s.link_opts
-          )
-
-        attach.(out, s.node_call, call)
-        Link.connect(out)
-        send_line(s, "*** trying #{call} ...\r")
-        %{s | out: out, dest: call, mode: :connecting}
+        onward(call, route_via(route, call), tx, attach, s)
 
       :no_route ->
         reply(s, "*** no route to #{call}\r")
     end
+  end
+
+  # Onward connect: the source is the user's call (SSID unchanged), the node's
+  # call leads the path, already passed; `via` are the digipeaters still ahead.
+  defp onward(call, via, tx, attach, s) do
+    node = %{Address.parse(s.node_call) | command: true}
+
+    {:ok, out} =
+      Link.start_link(
+        [
+          local: s.remote,
+          remote: call,
+          owner: self(),
+          tx: tx,
+          path: [node | Enum.map(via, &Address.parse/1)],
+          own_digi: s.node_call
+        ] ++ s.link_opts
+      )
+
+    case Claims.claim(out, s.remote, call, s.node_call) do
+      :ok ->
+        attach.(out, s.remote, call)
+        Link.connect(out)
+        send_line(s, "*** trying #{call} ...\r")
+        %{s | out: out, dest: call, mode: :connecting}
+
+      {:error, :taken} ->
+        Link.release(out)
+        reply(s, "*** can't connect twice: #{s.remote} is already connected to #{call}\r")
+    end
+  end
+
+  # A route through a routing neighbour names it as the next digipeater.
+  defp route_via(%{next_hop: hop}, call) do
+    if hop == :local or hop == Address.to_string(Address.parse(call)), do: [], else: [hop]
   end
 
   defp egress(%{next_hop: next_hop}, s) do

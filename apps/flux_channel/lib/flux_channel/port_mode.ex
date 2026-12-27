@@ -207,6 +207,10 @@ defmodule FluxChannel.PortMode do
 
   @doc "Hand a received frame to its link, applying `u` and DAMA (see moduledoc)."
   def deliver(link, ax25, channel \\ self()) do
+    if FluxChannel.Claims.accepts?(link, ax25), do: hand_over(link, ax25, channel), else: :ok
+  end
+
+  defp hand_over(link, ax25, channel) do
     w = get(channel)
 
     case dama(channel) do

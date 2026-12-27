@@ -1,0 +1,175 @@
+defmodule FluxNode.OnwardTest do
+  @moduledoc """
+  The node's onward connects: whose callsign they carry, how the answers find
+  their way back, and which port a target is looked for on.
+  """
+  use ExUnit.Case, async: false
+  alias FluxChannel.{BusChannel, DigipeaterNode, SharedBus}
+  alias FluxCore.AX25.{Address, Frame}
+  alias FluxCore.L2.Link
+  alias FluxCore.L3.Router
+
+  setup do
+    dir = Path.join(System.tmp_dir!(), "fluxnet_onward_#{System.unique_integer([:positive])}")
+    on_exit(fn -> File.rm_rf(dir) end)
+    {:ok, router} = Router.start_link(advertise_ms: 60_000)
+    %{dir: dir, router: router}
+  end
+
+  # One "port": its own medium with a node channel and a far-end channel.
+  defp medium do
+    {:ok, bus} = SharedBus.start_link()
+    {:ok, node_ch} = BusChannel.start_link(bus: bus)
+    {:ok, far_ch} = BusChannel.start_link(bus: bus)
+    :ok = SharedBus.link(bus, BusChannel.ref(node_ch), BusChannel.ref(far_ch))
+    {node_ch, far_ch}
+  end
+
+  defp start_node(ctx, node_chs, extra \\ []) do
+    channels =
+      for {ch, id} <- Enum.with_index(node_chs),
+          do: %{port_id: id, mod: BusChannel, channel: ch}
+
+    opts =
+      [
+        channels: channels,
+        router: ctx.router,
+        node_call: "NODE",
+        ssid_lo: 1,
+        ssid_hi: 2,
+        mheard_opts: [dir: ctx.dir],
+        link_opts: [t1: 500, n2: 8]
+      ] ++ extra
+
+    start_supervised!({FluxNode, opts})
+  end
+
+  defp station(ch, local, remote) do
+    {:ok, link} =
+      Link.start_link(
+        local: local,
+        remote: remote,
+        owner: self(),
+        tx: fn b -> BusChannel.send_frame(ch, b) end,
+        t1: 500,
+        n2: 8
+      )
+
+    :ok = BusChannel.attach(ch, local, remote, link)
+    link
+  end
+
+  # connect `call` to the node over `ch` and wait for the banner
+  defp login(ch, call, node \\ "NODE-1") do
+    user = station(ch, call, node)
+    Link.connect(user)
+    assert_receive {:l2, ^user, :connected}, 2_000
+    await_data(user, "FluxNet node")
+    user
+  end
+
+  defp await_data(link, substr) do
+    receive do
+      {:l2, ^link, {:data, d}} ->
+        if d =~ substr, do: d, else: await_data(link, substr)
+    after
+      2_000 -> flunk("no data on #{inspect(link)} matching #{inspect(substr)}")
+    end
+  end
+
+  # every frame heard so far on the monitored channel
+  defp heard(acc \\ []) do
+    receive do
+      {:ax25_monitor, %Frame{} = f} -> heard([f | acc])
+    after
+      300 -> Enum.reverse(acc)
+    end
+  end
+
+  defp path(%Frame{digis: digis}),
+    do: Enum.map(digis, &{Address.to_string(&1), Address.repeated?(&1)})
+
+  test "the onward connect carries the user's call, via the node; data flows both ways", ctx do
+    {node_ch, far_ch} = medium()
+    :ok = Router.add_neighbor(ctx.router, "DEST-1", cost: 1)
+    start_node(ctx, [node_ch])
+    # a digipeater with the node's call on the same port must keep its hands off
+    {:ok, _} = DigipeaterNode.start_link(mod: BusChannel, channel: node_ch, mycall: "NODE-1")
+
+    user = login(far_ch, "USR-7")
+    dest = station(far_ch, "DEST-1", "USR-7")
+    :ok = BusChannel.monitor(far_ch, self())
+
+    Link.send_data(user, "C DEST-1\r")
+    assert_receive {:l2, ^dest, :connected}, 2_000
+    await_data(user, "connected to DEST-1")
+    Link.send_data(user, "hello\r")
+    await_data(dest, "hello")
+    Link.send_data(dest, "73 back\r")
+    await_data(user, "73 back")
+
+    frames = heard()
+    onward = Enum.filter(frames, &(Address.to_string(&1.dest) == "DEST-1"))
+    assert onward != []
+
+    for f <- onward do
+      assert Address.to_string(f.src) == "USR-7"
+      assert path(f) == [{"NODE-1", true}]
+    end
+
+    # nothing from DEST-1 comes back out of the node's port
+    assert Enum.all?(frames, &(Address.to_string(&1.src) != "DEST-1"))
+  end
+
+  test "a routing neighbour is named as the next digipeater", ctx do
+    {node_ch, far_ch} = medium()
+    :ok = Router.add_neighbor(ctx.router, "NBR-1", cost: 1)
+    Router.learn(ctx.router, "NBR-1", [{"FAR-3", 5}])
+    start_node(ctx, [node_ch])
+
+    user = login(far_ch, "USR-7")
+    :ok = BusChannel.monitor(far_ch, self())
+    Link.send_data(user, "C FAR-3\r")
+    await_data(user, "trying FAR-3")
+
+    sabm = Enum.find(heard(), &(&1.type == :sabm))
+    assert Address.to_string(sabm.src) == "USR-7"
+    assert path(sabm) == [{"NODE-1", true}, {"NBR-1", false}]
+  end
+
+  test "two users may call the same target; the same user only once", ctx do
+    {node0, far0} = medium()
+    {node1, far1} = medium()
+    {node2, far2} = medium()
+    :ok = Router.add_neighbor(ctx.router, "DEST-1", cost: 1)
+    start_node(ctx, [node0, node1, node2], neighbor_port: %{"DEST-1" => 2})
+
+    a = login(far0, "USR-1")
+    b = login(far0, "USR-2")
+    # the same call again, on another port and another SSID of the node
+    again = login(far1, "USR-1", "NODE-2")
+
+    dest_a = station(far2, "DEST-1", "USR-1")
+    dest_b = station(far2, "DEST-1", "USR-2")
+
+    Link.send_data(a, "C DEST-1\r")
+    assert_receive {:l2, ^dest_a, :connected}, 2_000
+    await_data(a, "connected to DEST-1")
+    Link.send_data(b, "C DEST-1\r")
+    assert_receive {:l2, ^dest_b, :connected}, 2_000
+    await_data(b, "connected to DEST-1")
+
+    Link.send_data(again, "C DEST-1\r")
+    await_data(again, "can't connect twice")
+
+    # the first connection is untouched
+    Link.send_data(dest_a, "still here\r")
+    await_data(a, "still here")
+
+    # once it is over, the same user may call again
+    Link.disconnect(dest_a)
+    await_data(a, "disconnected from DEST-1")
+    Link.send_data(again, "C DEST-1\r")
+    await_data(again, "trying DEST-1")
+  end
+end

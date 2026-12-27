@@ -14,6 +14,7 @@ defmodule FluxChannel.DigipeaterNode do
     * `:mycall` — this digipeater's callsign, e.g. `"DB0REL-1"`
   """
   use GenServer
+  alias FluxChannel.Claims
   alias FluxCore.AX25.{Digipeater, Frame}
 
   def start_link(opts) do
@@ -32,9 +33,10 @@ defmodule FluxChannel.DigipeaterNode do
 
   @impl true
   def handle_info({:ax25_monitor, %Frame{} = frame}, s) do
-    case Digipeater.repeat(frame, s.mycall) do
-      {:repeat, repeated} -> s.mod.send_frame(s.channel, Frame.encode(repeated))
-      :ignore -> :ok
+    with {:repeat, repeated} <- Digipeater.repeat(frame, s.mycall),
+         # a frame for one of the node's onward links ends here
+         false <- Claims.claimed?(frame) do
+      s.mod.send_frame(s.channel, Frame.encode(repeated))
     end
 
     {:noreply, s}

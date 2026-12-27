@@ -260,7 +260,9 @@ defmodule FluxChannel.Dama do
 
   # ---- master -----------------------------------------------------------------------
   defp master_tx(s, bytes, fun) do
-    bytes = if digipeated?(bytes), do: bytes, else: D.mark(bytes)
+    # our own frames are marked, the node's onward ones too (our call passed)
+    repeated? = digipeated?(bytes) and not FluxChannel.Claims.originated?(bytes)
+    bytes = if repeated?, do: bytes, else: D.mark(bytes)
 
     cond do
       # an answer to a station leaves at once

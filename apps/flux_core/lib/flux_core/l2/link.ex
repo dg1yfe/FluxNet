@@ -91,6 +91,8 @@ defmodule FluxCore.L2.Link do
             t1_max: @default_t1_max,
             n2: @default_n2,
             path: [],
+            # our own call where it is one of the path's digipeaters
+            own_digi: nil,
             pid: 0xF0,
             srtt: @default_t1,
             sent_at: nil,
@@ -200,6 +202,7 @@ defmodule FluxCore.L2.Link do
       t1_max: Keyword.get(opts, :t1_max, @default_t1_max),
       n2: Keyword.get(opts, :n2, @default_n2),
       path: parse_path(Keyword.get(opts, :path, [])),
+      own_digi: opts[:own_digi] && Address.parse(opts[:own_digi]),
       pid: Keyword.get(opts, :pid, 0xF0),
       data_pid: Keyword.get(opts, :data_pid, false),
       notify_tx: Keyword.get(opts, :notify_tx, false),
@@ -222,14 +225,31 @@ defmodule FluxCore.L2.Link do
     {:ok, :disconnected, data}
   end
 
-  # Configured outbound digipeater path: callsign strings → un-repeated addresses.
-  defp parse_path(calls), do: Enum.map(calls, fn c -> %{Address.parse(c) | command: false} end)
+  # Configured outbound digipeater path: callsign strings become un-repeated
+  # addresses; %Address{} entries are taken as they are (H bit included).
+  defp parse_path(calls) do
+    Enum.map(calls, fn
+      %Address{} = a -> a
+      c -> %{Address.parse(c) | command: false}
+    end)
+  end
 
-  # Reverse a received path for our replies (digis in reverse order, H bits clear).
-  defp reverse_path(digis) do
-    digis
-    |> Enum.reverse()
-    |> Enum.map(fn %Address{} = d -> %{d | command: false, last: false} end)
+  # Reverse a received path for our replies (digis in reverse order, H bits clear;
+  # our own hop, and any before it, stays passed).
+  defp reverse_path(digis, own) do
+    path =
+      digis
+      |> Enum.reverse()
+      |> Enum.map(fn %Address{} = d -> %{d | command: false, last: false} end)
+
+    case own && Enum.find_index(path, &Address.same?(&1, own)) do
+      nil ->
+        path
+
+      i ->
+        {passed, ahead} = Enum.split(path, i + 1)
+        Enum.map(passed, &Address.mark_repeated/1) ++ ahead
+    end
   end
 
   # =============================== disconnected =================================
@@ -242,7 +262,7 @@ defmodule FluxCore.L2.Link do
   def disconnected(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
       {:ok, %Frame{type: :sabm} = f} ->
-        d = %{reset(data) | path: reverse_path(f.digis)}
+        d = %{reset(data) | path: reverse_path(f.digis, data.own_digi)}
         tx(d, Frame.ua(f.pf))
         notify(d, :connected)
         {:next_state, :connected, d, [t3_start(d)]}
@@ -290,7 +310,7 @@ defmodule FluxCore.L2.Link do
 
       {:ok, %Frame{type: :sabm} = f} ->
         # SABM collision → accept.
-        d = %{reset(data) | path: reverse_path(f.digis)}
+        d = %{reset(data) | path: reverse_path(f.digis, data.own_digi)}
         tx(d, Frame.ua(f.pf))
         notify(d, :connected)
         {:next_state, :connected, d, [t1_stop(), t3_start(d)]}
@@ -524,7 +544,7 @@ defmodule FluxCore.L2.Link do
 
   # ---- connected-state receive handling ---------------------------------------
   defp rx_connected(%Frame{type: :sabm, pf: pf} = f, data) do
-    d = %{reset(data) | path: reverse_path(f.digis)}
+    d = %{reset(data) | path: reverse_path(f.digis, data.own_digi)}
     tx(d, Frame.ua(pf))
     notify_reset(d)
     {:keep_state, d, connected_timers(d)}
@@ -1017,8 +1037,9 @@ defmodule FluxCore.L2.Link do
     end
   end
 
-  defp next_hop(%{path: [first | _]}), do: Address.to_string(first)
-  defp next_hop(%{remote: r}), do: Address.to_string(r)
+  # the first station still to pass: a digipeater, else the peer
+  defp next_hop(%{path: path, remote: r}),
+    do: Address.to_string(Enum.find(path, r, &(not Address.repeated?(&1))))
 
   defp dama_state(%{dama: {_, coord, _}}, :connected), do: send(coord, {:dama_up, self()})
 

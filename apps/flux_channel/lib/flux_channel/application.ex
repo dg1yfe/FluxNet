@@ -12,7 +12,9 @@ defmodule FluxChannel.Application do
       # The running port mode words (FlexNet's x/u/s/- ...) and the shared
       # transmitter turns of mode-s ports.
       FluxChannel.PortMode,
-      FluxChannel.Turns
+      FluxChannel.Turns,
+      # The node's onward connections (our call as a passed digipeater).
+      FluxChannel.Claims
     ]
 
     Supervisor.start_link(children, strategy: :one_for_one, name: FluxChannel.Supervisor)

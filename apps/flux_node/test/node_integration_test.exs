@@ -90,7 +90,7 @@ defmodule FluxNode.IntegrationTest do
 
     me = self()
 
-    # The user, and the destination station (answers NODE-1).
+    # The user, and the destination station (which the node calls as USR-1).
     {:ok, user} =
       Link.start_link(
         local: "USR-1",
@@ -106,14 +106,14 @@ defmodule FluxNode.IntegrationTest do
     {:ok, dest} =
       Link.start_link(
         local: "DEST-1",
-        remote: "NODE-1",
+        remote: "USR-1",
         owner: me,
         tx: fn b -> BusChannel.send_frame(dest_ch, b) end,
         t1: 500,
         n2: 8
       )
 
-    :ok = BusChannel.attach(dest_ch, "DEST-1", "NODE-1", dest)
+    :ok = BusChannel.attach(dest_ch, "DEST-1", "USR-1", dest)
 
     # --- connect to the node ---
     Link.connect(user)
@@ -384,14 +384,14 @@ defmodule FluxNode.IntegrationTest do
     {:ok, dest} =
       Link.start_link(
         local: "DEST-1",
-        remote: "NODE-1",
+        remote: "USR-1",
         owner: me,
         tx: fn b -> BusChannel.send_frame(dest_ch, b) end,
         t1: 500,
         n2: 8
       )
 
-    :ok = BusChannel.attach(dest_ch, "DEST-1", "NODE-1", dest)
+    :ok = BusChannel.attach(dest_ch, "DEST-1", "USR-1", dest)
 
     # User connects to the node on port 0.
     Link.connect(user)
