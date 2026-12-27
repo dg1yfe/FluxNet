@@ -1100,6 +1100,10 @@ station has to be heard again.
 Frames that answer one of the node's onward connects (`TARGET > USER via NODE`) belong to that link and
 are not digipeated as well. UI (unproto) frames are never held back.
 
+**With a node** (`[node]`), connected-mode frames that name the **node call** (exactly, SSID included)
+as the next digipeater are passed on without `digipeat = true`, on any port by the rule above. This is
+the path a neighbour node's connects take. UI frames are not passed on this way.
+
 ---
 
 ### 6.4 FlexNet apps and the `[flexapi]` profile

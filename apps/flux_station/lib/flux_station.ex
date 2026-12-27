@@ -11,7 +11,9 @@ defmodule FluxStation do
       `FluxStation.Channel<id>`, each with the transport of its `[[port]]`
       (`KISS.TCP` reconnecting / `KISS.Serial` / `AXUDP` / `AXIP` /
       `SixPack.Serial`); plus a `FluxChannel.DigipeaterNode`
-      (`FluxStation.Digipeater<id>`) for each port with `digipeat = true`.
+      (`FluxStation.Digipeater<id>`) for each port with `digipeat = true`, and
+      with a node for every port: it passes on the connected-mode frames that
+      name the node call.
     * a `FluxCore.PortHeard` (`FluxStation.Heard`): the port each station was
       heard on, shared by the digipeaters (cross-port digipeating) and the node
     * (if `config.node`) an `FluxCore.L3.Router` (`FluxStation.Router`), one
@@ -153,33 +155,43 @@ defmodule FluxStation do
       {KISS.TCP,
        [host: p.host, port: p.port, crc: p.kiss_crc, reconnect: true, name: channel_name(p.id)]}
 
-  defp digipeater_spec(%Port{digipeat: true, id: id, transport: t}, %Config{mycall: mycall} = c)
-       when is_binary(mycall) do
-    [
-      Supervisor.child_spec(
-        {DigipeaterNode,
-         [
-           mod: transport_mod(t),
-           channel: channel_name(id),
-           mycall: mycall,
-           port_id: id,
-           ports: digipeat_ports(c),
-           reach: reach(c),
-           name: digipeater_name(id)
-         ]},
-        id: {:digipeater, id}
-      )
-    ]
+  # The port's digipeater (`digipeat = true`), and the node's share of it: a
+  # running node passes on connections that name its call, on every port.
+  defp digipeater_spec(%Port{id: id, transport: t} = p, %Config{} = c) do
+    mycall = if p.digipeat and is_binary(c.mycall), do: c.mycall
+    node = if c.node and Code.ensure_loaded?(FluxNode), do: node_call(c)
+
+    if mycall || node do
+      [
+        Supervisor.child_spec(
+          {DigipeaterNode,
+           [
+             mod: transport_mod(t),
+             channel: channel_name(id),
+             mycall: mycall,
+             node_call: node,
+             port_id: id,
+             ports: port_map(Enum.filter(Config.ports(c), & &1.digipeat)),
+             node_ports: port_map(Config.ports(c)),
+             reach: reach(c),
+             name: digipeater_name(id)
+           ]},
+          id: {:digipeater, id}
+        )
+      ]
+    else
+      []
+    end
   end
 
-  defp digipeater_spec(_port, _config), do: []
-
   # where a cross-port digipeated frame may go
-  defp digipeat_ports(c) do
-    for p <- Config.ports(c), p.digipeat, into: %{} do
+  defp port_map(ports) do
+    for p <- ports, into: %{} do
       {p.id, %{mod: transport_mod(p.transport), channel: channel_name(p.id)}}
     end
   end
+
+  defp node_call(c), do: c.node_call || base_call(c.mycall)
 
   # the lookup the digipeaters share with the node (FluxCore.Reach)
   defp reach(c) do
@@ -197,7 +209,7 @@ defmodule FluxStation do
 
   # our own transmissions, heard on another port, are no station
   defp heard_exclude(c) do
-    node = if c.node, do: [c.node_call || base_call(c.mycall)], else: []
+    node = if c.node, do: [node_call(c)], else: []
     own_calls(c) ++ node
   end
 
@@ -206,7 +218,7 @@ defmodule FluxStation do
 
   defp node_specs(%Config{node: true} = c) do
     if Code.ensure_loaded?(FluxNode) do
-      node_call = c.node_call || base_call(c.mycall)
+      node_call = node_call(c)
 
       # One channel entry per port for the node's per-port listeners + egress.
       channels = node_channels(c)

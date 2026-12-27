@@ -418,6 +418,9 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
     without `via`, or heard there), has not been heard directly on the receiving port, and both ports
     digipeat; otherwise the receiving port. The routing table is not used: the frame does not name the
     neighbour, so nobody there would repeat it. One port per frame, path unchanged.
+  - **The node call as digipeater**: with a node, every port passes on connected-mode frames that name
+    the node call as the next digipeater (no `digipeat = true` needed, any port by the rule above).
+    Neighbours are configured by node call, so this is how a connect routed through us arrives.
   - **AXUDP names** are looked up again every `peer_refresh` seconds (300), a name without an address
     every 30 s; lookups run outside the channel process, a failure keeps the last address.
 - **Consequences:** a target behind a node now sees the user's call, so anything that expected the
