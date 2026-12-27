@@ -8,6 +8,9 @@ defmodule FluxNode.Session do
   **relays** the two connections (data both ways) until either drops — then
   returns the user to the command prompt.
 
+  Ten lines in a row that are no command (blank ones included) end the session,
+  so that a machine on the other end cannot keep it going for ever.
+
   The onward link keeps the **user's** callsign, with the node's call as a passed
   digipeater (`USER > TARGET via NODE*`), so the target sees who is calling.
 
@@ -18,6 +21,9 @@ defmodule FluxNode.Session do
   """
   # a finished session (BYE / disconnect) must not be restarted
   use GenServer, restart: :temporary
+
+  # lines in a row that are no command before the session is ended
+  @max_invalid 10
   alias FluxChannel.Claims
   alias FluxCore.AX25.Address
   alias FluxCore.L2.Link
@@ -51,6 +57,9 @@ defmodule FluxNode.Session do
        user: user,
        out: nil,
        mode: :command,
+       # lines in a row that were no command; whether the last one was
+       strikes: 0,
+       invalid?: false,
        dest: nil,
        node_call: node_call,
        remote: remote,
@@ -106,7 +115,8 @@ defmodule FluxNode.Session do
   end
 
   defp from_user({:data, line}, %{mode: :command} = s) do
-    {:noreply, dispatch(Commands.parse(line), s)}
+    s = dispatch(Commands.parse(line), %{s | invalid?: false})
+    {:noreply, count_invalid(s)}
   end
 
   defp from_user({:disconnected, _reason}, s) do
@@ -153,8 +163,8 @@ defmodule FluxNode.Session do
   defp dispatch(:users, s), do: reply(s, Commands.users(s.users_fun.()))
   defp dispatch(:mheard, s), do: reply(s, Commands.mheard(mheard_list(s)))
   defp dispatch(:help, s), do: reply(s, Commands.help())
-  defp dispatch(:ignore, s), do: reply(s, "")
-  defp dispatch({:error, msg}, s), do: reply(s, "*** #{msg}\r")
+  defp dispatch(:ignore, s), do: invalid(s, "")
+  defp dispatch({:error, msg}, s), do: invalid(s, "*** #{msg}\r")
 
   defp dispatch(:bye, s) do
     send_line(s, "73!\r")
@@ -165,15 +175,30 @@ defmodule FluxNode.Session do
   defp dispatch({:find, target}, s) do
     case Commands.find_args(target) do
       {:ok, call} -> reply(s, Commands.find_result(s.search_fun.(call)))
-      {:error, msg} -> reply(s, "*** #{msg}\r")
+      {:error, msg} -> invalid(s, "*** #{msg}\r")
     end
   end
 
   defp dispatch({:connect, target}, s) do
     case Commands.connect_args(target) do
       {:ok, call, digis} -> connect(call, digis, s)
-      {:error, msg} -> reply(s, "*** #{msg}\r")
+      {:error, msg} -> invalid(s, "*** #{msg}\r")
     end
+  end
+
+  # answer a line that was no command
+  defp invalid(s, text), do: reply(%{s | invalid?: true}, text)
+
+  defp count_invalid(%{invalid?: false} = s), do: %{s | strikes: 0}
+
+  defp count_invalid(%{strikes: n} = s) when n + 1 < @max_invalid,
+    do: %{s | strikes: n + 1}
+
+  # say why, and disconnect once that has arrived; nothing more is read
+  defp count_invalid(s) do
+    send_line(s, "*** too many invalid commands, disconnecting\r")
+    Link.disconnect(s.user, :flush)
+    %{s | mode: :closing}
   end
 
   # Find the port and the digipeaters to `call`. With `via` given by the user,

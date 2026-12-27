@@ -10,11 +10,18 @@ defmodule FluxNode.Listener do
   connects to its SSID range; connects to any other SSID are simply not picked up
   here and are handled by whichever client owns that call.
 
+  A connect from a configured routing neighbour (on that neighbour's port) to the
+  node call itself is **not** a user: it is the routing link, which belongs to
+  `FluxCore.L3.Neighbor` and is left to it. Both ends use the one link between
+  the two node calls, whoever connects first; connects that cross end up as the
+  same link (both answer UA).
+
   ## Options
     * `:mod` / `:channel` — the channel module + pid (must expose `monitor/2`,
       `attach/4`, `send_frame/2`)
     * `:router` — the L3 router used to resolve CONNECT targets
     * `:node_call` — the node's base callsign; `:ssid_lo`/`:ssid_hi` — served range
+    * `:neighbors` — `[{port_id, call}]`, the routing neighbours of the ports
     * `:mheard` — MHeard process (optional); `:session_sup` — a DynamicSupervisor
       for sessions; `:link_opts`; `:name`
   """
@@ -54,6 +61,9 @@ defmodule FluxNode.Listener do
        reach: Keyword.get(opts, :reach, %FluxCore.Reach{}),
        router: Keyword.fetch!(opts, :router),
        node_call: opts |> Keyword.fetch!(:node_call) |> up(),
+       # the call of our routing links, SSID and all
+       own: opts |> Keyword.fetch!(:node_call) |> Address.parse(),
+       routing_peers: routing_peers(opts),
        lo: Keyword.get(opts, :ssid_lo, 0),
        hi: Keyword.get(opts, :ssid_hi, 15),
        mheard: Keyword.get(opts, :mheard),
@@ -116,7 +126,8 @@ defmodule FluxNode.Listener do
   defp maybe_accept(%Frame{type: :sabm, dest: dest, src: src} = f, s) do
     remote = Address.to_string(src)
 
-    if for_us?(dest, s) and not Map.has_key?(s.sessions, remote) do
+    if for_us?(dest, s) and not routing_link?(dest, remote, s) and
+         not Map.has_key?(s.sessions, remote) do
       me = self()
 
       spec =
@@ -235,6 +246,15 @@ defmodule FluxNode.Listener do
 
   defp for_us?(%Address{call: call, ssid: ssid}, s),
     do: up(call) == s.node_call and ssid >= s.lo and ssid <= s.hi
+
+  defp routing_link?(dest, remote, s),
+    do: Address.same?(dest, s.own) and MapSet.member?(s.routing_peers, remote)
+
+  # the neighbours configured on the port this listener serves
+  defp routing_peers(opts) do
+    port = Keyword.get(opts, :port_id, 0)
+    for {^port, call} <- Keyword.get(opts, :neighbors, []), into: MapSet.new(), do: key(call)
+  end
 
   defp drop_pid(sessions, pid),
     do: sessions |> Enum.reject(fn {_c, v} -> v.pid == pid end) |> Map.new()

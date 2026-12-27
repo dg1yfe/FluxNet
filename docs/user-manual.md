@@ -1216,7 +1216,13 @@ command shell; leave it out (the default) and you have a plain station. Nothing 
   (`ssid_lo`..`ssid_hi`, default **0..15**). This is how a node and an ordinary terminal can share one
   station: the node picks up connects addressed to a call **within its SSID range**, and connects to
   *other* SSIDs are left for whichever client owns them.
-- **Greets each user** with a banner and a `=>` prompt, then runs a command shell.
+- **Greets each user** with a banner and a `=>` prompt, then runs a command shell. Ten lines in a row
+  that are no command (blank lines included) end the session, so that a machine on the other end
+  cannot keep it going for ever.
+- **Keeps routing links apart from users.** A connect from a configured neighbour, on that neighbour's
+  port, to the node call itself is the routing link: no banner, no prompt. Two FluxNet nodes list each
+  other in `neighbors`, each by the other's exact node call. There is one link between them, whoever
+  connects first; connects that cross become that same link.
 - **Relays connects.** `CONNECT <call>` looks the destination up (§7.3), opens an outbound link with
   the **user's** callsign on the port that reaches it and splices the two connections together until
   either side drops.

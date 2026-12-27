@@ -84,6 +84,8 @@ defmodule FluxNode.RobustnessTest do
     for bad <- ["DB0-X", "N0X-", "N0X-99", "TOOLONGCALL", "N0X!", <<0x84, ?-, 0x81>>] do
       command(user, "F " <> bad, "invalid callsign")
       command(user, "C " <> bad, "invalid callsign")
+      # (a valid command, or the session ends for too many bad lines)
+      command(user, "I", "uptime")
     end
 
     command(user, "F ,", "find what?")
@@ -96,5 +98,47 @@ defmodule FluxNode.RobustnessTest do
     # the public functions take bad text too
     assert Router.resolve(ctx.router, "DB0-X") == :no_route
     assert FluxNode.Listener.search(listener, "DB0-X") == {:invalid, "DB0-X"}
+  end
+
+  test "ten lines in a row that are no command end the session", ctx do
+    {node_ch, far_ch} = medium()
+    start_node(ctx, [node_ch])
+    user = login(far_ch, "N0USR")
+
+    # a command in between starts the count again
+    for _ <- 1..9, do: command(user, "nonsense", "invalid command")
+    command(user, "I", "uptime")
+    for _ <- 1..4, do: command(user, "nonsense", "invalid command")
+    for _ <- 1..3, do: command(user, "", "=> ")
+    command(user, "C N0-X", "invalid callsign")
+    command(user, "F", "find what?")
+    refute_receive {:l2, ^user, {:disconnected, _}}, 200
+
+    command(user, "nonsense", "too many invalid commands")
+    assert_receive {:l2, ^user, {:disconnected, :remote}}, 2_000
+  end
+
+  test "a machine that answers everything cannot keep a session going", ctx do
+    {node_ch, far_ch} = medium()
+    start_node(ctx, [node_ch])
+    echo = station(far_ch, "N0ECHO", "NODE")
+    Link.connect(echo)
+    assert_receive {:l2, ^echo, :connected}, 2_000
+    # the banner, ten answers, the last word
+    assert echo_until_disconnected(echo, 0) <= 12
+  end
+
+  # send every text straight back; how many came before the node hung up
+  defp echo_until_disconnected(link, n) do
+    receive do
+      {:l2, ^link, {:data, text}} when n < 40 ->
+        Link.send_data(link, text)
+        echo_until_disconnected(link, n + 1)
+
+      {:l2, ^link, {:disconnected, _}} ->
+        n
+    after
+      2_000 -> flunk("still connected after #{n} exchanges")
+    end
   end
 end

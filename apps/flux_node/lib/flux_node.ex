@@ -17,6 +17,8 @@ defmodule FluxNode do
     * `:neighbor_port` — `%{neighbour_call => port_id}`: a routed CONNECT is relayed
       out the port its next-hop neighbour is reachable on (cross-port routing).
       A station no route names is reached on the port it was heard on directly.
+    * `:neighbors` — `[{port_id, neighbour_call}]`: connects from these to the node
+      call are routing links, not users (default: from `:neighbor_port`)
     * `:routes` — static routes (`FluxCore.StaticRoute`), ahead of learned ones
     * `:heard` — the station's `FluxCore.PortHeard` (default: one of the node's own)
     * `:router` — the L3 router (resolve CONNECT targets)
@@ -75,6 +77,11 @@ defmodule FluxNode do
           {DynamicSupervisor, name: @session_sup, strategy: :one_for_one}
         ]
 
+    neighbors =
+      Keyword.get_lazy(opts, :neighbors, fn ->
+        for {call, port} <- reach.neighbor_port, do: {port, call}
+      end)
+
     listeners =
       for %{port_id: id, mod: mod, channel: ch} <- channels do
         Supervisor.child_spec(
@@ -86,6 +93,7 @@ defmodule FluxNode do
             port_id: id,
             router: router,
             node_call: node_call,
+            neighbors: neighbors,
             ssid_lo: Keyword.get(opts, :ssid_lo, 0),
             ssid_hi: Keyword.get(opts, :ssid_hi, 15),
             mheard: @mheard,

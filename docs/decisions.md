@@ -409,6 +409,10 @@ Concise records of the choices that shape FluxNet. Each: context, decision, cons
   - **Static routes** (`[[route]]`) are local: never advertised, not used to answer a neighbour's
     search.
   - **FIND** goes to each neighbour on its own port.
+  - **Routing link or user**: a connect from a configured neighbour, on its port, to the node call
+    (SSID included) belongs to the routing link; any other connect to the node's SSIDs is a user. The
+    link is the one link between the two node calls, so connects that cross end up as one (both
+    answer UA). Ten lines in a row that are no command end a user session.
   - **Cross-port digipeating** (`DigipeaterNode.out_port/4`, provisional: FlexNet's rule is not
     confirmed): the next station's port, only if the receiving **and** the sending port digipeat;
     otherwise the receiving port. One port per frame, path unchanged.

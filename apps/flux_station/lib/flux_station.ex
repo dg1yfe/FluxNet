@@ -219,6 +219,7 @@ defmodule FluxStation do
             # a routed CONNECT egresses the next-hop neighbour's port
             channels: channels,
             neighbor_port: neighbor_port(c),
+            neighbors: for(p <- Config.ports(c), nb <- p.neighbors, do: {p.id, nb}),
             routes: c.routes,
             heard: @heard,
             router: @router,
