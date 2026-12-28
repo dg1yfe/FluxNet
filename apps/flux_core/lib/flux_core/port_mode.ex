@@ -14,7 +14,8 @@ defmodule FluxCore.PortMode do
   | `m` | `0x0400` | DAMA master (`FluxChannel.Dama`) |
   | `d` | `0x0080` | full duplex (channel access) |
   | `c` | `0x0002` | KISS with the RMNC CRC |
-  | `p`, `a`, `y` | `0x0004`, `0x0100`, `0x0200` | stored and shown, no effect |
+  | `y` | `0x0200` | accept direct frames on a node input without a port SSID |
+  | `p`, `a` | `0x0004`, `0x0100` | stored and shown, no effect |
   | `t`, `r`, `z` | `0x0020`, `0x0040`, `0x0010` | stored and shown, no effect |
 
   Bits `0x1000`, `0x2000` and `0x4000` are kept but print nothing.
@@ -37,8 +38,9 @@ defmodule FluxCore.PortMode do
     "z" => 0x0010
   }
   @order ~w(x y a s m u c p d t r z)
-  @no_effect ~w(y a p t r z)
+  @no_effect ~w(a p t r z)
 
+  def direct_input, do: @bits["y"]
   def tx_off, do: 0x8000
   def off, do: 0x0001
   def shared, do: 0x0800

@@ -167,12 +167,7 @@ defmodule FluxChannel.AXIP do
   defp dispatch(ax25, s) do
     case FluxChannel.PortMode.decode(ax25) do
       {:ok, f} ->
-        FluxChannel.Monitor.rx(f)
-
-        case Map.get(s.routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
-          nil -> :ok
-          link -> FluxChannel.PortMode.deliver(link, ax25)
-        end
+        FluxChannel.PortMode.dispatch(f, ax25, s.routes)
 
       {:error, _} ->
         :ok

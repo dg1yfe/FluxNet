@@ -17,7 +17,12 @@ defmodule FluxCore.Reach do
   alias FluxCore.L3.Router
   alias FluxCore.{PortHeard, StaticRoute}
 
-  defstruct routes: [], router: nil, neighbor_port: %{}, heard: nil
+  defstruct routes: [],
+            router: nil,
+            neighbor_port: %{},
+            heard: nil,
+            node: nil,
+            neighbor_paths: %{}
 
   @type t :: %__MODULE__{}
   @type hit :: %{

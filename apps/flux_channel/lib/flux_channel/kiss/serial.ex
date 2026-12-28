@@ -168,12 +168,7 @@ defmodule FluxChannel.KISS.Serial do
   defp dispatch(payload, s) do
     case FluxChannel.PortMode.decode(payload) do
       {:ok, f} ->
-        FluxChannel.Monitor.rx(f)
-
-        case Map.get(s.routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
-          nil -> :ok
-          link -> FluxChannel.PortMode.deliver(link, payload)
-        end
+        FluxChannel.PortMode.dispatch(f, payload, s.routes)
 
         if s.tq, do: %{s | tq: TxQueue.on_rx(s.tq, f, sender(s))}, else: s
 

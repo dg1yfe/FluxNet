@@ -98,6 +98,7 @@ defmodule FluxCore.L3.Neighbor do
     :ok =
       Router.add_neighbor(s.router, s.neighbor,
         cost: s.cost,
+        ranges: protocol == Protocol.FlexNet,
         send: fn adv -> push(link, protocol, adv) end
       )
 
@@ -132,7 +133,7 @@ defmodule FluxCore.L3.Neighbor do
   end
 
   def handle_info({:l2, link, {:data, bytes}}, %{link: link} = s) do
-    Router.learn(s.router, s.neighbor, s.protocol.decode_advert(bytes))
+    Router.learn(s.router, s.neighbor, decode_routes(s.protocol, bytes))
     {:noreply, s}
   end
 
@@ -155,6 +156,15 @@ defmodule FluxCore.L3.Neighbor do
   end
 
   def handle_info(_msg, s), do: {:noreply, s}
+
+  defp decode_routes(Protocol.FlexNet, bytes) do
+    case Protocol.FlexNet.decode(bytes) do
+      {:routes, routes} -> routes
+      _ -> []
+    end
+  end
+
+  defp decode_routes(protocol, bytes), do: protocol.decode_advert(bytes)
 
   defp push(_link, _protocol, []), do: :ok
   defp push(link, protocol, adv), do: Link.send_data(link, protocol.encode_advert(adv))

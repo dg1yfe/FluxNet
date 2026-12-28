@@ -28,8 +28,8 @@ defmodule FluxNode.Session do
   alias FluxCore.AX25.Address
   alias FluxCore.L2.Link
   alias FluxCore.L3.Router
-  alias FluxCore.Reach
-  alias FluxNode.{Commands, MHeard}
+  alias FluxCore.{NodePath, Reach}
+  alias FluxNode.{Commands, MHeard, Search}
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
 
@@ -62,6 +62,8 @@ defmodule FluxNode.Session do
        invalid?: false,
        dest: nil,
        node_call: node_call,
+       incoming_path: Keyword.get(opts, :incoming_path, []),
+       search_paths: Keyword.get(opts, :search_paths, []),
        remote: remote,
        tx: tx,
        attach: attach,
@@ -92,6 +94,10 @@ defmodule FluxNode.Session do
     {:noreply, s}
   end
 
+  def handle_info({:found, call, via}, %{mode: :command} = s) do
+    {:noreply, reply(s, Commands.find_result({:found, call, via}))}
+  end
+
   def handle_info(_msg, s), do: {:noreply, s}
 
   @impl true
@@ -105,6 +111,7 @@ defmodule FluxNode.Session do
 
   # ---- events from the user link ----------------------------------------------
   defp from_user(:connected, s) do
+    if s.reach.node, do: Search.register(s)
     reply(s, "[FluxNet node #{s.node_call}]  type HELP\r")
     {:noreply, s}
   end
@@ -174,8 +181,12 @@ defmodule FluxNode.Session do
 
   defp dispatch({:find, target}, s) do
     case Commands.find_args(target) do
-      {:ok, call} -> reply(s, Commands.find_result(s.search_fun.(call)))
-      {:error, msg} -> invalid(s, "*** #{msg}\r")
+      {:ok, call} ->
+        result = if s.reach.node, do: Search.find(call, s), else: s.search_fun.(call)
+        if result == :sent, do: reply(s, ""), else: reply(s, Commands.find_result(result))
+
+      {:error, msg} ->
+        invalid(s, "*** #{msg}\r")
     end
   end
 
@@ -203,6 +214,16 @@ defmodule FluxNode.Session do
 
   # Find the port and the digipeaters to `call`. With `via` given by the user,
   # the first of those digipeaters is what has to be found.
+  defp connect(call, digis, %{reach: %Reach{node: node}} = s) when not is_nil(node) do
+    case NodePath.connect(s.reach, s.port_id, s.remote, s.node_call, s.incoming_path, call, digis) do
+      {:ok, port, path} when is_map_key(s.ports, port) ->
+        onward(call, path, port, s)
+
+      _ ->
+        reply(s, "*** can't route to #{call}\r")
+    end
+  end
+
   defp connect(call, digis, s) do
     first = List.first(digis, call)
 
@@ -210,20 +231,22 @@ defmodule FluxNode.Session do
       {:ok, hit} ->
         via = Enum.reject(hit.via ++ digis, &(&1 == s.node_call))
 
+        node = Address.mark_repeated(Address.parse(s.node_call))
+
         if length(via) > 7,
           do: reply(s, "*** too many digipeaters\r"),
-          else: onward(call, via, hit.port, s)
+          else: onward(call, [node | Enum.map(via, &Address.parse/1)], hit.port, s)
 
       :unknown ->
         reply(s, "*** no route to #{first}\r")
     end
   end
 
-  # Onward connect: the source is the user's call (SSID unchanged), the node's
-  # call leads the path, already passed; `via` are the digipeaters still ahead.
-  defp onward(call, via, port_id, s) do
+  # Replies must reach the last passed hop. Its SSID can differ from the
+  # node address the user chose when opening the command session.
+  defp onward(call, path, port_id, s) do
     %{mod: mod, channel: ch} = port = egress_port(s, port_id)
-    node = %{Address.parse(s.node_call) | command: true}
+    node = path |> Enum.take_while(&Address.repeated?/1) |> List.last() |> Address.to_string()
 
     {:ok, out} =
       Link.start_link(
@@ -232,12 +255,17 @@ defmodule FluxNode.Session do
           remote: call,
           owner: self(),
           tx: fn b -> mod.send_frame(ch, b) end,
-          path: [node | Enum.map(via, &Address.parse/1)],
-          own_digi: s.node_call
+          path: path,
+          own_digi: node
         ] ++ port_link_opts(s.link_opts, port)
       )
 
-    case Claims.claim(out, s.remote, call, s.node_call) do
+    claim =
+      if s.reach.node,
+        do: Claims.claim(out, s.remote, call, node, ch, path),
+        else: Claims.claim(out, s.remote, call, node)
+
+    case claim do
       :ok ->
         mod.attach(ch, s.remote, call, out)
         Link.connect(out)

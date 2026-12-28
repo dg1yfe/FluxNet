@@ -33,7 +33,7 @@ defmodule FluxNode.Listener do
   alias FluxCore.L3.Protocol.FlexNet
   alias FluxCore.L3.Router
   alias FluxCore.{PortHeard, Reach}
-  alias FluxNode.{MHeard, Seen, Session}
+  alias FluxNode.{MHeard, Search, Seen, Session}
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
 
@@ -74,6 +74,7 @@ defmodule FluxNode.Listener do
        started_at: System.monotonic_time(:second),
        link_opts: Keyword.get(opts, :link_opts, []),
        search_neighbors: Keyword.get(opts, :search_neighbors, []),
+       search_paths: Keyword.get(opts, :search_paths, []),
        seen_ttl_ms: Keyword.get(opts, :seen_ttl_ms, 30_000),
        seen: Keyword.get_lazy(opts, :seen, &own_seen/0),
        sessions: %{}
@@ -102,9 +103,13 @@ defmodule FluxNode.Listener do
     if s.reach.heard, do: PortHeard.record(s.reach.heard, s.port_id, f)
 
     s =
-      case FlexNet.find_target(f) do
-        {:ok, searched} -> inbound_find(searched, f, s)
-        :error -> maybe_accept(f, s)
+      if s.reach.node do
+        node_frame(f, s)
+      else
+        case FlexNet.find_target(f) do
+          {:ok, searched} -> inbound_find(searched, f, s)
+          :error -> maybe_accept(f, s)
+        end
       end
 
     {:noreply, s}
@@ -140,6 +145,24 @@ defmodule FluxNode.Listener do
   defp next_hop(%{via: []}), do: :local
   defp next_hop(%{via: [digi | _]}), do: digi
 
+  # Transit search requests follow the same path as other UI frames.
+  # Only a poll that has reached this station gets a local response.
+  defp node_frame(f, s) do
+    cond do
+      FluxCore.NodePath.find_reply?(s.reach, f) and not FluxChannel.Claims.claimed?(f, s.channel) ->
+        Search.result(f)
+        s
+
+      f.type == :ui and f.command and f.pf and arrived?(f) and for_us?(f.dest, s) and
+          not Map.has_key?(s.sessions, Address.to_string(f.src)) ->
+        Search.answer(f, s)
+        s
+
+      true ->
+        maybe_accept(f, s)
+    end
+  end
+
   # ---- accept an incoming connect to our SSID range ---------------------------
   defp maybe_accept(%Frame{type: :sabm, dest: dest, src: src} = f, s) do
     remote = Address.to_string(src)
@@ -153,6 +176,8 @@ defmodule FluxNode.Listener do
          node_call: Address.to_string(dest),
          remote: remote,
          sabm: Frame.encode(f),
+         incoming_path: f.digis,
+         search_paths: s.search_paths,
          tx: fn b -> s.mod.send_frame(s.channel, b) end,
          attach: fn link, local, rem -> s.mod.attach(s.channel, local, rem, link) end,
          port_id: s.port_id,
@@ -215,10 +240,8 @@ defmodule FluxNode.Listener do
     end
   end
 
-  # An inbound FlexNet-Search: if we can reach it we are a flood endpoint (no
-  # on-air reply, as in FlexNet — the answer is session text upstream); otherwise
-  # relay it onward. Loop-prevented by the seen list, which also makes a search
-  # heard on several ports go on only once.
+  # Legacy search without port SSIDs. Relay an unknown destination once
+  # even if the request was heard on several ports.
   defp inbound_find(searched, f, s) do
     if Address.valid?(searched) and Seen.new?(s.seen, key(searched), s.seen_ttl_ms) do
       cond do

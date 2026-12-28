@@ -97,7 +97,14 @@ defmodule FluxCore.L3.Router do
     n = norm(id)
     cost = Keyword.get(opts, :cost, 1)
     send_fun = Keyword.get(opts, :send, fn _adv -> :ok end)
-    neighbors = Map.put(s.neighbors, n, %{cost: cost, send: send_fun})
+
+    neighbors =
+      Map.put(s.neighbors, n, %{
+        cost: cost,
+        send: send_fun,
+        ranges: Keyword.get(opts, :ranges, false)
+      })
+
     table = RouteTable.put_neighbor(s.table, n, cost, now_ms())
     {:reply, :ok, %{s | neighbors: neighbors, table: table}}
   end
@@ -160,8 +167,8 @@ defmodule FluxCore.L3.Router do
 
   # ---- internals --------------------------------------------------------------
   defp do_advertise(s) do
-    Enum.each(s.neighbors, fn {id, %{send: send_fun}} ->
-      send_fun.(RouteTable.advertise(s.table, id))
+    Enum.each(s.neighbors, fn {id, %{send: send_fun, ranges: ranges}} ->
+      send_fun.(RouteTable.advertise(s.table, id, ranges))
     end)
 
     s

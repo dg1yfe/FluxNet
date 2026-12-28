@@ -64,6 +64,8 @@ defmodule FluxCore.L2.Link do
     * `:owner` — pid for notifications (default: caller)
     * `:t1` ms (default 3000), `:t3` ms idle keepalive (default 180000),
       `:n2` max tries (default 4)
+    * `:connect_n2`, `:connect_t1` — max tries and T1 during connection setup
+      (defaults to the normal link timers)
     * `:paclen` — max info bytes per I-frame (N1, default 256); longer sends are
       split into several I-frames. `:infinity` sends each payload as one frame.
   """
@@ -90,6 +92,8 @@ defmodule FluxCore.L2.Link do
             t3: @default_t3,
             t1_max: @default_t1_max,
             n2: @default_n2,
+            connect_n2: @default_n2,
+            connect_t1: nil,
             path: [],
             # our own call where it is one of the path's digipeaters
             own_digi: nil,
@@ -201,6 +205,8 @@ defmodule FluxCore.L2.Link do
       t3: Keyword.get(opts, :t3, @default_t3),
       t1_max: Keyword.get(opts, :t1_max, @default_t1_max),
       n2: Keyword.get(opts, :n2, @default_n2),
+      connect_n2: Keyword.get(opts, :connect_n2, Keyword.get(opts, :n2, @default_n2)),
+      connect_t1: Keyword.get(opts, :connect_t1),
       path: parse_path(Keyword.get(opts, :path, [])),
       own_digi: opts[:own_digi] && Address.parse(opts[:own_digi]),
       pid: Keyword.get(opts, :pid, 0xF0),
@@ -242,7 +248,14 @@ defmodule FluxCore.L2.Link do
       |> Enum.reverse()
       |> Enum.map(fn %Address{} = d -> %{d | command: false, last: false} end)
 
-    case own && Enum.find_index(path, &Address.same?(&1, own)) do
+    index =
+      own &&
+        case Enum.find_index(digis, &(not Address.repeated?(&1) and Address.same?(&1, own))) do
+          nil -> Enum.find_index(path, &Address.same?(&1, own))
+          i -> length(path) - 1 - i
+        end
+
+    case index do
       nil ->
         path
 
@@ -256,7 +269,7 @@ defmodule FluxCore.L2.Link do
   def disconnected(:cast, :connect, data) do
     d = reset(data)
     tx(d, Frame.sabm(true))
-    {:next_state, :awaiting_connection, d, [t1_start(d), t3_stop()]}
+    {:next_state, :awaiting_connection, d, [connect_t1_start(d), t3_stop()]}
   end
 
   def disconnected(:cast, {:rx, bytes}, data) do
@@ -321,13 +334,13 @@ defmodule FluxCore.L2.Link do
   end
 
   def awaiting_connection({:timeout, :t1}, :t1, data) do
-    if data.retries + 1 >= data.n2 do
+    if data.retries + 1 >= data.connect_n2 do
       notify(data, {:disconnected, :timeout})
       {:next_state, :disconnected, data, [t1_stop(), t3_stop()]}
     else
       d = %{data | retries: data.retries + 1}
       tx(d, Frame.sabm(true))
-      {:keep_state, d, [t1_start(d)]}
+      {:keep_state, d, [connect_t1_start(d)]}
     end
   end
 
@@ -944,6 +957,11 @@ defmodule FluxCore.L2.Link do
   # ---- timers (named generic timeouts; not auto-cancelled on state change) -----
   defp t1_start(%{dama: {_, _, scale}}), do: {{:timeout, :t1}, FluxCore.Dama.t1_ms(scale), :t1}
   defp t1_start(d), do: {{:timeout, :t1}, rto(d.srtt, d.retries, d.t1_max), :t1}
+
+  defp connect_t1_start(%{connect_t1: n, dama: nil} = d) when is_integer(n),
+    do: t1_start(%{d | srtt: n})
+
+  defp connect_t1_start(d), do: t1_start(d)
   defp t1_stop, do: {{:timeout, :t1}, :cancel}
   defp t3_start(d), do: {{:timeout, :t3}, d.t3, :t3}
   defp t3_stop, do: {{:timeout, :t3}, :cancel}

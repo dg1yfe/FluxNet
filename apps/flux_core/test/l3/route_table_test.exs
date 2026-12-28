@@ -65,4 +65,31 @@ defmodule FluxCore.L3.RouteTableTest do
     t = RouteTable.learn(RouteTable.new(), "BBB", [{"CCC", RouteTable.infinity()}], 1, 0)
     refute RouteTable.best(t, "CCC")
   end
+
+  test "exact destination wins over a range; otherwise select the best containing range" do
+    t =
+      RouteTable.new()
+      |> RouteTable.learn("N0AAA", [{"N0DST-1", 4, 1}], 1, 0)
+      |> RouteTable.learn("N0BBB", [{"N0DST-2", 100}], 1, 0)
+      |> RouteTable.learn("N0CCC", [{"N0DST-3", 5, 0}], 1, 0)
+
+    assert %Route{next_hop: "N0BBB"} = RouteTable.best(t, "N0DST-2")
+    assert %Route{next_hop: "N0CCC"} = RouteTable.best(t, "N0DST-4")
+    assert %Route{next_hop: "N0AAA"} = RouteTable.best(t, "N0DST-1")
+    assert nil == RouteTable.best(t, "N0DST-6")
+    assert nil == RouteTable.best(t, "N0DST")
+  end
+
+  test "range aware advertisements retain both SSIDs and split horizon" do
+    t =
+      RouteTable.new()
+      |> RouteTable.put_local("N0ME", 0)
+      |> RouteTable.learn("N0AAA", [{"N0DST-1", 4, 1}], 1, 0)
+
+    assert Enum.sort(RouteTable.advertise(t, "N0BBB", true)) ==
+             [{"N0DST-1", 4, 2}, {"N0ME", 0, 0}]
+
+    assert RouteTable.advertise(t, "N0AAA", true) == [{"N0ME", 0, 0}]
+    assert Enum.sort(RouteTable.advertise(t, "N0BBB")) == [{"N0DST-1", 2}, {"N0ME", 0}]
+  end
 end

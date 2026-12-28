@@ -58,12 +58,14 @@ defmodule FluxNode do
     ports = Map.new(channels, &{&1.port_id, &1})
     heard = Keyword.get(opts, :heard, @heard)
 
-    reach = %FluxCore.Reach{
-      routes: Keyword.get(opts, :routes, []),
-      router: router,
-      neighbor_port: Keyword.get(opts, :neighbor_port, %{}),
-      heard: heard
-    }
+    reach =
+      opts[:reach] ||
+        %FluxCore.Reach{
+          routes: Keyword.get(opts, :routes, []),
+          router: router,
+          neighbor_port: Keyword.get(opts, :neighbor_port, %{}),
+          heard: heard
+        }
 
     # a station hands in its own port-aware heard list; alone, the node keeps one
     own_heard =
@@ -73,6 +75,7 @@ defmodule FluxNode do
 
     shared =
       own_heard ++
+        if(reach.node, do: [FluxNode.Search], else: []) ++
         [
           {FluxNode.MHeard, Keyword.get(opts, :mheard_opts, []) ++ [name: @mheard]},
           {DynamicSupervisor, name: @session_sup, strategy: :one_for_one},
@@ -103,6 +106,7 @@ defmodule FluxNode do
             seen: @seen,
             link_opts: Keyword.get(opts, :link_opts, []),
             search_neighbors: Keyword.get(opts, :search_neighbors, []),
+            search_paths: Keyword.get(opts, :search_paths, []),
             ports: ports,
             reach: reach,
             name: listener_name(id)

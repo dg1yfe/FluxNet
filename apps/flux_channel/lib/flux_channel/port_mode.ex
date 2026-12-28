@@ -26,6 +26,7 @@ defmodule FluxChannel.PortMode do
   use GenServer
   import Bitwise
   alias FluxCore.L2.Link
+  alias FluxCore.AX25.Address
   alias FluxCore.PortMode, as: M
 
   @table :flux_port_modes
@@ -176,6 +177,23 @@ defmodule FluxChannel.PortMode do
     ArgumentError -> :ok
   end
 
+  @doc "Publish a channel-access queue's pending byte count, including an in-flight frame."
+  def put_queued(bytes) do
+    :ets.insert(@table, {{self(), :queued}, bytes})
+  rescue
+    ArgumentError -> :ok
+  end
+
+  @doc "Can a node forward a new frame or open a through link on this channel?"
+  def forward?(channel) do
+    pid = GenServer.whereis(channel)
+    mode = get(pid)
+
+    is_pid(pid) and Process.alive?(pid) and
+      not M.set?(mode, M.off() ||| M.tx_off()) and
+      :ets.lookup_element(@table, {pid, :queued}, 2, 0) <= 5_000
+  end
+
   @doc "Count one frame sent (`:tx`) or received (`:rx`) on the caller's channel."
   def count(dir) do
     pos = if dir == :tx, do: 2, else: 3
@@ -204,6 +222,23 @@ defmodule FluxChannel.PortMode do
 
   @doc "May the channel (the caller, by default) take received frames?"
   def rx?(channel \\ self()), do: not M.set?(get(channel), M.off())
+
+  @doc "Deliver an incoming frame to its exact joined link or the normal address-pair link."
+  def dispatch(frame, bytes, routes) do
+    consumed = FluxChannel.Claims.deliver_through(self(), frame, bytes)
+    FluxChannel.Monitor.rx(frame, consumed)
+
+    unless consumed do
+      case Map.get(routes, {normalized(frame.dest), normalized(frame.src)}) do
+        nil -> :ok
+        link -> deliver(link, bytes)
+      end
+    end
+
+    :ok
+  end
+
+  defp normalized(addr), do: addr |> Address.to_string() |> String.upcase()
 
   @doc "Hand a received frame to its link, applying `u` and DAMA (see moduledoc)."
   def deliver(link, ax25, channel \\ self()) do
@@ -287,6 +322,7 @@ defmodule FluxChannel.PortMode do
   def handle_info({:DOWN, _, :process, pid, _}, watched) do
     :ets.delete(@table, pid)
     :ets.delete(@table, {pid, :l1})
+    :ets.delete(@table, {pid, :queued})
     :ets.delete(@table, {pid, :frames})
     :ets.delete(@table, {pid, :dama})
     :ets.delete(@table, {pid, :dama_route})

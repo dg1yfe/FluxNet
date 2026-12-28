@@ -666,7 +666,8 @@ port_mode = "su"                # a shared transmitter, and no DAMA master accep
 | `d` | Full duplex (channel access, §5.6). `duplex = true` sets it too. |
 | `c` | KISS with the RMNC CRC. `crc = "rmnc"` sets it too. |
 | `m` | **DAMA master** (below). |
-| `p`, `a`, `y`, `t`, `r`, `z` | Stored and shown; no effect in FluxNet (a warning says so). `p` is shown instead of `d` when both are set. |
+| `y` | In a node using port SSIDs, allow direct user traffic on an input with no SSID. Port permissions still apply. |
+| `p`, `a`, `t`, `r`, `z` | Stored and shown; no effect in FluxNet (a warning says so). `p` is shown instead of `d` when both are set. |
 
 Unknown letters are ignored with a warning.
 
@@ -1084,7 +1085,7 @@ With `digipeat = true` and a callsign set, the daemon starts a standalone digipe
 It watches every heard frame and, whenever your station is the next un-repeated hop in a frame's path,
 marks the "has-been-repeated" bit and re-sends it. Marking that bit is what naturally prevents loops.
 
-**With several ports** (`digipeat = true` in more than one `[[port]]`), a frame can leave on another port
+**Without node port SSIDs**, with several ports (`digipeat = true` in more than one `[[port]]`), a frame can leave on another port
 than the one it came in on. FluxNet looks at the **next station**, which is the next digipeater still to
 be passed, else the destination. The frame changes port only if that station is reached **directly** on
 another port — by a static route without `via`, or because it was heard there — and has **not** been
@@ -1100,10 +1101,59 @@ station has to be heard again.
 Frames that answer one of the node's onward connects (`TARGET > USER via NODE`) belong to that link and
 are not digipeated as well. UI (unproto) frames are never held back.
 
-**With a node** (`[node]`), the same port permissions apply when a connected-mode frame
+**With a node and no port SSIDs** (`[node]`), the same port permissions apply when a connected-mode frame
 names the **node call** as its next digipeater. The SSID must match. Enable digipeating
 on both ports if a neighbour should be able to route a connect through your station.
 UI frames still require the station call. If both calls match, the frame goes out once.
+
+**With node port SSIDs.** Giving any `[[port]]` a `node_ssid` switches the whole
+node to the routing rules below. The value must be an integer in the node's
+`ssid_lo` to `ssid_hi` range. This example connects two local AXUDP peers.
+
+```toml
+mycall = "N0DIG"
+[node]
+call = "N0NODE"
+ssid_lo = 0
+ssid_hi = 2
+search_paths = [["N0NODE-2", "N0HOP"]]
+
+[[port]]
+id = 0
+type = "axudp"
+port = 10090
+peers = ["127.0.0.1:10190"]
+digipeat = true
+node_ssid = 0
+
+[[port]]
+id = 2
+type = "axudp"
+port = 10092
+peers = ["127.0.0.1:10192"]
+digipeat = true
+node_ssid = 2
+```
+
+- Both ports still need `digipeat = true`. An unassigned input accepts only
+  a configured neighbour on that port or a direct sender with mode `y`.
+  The station call, if different, keeps its ordinary digipeater behaviour.
+- Through the node call, UI and connected traffic use a static route, a learned
+  route, a configured neighbour, a numeric port hop (0–15), a directly heard
+  station or finally the addressed SSID, in that order. A numeric hop is removed.
+  A heard station needs a port SSID. An exact heard SSID wins over the latest
+  other SSID. If several ports have the addressed SSID the lowest port ID wins.
+  No usable route means silence. A disabled output never falls back to the input.
+- For example, an unheard destination via `N0NODE-2` on port 0 leaves on port 2
+  via `N0NODE*`. The repeated hop carries the receiving port's SSID so the
+  return path can select port 0. A required routing neighbour is inserted ahead
+  of the next hop. The limit is eight digipeaters.
+- A through SABM starts a separate connection to the target. The caller receives
+  UA after the target accepts, DM on refusal and nothing on timeout. Each caller
+  attempt sends one SABM. Each leg then handles its own acknowledgements.
+- The 300 most recent direct transmitters are saved to `port_heard.json` on
+  orderly shutdown. Entries for removed ports are ignored. If reassigning a
+  port ID to another network, clear that file while the station is stopped.
 
 **Internet and radio ports.** Enabling both lets AXUDP peers cause radio transmissions.
 Leaving digipeating off blocks third-party repeating on that port. The node still accepts
@@ -1283,17 +1333,21 @@ uptime: 0d 3h 12m
 and the node's call is a digipeater that has already been passed: the target sees `USER via NODE*`, and
 answers `TARGET > USER via NODE`. Through a routing neighbour the path is `NODE*, NEIGHBOUR`. Two users
 may connect to the same target; the same callsign can hold only one onward connect to a target at a
-time (`can't connect twice`). Digipeaters the user came through on the way to the node are not part of
-the onward path.
+time (`can't connect twice`). With port SSIDs (§6.3), the onward path keeps earlier
+passed hops unless shortened at a routing station. The node marks its input SSID.
+Without port SSIDs the path starts at the node.
 
-**Where the node looks**, in this order:
+**Without port SSIDs** the node looks in this order.
 
 1. static routes (`[[route]]`),
 2. the routing table (learned from neighbours),
 3. the stations heard, on the port each was last heard on **directly**. A station heard only through a
    digipeater does not count; connect to it with `via`.
 
-Otherwise the answer is `no route to <call>`.
+Otherwise the answer is `no route to <call>`. With port SSIDs, CONNECT uses
+the selection order in §6.3 and reports `can't route` if no port is selected.
+A neighbour can include its upper SSID and path, for example
+`neighbors = [{call = "N0NBR-1", ssid_hi = 3, via = ["N0MID"]}]` on a port.
 
 **Static routes** name the port for a destination, and if needed the digipeaters:
 
@@ -1307,8 +1361,14 @@ port = 2                     # the port's id (0 = the first [[port]])
 They win over learned routes, are shown by `NODES` as `(static)`, and are not advertised to neighbours.
 An invalid entry is skipped with a warning in the log.
 
-**FIND** sends its search to each neighbour on that neighbour's own port. A search from outside that
-is heard on several ports is passed on once.
+**FIND with port SSIDs** checks connected users and the routing table. An entry
+in the heard list alone is insufficient. Configure `[node] search_paths` as a
+list of paths, each starting with an own node SSID followed by any further
+hops. Each path takes one to seven callsigns. With no paths no search is sent.
+The node sends a polled UI with the requesting user marked as passed. A DM
+on the return path can produce a `found via` result for that session. Treat it
+as a hint. The reply does not carry a request ID and can be unsolicited.
+A poll that reaches the node's own address can elicit a DM even with repeating off.
 
 ### 7.4 Current limitations / not yet wired
 
@@ -1328,18 +1388,17 @@ search_neighbors = ["DB0REL-1"]   # FlexNet-Search flood list (default: = neighb
 A `neighbors` or `search_neighbors` entry that is no callsign (say, an SSID other than 0..15) is skipped
 with a warning in the log.
 
-Omit `[node]` for a plain station. `FIND <call>` answers from the static routes, the route table and
+Omit `[node]` for a plain station. Without port SSIDs, `FIND <call>` answers from the static routes, the route table and
 the stations heard, else floods a
 `FlexNet-Search` toward `search_neighbors` (relaying inbound ones it can't satisfy, loop-prevented). A
 few honest caveats remain:
 
 - **No live RF field-test.** The node is covered by unit and loopback/shared-bus tests, but has **not
   been exercised on real RF**.
-- **FIND answer-return is limited by design.** As in FlexNet there is no on-air reply frame — a match
-  is surfaced as session text, so a flooded search across nodes has the same limited answer-return as
-  the original.
-- **Node *command* wire-compatibility is future.** The inter-node *routing* is bit-exact FlexNet; the
-  user-facing command grammar is FluxNet's own (not byte-identical to the original node's prompts).
+- Without port SSIDs a flooded FIND cannot report a remote result.
+- The port-SSID rules and FIND replies have been exercised on local channels.
+  Interoperation with a live FlexNet node and the exact command prompts remain
+  unverified. Automatic neighbour discovery and compressed frames are unsupported.
 
 ---
 

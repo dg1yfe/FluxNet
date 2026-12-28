@@ -6,7 +6,10 @@ defmodule FluxChannel.DigipeaterNode do
   next station if that is known to be another digipeating port (`out_port/4`,
   provisional), else on the same channel. A frame goes out once, on one port.
 
-  With a `:node_call` it does the same for **connected-mode** frames naming that
+  With port SSIDs configured, node traffic uses `FluxCore.NodePath`. A through
+  SABM starts a pair of links. Only enabled ports participate in either role.
+
+  Otherwise with a `:node_call` it does the same for **connected-mode** frames naming that
   call: the path a neighbour node sends a connect over. Both calls require
   digipeating to be enabled on the receiving and transmitting ports.
 
@@ -30,9 +33,9 @@ defmodule FluxChannel.DigipeaterNode do
   Start this process only on ports that have digipeating enabled.
   """
   use GenServer
-  alias FluxChannel.Claims
+  alias FluxChannel.{Claims, Through}
   alias FluxCore.AX25.{Address, Digipeater, Frame}
-  alias FluxCore.{PortHeard, Reach}
+  alias FluxCore.{NodePath, PortHeard, PortMode, Reach}
 
   # the frames of a connection; unproto frames are the digipeater's job only
   @connected_mode [:sabm, :disc, :ua, :dm, :frmr, :i, :rr, :rnr, :rej]
@@ -46,7 +49,13 @@ defmodule FluxChannel.DigipeaterNode do
   def init(opts) do
     mod = Keyword.fetch!(opts, :mod)
     channel = Keyword.fetch!(opts, :channel)
-    :ok = mod.monitor(channel, self())
+    reach = Keyword.get(opts, :reach, %Reach{})
+
+    if reach.node do
+      :ok = FluxChannel.Monitor.subscribe(channel, self(), through: true)
+    else
+      :ok = mod.monitor(channel, self())
+    end
 
     {:ok,
      %{
@@ -56,20 +65,23 @@ defmodule FluxChannel.DigipeaterNode do
        node_call: Keyword.get(opts, :node_call),
        port_id: Keyword.get(opts, :port_id, 0),
        ports: Keyword.get(opts, :ports, %{}),
-       reach: Keyword.get(opts, :reach, %Reach{})
+       reach: reach
      }}
   end
 
   @impl true
   def handle_info({:ax25_monitor, %Frame{} = frame}, s) do
-    if s.reach.heard, do: PortHeard.record(s.reach.heard, s.port_id, frame)
+    # In port-SSID mode the listener records each transmitter once, including
+    # frames that the monitor has already assigned to a joined link.
+    if s.reach.heard && is_nil(s.reach.node),
+      do: PortHeard.record(s.reach.heard, s.port_id, frame)
 
-    with {:repeat, repeated} <- repeat(frame, s),
-         # a frame for one of the node's onward links ends here
-         false <- Claims.claimed?(frame) do
-      port = out_port(repeated, s.port_id, s.ports, s.reach)
-      %{mod: mod, channel: channel} = Map.get(s.ports, port, s)
-      mod.send_frame(channel, Frame.encode(repeated))
+    unless Claims.claimed?(frame, s.channel) do
+      case select(frame, s) do
+        :ignore -> ordinary(frame, s)
+        :drop -> :ok
+        {:ok, id, rewritten} -> forward(frame, rewritten, id, s)
+      end
     end
 
     {:noreply, s}
@@ -77,10 +89,61 @@ defmodule FluxChannel.DigipeaterNode do
 
   def handle_info(_msg, s), do: {:noreply, s}
 
+  defp select(_frame, %{reach: %Reach{node: nil}}), do: :ignore
+
+  defp select(frame, s) do
+    # Mode letters can change while the station is running.
+    mode = FluxChannel.PortMode.get(s.channel)
+    node = s.reach.node
+
+    direct =
+      if PortMode.set?(mode, PortMode.direct_input()),
+        do: MapSet.put(node.direct, s.port_id),
+        else: node.direct
+
+    reach = %{s.reach | node: %{node | direct: direct}}
+
+    if NodePath.find_reply?(reach, frame),
+      do: :drop,
+      else: NodePath.forward(reach, s.port_id, frame)
+  end
+
+  # A port chosen by the node must itself permit repeating. Never use the
+  # ingress as a substitute for a disabled output, even for numeric hops.
+  defp forward(frame, rewritten, id, s) do
+    with {:ok, rx} <- Map.fetch(s.ports, s.port_id),
+         {:ok, tx} <- Map.fetch(s.ports, id),
+         true <- FluxChannel.PortMode.forward?(tx.channel),
+         false <- Claims.through_outgoing?(rewritten, tx.channel) do
+      if frame.type == :sabm do
+        if Through.start(
+             Map.put(rx, :port_id, s.port_id),
+             Map.put(tx, :port_id, id),
+             frame,
+             rewritten
+           ) == :fallback do
+          tx.mod.send_frame(tx.channel, Frame.encode(%{rewritten | info: <<>>}))
+        end
+      else
+        tx.mod.send_frame(tx.channel, Frame.encode(rewritten))
+      end
+    end
+  end
+
+  defp ordinary(frame, s) do
+    with {:repeat, repeated} <- repeat(frame, s) do
+      port = out_port(repeated, s.port_id, s.ports, s.reach)
+      %{mod: mod, channel: channel} = Map.get(s.ports, port, s)
+      mod.send_frame(channel, Frame.encode(repeated))
+    end
+  end
+
   # Try the node call first, then the station call, using the same port map.
   defp repeat(frame, s) do
     with :ignore <- as_node(frame, s), do: as_digipeater(frame, s)
   end
+
+  defp as_node(_frame, %{reach: %Reach{node: node}}) when not is_nil(node), do: :ignore
 
   defp as_node(%Frame{type: type} = f, %{node_call: call})
        when is_binary(call) and type in @connected_mode,

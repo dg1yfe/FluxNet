@@ -63,7 +63,7 @@ defmodule FluxStation do
     for w <- config.route_warnings, do: Logger.warning(w)
 
     children =
-      [{PortHeard, name: @heard, own: heard_exclude(config)}] ++
+      [{PortHeard, heard_opts(config)}] ++
         Enum.flat_map(Config.ports(config), &port_children(&1, config)) ++
         node_specs(config) ++
         flexapi_specs(config) ++
@@ -170,7 +170,7 @@ defmodule FluxStation do
              mycall: mycall,
              node_call: node,
              port_id: id,
-             ports: port_map(Enum.filter(Config.ports(c), &(&1.digipeat == true))),
+             ports: port_map(c),
              reach: reach(c),
              name: digipeater_name(id)
            ]},
@@ -185,9 +185,16 @@ defmodule FluxStation do
   defp digipeater_spec(_port, _config), do: []
 
   # where a cross-port digipeated frame may go
-  defp port_map(ports) do
-    for p <- ports, into: %{} do
-      {p.id, %{mod: transport_mod(p.transport), channel: channel_name(p.id)}}
+  defp port_map(c) do
+    for p <- Config.ports(c), p.digipeat == true, into: %{} do
+      {p.id,
+       %{
+         mod: transport_mod(p.transport),
+         channel: channel_name(p.id),
+         port_id: p.id,
+         paclen: p.paclen,
+         link_opts: link_timing(c)
+       }}
     end
   end
 
@@ -199,17 +206,55 @@ defmodule FluxStation do
       routes: c.routes,
       router: if(c.node, do: @router),
       neighbor_port: neighbor_port(c),
+      neighbor_paths: Enum.reduce(Config.ports(c), %{}, &Map.merge(&2, &1.neighbor_paths)),
+      node: node_ports(c),
       heard: @heard
     }
+  end
+
+  defp node_ports(c) do
+    ports = Config.ports(c)
+
+    if c.node and Code.ensure_loaded?(FluxNode) and Enum.any?(ports, &is_integer(&1.node_ssid)) do
+      %{
+        call: base_call(node_call(c)),
+        lo: c.node_ssid_lo,
+        hi: c.node_ssid_hi,
+        ports: Map.new(ports, &{&1.id, &1.node_ssid}),
+        direct: MapSet.new()
+      }
+    end
   end
 
   # which port each routing neighbour is reachable on
   defp neighbor_port(c),
     do: for(p <- Config.ports(c), nb <- p.neighbors, into: %{}, do: {norm(nb), p.id})
 
+  defp heard_opts(c) do
+    opts = [name: @heard, own: heard_exclude(c)]
+
+    case node_ports(c) do
+      nil ->
+        opts
+
+      node ->
+        opts ++
+          [
+            limit: 300,
+            persist_ports: Map.keys(node.ports),
+            dir: c.data_dir || FluxCore.Store.data_dir()
+          ]
+    end
+  end
+
   # our own transmissions, heard on another port, are no station
   defp heard_exclude(c) do
-    node = if c.node, do: [node_call(c)], else: []
+    node =
+      case node_ports(c) do
+        nil -> if c.node, do: [node_call(c)], else: []
+        %{call: call, lo: lo, hi: hi} -> for n <- lo..hi, do: "#{call}-#{n}"
+      end
+
     own_calls(c) ++ node
   end
 
@@ -230,15 +275,15 @@ defmodule FluxStation do
             FluxNode,
             # a routed CONNECT egresses the next-hop neighbour's port
             channels: channels,
-            neighbor_port: neighbor_port(c),
+            reach: reach(c),
             neighbors: for(p <- Config.ports(c), nb <- p.neighbors, do: {p.id, nb}),
-            routes: c.routes,
             heard: @heard,
             router: @router,
             node_call: node_call,
             ssid_lo: c.node_ssid_lo,
             ssid_hi: c.node_ssid_hi,
             link_opts: link_timing(c),
+            search_paths: c.node_search_paths,
             search_neighbors: search_list(c)
           }
         ]
@@ -257,6 +302,8 @@ defmodule FluxStation do
     for p <- Config.ports(c), nb <- p.neighbors do
       ch_mod = transport_mod(p.transport)
       ch = channel_name(p.id)
+      via = Map.get(p.neighbor_paths, norm(nb), %{via: []}).via
+      opts = if via == [], do: link_timing(c), else: [path: via] ++ link_timing(c)
 
       Supervisor.child_spec(
         {Neighbor,
@@ -267,7 +314,7 @@ defmodule FluxStation do
          cost: :rtt,
          tx: fn b -> ch_mod.send_frame(ch, b) end,
          on_link: fn link -> ch_mod.attach(ch, node_call, nb, link) end,
-         link_opts: link_timing(c)},
+         link_opts: opts},
         id: {:node_neighbor, p.id, nb}
       )
     end

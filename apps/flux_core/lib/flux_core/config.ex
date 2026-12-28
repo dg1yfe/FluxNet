@@ -19,7 +19,9 @@ defmodule FluxCore.Config.Port do
             sixpack_channel: 0,
             txd: 0,
             digipeat: false,
+            node_ssid: nil,
             neighbors: [],
+            neighbor_paths: %{},
             # max info bytes per I-frame on this port (N1)
             paclen: 256,
             # Channel access (FluxChannel.ChannelAccess): FlexNet's duplex port
@@ -119,6 +121,7 @@ defmodule FluxCore.Config do
   import Bitwise, only: [|||: 2]
 
   alias FluxCore.Config.Port
+  alias FluxCore.AX25.Address
 
   defstruct mycall: "N0CALL",
             ports: [],
@@ -145,6 +148,7 @@ defmodule FluxCore.Config do
             node_ssid_hi: 15,
             node_neighbors: [],
             node_search_neighbors: nil,
+            node_search_paths: [],
             flexapi: false,
             flexapi_executable: nil,
             # "legacy" | "nt" (validated by FluxStation; see sidecar/flux_flexapi README)
@@ -181,8 +185,15 @@ defmodule FluxCore.Config do
   @spec load(Path.t()) :: {:ok, t()} | {:error, term()}
   def load(path) do
     case Toml.decode_file(path) do
-      {:ok, map} -> {:ok, from_map(map)}
-      {:error, reason} -> {:error, reason}
+      {:ok, map} ->
+        try do
+          {:ok, from_map(map)}
+        rescue
+          e in ArgumentError -> {:error, Exception.message(e)}
+        end
+
+      {:error, reason} ->
+        {:error, reason}
     end
   end
 
@@ -263,6 +274,7 @@ defmodule FluxCore.Config do
         node_ssid_hi: get(node, "ssid_hi", d.node_ssid_hi),
         node_neighbors: get(node, "neighbors", d.node_neighbors),
         node_search_neighbors: get(node, "search_neighbors", d.node_search_neighbors),
+        node_search_paths: search_paths(Map.get(node, "search_paths", [])),
         flexapi: Map.has_key?(map, "flexapi"),
         flexapi_executable: get(flexapi, "executable", d.flexapi_executable),
         flexapi_profile: get(flexapi, "profile", d.flexapi_profile),
@@ -277,6 +289,15 @@ defmodule FluxCore.Config do
     # transport fields (for CLI merge + single-port consumers like flux_client),
     # and default node_neighbors to the union across ports (search-list default).
     ports = map |> build_ports(base) |> Enum.map(&check_neighbors(&1, Map.has_key?(map, "port")))
+
+    for %{node_ssid: n, id: id} <- ports, not is_nil(n) do
+      unless base.node and base.node_ssid_lo in 0..15 and base.node_ssid_hi in 0..15 and
+               n in 0..15 and base.node_ssid_lo <= n and n <= base.node_ssid_hi do
+        raise ArgumentError,
+              "[[port]] #{id}: node_ssid must be an integer in the [node] SSID range"
+      end
+    end
+
     p0 = hd(ports)
 
     {search, search_warnings} =
@@ -307,10 +328,58 @@ defmodule FluxCore.Config do
     }
   end
 
+  defp search_paths(paths) do
+    unless is_list(paths) and
+             Enum.all?(paths, fn path ->
+               is_list(path) and length(path) in 1..7 and Enum.all?(path, &Address.valid?/1)
+             end),
+           do:
+             raise(
+               ArgumentError,
+               "[node] search_paths must contain paths of one to seven callsigns"
+             )
+
+    Enum.map(paths, fn path -> Enum.map(path, &normalize/1) end)
+  end
+
   defp check_neighbors(%Port{} = p, multi?) do
     where = if multi?, do: "[[port]] #{p.id}: neighbors", else: "[node] neighbors"
-    {calls, warnings} = check_calls(p.neighbors, where)
-    %{p | neighbors: calls, warnings: p.warnings ++ warnings}
+
+    {entries, paths} =
+      if is_list(p.neighbors) do
+        Enum.map_reduce(p.neighbors, %{}, fn
+          %{"call" => call} = entry, acc ->
+            case neighbor_path(entry, p.id) do
+              {:ok, path} -> {call, Map.put(acc, normalize(call), path)}
+              :error -> {entry, acc}
+            end
+
+          other, acc ->
+            {other, acc}
+        end)
+      else
+        {p.neighbors, %{}}
+      end
+
+    {calls, warnings} = check_calls(entries, where)
+    %{p | neighbors: calls, neighbor_paths: paths, warnings: p.warnings ++ warnings}
+  end
+
+  defp neighbor_path(%{"call" => call} = entry, port) do
+    via = Map.get(entry, "via", [])
+    hi = Map.get(entry, "ssid_hi")
+
+    if Address.valid?(call) and is_list(via) and length(via) <= 7 and
+         Enum.all?(via, &Address.valid?/1) and
+         (is_nil(hi) or (hi in 0..15 and hi >= Address.parse(call).ssid)) do
+      {:ok, %{port: port, via: Enum.map(via, &normalize/1), hi: hi}}
+    else
+      :error
+    end
+  end
+
+  defp normalize(call) do
+    call |> Address.parse() |> Address.to_string()
   end
 
   # an entry that is no callsign is skipped with a warning, like in other tables
@@ -398,6 +467,7 @@ defmodule FluxCore.Config do
       sixpack_channel: get(pm, "channel", d.sixpack_channel),
       txd: get(pm, "txd", d.txd),
       digipeat: get(pm, "digipeat", d.digipeat),
+      node_ssid: get(pm, "node_ssid", nil),
       neighbors: get(pm, "neighbors", d.neighbors),
       paclen: parse_paclen(get(pm, "paclen", d.paclen)),
       duplex: get(pm, "duplex", d.duplex) == true,

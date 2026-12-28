@@ -228,6 +228,21 @@ defmodule FluxChannel.ChannelAccessTest do
   end
 
   describe "TxQueue" do
+    test "node forwarding stops above 5000 queued bytes and resumes after eviction or clear" do
+      alias FluxChannel.PortMode
+      q = TxQueue.new([txd: 0], max: 2)
+      q = TxQueue.enqueue(q, :binary.copy("a", 5000))
+      assert PortMode.forward?(self())
+      q = TxQueue.enqueue(q, "b")
+      refute PortMode.forward?(self())
+      q = TxQueue.enqueue(q, "c")
+      assert PortMode.forward?(self())
+      q = TxQueue.enqueue(q, :binary.copy("a", 5000))
+      refute PortMode.forward?(self())
+      TxQueue.clear(q)
+      assert PortMode.forward?(self())
+    end
+
     defp collect(tag) do
       me = self()
 

@@ -452,3 +452,37 @@ repeated hop. Each case starts with no connection between the end stations.
 5. Local sessions and their explicit CONNECT commands remain independent of
    digipeating. Do not repeat replies belonging to an onward link.
 
+## FD-23 — Opting into node port SSIDs
+
+Existing stations keep FD-22 until at least one `[[port]]` has a `node_ssid` in
+the configured node range. Reject invalid assignments at load time. With an
+assignment, the node call uses the following rules. A distinct station call
+continues to use FD-22. These are acceptance cases for local testing.
+They do not establish interoperability on air.
+
+Assume N0NODE serves SSIDs 0 through 3. Ports 0, 1 and 2 have matching SSIDs
+and allow repeating. A star means the hop has been passed.
+
+1. Port 1 hears N0AAA > TEST via N0NODE. Send one copy on port 0 via
+   N0NODE-1*. Via N0NODE-2 use port 2. Via N0NODE-3 stay silent. If port 2
+   forbids repeating, never substitute port 1 for it. Never send a frame
+   from an input that forbids repeating. This also applies to numeric hops.
+2. On port 1, via N0NODE,2,N0DIG send on port 2 via N0NODE-1*,N0DIG.
+   If TEST is heard directly on port 2, prefer that port to addressed SSID
+   0. Prefer the exact SSID to a more recent different SSID of the same call.
+   An explicitly configured static route still wins over learned routes.
+3. For N0RTE routed through N0NBR on port 2, send on 2 via N0NODE-1*,N0NBR.
+   If N0NBR requires N0MID, insert N0MID before N0NBR. Drop paths over eight
+   digipeaters. Do not send a frame from a routed previous station unless it
+   is a neighbour on the receiving port. With no input SSID, allow neighbours
+   and, with mode y, frames direct from the source.
+4. For a SABM from N0AAA to TEST via N0OLD*,N0NODE-2,N0NEW, open a separate
+   link on 2 via N0OLD*,N0NODE-1*,N0NEW. Only after target UA answer on 1 as
+   TEST > N0AAA via N0NEW*,N0NODE-2*,N0OLD. Relay a refusal as DM. On silence
+   abandon the attempt after about four seconds without answering or retrying.
+   Once connected, acknowledge and retry each leg independently. Disconnect
+   the other leg when one closes. UI traffic has no automatic retries.
+5. A user logged into N0NODE-2 via N0OLD* on port 1 sends CONNECT TEST.
+   With no better route send the user's SABM on 2 via N0OLD*,N0NODE-1*.
+   Without a port for SSID 2 or another route, report can't route and send
+   no SABM. CONNECT is independent of permission to repeat third-party frames.

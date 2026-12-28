@@ -19,7 +19,7 @@ defmodule FluxChannel.TxQueue do
   import Bitwise, only: [<<<: 2]
   alias FluxChannel.ChannelAccess, as: CA
 
-  defstruct ca: nil, q: nil, timer: nil, in_flight: nil, max: 64, rand: nil, busy: nil
+  defstruct ca: nil, q: nil, bytes: 0, timer: nil, in_flight: nil, max: 64, rand: nil, busy: nil
 
   @type t :: %__MODULE__{}
   @type send_fun :: (binary() -> :sent | :async)
@@ -33,6 +33,7 @@ defmodule FluxChannel.TxQueue do
     ca = CA.new(ca_opts)
     # DAMA's formulas use the port's scale (FluxChannel.Dama)
     FluxChannel.PortMode.put_scale(ca.scale)
+    FluxChannel.PortMode.put_queued(0)
 
     %__MODULE__{
       ca: ca,
@@ -51,7 +52,18 @@ defmodule FluxChannel.TxQueue do
   @spec enqueue(t(), binary()) :: t()
   def enqueue(tq, frame) do
     q = :queue.in(frame, tq.q)
-    %{tq | q: if(:queue.len(q) > tq.max, do: :queue.drop(q), else: q)}
+
+    if :queue.len(q) > tq.max do
+      {{:value, old}, q} = :queue.out(q)
+      set_bytes(%{tq | q: q}, tq.bytes + byte_size(frame) - byte_size(old))
+    else
+      set_bytes(%{tq | q: q}, tq.bytes + byte_size(frame))
+    end
+  end
+
+  defp set_bytes(tq, bytes) do
+    FluxChannel.PortMode.put_queued(bytes)
+    %{tq | bytes: bytes}
   end
 
   @doc "Handle a received frame without trying to send."
@@ -117,7 +129,10 @@ defmodule FluxChannel.TxQueue do
 
   @doc "The in-flight frame went out (async transports)."
   @spec done(t(), send_fun()) :: t()
-  def done(tq, send), do: drain(%{tq | in_flight: nil}, send)
+  def done(tq, send) do
+    remaining = tq.bytes - byte_size(tq.in_flight || <<>>)
+    drain(set_bytes(%{tq | in_flight: nil}, remaining), send)
+  end
 
   @doc """
   The in-flight frame did not go out: put it back at the head and look again
@@ -131,7 +146,7 @@ defmodule FluxChannel.TxQueue do
 
   @doc "Drop everything (the device went away)."
   @spec clear(t()) :: t()
-  def clear(tq), do: %{tq | q: :queue.new(), in_flight: nil}
+  def clear(tq), do: set_bytes(%{tq | q: :queue.new(), in_flight: nil}, 0)
 
   @spec drain(t(), send_fun()) :: t()
   def drain(%{in_flight: f} = tq, _send) when f != nil, do: tq
@@ -148,7 +163,7 @@ defmodule FluxChannel.TxQueue do
             tq = %{tq | ca: CA.sent(ca, byte_size(frame)), q: :queue.drop(tq.q)}
 
             case send.(frame) do
-              :sent -> drain(tq, send)
+              :sent -> drain(set_bytes(tq, tq.bytes - byte_size(frame)), send)
               :async -> %{tq | in_flight: frame}
             end
 

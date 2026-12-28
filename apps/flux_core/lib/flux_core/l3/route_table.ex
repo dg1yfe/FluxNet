@@ -48,36 +48,73 @@ defmodule FluxCore.L3.RouteTable do
   reach `neighbor`. Each route is considered at `link_cost + adv_cost`. A `dest`
   that is no callsign is ignored.
   """
-  @spec learn(t(), String.t(), [{String.t(), non_neg_integer()}], non_neg_integer(), integer()) ::
-          t()
+  @spec learn(
+          t(),
+          String.t(),
+          [{String.t(), non_neg_integer()} | {String.t(), 0..15, non_neg_integer()}],
+          non_neg_integer(),
+          integer()
+        ) :: t()
   def learn(table, neighbor, advertised, link_cost, now) do
     n = norm(neighbor)
 
-    Enum.reduce(advertised, table, fn {dest, adv_cost}, acc ->
+    Enum.reduce(advertised, table, fn entry, acc ->
+      {dest, max_ssid, adv_cost} = advert_entry(entry)
       cost = link_cost + adv_cost
 
       if cost >= @infinity or not Address.valid?(dest) do
         acc
       else
-        accept(acc, %Route{dest: norm(dest), next_hop: n, cost: cost, updated_at: now})
+        accept(acc, %Route{
+          dest: norm(dest),
+          max_ssid: max_ssid,
+          next_hop: n,
+          cost: cost,
+          updated_at: now
+        })
       end
     end)
   end
 
+  defp advert_entry({dest, max_ssid, cost}), do: {dest, max_ssid, cost}
+  defp advert_entry({dest, cost}), do: {dest, nil, cost}
+
   @doc "The best route to `dest`, or `nil` (also if `dest` is no callsign)."
   @spec best(t(), String.t()) :: Route.t() | nil
-  def best(table, dest), do: if(Address.valid?(dest), do: Map.get(table, norm(dest)))
+  def best(table, dest) do
+    if Address.valid?(dest) do
+      Map.get(table, norm(dest)) || best_range(table, Address.parse(dest))
+    end
+  end
+
+  defp best_range(table, address) do
+    table
+    |> Map.values()
+    |> Enum.filter(fn route ->
+      low = Address.parse(route.dest)
+
+      is_integer(route.max_ssid) and low.call == address.call and address.ssid >= low.ssid and
+        address.ssid <= route.max_ssid
+    end)
+    |> Enum.min_by(&{&1.cost, &1.dest}, fn -> nil end)
+  end
 
   @doc """
   The advertisement to send to neighbour `to`, as `{dest, cost}` — with
   **split-horizon**: routes learned *via* `to` are omitted (we never tell a
   neighbour about routes we learned from it).
   """
-  @spec advertise(t(), String.t()) :: [{String.t(), non_neg_integer()}]
-  def advertise(table, to) do
+  @spec advertise(t(), String.t(), boolean()) :: [
+          {String.t(), non_neg_integer()} | {String.t(), 0..15, non_neg_integer()}
+        ]
+  def advertise(table, to, ranges? \\ false) do
     t = norm(to)
 
-    for {_dest, %Route{} = r} <- table, r.next_hop != t, do: {r.dest, r.cost}
+    for {_dest, %Route{} = r} <- table, r.next_hop != t do
+      if ranges?,
+        do: {r.dest, r.max_ssid || Address.parse(r.dest).ssid, r.cost},
+        else: {r.dest, r.cost}
+    end
   end
 
   @doc "Drop learned routes older than `ttl` ms (locals never age out)."

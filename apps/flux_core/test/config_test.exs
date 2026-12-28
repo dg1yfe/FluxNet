@@ -30,6 +30,36 @@ defmodule FluxCore.ConfigTest do
       assert Enum.any?(single.route_warnings, &(&1 =~ "N0X-Y"))
     end
 
+    test "port SSIDs are optional integers in the served range" do
+      config = %{"node" => %{"ssid_lo" => 1, "ssid_hi" => 3}}
+
+      for bad <- [0, 4, "2", true] do
+        assert_raise ArgumentError, ~r/node_ssid/, fn ->
+          Config.from_map(Map.put(config, "port", [%{"node_ssid" => bad}]))
+        end
+      end
+
+      c = Config.from_map(Map.put(config, "port", [%{"node_ssid" => 1}, %{}]))
+      assert [1, nil] == Enum.map(c.ports, & &1.node_ssid)
+      refute hd(c.ports).digipeat
+    end
+
+    test "TOML neighbour tables keep the link path and range, rejecting bad paths" do
+      {:ok, map} =
+        Toml.decode("""
+        [node]
+        call = "N0NODE"
+        [[port]]
+        node_ssid = 0
+        neighbors = [{call = "N0NBR-1", ssid_hi = 3, via = ["n0mid"]}, {call = "N0BAD", via = ["x-16"]}]
+        """)
+
+      assert [p] = Config.from_map(map).ports
+      assert p.neighbors == ["N0NBR-1"]
+      assert p.neighbor_paths == %{"N0NBR-1" => %{port: 0, hi: 3, via: ["N0MID"]}}
+      assert [_] = p.warnings
+    end
+
     test "fills defaults from a partial map" do
       c = Config.from_map(%{"mycall" => "N0CALL-1"})
       assert c.mycall == "N0CALL-1"

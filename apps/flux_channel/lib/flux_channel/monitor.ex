@@ -36,10 +36,11 @@ defmodule FluxChannel.Monitor do
   isn't running.
   """
   @spec subscribe(GenServer.server(), pid()) :: :ok | {:error, :no_channel}
-  def subscribe(channel, pid \\ self()) do
+  def subscribe(channel, pid \\ self(), opts \\ []) do
     case whereis(channel) do
       chan when is_pid(chan) ->
-        {:ok, _} = Registry.register(@registry, chan, pid)
+        value = if opts[:through], do: {pid, :through}, else: pid
+        {:ok, _} = Registry.register(@registry, chan, value)
         :ok
 
       _ ->
@@ -60,11 +61,20 @@ defmodule FluxChannel.Monitor do
 
   @doc "Fan a received (already-decoded) frame out to this channel's subscribers."
   @spec rx(Frame.t()) :: :ok
-  def rx(%Frame{} = frame) do
+  def rx(%Frame{} = frame, through_claimed? \\ false) do
     FluxChannel.PortMode.count(:rx)
 
     Registry.dispatch(@registry, self(), fn subs ->
-      Enum.each(subs, fn {_owner, pid} -> send(pid, {:ax25_monitor, frame}) end)
+      Enum.each(subs, fn
+        {_owner, {pid, :through}} when through_claimed? ->
+          send(pid, {:ax25_monitor_claimed, frame})
+
+        {_owner, {pid, :through}} ->
+          send(pid, {:ax25_monitor, frame})
+
+        {_owner, pid} ->
+          send(pid, {:ax25_monitor, frame})
+      end)
     end)
   end
 
@@ -83,7 +93,10 @@ defmodule FluxChannel.Monitor do
       subs ->
         case Frame.decode(ax25) do
           {:ok, frame} ->
-            Enum.each(subs, fn {_owner, pid} -> send(pid, {:ax25_monitor_tx, frame}) end)
+            Enum.each(subs, fn
+              {_owner, {pid, :through}} -> send(pid, {:ax25_monitor_tx, frame})
+              {_owner, pid} -> send(pid, {:ax25_monitor_tx, frame})
+            end)
 
           {:error, _} ->
             :ok

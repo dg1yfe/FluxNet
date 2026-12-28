@@ -51,12 +51,187 @@ defmodule FluxStation.NodeDigiE2ETest do
           end
       })
 
+    boot(config, far)
+  end
+
+  defp boot(config, far) do
     start_supervised!(%{id: FluxStation, start: {FluxStation, :start_link, [config]}})
 
     for {ch, id} <- Enum.with_index(far) do
       station = Process.whereis(FluxStation.channel_name(id))
       :ok = AXUDP.add_peer(ch, ~c"127.0.0.1", AXUDP.port(station))
     end
+  end
+
+  defp port_station(far, opts \\ []) do
+    ssids = Keyword.get(opts, :ssids, [0, 1, 2])
+    disabled = Keyword.get(opts, :disabled, [])
+
+    ports =
+      for {ch, id} <- Enum.with_index(far) do
+        port = %{
+          "type" => "axudp",
+          "port" => 0,
+          "digipeat" => id not in disabled,
+          "peers" => ["127.0.0.1:#{AXUDP.port(ch)}"]
+        }
+
+        if ssid = Enum.at(ssids, id), do: Map.put(port, "node_ssid", ssid), else: port
+      end
+
+    config =
+      Config.from_map(%{
+        "mycall" => "N0NODE",
+        "node" => %{
+          "call" => "N0NODE",
+          "ssid_hi" => 3,
+          "search_paths" => Keyword.get(opts, :search_paths, [])
+        },
+        "port" => ports
+      })
+
+    boot(config, far)
+  end
+
+  defp inject(far, id, f, dest, src, path) do
+    AXUDP.send_frame(Enum.at(far, id), Frame.encode(frame(f, dest, src, path)))
+  end
+
+  test "node SSIDs select one output and rewrite the return hop, even for UI", %{far: far} do
+    port_station(far)
+
+    for {hops, port, tail} <- [
+          {["N0NODE"], 0, []},
+          {["N0NODE-2"], 2, []},
+          {["N0NODE", "2", "N0DIG"], 2, [{"N0DIG", false}]}
+        ] do
+      inject(far, 1, Frame.ui("test"), "TEST", "N0AAA", hops)
+      assert [{^port, %{type: :ui, info: "test"} = f}] = received()
+
+      assert {call(f.src), call(f.dest), path(f)} ==
+               {"N0AAA", "TEST", [{"N0NODE-1", true} | tail]}
+    end
+
+    inject(far, 1, Frame.ui("test"), "TEST", "N0AAA", ["N0NODE-3"])
+    assert received() == []
+  end
+
+  test "an SSID or numeric hop cannot override either port permission", %{far: far} do
+    port_station(far, disabled: [2])
+
+    for {id, hops} <- [{1, ["N0NODE-2"]}, {1, ["N0NODE", "2"]}, {2, ["N0NODE-1"]}] do
+      inject(far, id, Frame.ui("test"), "TEST", "N0AAA", hops)
+      inject(far, id, Frame.sabm(), "TEST", "N0AAA", hops)
+    end
+
+    assert received() == []
+  end
+
+  test "an unassigned input accepts only direct user frames when y is turned on", %{far: far} do
+    port_station(far, ssids: [0, nil, 2])
+    inject(far, 1, Frame.ui("off"), "TEST", "N0AAA", ["N0NODE-2"])
+    assert received() == []
+    FluxChannel.PortMode.put(FluxStation.channel_name(1), elem(FluxCore.PortMode.parse("y"), 0))
+    inject(far, 1, Frame.ui("direct"), "TEST", "N0AAA", ["N0NODE-2"])
+    inject(far, 1, Frame.ui("indirect"), "TEST", "N0AAA", [{"N0DIG", true}, "N0NODE-2"])
+    assert [{2, %{info: "direct"} = out}] = received()
+    assert path(out) == [{"N0NODE", true}]
+  end
+
+  test "onward command keeps earlier hops, uses the input SSID and accepts the return link", %{
+    far: far
+  } do
+    port_station(far, disabled: [0, 1, 2])
+    target = station(Enum.at(far, 2), "N0END", "N0CMD", [])
+    incoming = [{"N0OLD", true}]
+    inject(far, 1, Frame.sabm(), "N0NODE-2", "N0CMD", incoming)
+    assert_receive {:on, 1, %{type: :i, info: banner}}, 1500
+    assert banner =~ "FluxNet node"
+    inject(far, 1, Frame.info(0, 1, "CONNECT N0END\r"), "N0NODE-2", "N0CMD", incoming)
+    assert_receive {:on, 2, %{type: :sabm} = out}, 1500
+
+    assert {call(out.src), call(out.dest), path(out)} ==
+             {"N0CMD", "N0END", [{"N0OLD", true}, {"N0NODE-1", true}]}
+
+    assert_receive {:l2, ^target, :connected}, 1500
+    assert_receive {:on, 1, %{type: :i, info: "*** trying" <> _}}, 1500
+    inject(far, 1, Frame.rr(2, false, false), "N0NODE-2", "N0CMD", incoming)
+    assert_receive {:on, 1, %{type: :i, info: "*** connected to N0END" <> _}}, 1500
+    Link.disconnect(target)
+  end
+
+  test "a through connect waits for target UA and reverses the original path to the caller", %{
+    far: far
+  } do
+    port_station(far)
+    incoming = [{"N0OLD", true}, "N0NODE-2", "N0NEW"]
+    inject(far, 1, Frame.sabm(), "N0END", "N0SRC", incoming)
+    assert [{2, %{type: :sabm} = out}] = received()
+
+    assert {call(out.src), call(out.dest), path(out)} ==
+             {"N0SRC", "N0END", [{"N0OLD", true}, {"N0NODE-1", true}, {"N0NEW", false}]}
+
+    inject(far, 2, Frame.ua(), "N0SRC", "N0END", [{"N0NEW", true}, "N0NODE-1", "N0OLD"])
+    assert [{1, %{type: :ua} = reply}] = received()
+
+    assert {call(reply.src), call(reply.dest), path(reply)} ==
+             {"N0END", "N0SRC", [{"N0NEW", true}, {"N0NODE-2", true}, {"N0OLD", false}]}
+
+    inject(far, 1, Frame.disc(), "N0END", "N0SRC", incoming)
+    assert_receive {:on, 2, %{type: :disc}}, 1500
+  end
+
+  test "FIND polls the configured path and a returning DM reaches only its session", %{far: far} do
+    port_station(far, search_paths: [["N0NODE-2", "N0HOP"]])
+    user = station(Enum.at(far, 1), "N0USR", "N0NODE-2", [])
+    Link.connect(user)
+    await_data(user, "FluxNet node")
+    announce(far, 2, "N0DST")
+    Link.send_data(user, "F N0DST\r")
+
+    assert_receive {:on, 2,
+                    %{type: :ui, pf: true, command: true, pid: 0xF0, info: "FlexNet-Search"} =
+                      poll},
+                   1500
+
+    assert {call(poll.src), call(poll.dest), path(poll)} ==
+             {"N0NODE-2", "N0DST", [{"N0USR", true}, {"N0NODE", true}, {"N0HOP", false}]}
+
+    back = [{"N0HOP", true}, "N0NODE", "N0USR"]
+    inject(far, 2, Frame.dm(), "N0NODE-1", "N0BAD", back)
+    inject(far, 2, Frame.dm(), "N0NODE-2", "N0DST", back)
+    await_data(user, "N0DST found via N0HOP")
+    frames = received()
+    refute Enum.any?(frames, fn {_, f} -> f.type == :dm or f.info =~ "N0BAD" end)
+    Link.disconnect(user)
+  end
+
+  test "only an arrived polled UI receives a DM with all return hops clear", %{far: far} do
+    port_station(far)
+    passed = [{"N0USR", true}, {"N0HOP", true}]
+    ui = Frame.ui("poll")
+    inject(far, 2, ui, "N0NODE-1", "N0ASK", passed)
+    inject(far, 2, %{ui | pf: true}, "N0NODE-1", "N0ASK", ["N0HOP"])
+    inject(far, 2, %{ui | pf: true}, "N0NODE-1", "N0ASK", passed)
+    assert [{2, %{type: :dm, command: false, pf: true} = dm}] = received()
+
+    assert {call(dm.src), call(dm.dest), path(dm)} ==
+             {"N0NODE-1", "N0ASK", [{"N0HOP", false}, {"N0USR", false}]}
+  end
+
+  test "an inactive output cannot reserve a through connection", %{far: far} do
+    port_station(far)
+    ch = FluxStation.channel_name(2)
+
+    for mode <- [FluxCore.PortMode.off(), FluxCore.PortMode.tx_off()] do
+      FluxChannel.PortMode.put(ch, mode)
+      inject(far, 1, Frame.sabm(), "N0QUI", "N0OFF", ["N0NODE-2"])
+      assert received() == []
+    end
+
+    FluxChannel.PortMode.put(ch, 0)
+    inject(far, 1, Frame.sabm(), "N0QUI", "N0OFF", ["N0NODE-2"])
+    assert [{2, %{type: :sabm}}] = received()
   end
 
   defp forwarder(id) do

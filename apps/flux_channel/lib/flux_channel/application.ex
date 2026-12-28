@@ -14,7 +14,8 @@ defmodule FluxChannel.Application do
       FluxChannel.PortMode,
       FluxChannel.Turns,
       # The node's onward connections (our call as a passed digipeater).
-      FluxChannel.Claims
+      FluxChannel.Claims,
+      {DynamicSupervisor, name: FluxChannel.Through.Supervisor, strategy: :one_for_one}
     ]
 
     Supervisor.start_link(children, strategy: :one_for_one, name: FluxChannel.Supervisor)

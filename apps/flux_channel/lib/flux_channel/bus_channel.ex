@@ -57,12 +57,7 @@ defmodule FluxChannel.BusChannel do
   def handle_cast({:rx, bytes}, s) do
     case FluxChannel.PortMode.decode(bytes) do
       {:ok, f} ->
-        FluxChannel.Monitor.rx(f)
-
-        case Map.get(s.routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
-          nil -> :ok
-          link -> FluxChannel.PortMode.deliver(link, bytes)
-        end
+        FluxChannel.PortMode.dispatch(f, bytes, s.routes)
 
       {:error, _} ->
         :ok

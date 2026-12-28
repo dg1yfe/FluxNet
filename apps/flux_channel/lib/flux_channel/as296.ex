@@ -382,12 +382,7 @@ defmodule FluxChannel.AS296 do
   defp dispatch(payload, s) do
     case FluxChannel.PortMode.decode(payload) do
       {:ok, f} ->
-        FluxChannel.Monitor.rx(f)
-
-        case Map.get(s.routes, key(Address.to_string(f.dest), Address.to_string(f.src))) do
-          nil -> :ok
-          link -> FluxChannel.PortMode.deliver(link, payload)
-        end
+        FluxChannel.PortMode.dispatch(f, payload, s.routes)
 
         %{s | tq: TxQueue.heard(s.tq, f)}
 

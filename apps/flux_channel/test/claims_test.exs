@@ -41,6 +41,33 @@ defmodule FluxChannel.ClaimsTest do
     refute Claims.originated?(Frame.encode(frame(c.target, c.user, [])))
   end
 
+  test "an exact onward claim reserves its channel and both paths", c do
+    path = [digi("N0PREV", true), digi(c.node, true), digi("N0NEXT", false)]
+    outbound = frame(c.target, c.user, path)
+
+    incoming =
+      frame(c.user, c.target, [digi("N0NEXT", true), digi(c.node, false), digi("N0PREV", false)])
+
+    wrong_path = %{incoming | digis: [digi(c.node, false)]}
+    :ok = Claims.claim(c.link, c.user, c.target, c.node, self(), path)
+
+    assert Claims.claimed?(incoming, self())
+    refute Claims.claimed?(incoming, c.link)
+    refute Claims.claimed?(wrong_path, self())
+    assert Claims.accepts?(c.link, Frame.encode(incoming))
+    refute Claims.accepts?(c.link, Frame.encode(wrong_path))
+    assert Claims.through_outgoing?(outbound, self())
+    refute Claims.through_outgoing?(%{outbound | type: :ui}, self())
+
+    assert {:error, :taken} =
+             Claims.claim_through(self(), [{self(), :target, incoming, outbound}])
+
+    :ok = Claims.release(c.link)
+    refute Claims.through_outgoing?(outbound, self())
+    assert Claims.claimed?(incoming, self())
+    refute Claims.claimed?(wrong_path, self())
+  end
+
   test "refuses a second claim; a released one lingers but no longer blocks", c do
     other = spawn(fn -> Process.sleep(:infinity) end)
     :ok = Claims.claim(c.link, c.user, c.target, c.node)

@@ -18,6 +18,7 @@ defmodule FluxChannel.Claims do
   alias FluxCore.AX25.{Address, Frame}
 
   @table __MODULE__
+  @through_table FluxChannel.ThroughClaims
   @linger_ms 15_000
 
   def start_link(_opts), do: GenServer.start_link(__MODULE__, nil, name: __MODULE__)
@@ -32,7 +33,17 @@ defmodule FluxChannel.Claims do
   """
   @spec claim(pid(), String.t(), String.t(), String.t()) :: :ok | {:error, :taken}
   def claim(link, user, target, node),
-    do: GenServer.call(__MODULE__, {:claim, link, norm(user), norm(target), norm(node)})
+    do: GenServer.call(__MODULE__, {:claim, link, norm(user), norm(target), norm(node), nil})
+
+  @doc "Claim an onward link, also reserving its exact outbound path and channel."
+  def claim(link, user, target, node, channel, path) do
+    frame = %Frame{src: Address.parse(user), dest: Address.parse(target), digis: path}
+    channel = channel_pid(channel)
+    reply_path = Enum.reverse(path) |> Enum.map(&%{&1 | command: not Address.repeated?(&1)})
+    reply = %{frame | src: frame.dest, dest: frame.src, digis: reply_path}
+    paths = {{:tx, channel, signature(frame)}, {:rx, channel, signature(reply)}}
+    GenServer.call(__MODULE__, {:claim, link, norm(user), norm(target), norm(node), paths})
+  end
 
   @doc "The connection is over (see the moduledoc on lingering)."
   @spec release(pid()) :: :ok
@@ -41,14 +52,18 @@ defmodule FluxChannel.Claims do
   @doc "May `link` take this received frame? Always true for unclaimed links."
   @spec accepts?(pid(), binary()) :: boolean()
   def accepts?(link, bytes) do
-    case rows({link, :_, :_, :_, :_}) do
+    case rows({link, :_, :_, :_, :_, :_}) do
       [] ->
         true
 
-      [{_, _, {user, target}, node, _}] ->
+      [{_, _, {user, target}, node, _, paths}] ->
         case Frame.decode(bytes) do
-          {:ok, f} -> addresses(f) == {user, target} and next_digi(f) == node
-          {:error, _} -> false
+          {:ok, f} ->
+            addresses(f) == {user, target} and next_digi(f) == node and
+              reply_matches?(paths, f, nil)
+
+          {:error, _} ->
+            false
         end
     end
   end
@@ -58,13 +73,85 @@ defmodule FluxChannel.Claims do
   is no part of a connection and is digipeated as usual.
   """
   @spec claimed?(Frame.t()) :: boolean()
-  def claimed?(%Frame{type: :ui}), do: false
+  def claimed?(%Frame{} = f), do: onward_claimed?(f, nil)
 
-  def claimed?(%Frame{} = f) do
+  @doc "The same check, including exact incoming claims for joined links on this channel."
+  def claimed?(%Frame{} = f, channel),
+    do: onward_claimed?(f, channel_pid(channel)) or through_claim(:rx, channel, f) != nil
+
+  defp onward_claimed?(%Frame{type: :ui}, _channel), do: false
+
+  defp onward_claimed?(f, channel) do
+    now = now_ms()
+
     case next_digi(f) do
-      nil -> false
-      node -> live?({:_, :_, addresses(f), node, :_})
+      nil ->
+        false
+
+      node ->
+        Enum.any?(rows({:_, :_, addresses(f), node, :_, :_}), fn {_, _, _, _, expires, paths} ->
+          (expires == nil or expires > now) and reply_matches?(paths, f, channel)
+        end)
     end
+  end
+
+  defp reply_matches?(nil, _f, _channel), do: true
+
+  defp reply_matches?({_tx, {:rx, expected_channel, expected}}, f, channel),
+    do: (channel == nil or channel == expected_channel) and signature(f) == expected
+
+  @doc "Whether the proposed repeated frame would use a link already held on this port."
+  def through_outgoing?(%Frame{} = f, channel), do: through_claim(:tx, channel, f) != nil
+
+  @doc "Reserve both sides of a joined link atomically. Each entry supplies its two paths."
+  def claim_through(owner, sides) do
+    entries =
+      Enum.flat_map(sides, fn {channel, side, incoming, outgoing} ->
+        [
+          {{:rx, channel, signature(incoming)}, owner, side},
+          {{:tx, channel, signature(outgoing)}, owner, side}
+        ]
+      end)
+
+    GenServer.call(__MODULE__, {:claim_through, owner, entries})
+  end
+
+  def release_through(owner), do: GenServer.call(__MODULE__, {:release_through, owner})
+
+  @doc "Deliver a frame of a joined connection to its owner; true when consumed."
+  def deliver_through(channel, %Frame{} = f, bytes) do
+    case through_claim(:rx, channel, f) do
+      {link, :onward} ->
+        FluxChannel.PortMode.deliver(link, bytes, channel)
+        true
+
+      {owner, side} ->
+        send(owner, {:through_rx, side, bytes})
+        true
+
+      nil ->
+        false
+    end
+  end
+
+  defp through_claim(_direction, _channel, %Frame{type: :ui}), do: nil
+
+  defp through_claim(direction, channel, f) do
+    channel = channel_pid(channel)
+
+    case :ets.lookup(@through_table, {direction, channel, signature(f)}) do
+      [{_, owner, side}] -> if Process.alive?(owner), do: {owner, side}
+      [] -> nil
+    end
+  rescue
+    ArgumentError -> nil
+  end
+
+  defp channel_pid(channel) when is_pid(channel), do: channel
+  defp channel_pid(channel), do: GenServer.whereis(channel)
+
+  defp signature(f) do
+    {addresses(f), Enum.map(f.digis, &{Address.to_string(&1), Address.repeated?(&1)})}
   end
 
   @doc "Is this frame (on-air bytes) one that a claimed link sends?"
@@ -73,10 +160,19 @@ defmodule FluxChannel.Claims do
     with {:ok, f} <- Frame.decode(bytes),
          %Address{} = d <- f.digis |> Enum.filter(&Address.repeated?/1) |> List.last() do
       {target, user} = addresses(f)
-      live?({:_, :_, {user, target}, Address.to_string(d), :_})
+      live?({:_, :_, {user, target}, Address.to_string(d), :_, :_}) or through_originated?(f)
     else
       _ -> false
     end
+  end
+
+  defp through_originated?(%Frame{type: :ui}), do: false
+
+  defp through_originated?(f) do
+    :ets.match_object(@through_table, {{:tx, :_, signature(f)}, :_, :_})
+    |> Enum.any?(fn {_, owner, _} -> Process.alive?(owner) end)
+  rescue
+    ArgumentError -> false
   end
 
   defp addresses(f), do: {Address.to_string(f.dest), Address.to_string(f.src)}
@@ -90,7 +186,7 @@ defmodule FluxChannel.Claims do
 
   defp live?(pattern) do
     now = now_ms()
-    Enum.any?(rows(pattern), fn {_, _, _, _, expires} -> expires == nil or expires > now end)
+    Enum.any?(rows(pattern), fn {_, _, _, _, expires, _} -> expires == nil or expires > now end)
   end
 
   defp rows(pattern) do
@@ -100,21 +196,22 @@ defmodule FluxChannel.Claims do
   end
 
   # ---- GenServer --------------------------------------------------------------
-  # rows: {link, key, {user, target}, node, expires (nil = active)}
+  # rows: {link, key, {user, target}, node, expires (nil = active), exact paths or nil}
   @impl true
   def init(nil) do
     :ets.new(@table, [:named_table, :protected, read_concurrency: true])
+    :ets.new(@through_table, [:named_table, :protected, read_concurrency: true])
     {:ok, nil}
   end
 
   @impl true
-  def handle_call({:claim, link, user, target, node}, _from, s) do
+  def handle_call({:claim, link, user, target, node, paths}, _from, s) do
     prune()
     key = {Address.parse(node).call, user, target}
 
-    if :ets.match_object(@table, {:_, key, :_, :_, nil}) == [] do
+    if :ets.match_object(@table, {:_, key, :_, :_, nil, :_}) == [] and reserve_onward(link, paths) do
       Process.monitor(link)
-      :ets.insert(@table, {link, key, {user, target}, node, nil})
+      :ets.insert(@table, {link, key, {user, target}, node, nil, paths})
       {:reply, :ok, s}
     else
       {:reply, {:error, :taken}, s}
@@ -123,21 +220,42 @@ defmodule FluxChannel.Claims do
 
   def handle_call({:release, link}, _from, s) do
     expire(link)
+    :ets.match_delete(@through_table, {:_, link, :onward})
+    {:reply, :ok, s}
+  end
+
+  def handle_call({:claim_through, owner, entries}, _from, s) do
+    if :ets.insert_new(@through_table, entries) do
+      Process.monitor(owner)
+      {:reply, :ok, s}
+    else
+      {:reply, {:error, :taken}, s}
+    end
+  end
+
+  def handle_call({:release_through, owner}, _from, s) do
+    :ets.match_delete(@through_table, {:_, owner, :_})
     {:reply, :ok, s}
   end
 
   @impl true
   def handle_info({:DOWN, _, :process, link, _}, s) do
     expire(link)
+    :ets.match_delete(@through_table, {:_, link, :_})
     {:noreply, s}
   end
 
   def handle_info(_msg, s), do: {:noreply, s}
 
+  defp reserve_onward(_link, nil), do: true
+
+  defp reserve_onward(link, {tx, rx}),
+    do: :ets.insert_new(@through_table, [{tx, link, :onward}, {rx, link, :onward}])
+
   defp expire(link) do
     case :ets.lookup(@table, link) do
-      [{^link, key, pair, node, nil}] ->
-        :ets.insert(@table, {link, key, pair, node, now_ms() + @linger_ms})
+      [{^link, key, pair, node, nil, paths}] ->
+        :ets.insert(@table, {link, key, pair, node, now_ms() + @linger_ms, paths})
 
       _ ->
         :ok
@@ -148,7 +266,7 @@ defmodule FluxChannel.Claims do
   defp prune do
     now = now_ms()
 
-    for {link, _, _, _, expires} <- :ets.tab2list(@table),
+    for {link, _, _, _, expires, _} <- :ets.tab2list(@table),
         expires != nil and expires <= now and not Process.alive?(link),
         do: :ets.delete(@table, link)
   end

@@ -1,27 +1,9 @@
 defmodule FluxCore.L3.Protocol.FlexNet do
   @moduledoc """
-  **Bit-exact wire-compatible** encoder/decoder for the legacy FlexNet inter-node
-  routing protocol, so a `FluxCore.L3` router can exchange routes with real FlexNet
-  nodes on the air. Drop-in for `FluxCore.L3.Protocol` (same `encode_advert/1` +
-  `decode_advert/1`), selectable via `FluxCore.L3.Neighbor`'s `:protocol` option.
-
-  This re-expresses the **on-air interoperability format** only (the bytes two
-  nodes must exchange to interoperate) — no proprietary internals (FD-6).
-
-  ## Transport
-  A connected-mode AX.25 QSO per neighbour, I-frames with PID **`0xCE`** (`pid/0`).
-  Each message is line-oriented **ASCII**: a leading command digit, fields, and
-  (mostly) a trailing `CR` (`0x0D`).
-
-  ## Messages
-    * `0` — hello/ident: `"0" <ssid> "  " <flags> CR` (own SSID char, two spaces,
-      capability-flags char)
-    * `1` — single metric for the peer itself: `"1" <decimal cost> CR`
-    * `2` — keepalive / ack: `"2"`
-    * `3` — routing-table dump: `"3"` followed by route entries; a lone `"3-" CR`
-      brackets a full sync
-    * `4` — poll-window advertisement: `"4" <decimal window> <flag char> CR`
-    * `-` `+` `:` `;` — single-char full-sync flow control (`+` = expect full dump)
+  Helpers for the original FluxNet route-list mode, selected on stations
+  without port SSIDs. The simple list codec and legacy control names below
+  represent only part of the neighbour protocol. In a negotiated exchange,
+  type 4 is a cost ceiling and turn controls are suffixes of type 3 frames.
 
   ## Route entry (inside a `3` message)
   Fixed 8-byte head + ASCII-decimal cost + one space separator:
@@ -29,20 +11,13 @@ defmodule FluxCore.L3.Protocol.FlexNet do
       <6-byte callsign, space-padded><0x30|ssid><0x30|maxssid><decimal cost>" "
 
   `maxssid` lets one entry cover an SSID range; when encoding a single route we set
-  `maxssid = ssid`. Cost is an additive metric in **100 ms units** (per hop:
-  `link_base + 1 + downstream_cost`); the receiver applies split-horizon (skip
-  entries for its own callsign) — done by the caller, not this pure codec.
+  `maxssid = ssid`. Route selection and metrics are handled by the router.
 
   ## On-demand search (`FIND`)
-  A `UI` frame (control `0x03`, PID **`0xF0`**, `find_pid/0`) whose **info is the
-  bare 14-byte marker `"FlexNet-Search"`** (`find_marker/0`) — nothing appended.
-  **The searched callsign rides in the AX.25 DEST address**; SRC is the searching
-  node, and the digipeater path is the flood neighbour(s). Build one with
-  `find_frame/3`; recover the searched call from a received frame with
-  `find_target/1` (receivers gate on the first 10 marker bytes, `find?/1`). A hit
-  is answered as connected-mode *text* (`*** <dest> found via <via>`) on the
-  matched session — there is **no on-air reply frame**, so nothing to encode here.
-  (Compatible with the behaviour of FlexNet's `flxnod32.dll` node.)
+  `find_frame/3` builds an unpolled UI with the searched station as destination
+  and the 14 bytes `FlexNet-Search` as information. In port-SSID mode the node
+  sets P, includes the requesting user in the path and processes returning DM
+  frames. A result can then be printed on the user's existing connection.
   """
   import Bitwise
   alias FluxCore.AX25.{Address, Frame}
@@ -170,6 +145,8 @@ defmodule FluxCore.L3.Protocol.FlexNet do
     ssid = Address.parse(dest).ssid
     entry(dest, ssid, cost)
   end
+
+  defp entry_from_route({dest, max_ssid, cost}), do: entry(dest, max_ssid, cost)
 
   # Parse space-separated route entries: 6 call + ssid + maxssid + ASCII cost + " ".
   defp parse_entries(<<call::binary-6, ssidb, maxb, rest::binary>>, acc)
