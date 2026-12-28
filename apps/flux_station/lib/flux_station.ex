@@ -38,7 +38,7 @@ defmodule FluxStation do
   alias FluxCore.Config
   alias FluxCore.Config.Port
   alias FluxCore.{PortHeard, Reach}
-  alias FluxCore.L3.{Neighbor, Protocol, Router}
+  alias FluxCore.L3.{Neighbor, Peer, Protocol, Router}
 
   @router FluxStation.Router
   @heard FluxStation.Heard
@@ -263,13 +263,25 @@ defmodule FluxStation do
 
   defp node_specs(%Config{node: true} = c) do
     if Code.ensure_loaded?(FluxNode) do
-      node_call = node_call(c)
+      node = node_ports(c)
+
+      node_call =
+        if node,
+          do: Address.to_string(%Address{call: node.call, ssid: node.lo}),
+          else: node_call(c)
+
+      router_opts = [locals: [node_call], name: @router]
+
+      router_opts =
+        if node,
+          do: [mode: :connected, own: Map.take(node, [:call, :lo, :hi])] ++ router_opts,
+          else: router_opts
 
       # One channel entry per port for the node's per-port listeners + egress.
       channels = node_channels(c)
 
-      [{Router, locals: [node_call], name: @router}] ++
-        neighbor_specs(c, node_call) ++
+      [{Router, router_opts}] ++
+        neighbor_specs(c, node_call, node) ++
         [
           {
             FluxNode,
@@ -296,9 +308,14 @@ defmodule FluxStation do
     end
   end
 
-  # One permanent inter-node routing link per (port, neighbour): FlexNet wire
-  # format, RTT-derived cost, bound to that port's channel.
-  defp neighbor_specs(%Config{} = c, node_call) do
+  # A port-SSID node negotiates its links. Existing configurations keep
+  # their simple route-list exchange and timing settings.
+  defp neighbor_specs(%Config{} = c, node_call, node) do
+    {mod, protocol} =
+      if node,
+        do: {Peer, [ssid_hi: node.hi]},
+        else: {Neighbor, [protocol: Protocol.FlexNet, cost: :rtt]}
+
     for p <- Config.ports(c), nb <- p.neighbors do
       ch_mod = transport_mod(p.transport)
       ch = channel_name(p.id)
@@ -306,15 +323,17 @@ defmodule FluxStation do
       opts = if via == [], do: link_timing(c), else: [path: via] ++ link_timing(c)
 
       Supervisor.child_spec(
-        {Neighbor,
-         router: @router,
-         local: node_call,
-         neighbor: nb,
-         protocol: Protocol.FlexNet,
-         cost: :rtt,
-         tx: fn b -> ch_mod.send_frame(ch, b) end,
-         on_link: fn link -> ch_mod.attach(ch, node_call, nb, link) end,
-         link_opts: opts},
+        {mod,
+         protocol ++
+           [
+             router: @router,
+             local: node_call,
+             neighbor: nb,
+             port_id: p.id,
+             tx: fn b -> ch_mod.send_frame(ch, b) end,
+             on_link: fn link -> ch_mod.attach(ch, node_call, nb, link) end,
+             link_opts: opts
+           ]},
         id: {:node_neighbor, p.id, nb}
       )
     end

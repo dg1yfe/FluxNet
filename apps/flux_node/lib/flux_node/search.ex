@@ -28,11 +28,11 @@ defmodule FluxNode.Search do
         {:found, call, via}
 
       [] ->
-        case Router.resolve(s.router, call) do
-          {:ok, _} ->
+        case Router.destination?(s.router, call) do
+          true ->
             {:found, call, own(s.reach.node, nil)}
 
-          :no_route ->
+          false ->
             for path <- s.search_paths do
               user = Address.parse(s.remote)
               hops = Enum.map(path, &Address.parse/1)
@@ -44,7 +44,8 @@ defmodule FluxNode.Search do
               }
 
               with {:ok, id, f} <- NodePath.search(s.reach, frame),
-                   {:ok, port} <- Map.fetch(s.ports, id) do
+                   {:ok, port} <- Map.fetch(s.ports, id),
+                   true <- FluxChannel.PortMode.forward?(port.channel) do
                 port.mod.send_frame(port.channel, Frame.encode(f))
               end
             end

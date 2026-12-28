@@ -667,7 +667,8 @@ port_mode = "su"                # a shared transmitter, and no DAMA master accep
 | `c` | KISS with the RMNC CRC. `crc = "rmnc"` sets it too. |
 | `m` | **DAMA master** (below). |
 | `y` | In a node using port SSIDs, allow direct user traffic on an input with no SSID. Port permissions still apply. |
-| `p`, `a`, `t`, `r`, `z` | Stored and shown; no effect in FluxNet (a warning says so). `p` is shown instead of `d` when both are set. |
+| `a` | With node port SSIDs, announce this node and discover routing neighbours. **Can transmit and start connections without a user command.** See §7.4. |
+| `p`, `t`, `r`, `z` | Stored and shown; no effect in FluxNet (a warning says so). `p` is shown instead of `d` when both are set. |
 
 Unknown letters are ignored with a warning.
 
@@ -1304,7 +1305,7 @@ Commands are **prefix-matched** and case-insensitive, exactly as on FlexNet — 
 |---------|--------------|--------------|
 | `CONNECT <call>` | `C <call>` | Connect to another station via the node. |
 | `CONNECT <call> via <digi> [<digi> …]` | `C <call> v <digi>` | The same through digipeaters; the port is that of the first one. |
-| `FIND <call>` | `F <call>` | Locate a station where `CONNECT` would look (§7.3), else flood a `FlexNet-Search` toward the node's search neighbours. |
+| `FIND <call>` | `F <call>` | Check connected users and destinations, then try configured search paths (§7.3). |
 | `NODES` (or `DESTINATIONS`) | `N` | List the static routes and the destinations of the route table. |
 | `USERS` | `U` | List users currently connected to the node. |
 | `MHEARD` | `MH` | List stations the node has heard. |
@@ -1370,7 +1371,24 @@ on the return path can produce a `found via` result for that session. Treat it
 as a hint. The reply does not carry a request ID and can be unsolicited.
 A poll that reaches the node's own address can elicit a DM even with repeating off.
 
-### 7.4 Current limitations / not yet wired
+### 7.4 Neighbour links and automatic discovery
+
+On a node with port SSIDs, each configured neighbour gets an AX.25 link
+from the lowest served SSID. The endpoints exchange PID CE greetings, time
+probes and take turns advertising route changes. A route can cover several
+SSIDs. When a neighbour withdraws a route, the next eligible peer takes over.
+These links operate independently of `digipeat`.
+
+**Mode `a` can put traffic on air automatically.** Set `port_mode = "a"`
+only on ports where you want to discover new neighbours. At a channel timing
+scale of zero the node announces itself to `FLXNET` after about 2.1 seconds
+and every 10.1 seconds thereafter. Slower channels can have longer intervals.
+Hearing a new announcement can cause an immediate reply and an AX.25
+connection. The lower callsign starts the connection. The node reserves
+configured neighbours first and uses up to 20 slots in total for discovery.
+Leave the letter out to keep automatic discovery off.
+
+### 7.5 Legacy configuration and limits
 
 The node **auto-starts from the station config**: add a `[node]` section and the daemon brings up an
 L3 router, one inter-node routing link per `neighbors` entry, and the node personality — all on the
@@ -1381,7 +1399,7 @@ station channel:
 call     = "DB0XYZ"           # base callsign (default: mycall's call part)
 ssid_lo  = 0
 ssid_hi  = 15
-neighbors        = ["DB0REL-1"]   # inter-node routing links (bit-exact FlexNet PID-0xCE, RTT cost)
+neighbors        = ["DB0REL-1"]   # route-list exchange without node port SSIDs
 search_neighbors = ["DB0REL-1"]   # FlexNet-Search flood list (default: = neighbors)
 ```
 
@@ -1398,7 +1416,9 @@ few honest caveats remain:
 - Without port SSIDs a flooded FIND cannot report a remote result.
 - The port-SSID rules and FIND replies have been exercised on local channels.
   Interoperation with a live FlexNet node and the exact command prompts remain
-  unverified. Automatic neighbour discovery and compressed frames are unsupported.
+  unverified. Compressed frames are unsupported, so the node does not offer compression.
+  Congestion, abrupt radio loss and automatic discovery with other implementations
+  still need field tests.
 
 ---
 

@@ -28,7 +28,7 @@ defmodule FluxCore.L3.Router do
   use GenServer
   require Logger
   alias FluxCore.AX25.Address
-  alias FluxCore.L3.{Route, RouteTable}
+  alias FluxCore.L3.{PeerRoutes, Route, RouteTable}
 
   # ---- API ---------------------------------------------------------------------
   def start_link(opts) do
@@ -63,6 +63,35 @@ defmodule FluxCore.L3.Router do
   @doc "All current routes."
   def routes(router), do: GenServer.call(router, :routes)
 
+  @doc "Does the destination table contain this address, even during withdrawal?"
+  def destination?(router, dest), do: GenServer.call(router, {:destination?, dest})
+
+  # Connected routing API. The peer owns link timing and queue/turn state; the
+  # router owns candidates and the per-peer history of offered routes.
+  def peer_register(router, id, port \\ nil),
+    do: GenServer.call(router, {:peer_register, id, port})
+
+  def peer_hello(router, id, hi), do: GenServer.call(router, {:peer_hello, id, hi})
+  def peer_metric(router, id, cost), do: GenServer.call(router, {:peer_metric, id, cost})
+  def peer_reset(router, id), do: GenServer.call(router, {:peer_reset, id})
+  def peer_remove(router, id), do: GenServer.call(router, {:peer_remove, id})
+  def peer_learn(router, id, entries), do: GenServer.call(router, {:peer_learn, id, entries})
+
+  def peer_ceiling(router, id, ceiling, refresh?),
+    do: GenServer.call(router, {:peer_ceiling, id, ceiling, refresh?})
+
+  def peer_pause(router, id, paused?), do: GenServer.call(router, {:peer_pause, id, paused?})
+  def peer_updates(router, id, opts \\ []), do: GenServer.call(router, {:peer_updates, id, opts})
+  def peer_sent(router, id, entries), do: GenServer.call(router, {:peer_sent, id, entries})
+  def peer_scan_done(router), do: GenServer.call(router, :peer_scan_done)
+  def peer_ceiling_offer(router, id), do: GenServer.call(router, {:peer_ceiling_offer, id})
+
+  def peer_ceiling_sent(router, id, ceiling, flag),
+    do: GenServer.call(router, {:peer_ceiling_sent, id, ceiling, flag})
+
+  def peer_port(router, id), do: GenServer.call(router, {:peer_port, id})
+  def peer_address(router, id), do: GenServer.call(router, {:peer_address, id})
+
   @doc "Run one advertisement round now (synchronous)."
   def advertise_now(router), do: GenServer.call(router, :advertise_now)
 
@@ -82,14 +111,35 @@ defmodule FluxCore.L3.Router do
     state = %{
       table: table,
       neighbors: %{},
+      peer_routes:
+        if(Keyword.get(opts, :mode) == :connected,
+          do: PeerRoutes.new(own_range(opts), now_ticks())
+        ),
       ttl: Keyword.get(opts, :ttl, 180_000),
       advertise_ms: Keyword.get(opts, :advertise_ms, 30_000),
       owner: Keyword.get(opts, :owner)
     }
 
-    schedule(:advertise, state.advertise_ms)
-    schedule(:age, state.advertise_ms)
+    if is_nil(state.peer_routes) do
+      schedule(:advertise, state.advertise_ms)
+      schedule(:age, state.advertise_ms)
+    end
+
     {:ok, state}
+  end
+
+  defp own_range(opts) do
+    case {Keyword.get(opts, :own), Keyword.get(opts, :locals, [])} do
+      {%{} = own, _} ->
+        own
+
+      {nil, [call | _]} ->
+        a = Address.parse(call)
+        %{call: a.call, lo: a.ssid, hi: a.ssid}
+
+      _ ->
+        nil
+    end
   end
 
   @impl true
@@ -127,13 +177,78 @@ defmodule FluxCore.L3.Router do
     do: {:reply, :ok, %{s | table: RouteTable.put_local(s.table, dest, now_ms())}}
 
   def handle_call({:resolve, dest}, _from, s) do
-    case RouteTable.best(s.table, dest) do
+    case resolve_route(s, dest) do
       %Route{} = r -> {:reply, {:ok, r}, s}
       nil -> {:reply, :no_route, s}
     end
   end
 
-  def handle_call(:routes, _from, s), do: {:reply, Map.values(s.table), s}
+  def handle_call({:destination?, dest}, _from, s) do
+    present =
+      not is_nil(RouteTable.best(s.table, dest)) or
+        (not is_nil(s.peer_routes) and PeerRoutes.destination?(s.peer_routes, dest))
+
+    {:reply, present, s}
+  end
+
+  def handle_call(:routes, _from, s) do
+    connected = if s.peer_routes, do: PeerRoutes.routes(s.peer_routes), else: []
+    {:reply, Map.values(s.table) ++ connected, s}
+  end
+
+  def handle_call({:peer_register, id, port}, _from, %{peer_routes: %PeerRoutes{} = routes} = s),
+    do: peer_reply(s, PeerRoutes.register(routes, id, port))
+
+  def handle_call({:peer_hello, id, hi}, _from, %{peer_routes: %PeerRoutes{} = routes} = s),
+    do: peer_reply(s, PeerRoutes.hello(routes, id, hi, now_ticks()), routes.local_ceiling)
+
+  def handle_call({:peer_metric, id, cost}, _from, %{peer_routes: %PeerRoutes{} = routes} = s),
+    do: peer_reply(s, PeerRoutes.metric(routes, id, cost, now_ticks()))
+
+  def handle_call({:peer_reset, id}, _from, %{peer_routes: %PeerRoutes{} = routes} = s),
+    do: peer_reply(s, PeerRoutes.reset(routes, id, now_ticks()))
+
+  def handle_call({:peer_remove, id}, _from, %{peer_routes: %PeerRoutes{} = routes} = s),
+    do: peer_reply(s, PeerRoutes.remove(routes, id, now_ticks()))
+
+  def handle_call({:peer_learn, id, entries}, _from, %{peer_routes: %PeerRoutes{} = routes} = s),
+    do: peer_reply(s, PeerRoutes.learn(routes, id, entries, now_ticks()))
+
+  def handle_call(
+        {:peer_ceiling, id, ceiling, refresh?},
+        _from,
+        %{peer_routes: %PeerRoutes{} = routes} = s
+      ),
+      do: peer_reply(s, PeerRoutes.set_ceiling(routes, id, ceiling, refresh?))
+
+  def handle_call({:peer_pause, id, paused?}, _from, %{peer_routes: %PeerRoutes{} = routes} = s),
+    do: peer_reply(s, PeerRoutes.pause(routes, id, paused?))
+
+  def handle_call({:peer_updates, id, opts}, _from, %{peer_routes: %PeerRoutes{} = routes} = s),
+    do: {:reply, PeerRoutes.updates(routes, id, now_ticks(), opts), s}
+
+  def handle_call({:peer_sent, id, entries}, _from, %{peer_routes: %PeerRoutes{} = routes} = s),
+    do: peer_reply(s, PeerRoutes.sent(routes, id, entries, now_ticks()))
+
+  def handle_call(:peer_scan_done, _from, %{peer_routes: %PeerRoutes{} = routes} = s),
+    do: peer_reply(s, PeerRoutes.scan_done(routes, now_ticks()))
+
+  def handle_call({:peer_ceiling_offer, id}, _from, %{peer_routes: %PeerRoutes{} = routes} = s),
+    do: {:reply, PeerRoutes.ceiling_offer(routes, id), s}
+
+  def handle_call(
+        {:peer_ceiling_sent, id, ceiling, flag},
+        _from,
+        %{peer_routes: %PeerRoutes{} = routes} = s
+      ),
+      do: peer_reply(s, PeerRoutes.ceiling_sent(routes, id, ceiling, flag))
+
+  def handle_call({:peer_port, id}, _from, s),
+    do: {:reply, if(s.peer_routes, do: PeerRoutes.peer_port(s.peer_routes, id)), s}
+
+  def handle_call({:peer_address, id}, _from, s),
+    do: {:reply, if(s.peer_routes, do: PeerRoutes.peer_address(s.peer_routes, id)), s}
+
   def handle_call(:advertise_now, _from, s), do: {:reply, :ok, do_advertise(s)}
   def handle_call(:age_now, _from, s), do: {:reply, :ok, do_age(s)}
 
@@ -166,6 +281,15 @@ defmodule FluxCore.L3.Router do
   def handle_info(_msg, s), do: {:noreply, s}
 
   # ---- internals --------------------------------------------------------------
+  defp resolve_route(s, dest) do
+    RouteTable.best(s.table, dest) ||
+      if(s.peer_routes, do: PeerRoutes.resolve(s.peer_routes, dest))
+  end
+
+  defp peer_reply(s, routes, reply \\ :ok), do: {:reply, reply, %{s | peer_routes: routes}}
+
+  defp do_advertise(%{peer_routes: %PeerRoutes{}} = s), do: s
+
   defp do_advertise(s) do
     Enum.each(s.neighbors, fn {id, %{send: send_fun, ranges: ranges}} ->
       send_fun.(RouteTable.advertise(s.table, id, ranges))
@@ -174,9 +298,11 @@ defmodule FluxCore.L3.Router do
     s
   end
 
+  defp do_age(%{peer_routes: %PeerRoutes{}} = s), do: s
   defp do_age(s), do: %{s | table: RouteTable.expire(s.table, s.ttl, now_ms())}
 
   defp schedule(msg, ms), do: Process.send_after(self(), msg, ms)
   defp now_ms, do: System.monotonic_time(:millisecond)
+  defp now_ticks, do: System.monotonic_time(:millisecond) |> Integer.floor_div(100)
   defp norm(call), do: call |> Address.parse() |> Address.to_string()
 end

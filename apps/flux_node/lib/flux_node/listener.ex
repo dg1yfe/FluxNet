@@ -33,7 +33,7 @@ defmodule FluxNode.Listener do
   alias FluxCore.L3.Protocol.FlexNet
   alias FluxCore.L3.Router
   alias FluxCore.{PortHeard, Reach}
-  alias FluxNode.{MHeard, Search, Seen, Session}
+  alias FluxNode.{Discovery, MHeard, Search, Seen, Session}
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
 
@@ -148,6 +148,8 @@ defmodule FluxNode.Listener do
   # Transit search requests follow the same path as other UI frames.
   # Only a poll that has reached this station gets a local response.
   defp node_frame(f, s) do
+    Discovery.receive_announcement(f, s.port_id)
+
     cond do
       FluxCore.NodePath.find_reply?(s.reach, f) and not FluxChannel.Claims.claimed?(f, s.channel) ->
         Search.result(f)
@@ -274,7 +276,10 @@ defmodule FluxNode.Listener do
   defp arrived?(%Frame{digis: digis}), do: Enum.all?(digis, &Address.repeated?/1)
 
   defp routing_link?(dest, remote, s),
-    do: Address.same?(dest, s.own) and MapSet.member?(s.routing_peers, remote)
+    do:
+      Address.same?(dest, s.own) and
+        (MapSet.member?(s.routing_peers, remote) or
+           (not is_nil(s.reach.node) and Discovery.member?(s.port_id, remote)))
 
   # the neighbours configured on the port this listener serves
   defp routing_peers(opts) do

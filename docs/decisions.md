@@ -486,3 +486,40 @@ and allow repeating. A star means the hop has been passed.
    With no better route send the user's SABM on 2 via N0OLD*,N0NODE-1*.
    Without a port for SSID 2 or another route, report can't route and send
    no SABM. CONNECT is independent of permission to repeat third-party frames.
+
+## FD-24 — Connected neighbours and automatic discovery
+
+Use the negotiated neighbour protocol when a station opts into node port SSIDs
+(FD-23). Older configurations keep the simple list exchange. Compression stays
+off. A new node must not offer a capability it cannot receive. The following
+cases describe plain AX.25 with ports 0, 1 and 2, local N0NODE serving 0–3,
+and an unrelated observer on port 0. Check each transfer on the named port.
+
+1. With N0PEER configured on port 2, open from N0NODE on 2. After UA, wait for
+   the peer's PID CE hello. Answer with a hello carrying upper SSID 3. Never
+   send an unsolicited route list on UA. On incoming setup answer UA and
+   send hello first. After negotiation, probe with a 201-byte message
+   beginning with 2, then 199 spaces and CR. The initiating side waits
+   five seconds. Reply to a probe with 1, the mean in 100 ms units and CR.
+2. The lower address can offer changes first. Its partner requests a turn
+   with `3+` and CR. A minus suffix on a type 3 frame grants the turn.
+   Learn a route to N0DST-1 through -3 via N0PEER at cost 20 and a second
+   one at 27 on port 1. Send N0DST-2 via N0PEER on 2. On withdrawal use
+   port 1. Do not send the winning route back to its source.
+3. With mode `a` on port 2 only, at scale zero send a UI from N0NODE to
+   FLXNET with PID CE, no poll, path or information after about 2.1 s and
+   then every 10.1 s. The interval increases with the port timing scale.
+   Ignore announcements on ports 0 and 1.
+4. After the first announcement, hearing a new N0PEER on 2 prompts one
+   immediate announcement on 2 and a SABM from N0NODE. Hearing it again
+   refreshes the entry without a further announcement. With N0AAA instead,
+   wait for that lower address to call. The routing link gets no user banner.
+   A setup without progress loses one of three chances every 60 s.
+
+Two timing choices still need measurements. FluxNet gives a short batch up
+to one second to collect more entries. To relinquish a turn it counts visits
+in whole scans, so the final scan can pass the table size plus ten. When more
+than one advertised range covers an SSID without an exact match, FluxNet
+chooses the cheapest route and breaks ties by destination. The discovery
+responder always uses the lowest local SSID, including before its first
+scheduled announcement. These choices remain provisional.

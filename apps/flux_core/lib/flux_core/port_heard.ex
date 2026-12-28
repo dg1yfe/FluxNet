@@ -25,8 +25,14 @@ defmodule FluxCore.PortHeard do
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
 
   @doc "Note a frame received on port `port_id`."
-  def record(server, port_id, %Frame{} = f),
-    do: GenServer.cast(server, {:record, port_id, transmitter(f)})
+  def record(server, port_id, %Frame{} = f) do
+    remaining = Enum.drop_while(f.digis, &Address.repeated?/1)
+
+    unless Enum.any?(remaining, &Address.repeated?/1),
+      do: GenServer.cast(server, {:record, port_id, transmitter(f)})
+
+    :ok
+  end
 
   @doc "The port `call` (with SSID) was last heard on directly, or `nil`."
   def port_of(server, call), do: GenServer.call(server, {:port_of, norm(call)})

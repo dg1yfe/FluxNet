@@ -42,6 +42,8 @@ defmodule FluxCore.PortHeardTest do
     assert PortHeard.port_of_call(h, "N0DIG-2") == 2
     assert PortHeard.port_of(h, "N0AAA-3") == nil
     assert PortHeard.port_of_call(h, "N0CCC") == nil
+    PortHeard.record(h, 2, frame("N0AAA", [{"N0XXX", false}, {"N0ERR", true}]))
+    assert PortHeard.port_of(h, "N0ERR") == nil
   end
 
   test "persistent node heard list retains exact port and recency, rejects vanished ports and own calls" do

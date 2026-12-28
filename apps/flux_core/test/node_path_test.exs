@@ -257,4 +257,23 @@ defmodule FluxCore.NodePathTest do
     assert {:ok, 0, out} = NodePath.forward(r, 1, frame("N0USR", "N0DST", ["N0NOD"]))
     assert path(out) == [{"N0NOD-1", true}, {"N0DIG", false}]
   end
+
+  test "active discovered peer range has a physical port even without a configured neighbour", %{
+    reach: r
+  } do
+    {:ok, router} = Router.start_link(mode: :connected, own: %{call: "N0NOD", lo: 0, hi: 3})
+    r = %{r | router: router, neighbor_port: %{}}
+    :ok = Router.peer_register(router, "N0NEW-1", 3)
+    Router.peer_hello(router, "N0NEW-1", 3)
+    :ok = Router.peer_metric(router, "N0NEW-1", 4)
+    :ok = Router.peer_learn(router, "N0NEW-1", [{"N0DST", 0, 10}])
+
+    assert {:ok, 3, out} = NodePath.forward(r, 1, frame("N0USR", "N0DST", ["N0NOD"]))
+    assert path(out) == [{"N0NOD-1", true}, {"N0NEW-1", false}]
+    assert {:ok, 3, out} = NodePath.forward(r, 1, frame("N0USR", "N0NEW-2", ["N0NOD"]))
+    assert path(out) == [{"N0NOD-1", true}]
+    assert {:ok, 0, _} = NodePath.forward(r, 3, frame("N0NEW-3", "N0OTH", ["N0NOD"]))
+    :ok = Router.peer_reset(router, "N0NEW-1")
+    assert :drop = NodePath.forward(r, 3, frame("N0NEW-3", "N0OTH", ["N0NOD"]))
+  end
 end

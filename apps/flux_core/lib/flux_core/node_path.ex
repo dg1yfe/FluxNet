@@ -116,7 +116,7 @@ defmodule FluxCore.NodePath do
       nil ->
         assigned = is_integer(Map.get(node.ports, rx_id))
         waived = direct and MapSet.member?(node.direct, rx_id)
-        (assigned or waived) and is_nil(route(reach, transmitter))
+        (assigned or waived) and is_nil(route_entry(reach, transmitter))
 
       _ ->
         true
@@ -296,22 +296,44 @@ defmodule FluxCore.NodePath do
         {call, entry}
 
       :error ->
-        entries
-        |> Enum.filter(fn {key, entry} ->
-          lower = Address.parse(key)
+        configured_range =
+          entries
+          |> Enum.filter(fn {key, entry} ->
+            lower = Address.parse(key)
 
-          lower.call == address.call and is_integer(entry.hi) and address.ssid >= lower.ssid and
-            address.ssid <= entry.hi
-        end)
-        |> Enum.min_by(fn {key, entry} -> {entry.port, key} end, fn -> nil end)
+            lower.call == address.call and is_integer(entry.hi) and address.ssid >= lower.ssid and
+              address.ssid <= entry.hi
+          end)
+          |> Enum.min_by(fn {key, entry} -> {entry.port, key} end, fn -> nil end)
+
+        configured_range || active_neighbor(reach.router, call, entries)
     end
   end
 
-  defp route(%Reach{router: nil}, _address), do: nil
+  defp active_neighbor(nil, _call, _entries), do: nil
+
+  defp active_neighbor(router, call, entries) do
+    with key when is_binary(key) <- Router.peer_address(router, call),
+         port when is_integer(port) <- Router.peer_port(router, key) do
+      {key, Map.get(entries, key, %{port: port, via: [], hi: nil})}
+    else
+      _ -> nil
+    end
+  catch
+    :exit, _ -> nil
+  end
 
   defp route(reach, address) do
+    case route_entry(reach, address) do
+      %{next_hop: :local} -> nil
+      result -> result
+    end
+  end
+
+  defp route_entry(%Reach{router: nil}, _address), do: nil
+
+  defp route_entry(reach, address) do
     case Router.resolve(reach.router, Address.to_string(address)) do
-      {:ok, %{next_hop: :local}} -> nil
       {:ok, result} -> if result.cost < RouteTable.infinity(), do: result
       :no_route -> nil
     end

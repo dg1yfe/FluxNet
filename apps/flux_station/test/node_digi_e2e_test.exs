@@ -73,6 +73,8 @@ defmodule FluxStation.NodeDigiE2ETest do
           "type" => "axudp",
           "port" => 0,
           "digipeat" => id not in disabled,
+          "port_mode" => Map.get(Keyword.get(opts, :modes, %{}), id, ""),
+          "neighbors" => Map.get(Keyword.get(opts, :neighbors, %{}), id, []),
           "peers" => ["127.0.0.1:#{AXUDP.port(ch)}"]
         }
 
@@ -232,6 +234,138 @@ defmodule FluxStation.NodeDigiE2ETest do
     FluxChannel.PortMode.put(ch, 0)
     inject(far, 1, Frame.sabm(), "N0QUI", "N0OFF", ["N0NODE-2"])
     assert [{2, %{type: :sabm}}] = received()
+  end
+
+  test "active neighbour waits for a PID CE hello before sending its own", %{far: far} do
+    port_station(far, neighbors: %{2 => ["N0PEER"]})
+    assert [{2, %{type: :sabm} = request}] = received()
+    assert {call(request.src), call(request.dest), path(request)} == {"N0NODE", "N0PEER", []}
+    inject(far, 2, Frame.ua(), "N0NODE", "N0PEER", [])
+    assert received() == []
+    inject(far, 2, %{Frame.info(0, 0, "02  !\r") | pid: 0xCE}, "N0NODE", "N0PEER", [])
+    assert_receive {:on, 2, %{type: :i, pid: 0xCE, info: "03   \r"}}, 1500
+    refute_receive {:on, _, %{type: :i, info: "3" <> _}}, 250
+  end
+
+  test "mode a announces only on its port and opens a new higher peer once", %{far: far} do
+    port_station(far, modes: %{2 => "a"})
+    assert_receive {:on, 2, %{type: :ui, pf: false, pid: 0xCE, info: ""} = beacon}, 3500
+    assert {call(beacon.src), call(beacon.dest), path(beacon)} == {"N0NODE", "FLXNET", []}
+
+    for id <- [1, 2, 2] do
+      inject(far, id, Frame.ui("", 0xCE), "FLXNET", "N0PEER", [])
+    end
+
+    frames = received()
+    assert [{2, %{type: :ui, pid: 0xCE}}, {2, %{type: :sabm} = request}] = frames
+    assert {call(request.src), call(request.dest)} == {"N0NODE", "N0PEER"}
+  end
+
+  test "a lower discovery peer initiates and receives a routing hello without a prompt", %{
+    far: far
+  } do
+    port_station(far, modes: %{1 => "a"})
+    assert_receive {:on, 1, %{type: :ui, pid: 0xCE}}, 3500
+    inject(far, 1, Frame.ui("", 0xCE), "FLXNET", "N0AAA", [])
+    assert [{1, %{type: :ui, pid: 0xCE}}] = received()
+    inject(far, 1, Frame.sabm(), "N0NODE", "N0AAA", [])
+    assert_receive {:on, 1, %{type: :ua}}, 1500
+    assert_receive {:on, 1, %{type: :i, pid: 0xCE, info: "03   \r"}}, 1500
+    assert FluxNode.users() == []
+    refute_receive {:on, _, %{type: :i, pid: 0xF0}}, 250
+  end
+
+  test "two connected peers advertise an SSID range and a withdrawal moves traffic", %{far: far} do
+    port_station(far, neighbors: %{1 => ["N0AAA"], 2 => ["N0BBB"]})
+
+    for {id, peer, cost} <- [{1, "N0AAA", 27}, {2, "N0BBB", 20}] do
+      assert_receive {:on, ^id, %{type: :sabm}}, 1500
+      inject(far, id, Frame.ua(), "N0NODE", peer, [])
+      inject(far, id, Frame.info(0, 0, "00   \r", false, 0xCE), "N0NODE", peer, [])
+      assert_receive {:on, ^id, %{type: :i, pid: 0xCE, info: "03   \r"}}, 1500
+      inject(far, id, Frame.info(1, 1, "3N0DST 13#{cost} \r", false, 0xCE), "N0NODE", peer, [])
+      wait_for_route(peer, cost)
+    end
+
+    for {id, peer} <- [{2, "N0BBB"}, {1, "N0AAA"}] do
+      if id == 1 do
+        inject(far, 2, Frame.info(2, 1, "3N0DST 130 \r", false, 0xCE), "N0NODE", "N0BBB", [])
+        wait_for_route(peer, 27)
+      end
+
+      inject(far, 0, Frame.ui("route"), "N0DST-2", "N0USR", ["N0NODE"])
+      assert_receive {:on, ^id, %{type: :ui, info: "route"} = out}, 1000
+
+      assert {call(out.src), call(out.dest), path(out)} ==
+               {"N0USR", "N0DST-2", [{"N0NODE", true}, {peer, false}]}
+
+      refute_receive {:on, _, %{type: :ui, info: "route"}}, 100
+    end
+  end
+
+  test "a second router negotiates a turn, advertises a range and carries the resulting traffic",
+       %{far: far} do
+    alias FluxCore.L3.{Peer, Router}
+    port_station(far, neighbors: %{2 => ["N0PEER"]})
+    assert_receive {:on, 2, %{type: :sabm} = sabm}, 1500
+    ch = Enum.at(far, 2)
+
+    router =
+      start_supervised!(
+        {Router, mode: :connected, locals: ["N0PEER"], own: %{call: "N0PEER", lo: 0, hi: 1}}
+      )
+
+    :ok = Router.peer_register(router, "N0UP", 1)
+    _ = Router.peer_hello(router, "N0UP", 0)
+    :ok = Router.peer_metric(router, "N0UP", 3)
+    :ok = Router.peer_learn(router, "N0UP", [{"N0DST-1", 3, 20}])
+
+    peer =
+      start_supervised!(
+        {Peer,
+         local: "N0PEER",
+         neighbor: "N0NODE",
+         passive: true,
+         port_id: 2,
+         router: router,
+         ssid_hi: 1,
+         tx: fn b -> AXUDP.send_frame(ch, b) end,
+         on_link: fn link -> AXUDP.attach(ch, "N0PEER", "N0NODE", link) end}
+      )
+
+    # Replay only the initial SABM captured while setting up the far side.
+    Link.deliver(Peer.link(peer), Frame.encode(sabm))
+    assert_receive {:on, 2, %{type: :i, pid: 0xCE, info: "03   \r"}}, 1500
+    assert_receive {:on, 2, %{type: :i, pid: 0xCE, info: "3-\r"}}, 2500
+
+    assert Enum.any?(1..80, fn _ ->
+             case Router.resolve(FluxStation.router(), "N0DST-2") do
+               {:ok, %{next_hop: "N0PEER", max_ssid: 3}} ->
+                 true
+
+               _ ->
+                 Process.sleep(50)
+                 false
+             end
+           end)
+
+    inject(far, 1, Frame.ui("via peer"), "N0DST-2", "N0USR", ["N0NODE"])
+    assert_receive {:on, 2, %{type: :ui, info: "via peer"} = f}, 1000
+    assert path(f) == [{"N0NODE-1", true}, {"N0PEER", false}]
+    refute_receive {:on, _, %{type: :disc}}, 200
+  end
+
+  defp wait_for_route(peer, cost) do
+    assert Enum.any?(1..100, fn _ ->
+             case FluxCore.L3.Router.resolve(FluxStation.router(), "N0DST-2") do
+               {:ok, %{next_hop: ^peer, cost: ^cost}} ->
+                 true
+
+               _ ->
+                 Process.sleep(10)
+                 false
+             end
+           end)
   end
 
   defp forwarder(id) do

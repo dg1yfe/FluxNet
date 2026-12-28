@@ -73,9 +73,20 @@ defmodule FluxNode do
         do: [{FluxCore.PortHeard, name: @heard, own: [node_call]}],
         else: []
 
+    services =
+      if reach.node do
+        [
+          FluxNode.Search,
+          {FluxNode.Discovery,
+           reach: reach, ports: ports, link_opts: Keyword.get(opts, :link_opts, [])}
+        ]
+      else
+        []
+      end
+
     shared =
       own_heard ++
-        if(reach.node, do: [FluxNode.Search], else: []) ++
+        services ++
         [
           {FluxNode.MHeard, Keyword.get(opts, :mheard_opts, []) ++ [name: @mheard]},
           {DynamicSupervisor, name: @session_sup, strategy: :one_for_one},

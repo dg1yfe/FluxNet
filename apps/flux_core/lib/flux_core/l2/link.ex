@@ -113,6 +113,8 @@ defmodule FluxCore.L2.Link do
             # report {:tx_status, backlog, flags} to the owner (opt-in)
             notify_tx: false,
             notify_reset: false,
+            notify_role: false,
+            accept_incoming: true,
             last_tx: nil,
             # max info bytes per I-frame (N1); :infinity = no segmentation
             paclen: 256,
@@ -140,6 +142,27 @@ defmodule FluxCore.L2.Link do
   """
   def send_data(link, data, pid) when is_binary(data) and pid in 0..255,
     do: :gen_statem.cast(link, {:send, data, pid})
+
+  @doc "Queue an I-frame synchronously; return `:not_connected` if the link is down."
+  def queue_data(link, data, pid) when is_binary(data) and pid in 0..255,
+    do: safe_call(link, {:queue_data, data, pid}, :not_connected)
+
+  @doc "The number of queued and unacknowledged I-frames, or `:not_connected`."
+  def queued(link), do: safe_call(link, :queued, :not_connected)
+
+  @doc "Drop unsent payloads for a PID beginning with the given prefix."
+  def drop_queued(link, pid, prefix) when is_binary(prefix),
+    do: safe_call(link, {:drop_queued, pid, prefix}, :not_connected)
+
+  @doc "Allow or refuse incoming SABMs when the link is disconnected."
+  def accept_incoming(link, enabled) when is_boolean(enabled),
+    do: safe_call(link, {:accept_incoming, enabled}, :not_connected)
+
+  defp safe_call(link, request, fallback) do
+    :gen_statem.call(link, request)
+  catch
+    :exit, _ -> fallback
+  end
 
   def disconnect(link), do: :gen_statem.cast(link, :disconnect)
 
@@ -213,6 +236,7 @@ defmodule FluxCore.L2.Link do
       data_pid: Keyword.get(opts, :data_pid, false),
       notify_tx: Keyword.get(opts, :notify_tx, false),
       notify_reset: Keyword.get(opts, :notify_reset, false),
+      notify_role: Keyword.get(opts, :notify_role, false),
       paclen: Keyword.get(opts, :paclen, 256),
       window: Keyword.get(opts, :window, @window),
       # SRTT starts at the configured T1 and adapts to the measured round trip.
@@ -274,10 +298,14 @@ defmodule FluxCore.L2.Link do
 
   def disconnected(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
+      {:ok, %Frame{type: :sabm} = f} when not data.accept_incoming ->
+        tx(data, Frame.dm(f.pf))
+        {:keep_state, data}
+
       {:ok, %Frame{type: :sabm} = f} ->
         d = %{reset(data) | path: reverse_path(f.digis, data.own_digi)}
         tx(d, Frame.ua(f.pf))
-        notify(d, :connected)
+        notify_connected(d, :incoming)
         {:next_state, :connected, d, [t3_start(d)]}
 
       {:ok, %Frame{type: :disc} = f} ->
@@ -304,6 +332,8 @@ defmodule FluxCore.L2.Link do
   def disconnected({:call, from}, :stats, data),
     do: {:keep_state, data, [{:reply, from, {data.retries, data.srtt}}]}
 
+  def disconnected({:call, from}, request, data), do: common_call(from, request, data)
+
   def disconnected(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
     do: owner_gone(data, false)
 
@@ -314,7 +344,7 @@ defmodule FluxCore.L2.Link do
   def awaiting_connection(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
       {:ok, %Frame{type: :ua}} ->
-        notify(data, :connected)
+        notify_connected(data, :outgoing)
         {:next_state, :connected, data, [t1_stop(), t3_start(data)]}
 
       {:ok, %Frame{type: :dm}} ->
@@ -325,7 +355,7 @@ defmodule FluxCore.L2.Link do
         # SABM collision → accept.
         d = %{reset(data) | path: reverse_path(f.digis, data.own_digi)}
         tx(d, Frame.ua(f.pf))
-        notify(d, :connected)
+        notify_connected(d, :incoming)
         {:next_state, :connected, d, [t1_stop(), t3_start(d)]}
 
       _ ->
@@ -360,6 +390,8 @@ defmodule FluxCore.L2.Link do
 
   def awaiting_connection({:call, from}, :stats, data),
     do: {:keep_state, data, [{:reply, from, {data.retries, data.srtt}}]}
+
+  def awaiting_connection({:call, from}, request, data), do: common_call(from, request, data)
 
   def awaiting_connection(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
     do: owner_gone(data, false)
@@ -437,6 +469,14 @@ defmodule FluxCore.L2.Link do
   def connected({:call, from}, :stats, data),
     do: {:keep_state, data, [{:reply, from, {data.retries, data.srtt}}]}
 
+  def connected({:call, from}, {:queue_data, payload, pid}, data),
+    do: connected(:cast, {:send, payload, pid}, data) |> queue_reply(from)
+
+  def connected({:call, from}, :queued, data),
+    do: {:keep_state, data, [{:reply, from, backlog(data)}]}
+
+  def connected({:call, from}, request, data), do: common_call(from, request, data)
+
   def connected(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
     do: owner_gone(data, true)
 
@@ -500,6 +540,14 @@ defmodule FluxCore.L2.Link do
   def timer_recovery({:call, from}, :stats, data),
     do: {:keep_state, data, [{:reply, from, {data.retries, data.srtt}}]}
 
+  def timer_recovery({:call, from}, {:queue_data, payload, pid}, data),
+    do: timer_recovery(:cast, {:send, payload, pid}, data) |> queue_reply(from)
+
+  def timer_recovery({:call, from}, :queued, data),
+    do: {:keep_state, data, [{:reply, from, backlog(data)}]}
+
+  def timer_recovery({:call, from}, request, data), do: common_call(from, request, data)
+
   def timer_recovery(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
     do: owner_gone(data, true)
 
@@ -547,6 +595,8 @@ defmodule FluxCore.L2.Link do
   def awaiting_release({:call, from}, :stats, data),
     do: {:keep_state, data, [{:reply, from, {data.retries, data.srtt}}]}
 
+  def awaiting_release({:call, from}, request, data), do: common_call(from, request, data)
+
   def awaiting_release(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
     do: owner_gone(data, false)
 
@@ -554,6 +604,32 @@ defmodule FluxCore.L2.Link do
     do: dama_rx(:awaiting_release, bytes, ctx, data)
 
   def awaiting_release(_type, _event, data), do: {:keep_state, data}
+
+  defp backlog(data), do: :queue.len(data.sendq) + length(data.unacked)
+
+  defp queue_reply({:keep_state, data}, from), do: {:keep_state, data, [{:reply, from, :ok}]}
+
+  defp queue_reply({:keep_state, data, actions}, from),
+    do: {:keep_state, data, [{:reply, from, :ok} | actions]}
+
+  defp common_call(from, {:accept_incoming, enabled}, data),
+    do: {:keep_state, %{data | accept_incoming: enabled}, [{:reply, from, :ok}]}
+
+  defp common_call(from, {:drop_queued, pid, prefix}, data) do
+    queue =
+      :queue.filter(
+        fn {item_pid, bytes} ->
+          not ((item_pid || data.pid) == pid and byte_size(bytes) >= byte_size(prefix) and
+                 binary_part(bytes, 0, byte_size(prefix)) == prefix)
+        end,
+        data.sendq
+      )
+
+    report_tx({:keep_state, %{data | sendq: queue}, [{:reply, from, :ok}]})
+  end
+
+  defp common_call(from, _request, data),
+    do: {:keep_state, data, [{:reply, from, :not_connected}]}
 
   # ---- connected-state receive handling ---------------------------------------
   defp rx_connected(%Frame{type: :sabm, pf: pf} = f, data) do
@@ -992,6 +1068,9 @@ defmodule FluxCore.L2.Link do
     send(data.owner, {:l2, self(), msg})
   end
 
+  defp notify_connected(%{notify_role: true} = data, role), do: notify(data, {:connected, role})
+  defp notify_connected(data, _role), do: notify(data, :connected)
+
   # ---- DAMA ---------------------------------------------------------------------
   # The port's DAMA context arrives with each received frame: take the role,
   # tell the port's scheduler about changes, then handle the frame as usual.
@@ -1060,6 +1139,7 @@ defmodule FluxCore.L2.Link do
     do: Address.to_string(Enum.find(path, r, &(not Address.repeated?(&1))))
 
   defp dama_state(%{dama: {_, coord, _}}, :connected), do: send(coord, {:dama_up, self()})
+  defp dama_state(%{dama: {_, coord, _}}, {:connected, _}), do: send(coord, {:dama_up, self()})
 
   defp dama_state(%{dama: {_, coord, _}}, {:disconnected, _}),
     do: send(coord, {:dama_down, self()})

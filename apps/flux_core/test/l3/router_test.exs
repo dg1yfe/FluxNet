@@ -71,4 +71,30 @@ defmodule FluxCore.L3.RouterTest do
 
     assert :no_neighbor = Router.set_neighbor_cost(a, "ZZZ", 3)
   end
+
+  test "connected router keeps peer alternatives and negotiated SSID ranges without aging" do
+    {:ok, router} =
+      Router.start_link(mode: :connected, own: %{call: "N0ME", lo: 0, hi: 3}, ttl: 0)
+
+    :ok = Router.peer_register(router, "N0AAA", 0)
+    :ok = Router.peer_register(router, "N0BBB", 1)
+    assert nil == Router.peer_port(router, "N0AAA-2")
+    assert 3000 == Router.peer_hello(router, "N0AAA", 2)
+    assert 3000 == Router.peer_hello(router, "N0BBB", 1)
+    :ok = Router.peer_metric(router, "N0AAA", 3)
+    :ok = Router.peer_metric(router, "N0BBB", 4)
+    :ok = Router.peer_learn(router, "N0AAA", [{"N0DST-1", 3, 10}])
+    :ok = Router.peer_learn(router, "N0BBB", [{"N0DST-1", 3, 20}])
+    assert Router.peer_port(router, "N0AAA-2") == 0
+    assert Router.peer_address(router, "N0AAA-2") == "N0AAA"
+    assert {:ok, %{next_hop: "N0AAA", cost: 10}} = Router.resolve(router, "N0DST-2")
+    Router.age_now(router)
+    assert {:ok, _} = Router.resolve(router, "N0DST-2")
+    :ok = Router.peer_reset(router, "N0AAA")
+    assert {:ok, %{next_hop: "N0BBB", cost: 20}} = Router.resolve(router, "N0DST-2")
+    :ok = Router.peer_remove(router, "N0BBB")
+    assert :no_route = Router.resolve(router, "N0DST-2")
+    assert Router.destination?(router, "N0DST-2")
+    assert Router.peer_port(router, "N0BBB-1") == nil
+  end
 end
