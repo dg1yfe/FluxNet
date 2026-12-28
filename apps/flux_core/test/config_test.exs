@@ -3,6 +3,17 @@ defmodule FluxCore.ConfigTest do
   alias FluxCore.Config
 
   describe "from_map/1" do
+    test "node inactivity limit defaults to off and counts whole minutes" do
+      assert Config.from_map(%{}).node_idle_minutes == 0
+      limit = fn n -> Config.from_map(%{"node" => %{"idle_minutes" => n}}) end
+      assert limit.(0).node_idle_minutes == 0
+      assert limit.(2).node_idle_minutes == 2
+
+      for bad <- [-1, 0.1, "2", true] do
+        assert_raise ArgumentError, ~r/idle_minutes/, fn -> limit.(bad) end
+      end
+    end
+
     test "a neighbour that is no callsign is skipped with a warning" do
       c =
         Config.from_map(%{

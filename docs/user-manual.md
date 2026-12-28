@@ -1118,6 +1118,7 @@ call = "N0NODE"
 ssid_lo = 0
 ssid_hi = 2
 search_paths = [["N0NODE-2", "N0HOP"]]
+idle_minutes = 0
 
 [[port]]
 id = 0
@@ -1305,6 +1306,7 @@ Commands are **prefix-matched** and case-insensitive, exactly as on FlexNet — 
 |---------|--------------|--------------|
 | `CONNECT <call>` | `C <call>` | Connect to another station via the node. |
 | `CONNECT <call> via <digi> [<digi> …]` | `C <call> v <digi>` | The same through digipeaters; the port is that of the first one. |
+| `CONNECT` or `CONVERS` | `C` | With node port SSIDs, enter a numbered conversation channel. |
 | `FIND <call>` | `F <call>` | Check connected users and destinations, then try configured search paths (§7.3). |
 | `NODES` (or `DESTINATIONS`) | `N` | List the static routes and the destinations of the route table. |
 | `USERS` | `U` | List users currently connected to the node. |
@@ -1327,6 +1329,25 @@ uptime: 0d 3h 12m
 => BYE
 73!
 ```
+
+**Conversation channels.** On a node configured with port SSIDs, bare `C`,
+`CONNECT` or `CONVERS` lists the node's users and asks `channel? `. Send a
+number from 0 to 255 in the next message. Users on different ports and node
+SSIDs can talk on the same numbered channel. Ordinary text goes to the other
+participants. Public text and joins/leaves can be buffered for about two seconds.
+
+| Conversation command | Effect |
+|---|---|
+| `/w` or `/w 7` | List all users or just channel 7. |
+| `/c 7` | Switch to channel 7. Bare `/c` shows the current channel. |
+| `/m N0CALL hello` or `/s N0CALL hello` | Send a private message to a logged-in user. |
+| `/t N0CALL` | Direct subsequent text privately to that call. Bare `/t` restores public delivery. |
+| `/q` | Return to the node prompt on the same link. |
+
+Set `idle_minutes` under `[node]` to disconnect idle sessions after that many
+minute boundaries without incoming user data. Zero (the default) disables it.
+This timer also applies while choosing a conversation channel. Separate
+privileged session exemptions and delivery during congested links are pending.
 
 ### 7.3 Onward connects and static routes
 

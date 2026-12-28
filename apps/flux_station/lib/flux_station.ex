@@ -296,6 +296,7 @@ defmodule FluxStation do
             ssid_hi: c.node_ssid_hi,
             link_opts: link_timing(c),
             search_paths: c.node_search_paths,
+            idle_minutes: c.node_idle_minutes,
             search_neighbors: search_list(c)
           }
         ]

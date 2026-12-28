@@ -75,6 +75,7 @@ defmodule FluxNode.Listener do
        link_opts: Keyword.get(opts, :link_opts, []),
        search_neighbors: Keyword.get(opts, :search_neighbors, []),
        search_paths: Keyword.get(opts, :search_paths, []),
+       idle_minutes: Keyword.get(opts, :idle_minutes, 0),
        seen_ttl_ms: Keyword.get(opts, :seen_ttl_ms, 30_000),
        seen: Keyword.get_lazy(opts, :seen, &own_seen/0),
        sessions: %{}
@@ -180,6 +181,7 @@ defmodule FluxNode.Listener do
          sabm: Frame.encode(f),
          incoming_path: f.digis,
          search_paths: s.search_paths,
+         idle_minutes: s.idle_minutes,
          tx: fn b -> s.mod.send_frame(s.channel, b) end,
          attach: fn link, local, rem -> s.mod.attach(s.channel, local, rem, link) end,
          port_id: s.port_id,

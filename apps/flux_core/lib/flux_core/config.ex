@@ -149,6 +149,7 @@ defmodule FluxCore.Config do
             node_neighbors: [],
             node_search_neighbors: nil,
             node_search_paths: [],
+            node_idle_minutes: 0,
             flexapi: false,
             flexapi_executable: nil,
             # "legacy" | "nt" (validated by FluxStation; see sidecar/flux_flexapi README)
@@ -275,6 +276,7 @@ defmodule FluxCore.Config do
         node_neighbors: get(node, "neighbors", d.node_neighbors),
         node_search_neighbors: get(node, "search_neighbors", d.node_search_neighbors),
         node_search_paths: search_paths(Map.get(node, "search_paths", [])),
+        node_idle_minutes: idle_minutes(Map.get(node, "idle_minutes", 0)),
         flexapi: Map.has_key?(map, "flexapi"),
         flexapi_executable: get(flexapi, "executable", d.flexapi_executable),
         flexapi_profile: get(flexapi, "profile", d.flexapi_profile),
@@ -327,6 +329,11 @@ defmodule FluxCore.Config do
         node_neighbors: Enum.flat_map(ports, & &1.neighbors)
     }
   end
+
+  defp idle_minutes(n) when is_integer(n) and n >= 0, do: n
+
+  defp idle_minutes(_),
+    do: raise(ArgumentError, "[node] idle_minutes must be a nonnegative integer")
 
   defp search_paths(paths) do
     unless is_list(paths) and

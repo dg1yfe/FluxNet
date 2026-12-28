@@ -523,3 +523,37 @@ than one advertised range covers an SSID without an exact match, FluxNet
 chooses the cheapest route and breaks ties by destination. The discovery
 responder always uses the lowest local SSID, including before its first
 scheduled announcement. These choices remain provisional.
+
+## FD-25 — Conversation channels and session inactivity
+
+The port-SSID node profile also enables numbered conversation channels.
+Existing configurations without port SSIDs keep their established command
+grammar. A single service maintains user order, membership, private destinations
+and output buffering across all ports. The user's existing AX.25 link carries
+the result. The optional nonnegative `[node] idle_minutes` counts recurring
+minute boundaries, resets the count on user input and defaults to zero.
+
+Acceptance cases use N0AAAA on port 1, N0BBBB on port 2 and N0CCCC on port 3.
+
+1. N0AAAA enters a channel after bare CONNECT. The roster includes all three
+   users. After channel selection and another user's join, the sender and
+   unrelated channel receive no public echo. The remaining participant
+   receives the padded callsign, join notice and message.
+2. Private text reaches a matching user across ports and channels. A recipient
+   choosing a channel receives the text without another prompt. A recipient
+   at the command prompt gets the prompt again. An SSID supplied explicitly
+   restricts the match.
+3. Slash-q returns to the command prompt with the link intact and announces
+   Logoff. Unexpected destruction of the user link removes the session and
+   announces Link failed.
+4. With a two-minute inactivity limit, send user input between minute ticks.
+   The next tick leaves the link up. A second tick without input queues the
+   timeout message and disconnects after acknowledgement.
+
+FluxNet uses a two-second partial-buffer timer and flushes at 256 accumulated
+bytes or on an explicit response. Buffer capacity, allocation failures,
+congestion and exact tick phase still need measurements. Congested recipient
+queues do not yet defer the sender's public message. The inactivity limit
+currently applies to every node session, since there is no privileged login.
+If the conversation service crashes, its existing sessions disconnect so
+reconnecting users register into the new roster.

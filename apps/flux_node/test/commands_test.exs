@@ -3,6 +3,16 @@ defmodule FluxNode.CommandsTest do
   alias FluxCore.L3.Route
   alias FluxNode.Commands
 
+  test "in channel mode only a bare connect starts a conversation" do
+    for word <- ["C", "connect", "CONVERS"] do
+      assert Commands.parse(word <> "\r", true) == :convers
+      assert Commands.parse(word <> " 7\r", true) == {:connect, "7"}
+      assert Commands.parse(word <> " N0DST\r", true) == {:connect, "N0DST"}
+    end
+
+    assert Commands.parse("\r", true) == :ignore
+  end
+
   describe "parse/1" do
     test "connect needs a target; abbreviations and case are handled" do
       assert Commands.parse("CONNECT DB0ABC") == {:connect, "DB0ABC"}

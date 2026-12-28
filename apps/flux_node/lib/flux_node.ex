@@ -77,6 +77,7 @@ defmodule FluxNode do
       if reach.node do
         [
           FluxNode.Search,
+          FluxNode.Convers,
           {FluxNode.Discovery,
            reach: reach, ports: ports, link_opts: Keyword.get(opts, :link_opts, [])}
         ]
@@ -118,6 +119,7 @@ defmodule FluxNode do
             link_opts: Keyword.get(opts, :link_opts, []),
             search_neighbors: Keyword.get(opts, :search_neighbors, []),
             search_paths: Keyword.get(opts, :search_paths, []),
+            idle_minutes: Keyword.get(opts, :idle_minutes, 0),
             ports: ports,
             reach: reach,
             name: listener_name(id)

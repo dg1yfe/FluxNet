@@ -27,6 +27,7 @@ defmodule FluxNode.Commands do
 
   @type action ::
           :ignore
+          | :convers
           | :info
           | :nodes
           | :users
@@ -39,17 +40,25 @@ defmodule FluxNode.Commands do
 
   @doc "Parse one input line into an action."
   @spec parse(binary()) :: action()
-  def parse(line) do
+  def parse(line), do: parse(line, false)
+
+  @doc "With conversation channels enabled, a bare connect requests a channel."
+  @spec parse(binary(), boolean()) :: action()
+  def parse(line, convers?) do
     case line |> to_string() |> String.trim() |> String.split(~r/\s+/, parts: 2) do
       [""] -> :ignore
       ["?"] -> :help
-      [word] -> build(word, "")
-      [word, rest] -> build(word, String.trim(rest))
+      [word] -> build(word, "", convers?)
+      [word, rest] -> build(word, String.trim(rest), convers?)
     end
   end
 
-  defp build(word, rest) do
-    case match(String.upcase(word)) do
+  defp build(word, rest, convers?) do
+    key = String.upcase(word)
+    action = if convers? and String.starts_with?("CONVERS", key), do: :connect, else: match(key)
+
+    case action do
+      :connect when convers? and rest == "" -> :convers
       :connect -> if rest == "", do: {:error, "connect to?"}, else: {:connect, rest}
       :find -> if rest == "", do: {:error, "find what?"}, else: {:find, rest}
       nil -> {:error, "invalid command (try HELP)"}
@@ -99,12 +108,14 @@ defmodule FluxNode.Commands do
 
   # ---- renderers --------------------------------------------------------------
   @doc "Help text."
-  def help do
+  def help(convers? \\ false) do
+    convers = if convers?, do: "  C / CONVERS       enter a conversation channel\n", else: ""
+
     """
     Commands (abbreviations ok):
       C(onnect) <call>   connect to a station (routed)
       C <call> via <digi> [<digi>...]   ... through digipeaters
-      F(ind) <call>      locate a station (route, else flood a search)
+    #{convers}  F(ind) <call>      locate a station (route, else flood a search)
       N(odes)            known destinations
       U(sers)            connected users
       MH(eard)           stations heard

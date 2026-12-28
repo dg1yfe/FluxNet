@@ -29,7 +29,7 @@ defmodule FluxNode.Session do
   alias FluxCore.L2.Link
   alias FluxCore.L3.Router
   alias FluxCore.{NodePath, Reach}
-  alias FluxNode.{Commands, MHeard, Search}
+  alias FluxNode.{Commands, Convers, MHeard, Search}
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
 
@@ -59,6 +59,9 @@ defmodule FluxNode.Session do
        mode: :command,
        # lines in a row that were no command; whether the last one was
        strikes: 0,
+       idle: 0,
+       idle_minutes: Keyword.get(opts, :idle_minutes, 0),
+       convers_monitor: if(opts[:reach] && opts[:reach].node, do: Process.monitor(Convers)),
        invalid?: false,
        dest: nil,
        node_call: node_call,
@@ -80,6 +83,9 @@ defmodule FluxNode.Session do
   end
 
   @impl true
+  def handle_info({:l2, user, {:data, _} = event}, %{user: user} = s),
+    do: from_user(event, %{s | idle: 0})
+
   def handle_info({:l2, link, event}, s) do
     cond do
       link == s.user -> from_user(event, s)
@@ -98,6 +104,36 @@ defmodule FluxNode.Session do
     {:noreply, reply(s, Commands.find_result({:found, call, via}))}
   end
 
+  def handle_info({:convers, bytes}, %{mode: mode} = s) when mode != :closing do
+    Link.send_data(s.user, bytes)
+    {:noreply, s}
+  end
+
+  # A link can die without first reporting an AX.25 disconnect.
+  def handle_info({:EXIT, user, _reason}, %{user: user} = s),
+    do: from_user({:disconnected, :error}, s)
+
+  def handle_info({:EXIT, out, _reason}, %{out: out} = s) when is_pid(out),
+    do: from_out({:disconnected, :error}, s)
+
+  # Restarting the conversation service loses its roster. End sessions that
+  # belonged to that service so they can reconnect and register again.
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{convers_monitor: ref} = s),
+    do: {:stop, :normal, s}
+
+  # User traffic clears the count without moving the next minute boundary.
+  def handle_info(:session_minute, %{idle_minutes: limit, mode: mode} = s)
+      when limit > 0 and mode != :closing do
+    if s.idle + 1 >= limit do
+      Link.send_data(s.user, "\r*** Timeout\r")
+      Link.disconnect(s.user, :flush)
+      {:noreply, %{s | mode: :closing}}
+    else
+      Process.send_after(self(), :session_minute, 60_000)
+      {:noreply, %{s | idle: s.idle + 1}}
+    end
+  end
+
   def handle_info(_msg, s), do: {:noreply, s}
 
   @impl true
@@ -111,7 +147,12 @@ defmodule FluxNode.Session do
 
   # ---- events from the user link ----------------------------------------------
   defp from_user(:connected, s) do
-    if s.reach.node, do: Search.register(s)
+    if s.reach.node do
+      Search.register(s)
+      Convers.register(s.remote)
+    end
+
+    if s.idle_minutes > 0, do: Process.send_after(self(), :session_minute, 60_000)
     reply(s, "[FluxNet node #{s.node_call}]  type HELP\r")
     {:noreply, s}
   end
@@ -121,12 +162,17 @@ defmodule FluxNode.Session do
     {:noreply, s}
   end
 
+  defp from_user({:data, line}, %{mode: :convers} = s) do
+    {:noreply, %{s | mode: Convers.input(line)}}
+  end
+
   defp from_user({:data, line}, %{mode: :command} = s) do
-    s = dispatch(Commands.parse(line), %{s | invalid?: false})
+    s = dispatch(Commands.parse(line, not is_nil(s.reach.node)), %{s | invalid?: false})
     {:noreply, count_invalid(s)}
   end
 
-  defp from_user({:disconnected, _reason}, s) do
+  defp from_user({:disconnected, reason}, s) do
+    if s.reach.node, do: Convers.leave(reason)
     if s.out, do: Link.disconnect(s.out)
     {:stop, :normal, s}
   end
@@ -144,7 +190,14 @@ defmodule FluxNode.Session do
     {:noreply, s}
   end
 
+  defp from_out({:disconnected, _reason}, %{mode: :closing} = s) do
+    Claims.release(s.out)
+    Process.send_after(self(), {:drop_link, s.out}, Claims.linger_ms())
+    {:noreply, %{s | out: nil, dest: nil}}
+  end
+
   defp from_out({:disconnected, reason}, s) do
+    if s.reach.node, do: Convers.mode(:command)
     Claims.release(s.out)
     Process.send_after(self(), {:drop_link, s.out}, Claims.linger_ms())
     reply(s, "*** disconnected from #{s.dest} (#{inspect(reason)})\r")
@@ -162,6 +215,11 @@ defmodule FluxNode.Session do
   defp stray(_link, _event, s), do: s
 
   # ---- command dispatch -------------------------------------------------------
+  defp dispatch(:convers, s) do
+    Link.send_data(s.user, Convers.enter())
+    %{s | mode: :convers}
+  end
+
   defp dispatch(:info, s), do: reply(s, info_text(s))
 
   defp dispatch(:nodes, s),
@@ -169,7 +227,7 @@ defmodule FluxNode.Session do
 
   defp dispatch(:users, s), do: reply(s, Commands.users(s.users_fun.()))
   defp dispatch(:mheard, s), do: reply(s, Commands.mheard(mheard_list(s)))
-  defp dispatch(:help, s), do: reply(s, Commands.help())
+  defp dispatch(:help, s), do: reply(s, Commands.help(not is_nil(s.reach.node)))
   defp dispatch(:ignore, s), do: invalid(s, "")
   defp dispatch({:error, msg}, s), do: invalid(s, "*** #{msg}\r")
 
@@ -268,6 +326,7 @@ defmodule FluxNode.Session do
     case claim do
       :ok ->
         mod.attach(ch, s.remote, call, out)
+        if s.reach.node, do: Convers.mode(:onward)
         Link.connect(out)
         send_line(s, "*** trying #{call} ...\r")
         %{s | out: out, dest: call, mode: :connecting}
