@@ -84,6 +84,7 @@ defmodule FluxStation.NodeDigiE2ETest do
     config =
       Config.from_map(%{
         "mycall" => "N0NODE",
+        "timing" => Keyword.get(opts, :timing, %{}),
         "node" => %{
           "call" => "N0NODE",
           "ssid_hi" => 3,
@@ -156,10 +157,53 @@ defmodule FluxStation.NodeDigiE2ETest do
              {"N0CMD", "N0END", [{"N0OLD", true}, {"N0NODE-1", true}]}
 
     assert_receive {:l2, ^target, :connected}, 1500
-    assert_receive {:on, 1, %{type: :i, info: "*** trying" <> _}}, 1500
+    assert_receive {:on, 1, %{type: :i, info: "\r*** connected to N0END\r"}}, 1500
+    refute_receive {:on, 1, %{type: :i, info: "*** trying" <> _}}, 100
     inject(far, 1, Frame.rr(2, false, false), "N0NODE-2", "N0CMD", incoming)
-    assert_receive {:on, 1, %{type: :i, info: "*** connected to N0END" <> _}}, 1500
     Link.disconnect(target)
+    assert_receive {:on, 2, %{type: :ua}}, 1500
+    assert_receive {:on, 1, %{type: :i, info: "\r*** reconnected to N0NODE-2\r=>"}}, 1500
+    inject(far, 1, Frame.rr(3, false, false), "N0NODE-2", "N0CMD", incoming)
+    refute_receive {:on, 1, %{type: :i, info: "link setup..."}}, 2100
+  end
+
+  test "an onward DM returns the busy stream over the existing command connection", %{far: far} do
+    port_station(far, disabled: [0, 1, 2])
+    incoming = [{"N0OLD", true}]
+    inject(far, 1, Frame.sabm(), "N0NODE-2", "N0USR", incoming)
+    assert_receive {:on, 1, %{type: :i, info: banner}}, 1500
+    assert banner =~ "FluxNet node"
+    inject(far, 1, Frame.info(0, 1, "CONNECT N0TWO\r"), "N0NODE-2", "N0USR", incoming)
+    assert_receive {:on, 2, %{type: :sabm} = out}, 1500
+
+    assert {call(out.src), call(out.dest), path(out)} ==
+             {"N0USR", "N0TWO", [{"N0OLD", true}, {"N0NODE-1", true}]}
+
+    refute_receive {:on, 1, %{type: :i}}, 100
+    inject(far, 2, Frame.dm(), "N0USR", "N0TWO", ["N0NODE-1", "N0OLD"])
+    assert_receive {:on, 1, %{type: :i, info: "\r*** busy from N0TWO\r=>"}}, 1500
+    refute_receive {:on, 1, %{type: :disc}}, 100
+
+    inject(far, 1, Frame.info(1, 2, "I\r"), "N0NODE-2", "N0USR", incoming)
+    assert_receive {:on, 1, %{type: :i, info: "FluxNet node" <> _}}, 1500
+    inject(far, 1, Frame.rr(3, false, false), "N0NODE-2", "N0USR", incoming)
+    refute_receive {:on, 1, %{type: :i, info: "link setup..."}}, 2100
+  end
+
+  test "a silent onward target sends one delayed setup message, then failure and the prompt", %{
+    far: far
+  } do
+    port_station(far, disabled: [0, 1, 2], timing: %{"t1" => 1000, "t1_max" => 1000, "n2" => 3})
+    inject(far, 1, Frame.sabm(), "N0NODE-2", "N0USR", [])
+    assert_receive {:on, 1, %{type: :i, info: banner}}, 1500
+    assert banner =~ "FluxNet node"
+    inject(far, 1, Frame.info(0, 1, "CONNECT N0TWO\r"), "N0NODE-2", "N0USR", [])
+    assert_receive {:on, 2, %{type: :sabm}}, 1500
+    refute_receive {:on, 1, %{type: :i}}, 200
+    assert_receive {:on, 1, %{type: :i, info: "link setup..."}}, 2500
+    inject(far, 1, Frame.rr(2, false, false), "N0NODE-2", "N0USR", [])
+    assert_receive {:on, 1, %{type: :i, info: "\r*** failure with N0TWO\r=>"}}, 2500
+    refute_receive {:on, 1, %{type: :i, info: "link setup..."}}, 200
   end
 
   test "a through connect waits for target UA and reverses the original path to the caller", %{
@@ -202,7 +246,7 @@ defmodule FluxStation.NodeDigiE2ETest do
     back = [{"N0HOP", true}, "N0NODE", "N0USR"]
     inject(far, 2, Frame.dm(), "N0NODE-1", "N0BAD", back)
     inject(far, 2, Frame.dm(), "N0NODE-2", "N0DST", back)
-    await_data(user, "N0DST found via N0HOP")
+    assert_receive {:l2, ^user, {:data, "*** N0DST found via N0HOP\r=>"}}, 1500
     frames = received()
     refute Enum.any?(frames, fn {_, f} -> f.type == :dm or f.info =~ "N0BAD" end)
     Link.disconnect(user)

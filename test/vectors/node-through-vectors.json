@@ -1,0 +1,167 @@
+{
+  "description": "Three-port node with SSIDs 0, 1, 2. Live AXUDP measurement, 2026-12-28. AX.25 bytes exclude transport FCS, output order between ports is immaterial.",
+  "cases": [
+    {
+      "name": "unknown-ssid0",
+      "input": {
+        "port": 1,
+        "hex": "9c60a88aa6a8e09c6082828240609c609c9e888a6103f06f6e65"
+      },
+      "output": [
+        {
+          "port": 0,
+          "hex": "9c60a88aa6a8e09c6082828240609c609c9e888ae303f06f6e65"
+        }
+      ]
+    },
+    {
+      "name": "unknown-ssid2",
+      "input": {
+        "port": 1,
+        "hex": "9c60a88aa6a8e09c6082828240609c609c9e888a6503f074776f"
+      },
+      "output": [
+        {
+          "port": 2,
+          "hex": "9c60a88aa6a8e09c6082828240609c609c9e888ae303f074776f"
+        }
+      ]
+    },
+    {
+      "name": "numeric-port",
+      "input": {
+        "port": 1,
+        "hex": "9c60a88aa6a8e09c6082828240609c609c9e888a60644040404040609c6088928e926103f07468726565"
+      },
+      "output": [
+        {
+          "port": 2,
+          "hex": "9c60a88aa6a8e09c6082828240609c609c9e888ae29c6088928e926103f07468726565"
+        }
+      ]
+    },
+    {
+      "name": "heard",
+      "input": {
+        "port": 2,
+        "hex": "86a240404040e09c60848484406103f068656c6c6f"
+      },
+      "output": []
+    },
+    {
+      "name": "heard-target",
+      "input": {
+        "port": 1,
+        "hex": "9c6084848440e09c6082828240609c609c9e888a6103f0666f7572"
+      },
+      "output": [
+        {
+          "port": 2,
+          "hex": "9c6084848440e09c6082828240609c609c9e888ae303f0666f7572"
+        }
+      ]
+    },
+    {
+      "name": "heard-other-ssid",
+      "input": {
+        "port": 1,
+        "hex": "9c6084848440e29c6082828240609c609c9e888a6103f066697665"
+      },
+      "output": [
+        {
+          "port": 2,
+          "hex": "9c6084848440e29c6082828240609c609c9e888ae303f066697665"
+        }
+      ]
+    },
+    {
+      "name": "frmr",
+      "input": {
+        "port": 2,
+        "hex": "9c6082828240609c6088888840e09c609c9e888a6187210008"
+      },
+      "output": [
+        {
+          "port": 1,
+          "hex": "9c6082828240609c6088888840e09c609c9e888ae587210008"
+        }
+      ]
+    },
+    {
+      "name": "through-sabm",
+      "input": {
+        "port": 1,
+        "hex": "9c6084848440e09c6082828240609c609c9e888a613f"
+      },
+      "output": [
+        {
+          "port": 2,
+          "hex": "9c6084848440e09c6082828240609c609c9e888ae33f"
+        }
+      ]
+    },
+    {
+      "name": "target-ua",
+      "input": {
+        "port": 2,
+        "hex": "9c6082828240609c6084848440e09c609c9e888a6373"
+      },
+      "output": [
+        {
+          "port": 1,
+          "hex": "9c6082828240609c6084848440e09c609c9e888ae173"
+        }
+      ]
+    },
+    {
+      "name": "caller-i",
+      "input": {
+        "port": 1,
+        "hex": "9c6084848440e09c6082828240609c609c9e888a6110f068656c6c6f0d"
+      },
+      "output": [
+        {
+          "port": 2,
+          "hex": "9c6084848440e09c6082828240609c609c9e888ae300f068656c6c6f0d"
+        },
+        {
+          "port": 1,
+          "hex": "9c6082828240609c6084848440e09c609c9e888ae131"
+        }
+      ]
+    },
+    {
+      "name": "target-rr",
+      "input": {
+        "port": 2,
+        "hex": "9c6082828240609c6084848440e09c609c9e888a6331"
+      },
+      "output": []
+    },
+    {
+      "name": "caller-disc",
+      "input": {
+        "port": 1,
+        "hex": "9c6084848440e09c6082828240609c609c9e888a6153"
+      },
+      "output": [
+        {
+          "port": 1,
+          "hex": "9c6082828240609c6084848440e09c609c9e888ae173"
+        },
+        {
+          "port": 2,
+          "hex": "9c6084848440e09c6082828240609c609c9e888ae353"
+        }
+      ]
+    },
+    {
+      "name": "target-close-ua",
+      "input": {
+        "port": 2,
+        "hex": "9c6082828240609c6084848440e09c609c9e888a6373"
+      },
+      "output": []
+    }
+  ]
+}

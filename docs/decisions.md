@@ -557,3 +557,31 @@ queues do not yet defer the sender's public message. The inactivity limit
 currently applies to every node session, since there is no privileged login.
 If the conversation service crashes, its existing sessions disconnect so
 reconnecting users register into the new roster.
+
+## FD-26 — Measured port-SSID command responses
+
+The port-SSID profile uses the measured command prompt `=>` without a
+trailing space. A fast onward connection emits no setup progress line,
+then sends a leading CR and the connected or busy message on the existing
+user link. On target DISC the user receives the reconnect notice naming
+the node's addressed SSID and returns to the prompt. After about two
+seconds of unresolved setup, send `link setup...` without CR. The pending
+progress timer belongs to that specific outbound link. A late timer must
+do nothing after resolution or close.
+
+Measured example with N0USR connected to N0NODE-2 on port 1 via N0DIGI:
+
+1. `CONNECT N0TWO` sends SABM on port 2 via N0DIGI*,N0NODE-1*. The caller
+   gets its own RR. Quick DM produces `\r*** busy from N0TWO\r=>` on port 1.
+2. Quick UA produces `\r*** connected to N0TWO\r`. A later target DISC
+   receives UA on port 2 and `\r*** reconnected to N0NODE-2\r=>` appears on
+   port 1. The caller retains its link.
+3. If setup is still unresolved after two seconds, send the progress text.
+   At the local L2 retry limit, return `\r*** failure with N0TWO\r=>`.
+   The exact final-timeout behaviour still requires a counterpart test.
+
+The identification banner remains FluxNet's own. The established command
+grammar and prompt of stations without port SSIDs remain available. The
+observed retry intervals of the live 2002 node increase with each unanswered
+attempt. FluxNet retains the existing L2 retry policy for now. Termination
+by DM after a successful connection still needs a separate measurement.

@@ -100,6 +100,19 @@ defmodule FluxNode.Session do
     {:noreply, s}
   end
 
+  # A delayed progress line belongs to one onward attempt. A later connect,
+  # the answer to this attempt or session closing makes its timer stale.
+  def handle_info(
+        {:link_setup, link},
+        %{out: link, mode: :connecting, reach: %Reach{node: node}} = s
+      )
+      when not is_nil(node) do
+    if Link.state(link) == :awaiting_connection, do: send_line(s, "link setup...")
+    {:noreply, s}
+  catch
+    :exit, _ -> {:noreply, s}
+  end
+
   def handle_info({:found, call, via}, %{mode: :command} = s) do
     {:noreply, reply(s, Commands.find_result({:found, call, via}))}
   end
@@ -181,7 +194,8 @@ defmodule FluxNode.Session do
 
   # ---- events from the outbound (relayed) link --------------------------------
   defp from_out(:connected, %{mode: :connecting} = s) do
-    send_line(s, "*** connected to #{s.dest}\r")
+    prefix = if s.reach.node, do: "\r", else: ""
+    send_line(s, prefix <> "*** connected to #{s.dest}\r")
     {:noreply, %{s | mode: :relaying}}
   end
 
@@ -200,7 +214,21 @@ defmodule FluxNode.Session do
     if s.reach.node, do: Convers.mode(:command)
     Claims.release(s.out)
     Process.send_after(self(), {:drop_link, s.out}, Claims.linger_ms())
-    reply(s, "*** disconnected from #{s.dest} (#{inspect(reason)})\r")
+
+    case {not is_nil(s.reach.node), s.mode, reason} do
+      {true, :connecting, :refused} ->
+        send_line(s, "\r*** busy from #{s.dest}\r=>")
+
+      {true, :connecting, :timeout} ->
+        send_line(s, "\r*** failure with #{s.dest}\r=>")
+
+      {true, :relaying, :remote} ->
+        send_line(s, "\r*** reconnected to #{s.node_call}\r=>")
+
+      _ ->
+        reply(s, "*** disconnected from #{s.dest} (#{inspect(reason)})\r")
+    end
+
     {:noreply, %{s | out: nil, dest: nil, mode: :command}}
   end
 
@@ -328,7 +356,13 @@ defmodule FluxNode.Session do
         mod.attach(ch, s.remote, call, out)
         if s.reach.node, do: Convers.mode(:onward)
         Link.connect(out)
-        send_line(s, "*** trying #{call} ...\r")
+
+        if s.reach.node do
+          Process.send_after(self(), {:link_setup, out}, 2000)
+        else
+          send_line(s, "*** trying #{call} ...\r")
+        end
+
         %{s | out: out, dest: call, mode: :connecting}
 
       {:error, :taken} ->
@@ -358,7 +392,8 @@ defmodule FluxNode.Session do
 
   # send `text` then the command prompt
   defp reply(s, text) do
-    Link.send_data(s.user, to_cr(text) <> "=> ")
+    prompt = if s.reach.node, do: "=>", else: "=> "
+    Link.send_data(s.user, to_cr(text) <> prompt)
     s
   end
 
