@@ -15,7 +15,8 @@ defmodule FluxCore.L2.Link do
       send window, and RR acknowledgement.
     * **Error recovery: REJ** (both directions) and the **timer-recovery** state
       driven by T1 with polled RR(P=1) enquiry, up to N2 attempts.
-    * **Flow control: RNR** (honours a busy peer; resumes on RR/REJ).
+    * **Flow control: RNR** (honours a busy peer; resumes on RR/REJ; sends it
+      itself while the owner says it is busy, `set_busy/2`).
     * **T3 idle keepalive** poll when the link is up but idle.
     * N(R) validity checking (out-of-window ⇒ DM + disconnect).
     * P/F: a received command with P=1 is answered by a response with F=1.
@@ -107,6 +108,8 @@ defmodule FluxCore.L2.Link do
             unacked: [],
             sendq: :queue.new(),
             peer_busy: false,
+            # the owner cannot take more: answer RNR (set_busy/2)
+            local_busy: false,
             reject_sent: false,
             # disconnect(link, :flush) asked for: DISC once everything is sent+acked
             release_pending: false,
@@ -163,6 +166,13 @@ defmodule FluxCore.L2.Link do
   catch
     :exit, _ -> fallback
   end
+
+  @doc """
+  Tell the peer to stop (`true`, RNR) or to go on (`false`, RR) sending
+  I-frames. What still arrives is delivered and acknowledged as usual.
+  """
+  def set_busy(link, busy?) when is_boolean(busy?),
+    do: :gen_statem.cast(link, {:set_busy, busy?})
 
   def disconnect(link), do: :gen_statem.cast(link, :disconnect)
 
@@ -455,6 +465,8 @@ defmodule FluxCore.L2.Link do
 
   def connected(:cast, :abort, data), do: abort_link(data)
 
+  def connected(:cast, {:set_busy, busy?}, data), do: {:keep_state, tell_busy(data, busy?)}
+
   # T1 expiry: begin timer-recovery with a polled enquiry.
   def connected({:timeout, :t1}, :t1, data), do: enter_recovery(data, 1)
   # T3 idle keepalive: poll to confirm the link is alive.
@@ -511,6 +523,8 @@ defmodule FluxCore.L2.Link do
 
   def timer_recovery(:cast, :abort, data), do: abort_link(data)
 
+  def timer_recovery(:cast, {:set_busy, busy?}, data), do: {:keep_state, tell_busy(data, busy?)}
+
   def timer_recovery(:cast, {:disconnect, :discard}, data),
     do: timer_recovery(:cast, :disconnect, discard_tx(data))
 
@@ -526,7 +540,7 @@ defmodule FluxCore.L2.Link do
       {:next_state, :disconnected, reset(data), [t1_stop(), t3_stop()]}
     else
       d = %{data | retries: data.retries + 1}
-      tx(d, Frame.rr(d.vr, true, true))
+      tx(d, supervisory(d, true, true))
       {:keep_state, d, [t1_start(d)]}
     end
   end
@@ -745,18 +759,25 @@ defmodule FluxCore.L2.Link do
 
       # a master acknowledges with its queued I-frames at once when it can
       # (measured: the remaining I-frame, with P, 3-79 ms after the station's)
-      if not final and dama_can_burst?(d) do
+      if not final and not d.local_busy and dama_can_burst?(d) do
         dama_burst(d, 0, 0)
       else
-        tx(d, Frame.rr(d.vr, false, final))
+        tx(d, supervisory(d, false, final))
         d
       end
     else
-      if data.reject_sent do
-        data
-      else
-        tx(data, Frame.rej(data.vr, false, final))
-        %{data | reject_sent: true}
+      cond do
+        data.reject_sent ->
+          data
+
+        # a REJ would tell the peer to send again
+        data.local_busy ->
+          tx(data, supervisory(data, false, final))
+          data
+
+        true ->
+          tx(data, Frame.rej(data.vr, false, final))
+          %{data | reject_sent: true}
       end
     end
   end
@@ -770,9 +791,21 @@ defmodule FluxCore.L2.Link do
     retransmit(data)
   end
 
+  # our receive state: RR, or RNR while the owner is busy
+  defp supervisory(%{local_busy: true, vr: vr}, command, pf), do: Frame.rnr(vr, command, pf)
+  defp supervisory(%{vr: vr}, command, pf), do: Frame.rr(vr, command, pf)
+
+  defp tell_busy(%{local_busy: busy?} = data, busy?), do: data
+
+  defp tell_busy(data, busy?) do
+    d = %{data | local_busy: busy?}
+    tx(d, supervisory(d, false, false))
+    d
+  end
+
   # Answer a command poll (P=1) with a response final (F=1).
   defp respond_if_polled(data, %Frame{command: true, pf: true}) do
-    tx(data, Frame.rr(data.vr, false, true))
+    tx(data, supervisory(data, false, true))
     data
   end
 
@@ -780,7 +813,7 @@ defmodule FluxCore.L2.Link do
 
   defp enter_recovery(data, retries) do
     d = %{data | retries: retries}
-    tx(d, Frame.rr(d.vr, true, true))
+    tx(d, supervisory(d, true, true))
     {:next_state, :timer_recovery, d, [t1_start(d), t3_stop()]}
   end
 
@@ -1173,7 +1206,7 @@ defmodule FluxCore.L2.Link do
 
         true ->
           dama_credit(data, :empty_poll)
-          tx(data, Frame.rr(data.vr, true, true))
+          tx(data, supervisory(data, true, true))
           data
       end
 

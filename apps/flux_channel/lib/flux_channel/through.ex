@@ -3,13 +3,23 @@ defmodule FluxChannel.Through do
   Joins a through connect's two independently acknowledged Layer-2 links.
   The caller is accepted only after the target accepts. Each claim identifies
   the exact channel, addresses and path of its side of the connection.
+
+    * A caller's DISC before that cancels the attempt: the caller gets DM, and a
+      target that accepts after all is disconnected again.
+    * What one side sent has been acknowledged to it, so it is delivered before
+      the other side is disconnected (`FluxChannel.Drain`).
+    * When one side takes data more slowly than the other sends it, the sender
+      is told to wait (RNR).
   """
   use GenServer, restart: :temporary
-  alias FluxChannel.{Claims, PortMode}
+  alias FluxChannel.{Claims, Drain, PortMode}
   alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.L2.Link
 
   @supervisor FluxChannel.Through.Supervisor
+  # I-frames waiting for one side at which the other is stopped, and resumed
+  @high_water 24
+  @low_water 8
 
   @doc "Start a joined connect, with its outgoing port and path already selected."
   def start(rx_port, tx_port, %Frame{type: :sabm} = incoming, %Frame{} = rewritten) do
@@ -82,8 +92,11 @@ defmodule FluxChannel.Through do
          caller: caller,
          target: target,
          incoming: incoming,
+         rewritten: rewritten,
          caller_reply: caller_reply,
-         phase: :connecting
+         phase: :connecting,
+         busy: MapSet.new(),
+         drain_ms: Map.get(tx, :drain_ms, Drain.default_ms())
        }}
     else
       error -> {:stop, error}
@@ -99,6 +112,7 @@ defmodule FluxChannel.Through do
       path: outbound.digis,
       own_digi: Address.to_string(own),
       data_pid: true,
+      notify_tx: true,
       t1: 4_000
     ]
 
@@ -120,9 +134,23 @@ defmodule FluxChannel.Through do
   end
 
   @impl true
-  def handle_info({:through_rx, :caller, _bytes}, %{phase: :connecting} = s), do: {:noreply, s}
+  def handle_info({:through_rx, :caller, bytes}, %{phase: phase} = s)
+      when phase in [:connecting, :cancelled] do
+    case Frame.decode(bytes) do
+      {:ok, %Frame{type: :disc, pf: pf}} ->
+        refuse_caller(s, pf)
+        {:noreply, %{s | phase: :cancelled}}
 
-  def handle_info({:through_rx, :target, bytes}, %{phase: :connecting} = s) do
+      {:ok, %Frame{type: :dm}} ->
+        {:noreply, %{s | phase: :cancelled}}
+
+      _ ->
+        {:noreply, s}
+    end
+  end
+
+  def handle_info({:through_rx, :target, bytes}, %{phase: phase} = s)
+      when phase in [:connecting, :cancelled] do
     # No late or simultaneous SABM can acknowledge the caller during setup.
     case Frame.decode(bytes) do
       {:ok, %Frame{type: type}} when type != :sabm ->
@@ -151,15 +179,21 @@ defmodule FluxChannel.Through do
     do: {:noreply, %{s | phase: :up}}
 
   def handle_info({:l2, link, {:disconnected, reason}}, %{target: link, phase: :connecting} = s) do
-    if reason == :refused do
-      dm = %{
-        Frame.dm(s.incoming.pf)
-        | src: s.caller_reply.src,
-          dest: s.caller_reply.dest,
-          digis: s.caller_reply.digis
-      }
+    if reason == :refused, do: refuse_caller(s, s.incoming.pf)
+    {:stop, :normal, s}
+  end
 
-      s.rx.mod.send_frame(s.rx.channel, Frame.encode(dm))
+  # the caller gave up, the target accepted anyway: end that connection
+  def handle_info({:l2, link, :connected}, %{target: link, phase: :cancelled} = s) do
+    Link.disconnect(link)
+    {:noreply, s}
+  end
+
+  # No answer in time. Its UA may only have been lost, so say goodbye once.
+  def handle_info({:l2, link, {:disconnected, reason}}, %{target: link, phase: :cancelled} = s) do
+    if reason == :timeout do
+      disc = %{s.rewritten | type: :disc, pf: true, info: <<>>}
+      s.tx.mod.send_frame(s.tx.channel, Frame.encode(disc))
     end
 
     {:stop, :normal, s}
@@ -180,6 +214,21 @@ defmodule FluxChannel.Through do
     if Map.fetch!(s, ended) == link, do: {:noreply, s}, else: {:stop, :normal, s}
   end
 
+  # the backlog of one side throttles the other; while closing it ends the wait
+  def handle_info({:l2, link, {:tx_status, n, _}}, %{phase: phase} = s)
+      when phase in [:joining, :up],
+      do: {:noreply, throttle(s, other(s, link), n)}
+
+  def handle_info({:l2, link, {:tx_status, n, _}}, %{phase: {:closing, ended}} = s) do
+    if Map.fetch!(s, ended) != link, do: Drain.status(link, n)
+    {:noreply, s}
+  end
+
+  def handle_info({:drain_check, link, last}, s) do
+    Drain.check(link, last, s.drain_ms)
+    {:noreply, s}
+  end
+
   # Recreating a named channel must not move existing connections to it.
   def handle_info({:DOWN, _, :process, pid, _}, s)
       when pid == s.rx.channel or pid == s.tx.channel,
@@ -197,14 +246,39 @@ defmodule FluxChannel.Through do
     peer = if caller?, do: s.incoming.src, else: s.incoming.dest
     other = other(s, link)
 
-    if reason in [:timeout, :error, :abort] do
-      Link.send_data(other, "Link failure with #{Address.to_string(peer)}\r", 0xF0)
-      Link.disconnect(other, :flush)
-    else
-      Link.disconnect(other)
-    end
+    if reason in [:timeout, :error, :abort],
+      do: Link.send_data(other, "Link failure with #{Address.to_string(peer)}\r", 0xF0)
 
+    Drain.start(other, s.drain_ms)
     {:noreply, %{s | phase: {:closing, ended}}}
+  end
+
+  defp refuse_caller(s, pf) do
+    dm = %{
+      Frame.dm(pf)
+      | src: s.caller_reply.src,
+        dest: s.caller_reply.dest,
+        digis: s.caller_reply.digis
+    }
+
+    s.rx.mod.send_frame(s.rx.channel, Frame.encode(dm))
+  end
+
+  defp throttle(s, source, backlog) do
+    busy? = MapSet.member?(s.busy, source)
+
+    cond do
+      backlog >= @high_water and not busy? ->
+        Link.set_busy(source, true)
+        %{s | busy: MapSet.put(s.busy, source)}
+
+      backlog <= @low_water and busy? ->
+        Link.set_busy(source, false)
+        %{s | busy: MapSet.delete(s.busy, source)}
+
+      true ->
+        s
+    end
   end
 
   defp channel(s, :caller), do: s.rx.channel

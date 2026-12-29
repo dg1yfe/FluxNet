@@ -196,4 +196,132 @@ defmodule FluxChannel.ThroughTest do
     assert_receive {:wire, 0, %Frame{type: :disc}}
     send_from(c.rx, caller_frame(Frame.ua(true)))
   end
+
+  # the information of the I-frames heard on port `id`, sequence-checked
+  defp take_i(id, n, pid \\ 0xF0) do
+    for _ <- 1..n do
+      assert_receive {:wire, ^id, %Frame{type: :i, pid: ^pid, info: info}}, 1_000
+      info
+    end
+  end
+
+  defp released?(c, tries \\ 100) do
+    cond do
+      not Claims.claimed?(caller_frame(Frame.sabm(true)), c.rx.channel) and
+          not Claims.through_outgoing?(rewritten(Frame.sabm(true)), c.tx.channel) ->
+        true
+
+      tries == 0 ->
+        false
+
+      true ->
+        Process.sleep(50)
+        released?(c, tries - 1)
+    end
+  end
+
+  # the target sends `n` lines and disconnects; the caller has not acknowledged
+  defp send_and_leave(c, n) do
+    for i <- 0..(n - 1) do
+      send_from(c.tx, target_frame(Frame.info(rem(i, 8), 0, "line #{i}", false)))
+      nr = rem(i + 1, 8)
+      assert_receive {:wire, 1, %Frame{type: :rr, nr: ^nr}}, 1_000
+    end
+
+    send_from(c.tx, target_frame(Frame.disc(true)))
+    assert_receive {:wire, 1, %Frame{type: :ua}}, 1_000
+  end
+
+  test "data already acknowledged reaches the caller before the DISC", c do
+    start_attempt(c)
+    accept(c)
+    send_and_leave(c, 7)
+    assert take_i(0, 4) == ["line 0", "line 1", "line 2", "line 3"]
+    refute_receive {:wire, 0, %Frame{type: :disc}}, 100
+    send_from(c.rx, caller_frame(Frame.rr(4, false, false)))
+    assert take_i(0, 3) == ["line 4", "line 5", "line 6"]
+    refute_receive {:wire, 0, %Frame{type: :disc}}, 100
+    send_from(c.rx, caller_frame(Frame.rr(7, false, false)))
+    assert_receive {:wire, 0, %Frame{type: :disc}}, 1_000
+    send_from(c.rx, caller_frame(Frame.ua(true)))
+    assert released?(c)
+  end
+
+  test "a caller that vanished with data queued is given up and released", c do
+    start_attempt(c)
+    accept(c)
+    send_and_leave(c, 7)
+    # the link's own retries end it: t1 500 ms, n2 3
+    refute released?(c, 10)
+    assert released?(c, 160)
+  end
+
+  test "a caller that stays busy is waited for only so long", c do
+    c = %{c | tx: Map.put(c.tx, :drain_ms, 400)}
+    start_attempt(c)
+    accept(c)
+    send_and_leave(c, 7)
+    take_i(0, 4)
+    send_from(c.rx, caller_frame(Frame.rnr(0, false, false)))
+    assert_receive {:wire, 0, %Frame{type: :disc}}, 3_000
+    send_from(c.rx, caller_frame(Frame.ua(true)))
+    assert released?(c)
+  end
+
+  test "the caller's DISC during setup cancels the attempt at both ends", c do
+    start_attempt(c)
+    send_from(c.rx, caller_frame(Frame.disc(true)))
+    assert_receive {:wire, 0, %Frame{type: :dm, pf: true} = dm}, 1_000
+
+    assert addresses(dm) ==
+             {"N0BBB", "N0AAA", [{"N0NEXT", true}, {"N0NOD", true}, {"N0PREV", false}]}
+
+    # the target accepts after all: no UA for the caller, a DISC for the target
+    send_from(c.tx, target_frame(Frame.ua(true)))
+    assert_receive {:wire, 1, %Frame{type: :disc} = disc}, 1_000
+    assert addresses(disc) == addresses(rewritten(Frame.sabm(true)))
+    refute_receive {:wire, 0, _}, 100
+    send_from(c.tx, target_frame(Frame.ua(true)))
+    assert released?(c)
+    refute_receive {:wire, _, _}, 100
+  end
+
+  test "after a cancelled attempt a silent target is told goodbye once", c do
+    start_attempt(c)
+    send_from(c.rx, caller_frame(Frame.disc(true)))
+    assert_receive {:wire, 0, %Frame{type: :dm}}, 1_000
+    assert_receive {:wire, 1, %Frame{type: :disc} = disc}, 1_500
+    assert addresses(disc) == addresses(rewritten(Frame.sabm(true)))
+    assert released?(c)
+    refute_receive {:wire, _, _}, 200
+  end
+
+  test "the sender is told to wait while the other side is behind", c do
+    start_attempt(c)
+    accept(c)
+    send_info = fn i -> target_frame(Frame.info(rem(i, 8), 0, "line #{i}", false)) end
+
+    # the caller acknowledges nothing: the target's data piles up
+    for i <- 0..29 do
+      send_from(c.tx, send_info.(i))
+      assert_receive {:wire, 1, %Frame{type: type, nr: nr}} when type in [:rr, :rnr], 1_000
+      assert nr == rem(i + 1, 8)
+    end
+
+    assert_receive {:wire, 1, %Frame{type: :rnr, command: false, pf: false}}, 1_000
+    send_from(c.tx, target_frame(Frame.rr(0, true, true)))
+    assert_receive {:wire, 1, %Frame{type: :rnr, pf: true}}, 1_000
+
+    # the caller catches up; everything arrives, then the target may go on
+    got =
+      Enum.reduce_while(1..10, [], fn _, got ->
+        more = Enum.map(1..min(4, 30 - length(got)), fn _ -> hd(take_i(0, 1)) end)
+        got = got ++ more
+        send_from(c.rx, caller_frame(Frame.rr(rem(length(got), 8), false, false)))
+        if length(got) == 30, do: {:halt, got}, else: {:cont, got}
+      end)
+
+    assert got == Enum.map(0..29, &"line #{&1}")
+    assert_receive {:wire, 1, %Frame{type: :rr, command: false, pf: false}}, 1_000
+  end
 end
