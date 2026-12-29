@@ -715,8 +715,10 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
 5. A conversation listener with 64 frames waiting leaves the channel and is
    told.
 6. A UI frame through the node: drop a copy from another port or station than
-   the first within 60 s, the node's own frame handed back, and more than 30
-   equal copies in 30 s. FlexNet is not known to suppress duplicates.
+   the first that would go out on the same port within 60 s, a frame the station
+   itself sent as one of the node's calls and that is handed back within 60 s,
+   and more than 30 equal copies in 30 s. FlexNet is not known to suppress
+   duplicates.
 7. A discovered call that has not completed the greeting is forgotten 30 s (or
    three announcement intervals) after its last announcement or at its first
    ordinary text, and yields its slot to a new call when all 20 are taken.
@@ -727,7 +729,8 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
    back. Joined through connections are not moved to it.
 
 - **Consequences:** the same unproto text sent over two ways through one node
-  within a minute is passed on once. A loop whose first copy a node never saw
+  within a minute is passed on once per port it goes out on. A frame the node
+  sent on a port without digipeating is not noted as its own. A loop whose first copy a node never saw
   from outside, with a round trip of more than a second and a source that is
   not a FluxNet node's own call, is not stopped. A spoofed announcement still
   keeps that call out of the shell for up to 30 s. Not verified on radio.

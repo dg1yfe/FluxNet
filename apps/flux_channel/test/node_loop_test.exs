@@ -154,23 +154,64 @@ defmodule FluxChannel.NodeLoopTest do
     assert copies("one beacon") == [:ab, :ab]
   end
 
-  # the first copy this node sees comes from the loop itself, so only the
-  # source gives it away
+  # the first copy this node sees comes from the loop itself, so only its
+  # having sent the frame gives it away
   test "a node's own frame handed back to it goes no further" do
     test = self()
     {ab, ba} = medium(test, :ab)
     start_node("N0BBB", [{ba, "N0AAA"}], static(0, "N0AAA"))
 
-    f = %{
+    sent = %{
       Frame.ui("own")
       | src: Address.parse("N0BBB-1"),
         dest: Address.parse("N0DST"),
-        digis: [Address.mark_repeated(Address.parse("N0AAA")), Address.parse("N0BBB")]
+        digis: [Address.parse("N0AAA"), Address.parse("N0BBB")]
     }
 
-    # sent from N0AAA's end of the channel; nothing but that is heard
-    BusChannel.send_frame(ab, Frame.encode(f))
+    # the node sends it; N0AAA's end hands it back. Nothing more is heard.
+    BusChannel.send_frame(ba, Frame.encode(sent))
     assert copies("own") == [:ab]
+    back = %{sent | digis: [Address.mark_repeated(hd(sent.digis)), List.last(sent.digis)]}
+    BusChannel.send_frame(ab, Frame.encode(back))
+    assert copies("own") == [:ab]
+  end
+
+  # a sysop on another SSID of the node's call, heard through a digipeater
+  test "another SSID of the node's call, not sent by the node, is passed on" do
+    test = self()
+    {ab, ba} = medium(test, :ab)
+    start_node("N0BBB", [{ba, "N0AAA"}], static(0, "N0AAA"))
+
+    f = %{
+      Frame.ui("sysop")
+      | src: Address.parse("N0BBB-7"),
+        dest: Address.parse("N0DST"),
+        digis: [Address.mark_repeated(Address.parse("N0DIG")), Address.parse("N0BBB")]
+    }
+
+    BusChannel.send_frame(ab, Frame.encode(f))
+    assert copies("sysop") == [:ab, :ab]
+  end
+
+  # one beacon on two bands, each addressed to the node's SSID for that band
+  test "the same text going out on two ports is passed on each" do
+    test = self()
+    {ab, ba} = medium(test, :ab)
+    {cd, dc} = medium(test, :cd)
+    start_node("N0BBB", [{ba, nil}, {dc, nil}], [])
+
+    for {ch, hop} <- [{ab, "N0BBB"}, {cd, "N0BBB-1"}] do
+      f = %{
+        Frame.ui("two bands")
+        | src: Address.parse("N0SRC"),
+          dest: Address.parse("N0APR"),
+          digis: [Address.parse(hop)]
+      }
+
+      BusChannel.send_frame(ch, Frame.encode(f))
+    end
+
+    assert copies("two bands") == [:ab, :ab, :cd, :cd]
   end
 
   test "the guard: same way again up to 30 in a window, another way not" do

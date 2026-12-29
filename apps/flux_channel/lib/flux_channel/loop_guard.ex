@@ -5,11 +5,13 @@ defmodule FluxChannel.LoopGuard do
   (static ones set by mistake, or learned ones still settling) would carry one
   frame for ever. A station has one guard for all its ports.
 
-  A frame whose source is one of the node's own calls and that another station
-  hands back is dropped by the digipeater before it gets here.
+  A frame the station itself sent under one of the node's calls (`sent/2`) and
+  that another station hands back within 60 s is dropped by the digipeater
+  before it gets here. Other SSIDs' traffic under the same call is not touched.
 
-  A frame is known by its source, destination, PID and information. The first
-  copy sets where it came from: the port and the station that transmitted it.
+  A frame is known by its source, destination, PID and information, and by the
+  port it is to go out on. The first copy sets where it came from: the port and
+  the station that transmitted it.
 
     * A copy from there again is a repeated beacon and is passed on.
     * A copy from elsewhere within 60 s is one that came round (or a second copy
@@ -29,6 +31,14 @@ defmodule FluxChannel.LoopGuard do
     GenServer.start_link(__MODULE__, opts, gen)
   end
 
+  @doc "Note that the station sent the frame `key` itself."
+  @spec sent(GenServer.server(), term()) :: :ok
+  def sent(guard, key), do: GenServer.cast(guard, {:sent, key})
+
+  @doc "Did the station send the frame `key` itself within the last 60 s?"
+  @spec sent?(GenServer.server(), term()) :: boolean()
+  def sent?(guard, key), do: GenServer.call(guard, {:sent?, key})
+
   @doc "May the frame `key` that came from `origin` be passed on? Records it."
   @spec pass?(GenServer.server(), term(), term()) :: boolean()
   def pass?(guard, key, origin), do: GenServer.call(guard, {:pass, key, origin})
@@ -44,6 +54,18 @@ defmodule FluxChannel.LoopGuard do
   end
 
   @impl true
+  def handle_cast({:sent, key}, s) do
+    now = System.monotonic_time(:millisecond)
+    {:noreply, put_in(room(s, now).seen[{:sent, key}], %{until: now + s.keep_ms})}
+  end
+
+  @impl true
+  def handle_call({:sent?, key}, _from, s) do
+    now = System.monotonic_time(:millisecond)
+    sent? = match?(%{until: until} when until > now, s.seen[{:sent, key}])
+    {:reply, sent?, s}
+  end
+
   def handle_call({:pass, key, origin}, _from, s) do
     now = System.monotonic_time(:millisecond)
 

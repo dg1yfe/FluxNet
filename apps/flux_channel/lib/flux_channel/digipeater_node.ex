@@ -14,7 +14,8 @@ defmodule FluxChannel.DigipeaterNode do
   digipeating to be enabled on the receiving and transmitting ports.
 
   A node with port SSIDs shortens the path behind it, so the digipeater limit
-  does not end a loop between nodes. Its UI frames pass a `FluxChannel.LoopGuard`.
+  does not end a loop between nodes. Its UI frames pass a `FluxChannel.LoopGuard`,
+  which is also told what the station sends as the node's own.
 
   Frames for one of the node's onward links (`FluxChannel.Claims`) are not
   repeated: they are for this station.
@@ -92,6 +93,19 @@ defmodule FluxChannel.DigipeaterNode do
     {:noreply, s}
   end
 
+  # What the station sends itself as one of the node's calls, to know it again
+  # if it comes back. What it passes on has the node's hop marked as passed.
+  def handle_info(
+        {:ax25_monitor_tx, %Frame{type: :ui} = frame},
+        %{reach: %Reach{node: node}, loop_guard: guard} = s
+      )
+      when node != nil and guard != nil do
+    if own_source?(node, frame.src) and not Enum.any?(frame.digis, &Address.repeated?/1),
+      do: LoopGuard.sent(guard, content(frame))
+
+    {:noreply, s}
+  end
+
   def handle_info(_msg, s), do: {:noreply, s}
 
   defp select(_frame, %{reach: %Reach{node: nil}}), do: :ignore
@@ -120,7 +134,7 @@ defmodule FluxChannel.DigipeaterNode do
          {:ok, tx} <- Map.fetch(s.ports, id),
          true <- FluxChannel.PortMode.forward?(tx.channel),
          false <- Claims.through_outgoing?(rewritten, tx.channel),
-         true <- first_pass?(frame, s) do
+         true <- first_pass?(frame, id, s) do
       if frame.type == :sabm do
         if Through.start(
              Map.put(rx, :port_id, s.port_id),
@@ -136,24 +150,31 @@ defmodule FluxChannel.DigipeaterNode do
     end
   end
 
-  defp first_pass?(%Frame{type: :ui} = frame, %{loop_guard: guard} = s) when guard != nil do
+  defp first_pass?(%Frame{type: :ui} = frame, out_id, %{loop_guard: guard} = s)
+       when guard != nil do
     previous = frame.digis |> Enum.take_while(&Address.repeated?/1) |> List.last(frame.src)
 
     # our own frame handed back by another station has been round already
-    not returned?(s.reach.node, frame.src, previous) and
+    not returned?(s, frame, previous) and
       LoopGuard.pass?(
         guard,
-        {Address.to_string(frame.src), Address.to_string(frame.dest), frame.pid, frame.info},
+        {content(frame), out_id},
         {s.port_id, Address.to_string(previous)}
       )
   end
 
-  defp first_pass?(_frame, _s), do: true
+  defp first_pass?(_frame, _out_id, _s), do: true
 
-  defp returned?(node, src, previous),
+  defp content(%Frame{} = f),
+    do: {Address.to_string(f.src), Address.to_string(f.dest), f.pid, f.info}
+
+  defp returned?(%{reach: %Reach{node: node}, loop_guard: guard}, frame, previous),
     do:
-      src.call == Address.parse(node.call).call and src.ssid in node.lo..node.hi and
-        not Address.same?(src, previous)
+      own_source?(node, frame.src) and not Address.same?(frame.src, previous) and
+        LoopGuard.sent?(guard, content(frame))
+
+  defp own_source?(node, src),
+    do: src.call == Address.parse(node.call).call and src.ssid in node.lo..node.hi
 
   defp ordinary(frame, s) do
     with {:repeat, repeated} <- repeat(frame, s) do

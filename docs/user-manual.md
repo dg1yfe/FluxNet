@@ -1225,7 +1225,8 @@ node_ssid = 2
   route through your own station.
 - UI frames cannot go round between nodes for ever: a copy of the same frame
   (source, destination, PID, text) that returns from somewhere else within 60 s
-  is dropped, as is your node's own frame handed back, and more than 30 equal
+  and would go out on the same port again is dropped, as is a frame your station
+  sent itself under the node's call and gets handed back, and more than 30 equal
   copies in 30 s. A beacon repeated over the same way is passed on each time.
 - The 300 most recent direct transmitters are saved to `port_heard.json` on
   orderly shutdown. Entries for removed ports are ignored. If reassigning a
