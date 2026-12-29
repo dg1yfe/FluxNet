@@ -20,6 +20,9 @@ defmodule FluxChannel.KISS.TCP do
     * `:reconnect` — keep the channel alive and retry when the endpoint is down
       (for always-on service use); default `false` (connect once, stop on close)
     * `:reconnect_ms` — retry interval when `:reconnect` (default 5000)
+    * `:send_timeout_ms` — a TNC that takes no data for this long counts as
+      lost (default 3000); nothing else happens on the port meanwhile. A shared
+      line has its own.
     * `:name` — optional GenServer name
   """
   @behaviour FluxChannel
@@ -65,6 +68,7 @@ defmodule FluxChannel.KISS.TCP do
       crc: Keyword.get(opts, :crc, :none),
       reconnect: Keyword.get(opts, :reconnect, false),
       reconnect_ms: Keyword.get(opts, :reconnect_ms, 5_000),
+      send_timeout_ms: Line.send_timeout_ms(opts),
       sock: nil,
       buf: <<>>,
       routes: %{},
@@ -103,10 +107,14 @@ defmodule FluxChannel.KISS.TCP do
   def handle_cast({:tx, _ax25}, %{line: nil, sock: nil} = s), do: {:noreply, s}
 
   def handle_cast({:tx, ax25}, %{line: nil} = s) do
-    # Ignore send errors; a broken socket will surface as tcp_closed/tcp_error.
-    _ = :gen_tcp.send(s.sock, KISS.frame(ax25, s.crc, s.channel))
-    FluxChannel.Monitor.tx(ax25)
-    {:noreply, s}
+    case :gen_tcp.send(s.sock, KISS.frame(ax25, s.crc, s.channel)) do
+      :ok ->
+        FluxChannel.Monitor.tx(ax25)
+        {:noreply, s}
+
+      {:error, reason} ->
+        send_failed(s, reason)
+    end
   end
 
   def handle_cast({:tx, _ax25}, %{up: false} = s), do: {:noreply, s}
@@ -129,14 +137,17 @@ defmodule FluxChannel.KISS.TCP do
 
   def handle_info(:reopen, %{up: false} = s), do: {:noreply, Line.join(%{s | buf: <<>>})}
 
-  def handle_info({:tcp_closed, _sock}, s), do: closed(s, :normal)
-  def handle_info({:tcp_error, _sock, reason}, s), do: closed(s, {:tcp_error, reason})
+  def handle_info({:tcp_closed, sock}, %{sock: sock} = s), do: closed(s, :normal)
+
+  def handle_info({:tcp_error, sock, reason}, %{sock: sock} = s),
+    do: closed(s, {:tcp_error, reason})
+
   def handle_info(:reconnect, s), do: {:noreply, ensure_connected(s)}
   def handle_info(_msg, s), do: {:noreply, s}
 
   # ---- connection management --------------------------------------------------
   defp connect(state) do
-    case :gen_tcp.connect(state.host, state.port, [:binary, active: true, packet: :raw]) do
+    case :gen_tcp.connect(state.host, state.port, Line.tcp_opts(state.send_timeout_ms)) do
       {:ok, sock} -> {:ok, %{state | sock: sock, buf: <<>>}}
       {:error, reason} -> {:error, reason}
     end
@@ -154,6 +165,25 @@ defmodule FluxChannel.KISS.TCP do
 
         Process.send_after(self(), :reconnect, state.reconnect_ms)
         state
+    end
+  end
+
+  # A failed send ends the connection. What arrived while it waited is still in
+  # the mailbox: take that in first.
+  defp send_failed(%{sock: sock} = s, reason) do
+    receive do
+      {:tcp, ^sock, data} -> send_failed(on_bytes(s, data), reason)
+    after
+      0 ->
+        if reason == :timeout,
+          do:
+            Logger.warning(
+              "TNC #{s.host}:#{s.port}: took no data for #{s.send_timeout_ms} ms; " <>
+                "connection dropped"
+            )
+
+        :gen_tcp.close(sock)
+        closed(s, if(reason == :closed, do: :normal, else: {:tcp_error, reason}))
     end
   end
 

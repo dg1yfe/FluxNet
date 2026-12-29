@@ -371,7 +371,9 @@ port = 8001
 ```
 
 For the always-on daemon this transport **auto-reconnects**, so the station rides out the soundmodem
-restarting.
+restarting. A TNC that keeps the connection open but takes no more data for 3 s counts as lost too:
+FluxNet drops the connection, with a warning in the log, and connects again. Frames waiting to be
+sent are dropped.
 
 ### 5.2 KISS over serial (a hardware TNC)
 

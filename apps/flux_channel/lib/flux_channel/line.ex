@@ -9,7 +9,8 @@ defmodule FluxChannel.Line do
     * opens the device or connects, and reopens it after a loss. Its ports go
       down and come up together;
     * is the only writer, one whole packet per write, so the packets of two
-      channels are never mixed;
+      channels are never mixed. A TCP TNC that takes no data for
+      `:send_timeout_ms` counts as lost: FluxNet connects again;
     * hands each port the packets (and, with 6PACK, the priority bytes) of its
       own channel, as bytes the port reads as if from its own line. Data frames
       for a channel no port uses are dropped and counted (`ignored/1`). Those
@@ -33,6 +34,8 @@ defmodule FluxChannel.Line do
     * `:channels` — the channels the station has ports for (those that attach
       count too)
     * `:reopen_ms` — retry interval (default 5000)
+    * `:send_timeout_ms` — the longest a TCP send may wait (default 3000);
+      nothing else happens on the line meanwhile
     * `:name` — GenServer name, by which the ports find it
   """
   use GenServer
@@ -42,8 +45,9 @@ defmodule FluxChannel.Line do
   alias FluxChannel.{KISS, SerialPort, SixPack}
   alias FluxChannel.SixPack.Ring
 
-  # A connect must end well before a port's attach call gives up.
+  # A connect or a send must end well before a port's attach or write call gives up.
   @connect_ms 3_000
+  @send_timeout_ms 3_000
   @rejoin_ms 100
 
   # ---- API ---------------------------------------------------------------------
@@ -59,6 +63,22 @@ defmodule FluxChannel.Line do
   catch
     :exit, _ -> :down
   end
+
+  @doc false
+  # The options of a TCP connection to a TNC, for a line and for a port with a
+  # connection of its own. A send the TNC does not take in time fails and closes
+  # the socket at once, without waiting for what is still queued.
+  def tcp_opts(send_timeout_ms \\ @send_timeout_ms),
+    do: [
+      :binary,
+      active: true,
+      packet: :raw,
+      send_timeout: send_timeout_ms,
+      send_timeout_close: true
+    ]
+
+  @doc false
+  def send_timeout_ms(opts), do: Keyword.get(opts, :send_timeout_ms, @send_timeout_ms)
 
   @doc "Data frames received for channels no port uses: `%{channel => count}`."
   def ignored(line), do: GenServer.call(line, :ignored)
@@ -152,7 +172,8 @@ defmodule FluxChannel.Line do
           label_at: "#{host}:#{port}",
           host: if(is_binary(host), do: String.to_charlist(host), else: host),
           port: port,
-          sock: nil
+          sock: nil,
+          send_timeout_ms: send_timeout_ms(opts)
         }
     end
   end
@@ -176,9 +197,10 @@ defmodule FluxChannel.Line do
   end
 
   def handle_call({:write, bytes}, _from, s) do
-    # A broken socket surfaces as tcp_closed/tcp_error, as in KISS.TCP.
-    _ = :gen_tcp.send(s.sock, bytes)
-    {:reply, :ok, s}
+    case :gen_tcp.send(s.sock, bytes) do
+      :ok -> {:reply, :ok, s}
+      {:error, reason} -> {:reply, :down, send_failed(s, reason)}
+    end
   end
 
   def handle_call(:ignored, _from, s), do: {:reply, s.ignored, s}
@@ -214,9 +236,7 @@ defmodule FluxChannel.Line do
   end
 
   defp open(%{kind: :tcp} = s) do
-    opts = [:binary, active: true, packet: :raw]
-
-    case :gen_tcp.connect(s.host, s.port, opts, @connect_ms) do
+    case :gen_tcp.connect(s.host, s.port, tcp_opts(s.send_timeout_ms), @connect_ms) do
       {:ok, sock} ->
         opened(%{s | sock: sock, up: true})
 
@@ -231,6 +251,20 @@ defmodule FluxChannel.Line do
     tell(s, :up)
     s = %{s | buf: <<>>, parser: SixPack.new()}
     if s.framing == :sixpack, do: Ring.start(s), else: s
+  end
+
+  # A failed send ends the connection. What arrived while it waited is still in
+  # the mailbox: hand that on first.
+  defp send_failed(%{sock: sock} = s, reason) do
+    receive do
+      {:tcp, ^sock, data} -> send_failed(demux(s, data), reason)
+    after
+      0 ->
+        if reason == :timeout,
+          do: Logger.warning("TNC #{s.label_at}: took no data for #{s.send_timeout_ms} ms")
+
+        tcp_lost(s, reason)
+    end
   end
 
   defp tcp_lost(s, reason) do
