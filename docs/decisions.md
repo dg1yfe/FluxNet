@@ -612,3 +612,55 @@ advertisement, joined connection and withdrawal succeeded. A second live
 run advertised an alternate route through a second peer. After the preferred
 route was withdrawn, the original used the new cost and the alternate port.
 With both candidates withdrawn it used the addressed-SSID fallback.
+
+## FD-28 — One `[[port]]` per radio of a TNC; the ports share its line
+
+A TNC can serve several radios on one serial line or TCP connection, numbered in
+KISS (the high nibble of the command byte, 0..15) and in 6PACK (0..7). A port is
+one radio: it has its own routes, monitor, mode letters, channel access and
+digipeater. So the channel is a key of the port (`channel`, default 0), and
+ports naming the same serial device or TCP host and port are radios of one TNC.
+
+Behaviour, n being a port's channel (the tests name these cases by number,
+`radio_channel_test.exs`):
+
+1. KISS without CRC: a frame sent on the port has command byte `n * 16`.
+2. Channel 12: that byte is FEND and goes over the line escaped, both ways.
+3. SMACK, n = 0..7: command byte `0x80 + n * 16`, CRC over byte and frame.
+4. RMNC CRC, n = 0: command byte `0x20`.
+5. 6PACK, n = 0..7: priority byte `0xA0 + n`, packet start `0x40 + n`.
+6. A received data frame of channel n reaches the port with channel n only.
+7. A data frame of a channel without a port is ignored and counted.
+8. A KISS command frame from the TNC is ignored.
+9. A 6PACK priority byte of channel n changes DCD, RX and TX state of port n only.
+10. What a station heard on channel n is answered goes out on channel n.
+11. Same device (after symbolic links; Windows COM names in any case) or TCP
+    host and port, different channels: one open device or connection.
+12. The same channel twice on one line: the later entry is skipped.
+13. Another type, speed or CRC on one line: the later entry is skipped.
+14. A channel the type or CRC cannot express: the entry is skipped.
+15. On a shared line each write is one whole packet.
+16. A lost line takes all its ports down; they come back together.
+17. 6PACK: the address assignment runs once per line; a TNC that answers again
+    after silence resets the modem state of all its ports.
+18. A crashed port attaches again while the others go on; after a crash of the
+    line process the ports attach to the new one.
+
+A skipped entry, and each route naming it, is logged as a warning; the station
+runs with the rest, or without any channel if none is left.
+
+Choices:
+
+- **RMNC is limited to channel 0.** Its mark, command byte `0x20`, is also the
+  data byte of channel 2. How a TNC combines the mark with another channel is
+  not established here, so FluxNet refuses the combination instead of guessing.
+- **SMACK is limited to 0..7**, as the mark is the command byte's top bit.
+- **A shared line has an owner process** (`FluxChannel.Line`) that is the only
+  writer and hands each port the bytes of its channel. A port alone on its
+  device opens it itself, as before.
+- **The FlexNet config import is unchanged**: it writes `channel: 0` for 6PACK
+  and no channel for KISS. Which TNC channel a further radio of an imported
+  entry has is not established, so it is added by hand.
+
+Tested with simulated TNCs; not confirmed on a TNC with several radios.
+

@@ -11,6 +11,8 @@ port = 8001
 # serial = "COM3"               # for type = serial (device path; COM3 on Windows)
 # speed  = 9600
 # crc    = "none"               # none | rmnc | smack  (KISS link CRC)
+# channel = 0                   # radio of a TNC with several (KISS 0..15, 6PACK 0..7);
+#                                #   smack: 0..7, rmnc: 0 only
 
 # ---- Many ports (work several frequencies at once) -------------------------
 # Instead of a single [transport], list a [[port]] per frequency/link. Each port
@@ -33,6 +35,13 @@ port = 8001
 #   serial = "/dev/ttyUSB0"
 #   digipeat = true
 #   # node_ssid = 1
+#
+#   # A TNC with several radios on one serial line or TCP connection: one
+#   # [[port]] per radio, the same serial (or host and port), its own channel.
+#   # [[port]]
+#   # type    = "serial"
+#   # serial  = "/dev/ttyUSB0"
+#   # channel = 1               # the second radio of port 1's TNC (that one is 0)
 #
 #   [[port]]                     # port 2 — internet link
 #   type  = "axudp"

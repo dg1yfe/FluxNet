@@ -230,7 +230,7 @@ n2     = 4                 # max retransmission attempts before giving up
 | `peers` | `[transport]` | list of `"host:port"` | `[]` | `axudp`/`axip`: peers to transmit to and accept datagrams from (`axudp` authenticates source IP:port, `axip` source IP — its port is ignored). |
 | `peer_refresh` | `[transport]`, `[[port]]` | integer (s) | `300` | `axudp`: how often peers given by **name** are looked up again (§5.4). |
 | `dest`, `port`, `via` | `[[route]]` | callsign, port `id`, list of callsigns | —, —, `[]` | A static route (§7.3): `dest` (without an SSID: all SSIDs) is reached on `port`, optionally through the digipeaters `via`. |
-| `channel` | `[transport]` | integer 0–7 | `0` | `6pack`: the 6PACK channel / TNC address. |
+| `channel` | `[transport]`, `[[port]]` | integer | `0` | The TNC's radio channel (§5.2.1). `tcp`/`serial` (KISS): 0–15; 0–7 with `crc = "smack"`, only 0 with `"rmnc"`. `6pack`: 0–7, the TNC's ring address. |
 | `txd` | `[transport]` | integer | `0` | `6pack`: TX-delay sent with each packet (10 ms units). |
 | `id` | `[[port]]` | integer | its position (0, 1, 2, …) | The port's number: what `[[hostmode]] port`, the node, the FlexNet-API and the console use to name it. |
 | `name` | `[[port]]` | string | none | A label for your own notes. FluxNet does not show or use it yet. |
@@ -396,6 +396,44 @@ speed  = 9600
 > suite. Physical KISS TNC interoperability still needs confirmation. Please
 > report your observations.
 
+### 5.2.1 A TNC with several radios
+
+Some TNCs and soundmodems serve two or more radios over one serial line or one TCP connection. KISS
+and 6PACK number them: **channel** 0, 1, 2 and so on. Give each radio its own `[[port]]`, with the
+same `serial` (or the same `host` and `port`) and its own `channel`:
+
+```toml
+mycall = "N0CALL-1"
+
+[[port]]                    # port 0: the first radio
+type    = "serial"
+serial  = "/dev/ttyUSB0"
+channel = 0
+
+[[port]]                    # port 1: the second radio of the same TNC
+type    = "serial"
+serial  = "/dev/ttyUSB0"
+channel = 1
+```
+
+FluxNet opens the device (or connects) once and shares it. Each entry is a full port: it receives
+only its own channel, and everything it sends, every answer included, goes out on that channel.
+`digipeat`, `neighbors`, `port_mode`, channel access, `txd` and (6PACK) `baud` are set per port.
+
+- `channel` defaults to 0, so a TNC with one radio needs no change.
+- With `crc = "smack"` KISS has channels 0–7 only. With `crc = "rmnc"` (or `port_mode` `c`) it is
+  channel 0 only: the checksum mark uses the same byte as the channel.
+- The ports of one TNC must agree in `type`, `speed` and `crc`, and each needs its own channel. An
+  entry that does not, or whose channel is out of range, is left out with a warning in the log, and
+  the station runs with the others.
+- Frames on a channel that no port uses are ignored; the log says so once per channel.
+- Write the device or host the same way in both entries. A symbolic link and its target count as
+  one device if the TNC is plugged in when the station starts. `localhost` and `127.0.0.1` count as
+  two hosts, so FluxNet would connect twice.
+- With 6PACK, FluxNet assigns the TNC's address once for the line.
+
+> Tested with simulated TNCs only. It has **not** been confirmed on a TNC with several radios.
+
 ### 5.3 Try it with no radio — Direwolf + BlackHole loopback
 
 You can run a complete connected-mode QSO with **no radio and no antenna** by looping Direwolf's
@@ -536,7 +574,7 @@ mycall = "N0CALL-1"
 type    = "6pack"
 serial  = "/dev/ttyUSB0"
 speed   = 9600
-channel = 0                 # TNC/ring address 0–7
+channel = 0                 # TNC/ring address 0–7 (several radios: §5.2.1)
 txd     = 0                 # TX-delay, 10 ms units
 baud    = 1200              # the radio's bit rate (sizes channel access, §5.6)
 ```
