@@ -32,6 +32,7 @@ defmodule FluxCore.L3.Neighbor do
     * `:name`
   """
   use GenServer
+  require Logger
   alias FluxCore.L2.Link
   alias FluxCore.L3.{Protocol, Router}
 
@@ -82,7 +83,8 @@ defmodule FluxCore.L3.Neighbor do
         protocol: protocol,
         cost: base_cost,
         rtt?: rtt?,
-        rtt_sample_ms: sample_ms
+        rtt_sample_ms: sample_ms,
+        said_greeting: false
       })
 
     Link.connect(link)
@@ -133,6 +135,7 @@ defmodule FluxCore.L3.Neighbor do
   end
 
   def handle_info({:l2, link, {:data, bytes}}, %{link: link} = s) do
+    s = note_greeting(s, bytes)
     Router.learn(s.router, s.neighbor, decode_routes(s.protocol, bytes))
     {:noreply, s}
   end
@@ -156,6 +159,26 @@ defmodule FluxCore.L3.Neighbor do
   end
 
   def handle_info(_msg, s), do: {:noreply, s}
+
+  # A greeting comes from a neighbour with port SSIDs (or from a FlexNet node):
+  # it exchanges no routes with this simple list.
+  defp note_greeting(%{protocol: Protocol.FlexNet, said_greeting: false} = s, bytes) do
+    case Protocol.FlexNet.decode(bytes) do
+      {:hello, _, _} ->
+        Logger.warning(
+          "routing neighbour #{s.neighbor} greets as a node with port SSIDs: no routes are " <>
+            "exchanged with it while this station has no node_ssid. Set node_ssid on a " <>
+            "[[port]] here, or remove it there."
+        )
+
+        %{s | said_greeting: true}
+
+      _ ->
+        s
+    end
+  end
+
+  defp note_greeting(s, _bytes), do: s
 
   defp decode_routes(Protocol.FlexNet, bytes) do
     case Protocol.FlexNet.decode(bytes) do

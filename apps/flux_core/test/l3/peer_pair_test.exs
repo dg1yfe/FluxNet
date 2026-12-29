@@ -12,7 +12,8 @@ defmodule FluxCore.L3.PeerPairTest do
   use ExUnit.Case, async: false
   alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.L2.Link
-  alias FluxCore.L3.{Peer, Router}
+  alias FluxCore.L3.{Neighbor, Peer, Protocol, Router}
+  import ExUnit.CaptureLog
 
   @tick_ms 3
   @retry_ms 1800 * @tick_ms
@@ -29,18 +30,21 @@ defmodule FluxCore.L3.PeerPairTest do
     def plug(wire, call, link), do: GenServer.call(wire, {:plug, call, link})
     def cut(wire, cut?), do: GenServer.call(wire, {:cut, cut?})
     def send_from(wire, call, bytes), do: GenServer.cast(wire, {:tx, call, bytes})
+    def watch(wire), do: GenServer.call(wire, {:watch, self()})
 
     @impl true
-    def init(nil), do: {:ok, %{links: %{}, cut?: false}}
+    def init(nil), do: {:ok, %{links: %{}, cut?: false, watcher: nil}}
 
     @impl true
     def handle_call({:plug, call, link}, _, s), do: {:reply, :ok, put_in(s.links[call], link)}
     def handle_call({:cut, cut?}, _, s), do: {:reply, :ok, %{s | cut?: cut?}}
+    def handle_call({:watch, pid}, _, s), do: {:reply, :ok, %{s | watcher: pid}}
 
     @impl true
     def handle_cast({:tx, from, bytes}, s) do
       {:ok, f} = Frame.decode(bytes)
       link = s.links[Address.to_string(f.dest)]
+      if s.watcher, do: send(s.watcher, {:wire, from, f})
       if link && not s.cut? && from != Address.to_string(f.dest), do: Link.deliver(link, bytes)
       {:noreply, s}
     end
@@ -167,6 +171,60 @@ defmodule FluxCore.L3.PeerPairTest do
       Wire.send_from(wire, "N0SPF", bytes)
       assert_lost(a, @b)
       assert_routes(a, b, @retry_ms + @margin_ms)
+    end
+  end
+
+  # a node without node_ssid: it sends its whole route list and calls again
+  # 2 s after every disconnect
+  defp start_plain_node(wire, call, other) do
+    router = start_supervised!({Router, [locals: [call]]}, id: {:router, call})
+
+    start_supervised!(
+      {Neighbor,
+       [
+         router: router,
+         local: call,
+         neighbor: other,
+         protocol: Protocol.FlexNet,
+         link_opts: [t1: 100, n2: 3],
+         tx: fn bytes -> Wire.send_from(wire, call, bytes) end,
+         on_link: fn link -> Wire.plug(wire, call, link) end
+       ]},
+      id: {:peer, call}
+    )
+  end
+
+  defp wire_types(acc \\ []) do
+    receive do
+      {:wire, _, f} -> wire_types([f.type | acc])
+    after
+      0 -> Enum.reverse(acc)
+    end
+  end
+
+  for first <- [:port_ssid_node, :plain_node] do
+    test "next to a node without node_ssid the link stays quiet, said once (#{first} first)",
+         %{wire: wire} do
+      Wire.watch(wire)
+
+      log =
+        capture_log(fn ->
+          if unquote(first) == :plain_node, do: start_plain_node(wire, @b, @a)
+          start_node(wire, @a, @b)
+          if unquote(first) != :plain_node, do: start_plain_node(wire, @b, @a)
+          # past the greeting's time limit and several redials of the plain node
+          Process.sleep(3_000)
+          wire_types()
+          Process.sleep(6_000)
+        end)
+
+      seen = wire_types()
+
+      assert Enum.reject(seen, &(&1 in [:i, :rr])) == [],
+             "link setup or teardown still going on: #{inspect(seen)}"
+
+      assert [_, _] = String.split(log, "N0BBB on port 0 has no node_ssid"), log
+      assert log =~ "set node_ssid on a [[port]] of that node"
     end
   end
 end

@@ -14,6 +14,7 @@ defmodule FluxCore.L3.Peer do
   accepting an incoming SABM.
   """
   use GenServer
+  require Logger
   import Bitwise
   alias FluxCore.AX25.Address
   alias FluxCore.L2.Link
@@ -107,7 +108,8 @@ defmodule FluxCore.L3.Peer do
       ending_visits: 0,
       final_batches: nil,
       batch_due: nil,
-      initial_ceiling: nil
+      initial_ceiling: nil,
+      said_plain: false
     }
 
     s = register(s)
@@ -132,6 +134,26 @@ defmodule FluxCore.L3.Peer do
   def handle_info({:l2, link, :reset}, %{link: link} = s) do
     reset_routes(s)
     {:noreply, connected(s, :incoming)}
+  end
+
+  # A route list before any greeting, without the closing CR, is what a FluxNet
+  # node without port SSIDs sends. It cannot take part in this exchange, and it
+  # calls again 2 s after every disconnect, so refusing or dropping its link
+  # only loads the channel. Keep the link, say nothing on it.
+  def handle_info(
+        {:l2, link, {:data, <<?3, rest::binary>>, @pid}},
+        %{link: link, phase: :hello} = s
+      )
+      when binary_part(rest, byte_size(rest), -1) != "\r" do
+    unless s.said_plain do
+      Logger.warning(
+        "routing neighbour #{s.neighbor} on port #{s.port} has no node_ssid (it sends the " <>
+          "plain route list): no routes are exchanged with it. Either set node_ssid on a " <>
+          "[[port]] of that node, or remove node_ssid from this one."
+      )
+    end
+
+    {:noreply, %{s | phase: :plain, deadline: nil, said_plain: true}}
   end
 
   def handle_info({:l2, link, {:data, bytes, @pid}}, %{link: link, phase: phase} = s)
