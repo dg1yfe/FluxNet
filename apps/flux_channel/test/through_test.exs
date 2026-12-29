@@ -198,6 +198,17 @@ defmodule FluxChannel.ThroughTest do
     send_from(c.rx, caller_frame(Frame.ua(true)))
   end
 
+  test "the caller repeats its SABM, the UA lost: what the target has sent is not lost", c do
+    start_attempt(c)
+    accept(c)
+    send_from(c.tx, target_frame(Frame.info(0, 0, "banner", false)))
+    assert_receive {:wire, 0, %Frame{type: :i, ns: 0, info: "banner"}}, 1_000
+
+    send_from(c.rx, caller_frame(Frame.sabm(true)))
+    assert_receive {:wire, 0, %Frame{type: :ua}}, 1_000
+    assert_receive {:wire, 0, %Frame{type: :i, ns: 0, info: "banner"}}, 1_000
+  end
+
   # the information of the I-frames heard on port `id`, sequence-checked
   defp take_i(id, n, pid \\ 0xF0) do
     for _ <- 1..n do
