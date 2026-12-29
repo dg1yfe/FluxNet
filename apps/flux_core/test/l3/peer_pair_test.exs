@@ -31,22 +31,54 @@ defmodule FluxCore.L3.PeerPairTest do
     def cut(wire, cut?), do: GenServer.call(wire, {:cut, cut?})
     def send_from(wire, call, bytes), do: GenServer.cast(wire, {:tx, call, bytes})
     def watch(wire), do: GenServer.call(wire, {:watch, self()})
+    def hold(wire), do: GenServer.call(wire, :hold)
+    # deliver (or lose) the oldest held frame `from` sent
+    def release(wire, from, how \\ :pass), do: GenServer.call(wire, {:release, from, how})
+    def open(wire), do: GenServer.call(wire, :open)
 
     @impl true
-    def init(nil), do: {:ok, %{links: %{}, cut?: false, watcher: nil}}
+    def init(nil), do: {:ok, %{links: %{}, cut?: false, watcher: nil, held: nil}}
 
     @impl true
     def handle_call({:plug, call, link}, _, s), do: {:reply, :ok, put_in(s.links[call], link)}
     def handle_call({:cut, cut?}, _, s), do: {:reply, :ok, %{s | cut?: cut?}}
     def handle_call({:watch, pid}, _, s), do: {:reply, :ok, %{s | watcher: pid}}
+    def handle_call(:hold, _, s), do: {:reply, :ok, %{s | held: []}}
+
+    def handle_call({:release, from, how}, _, s) do
+      case Enum.find_index(s.held, &match?({^from, _}, &1)) do
+        nil ->
+          {:reply, :none, s}
+
+        i ->
+          {{_, bytes}, held} = List.pop_at(s.held, i)
+          if how == :pass, do: deliver(s, from, bytes)
+          {:reply, :ok, %{s | held: held}}
+      end
+    end
+
+    def handle_call(:open, _, s) do
+      for {from, bytes} <- s.held, do: deliver(s, from, bytes)
+      {:reply, :ok, %{s | held: nil}}
+    end
 
     @impl true
     def handle_cast({:tx, from, bytes}, s) do
       {:ok, f} = Frame.decode(bytes)
-      link = s.links[Address.to_string(f.dest)]
       if s.watcher, do: send(s.watcher, {:wire, from, f})
+
+      if s.held do
+        {:noreply, %{s | held: s.held ++ [{from, bytes}]}}
+      else
+        deliver(s, from, bytes)
+        {:noreply, s}
+      end
+    end
+
+    defp deliver(s, from, bytes) do
+      {:ok, f} = Frame.decode(bytes)
+      link = s.links[Address.to_string(f.dest)]
       if link && not s.cut? && from != Address.to_string(f.dest), do: Link.deliver(link, bytes)
-      {:noreply, s}
     end
   end
 
@@ -128,6 +160,33 @@ defmodule FluxCore.L3.PeerPairTest do
     Process.sleep(1_200)
     b = start_node(wire, @b, @a)
     assert_routes(a, b, @margin_ms)
+  end
+
+  # both SABMs are on the air before either arrives
+  for {label, script} <- [
+        {"the lower node's SABM first", [{@a, :pass}, {@b, :pass}, {@a, :pass}, {@b, :pass}]},
+        {"the higher node's SABM first", [{@b, :pass}, {@a, :pass}, {@a, :pass}, {@b, :pass}]},
+        {"one UA early", [{@a, :pass}, {@b, :pass}, {@b, :pass}, {@a, :pass}]},
+        {"one SABM lost", [{@a, :pass}, {@b, :lose}, {@b, :pass}]},
+        {"one UA lost", [{@a, :pass}, {@b, :pass}, {@a, :lose}, {@b, :pass}]}
+      ] do
+    test "both call at once: #{label}", %{wire: wire} do
+      Wire.watch(wire)
+      Wire.hold(wire)
+      a = start_node(wire, @a, @b)
+      b = start_node(wire, @b, @a)
+
+      for {from, how} <- unquote(script) do
+        assert wait(fn -> Wire.release(wire, from, how) == :ok end, 2_000)
+      end
+
+      Wire.open(wire)
+      # well inside one retry wait: the first link holds
+      assert_routes(a, b, @margin_ms)
+      # a greeting that reached a node still in setup is asked for again (REJ, RR)
+      seen = wire_types()
+      assert Enum.filter(seen, &(&1 in [:dm, :disc])) == [], inspect(seen)
+    end
   end
 
   for {who, label} <- [{0, "lower"}, {1, "higher"}] do

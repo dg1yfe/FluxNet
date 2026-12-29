@@ -29,6 +29,17 @@ defmodule FluxCore.L2.Link do
   Out of scope (documented, not yet built): SREJ, extended (modulo-128)
   sequencing, digipeater paths, segmentation.
 
+  ## Both ends calling, and a repeated SABM
+  A SABM that crosses our own is answered with UA, and the link stays in setup
+  until our own SABM is answered (AX.25 v2.2: collision of equal commands), so
+  neither end sends anything under numbers the other then resets.
+
+  A SABM on a link that is up, before any I or supervisory frame has come from
+  the peer, is the same setup again (our UA, or our acknowledgement of its
+  crossed call, did not reach it): UA, and everything queued or unacknowledged
+  is sent again from N(S)=0. Once the peer has been heard, a SABM is a reset:
+  the counters start again and what was under way is dropped.
+
   ## Own receiver busy (`set_busy/2`)
   As AX.25 v2.0/v2.2 describe it (6.4.2.2, 6.4.10 and the v2.2 state diagrams):
 
@@ -78,7 +89,10 @@ defmodule FluxCore.L2.Link do
   ## Owner notifications
   `{:l2, link_pid, event}` where event is `:connected`, `{:data, binary}` (or
   `{:data, binary, pid}` with `data_pid: true`), `{:disconnected, reason}`
-  (`:local`, `:remote`, `:refused`, `:timeout`, `:error`, `:abort`), and with
+  (`:local`, `:remote`, `:refused`, `:timeout`, `:error`, `:abort`), with
+  `notify_role: true` `{:connected, :outgoing | :incoming}` (`:incoming` also
+  when both ends called) and `:crossed` (the peer's SABM arrived after its UA
+  to ours, before anything else), and with
   `notify_tx: true` `{:tx_status, backlog, flags}` whenever the send backlog
   (queued + unacknowledged I-frames) or the REJ/peer-busy flags change, and
   with `notify_reset: true` `:reset` when the peer resets the link that is up
@@ -149,6 +163,10 @@ defmodule FluxCore.L2.Link do
             # an I-frame was discarded since we became busy
             busy_discarded: false,
             reject_sent: false,
+            # in setup: the peer's SABM crossed ours and has had its UA
+            crossed: false,
+            # an I or supervisory frame has come from the peer since the setup
+            heard: false,
             # disconnect(link, :flush) asked for: DISC once everything is sent+acked
             release_pending: false,
             # report {:tx_status, backlog, flags} to the owner (opt-in)
@@ -402,19 +420,24 @@ defmodule FluxCore.L2.Link do
   def awaiting_connection(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
       {:ok, %Frame{type: :ua}} ->
-        notify_connected(data, :outgoing)
+        # after crossed calls neither end is the caller: both may speak first
+        notify_connected(data, if(data.crossed, do: :incoming, else: :outgoing))
         {:next_state, :connected, data, [t1_stop(), t3_start(data)]}
 
       {:ok, %Frame{type: :dm}} ->
         notify(data, {:disconnected, :refused})
         {:next_state, :disconnected, data, [t1_stop(), t3_stop()]}
 
+      # SABMs crossed: UA, and wait for the UA to ours
       {:ok, %Frame{type: :sabm} = f} ->
-        # SABM collision → accept.
-        d = %{reset(data) | path: reverse_path(f.digis, data.own_digi)}
+        d = %{data | path: reverse_path(f.digis, data.own_digi), crossed: true}
         tx(d, Frame.ua(f.pf))
-        notify_connected(d, :incoming)
-        {:next_state, :connected, d, [t1_stop(), t3_start(d)]}
+        {:keep_state, d}
+
+      # the peer is up already (it has our UA) and gives the link up again
+      {:ok, %Frame{type: :disc} = f} when data.crossed ->
+        tx(data, Frame.dm(f.pf))
+        {:keep_state, data}
 
       _ ->
         {:keep_state, data}
@@ -423,6 +446,8 @@ defmodule FluxCore.L2.Link do
 
   def awaiting_connection({:timeout, :t1}, :t1, data) do
     if data.retries + 1 >= data.connect_n2 do
+      # a peer whose call crossed ours takes the link for up: tell it
+      if data.crossed, do: tx(data, Frame.dm(false))
       notify(data, {:disconnected, :timeout})
       {:next_state, :disconnected, data, [t1_stop(), t3_stop()]}
     else
@@ -430,6 +455,13 @@ defmodule FluxCore.L2.Link do
       tx(d, Frame.sabm(true))
       {:keep_state, d, [connect_t1_start(d)]}
     end
+  end
+
+  # a crossed call has had our UA: end it properly
+  def awaiting_connection(:cast, :disconnect, %{crossed: true} = data) do
+    d = %{data | retries: 0}
+    tx(d, Frame.disc(true))
+    {:next_state, :awaiting_release, d, [t1_start(d), t3_stop()]}
   end
 
   def awaiting_connection(:cast, :disconnect, data),
@@ -731,7 +763,8 @@ defmodule FluxCore.L2.Link do
 
   # ---- connected-state receive handling ---------------------------------------
   defp rx_connected(%Frame{type: :sabm, pf: pf} = f, data) do
-    d = peer_reset(%{data | path: reverse_path(f.digis, data.own_digi)}, pf)
+    d = %{data | path: reverse_path(f.digis, data.own_digi)}
+    d = if d.heard, do: peer_reset(d, pf), else: setup_again(d, pf)
     {:keep_state, d, connected_timers(d)}
   end
 
@@ -783,7 +816,7 @@ defmodule FluxCore.L2.Link do
   end
 
   defp rx_recovery(%Frame{type: :sabm, pf: pf}, data) do
-    d = peer_reset(data, pf)
+    d = if data.heard, do: peer_reset(data, pf), else: setup_again(data, pf)
     {:next_state, :connected, d, connected_timers(d)}
   end
 
@@ -863,6 +896,26 @@ defmodule FluxCore.L2.Link do
     if d.local_busy and not slave?(d), do: tx(d, supervisory(d, false, false))
     notify_reset(d)
     d
+  end
+
+  # A SABM again before anything was heard from the peer: it is still setting
+  # up and has taken nothing from us, so nothing is dropped.
+  defp setup_again(data, pf) do
+    again = :queue.from_list(Enum.map(data.unacked, &elem(&1, 1)))
+
+    d = %{
+      data
+      | vs: 0,
+        retries: 0,
+        unacked: [],
+        sendq: :queue.join(again, data.sendq),
+        sent_at: nil
+    }
+
+    tx(d, Frame.ua(pf))
+    if d.local_busy and not slave?(d), do: tx(d, supervisory(d, false, false))
+    if d.notify_role, do: notify(d, :crossed)
+    flush_sendq(d)
   end
 
   # An I-frame while our owner is busy: discarded. N(R) was handled before. RNR F
@@ -1192,7 +1245,7 @@ defmodule FluxCore.L2.Link do
   defp ack(data, nr) do
     n = rem(nr - data.va + 8, 8)
     {_dropped, rest} = Enum.split(data.unacked, n)
-    data = %{data | va: nr, unacked: rest, retries: 0}
+    data = %{data | va: nr, unacked: rest, retries: 0, heard: true}
 
     # an adaptive window grows when everything outstanding is acknowledged
     data =
@@ -1228,6 +1281,8 @@ defmodule FluxCore.L2.Link do
         local_busy: false,
         busy_discarded: false,
         reject_sent: false,
+        crossed: false,
+        heard: false,
         release_pending: false,
         sent_at: nil,
         held: 0,

@@ -741,6 +741,11 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
    acknowledges outstanding I-frames restarts or stops it, or the answer to our
    enquiry (AX.25 v2.2). Data in either direction used to restart it, so a lost
    frame was not made good while other traffic went on.
+12. Both ends call at once: each answers the other's SABM with UA and is
+   connected when the UA to its own arrives (AX.25 v2.2, collision of equal
+   commands). A SABM again before anything was heard from the peer is the same
+   setup: UA, and what is queued is sent again from N(S)=0. A live 2002 node
+   resets its counters on the late UA and greets again.
 
 - **Consequences:** the same unproto text sent over two ways through one node
   within a minute is passed on once per port it goes out on. A frame the node

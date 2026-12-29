@@ -137,6 +137,11 @@ defmodule FluxCore.L3.Peer do
     {:noreply, connected(s, role)}
   end
 
+  # the neighbour's own call came in after it had answered ours: it greets as
+  # the one called, and may be waiting for our greeting too
+  def handle_info({:l2, link, :crossed}, %{link: link, phase: :hello} = s),
+    do: {:noreply, drive(%{s | role: :incoming})}
+
   def handle_info({:l2, link, :reset}, %{link: link} = s) do
     reset_routes(s)
     {:noreply, connected(s, :incoming)}

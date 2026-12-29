@@ -258,6 +258,204 @@ defmodule FluxCore.L2.LinkTest do
     end
   end
 
+  describe "both ends call at once (AX.25: collision of equal commands)" do
+    test "UA to the peer's SABM, connected only once our own is answered" do
+      {:ok, a} = start(t1: 5_000, t3: 60_000, n2: 5)
+      Link.connect(a)
+      assert %Frame{type: :sabm} = next_tx()
+      from_peer(a, Frame.sabm(true))
+      assert %Frame{type: :ua, pf: true} = next_tx()
+      assert Link.state(a) == :awaiting_connection
+      refute_received {:l2, ^a, :connected}
+      from_peer(a, Frame.ua(true))
+      assert_receive {:l2, ^a, :connected}, 500
+      Link.send_data(a, "first")
+      assert %Frame{type: :i, ns: 0, nr: 0} = next_tx()
+    end
+
+    test "our UA and the peer's SABM in any order: nothing is lost or sent under old numbers" do
+      for order <- [[:sabm, :ua], [:ua, :sabm]] do
+        {:ok, a} = start(t1: 5_000, t3: 60_000, n2: 5)
+        Link.connect(a)
+        assert %Frame{type: :sabm} = next_tx()
+
+        for step <- order do
+          from_peer(a, if(step == :sabm, do: Frame.sabm(true), else: Frame.ua(true)))
+        end
+
+        assert_receive {:l2, ^a, :connected}, 500
+        Link.send_data(a, "first")
+        sent = drain_tx()
+        assert [%Frame{type: :ua}] = Enum.filter(sent, &(&1.type == :ua)), inspect(order)
+        assert %Frame{type: :i, ns: 0, nr: 0, info: "first"} = List.last(sent)
+        from_peer(a, Frame.rr(1, false, false))
+        assert drain_tx() == []
+        assert Link.queued(a) == 0
+      end
+    end
+
+    test "a SABM again before the peer was heard: data is sent again from N(S)=0, not dropped" do
+      {:ok, a} = start(t1: 5_000, t3: 60_000, n2: 5, notify_reset: true)
+      a = bring_up(a)
+      for n <- 1..6, do: Link.send_data(a, "line #{n}")
+      assert length(drain_tx()) == 4
+      from_peer(a, Frame.sabm(true))
+
+      assert [%Frame{type: :ua} | again] = drain_tx()
+      assert Enum.map(again, &{&1.ns, &1.info}) == for(n <- 0..3, do: {n, "line #{n + 1}"})
+      assert Link.queued(a) == 6
+      refute_received {:l2, ^a, :reset}
+
+      from_peer(a, Frame.rr(4, false, false))
+      assert Enum.map(drain_tx(), &{&1.ns, &1.info}) == [{4, "line 5"}, {5, "line 6"}]
+    end
+
+    test "a SABM after the peer was heard is a reset: what was under way is dropped" do
+      {:ok, a} = start(t1: 5_000, t3: 60_000, n2: 5, notify_reset: true)
+      a = bring_up(a)
+      Link.send_data(a, "old")
+      assert %Frame{type: :i} = next_tx()
+      from_peer(a, Frame.rr(0, false, false))
+      from_peer(a, Frame.sabm(true))
+      assert [%Frame{type: :ua}] = drain_tx()
+      assert_receive {:l2, ^a, :reset}, 500
+      assert Link.queued(a) == 0
+    end
+  end
+
+  describe "two links calling each other" do
+    # every frame goes to the test, which delivers it when and if it wants
+    defp two do
+      test = self()
+
+      for {me, peer, tag} <- [{"N0AAA", "N0BBB", :a}, {"N0BBB", "N0AAA", :b}], into: %{} do
+        {:ok, link} =
+          Link.start_link(
+            local: me,
+            remote: peer,
+            tx: fn bytes -> send(test, {:sent, tag, bytes}) end,
+            owner: spawn(fn -> relay_events(test, tag) end),
+            t1: 300,
+            t3: 60_000,
+            n2: 8
+          )
+
+        {tag, link}
+      end
+    end
+
+    defp relay_events(test, tag) do
+      receive do
+        {:l2, _, event} ->
+          send(test, {:event, tag, event})
+
+          # each side greets as soon as it is connected
+          if event == :connected, do: send(test, {:greet, tag})
+          relay_events(test, tag)
+      end
+    end
+
+    defp other(:a), do: :b
+    defp other(:b), do: :a
+
+    # deliver (or lose) frames in the order given, then all the rest as they come
+    # a link's own notifications first, then the script, then everything else
+    defp run(links, script, got) do
+      receive do
+        {:greet, _} = note -> note(links, script, got, note)
+        {:event, _, _} = note -> note(links, script, got, note)
+      after
+        0 -> step(links, script, got)
+      end
+    end
+
+    defp note(links, script, got, {:greet, tag}) do
+      Link.send_data(links[tag], "greeting from #{tag}")
+      run(links, script, got)
+    end
+
+    defp note(links, script, got, {:event, tag, {:data, data}}),
+      do: run(links, script, [{tag, data} | got])
+
+    defp note(_, _, _, {:event, _, {:disconnected, why}}), do: flunk("disconnected: #{why}")
+    defp note(links, script, got, {:event, _, _}), do: run(links, script, got)
+
+    defp step(links, [{action, from} | rest], got) do
+      receive do
+        {:sent, ^from, bytes} ->
+          if action == :pass, do: Link.deliver(links[other(from)], bytes)
+          Process.sleep(20)
+          run(links, rest, got)
+      after
+        2_000 -> flunk("nothing to deliver from #{from}")
+      end
+    end
+
+    # until both greetings are in and acknowledged
+    defp step(links, [], got) do
+      if length(got) >= 2 and Enum.all?(Map.values(links), &(Link.queued(&1) == 0)) do
+        Enum.sort(got)
+      else
+        receive do
+          {:sent, from, bytes} ->
+            {:ok, f} = Frame.decode(bytes)
+            assert f.type not in [:dm, :disc]
+            Link.deliver(links[other(from)], bytes)
+            run(links, [], got)
+
+          {:greet, _} = note ->
+            note(links, [], got, note)
+
+          {:event, _, _} = note ->
+            note(links, [], got, note)
+        after
+          10_000 -> Enum.sort(got)
+        end
+      end
+    end
+
+    test "whatever order the SABMs and UAs arrive in, or if one is lost" do
+      scripts = [
+        [pass: :a, pass: :b, pass: :a, pass: :b],
+        [pass: :a, pass: :b, pass: :b, pass: :a],
+        [pass: :b, pass: :a, pass: :a, pass: :b],
+        [pass: :a, pass: :b, pass: :b],
+        # B's SABM is lost
+        [pass: :a, lose: :b, pass: :b],
+        # one UA is lost
+        [pass: :a, pass: :b, lose: :a, pass: :b],
+        [pass: :a, pass: :b, pass: :a, lose: :b]
+      ]
+
+      for script <- scripts do
+        links = two()
+        Link.connect(links.a)
+        Link.connect(links.b)
+
+        assert {script, run(links, script, [])} ==
+                 {script, [a: "greeting from b", b: "greeting from a"]}
+
+        for {_, link} <- links do
+          assert Link.state(link) == :connected, inspect(script)
+          assert {script, Link.queued(link)} == {script, 0}
+          GenServer.stop(link)
+        end
+
+        drain_sent()
+      end
+    end
+
+    defp drain_sent do
+      receive do
+        {:sent, _, _} -> drain_sent()
+        {:event, _, _} -> drain_sent()
+        {:greet, _} -> drain_sent()
+      after
+        50 -> :ok
+      end
+    end
+  end
+
   defp peer_loop(a) do
     receive do
       {:tx, b} ->

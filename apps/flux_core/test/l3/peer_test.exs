@@ -46,12 +46,12 @@ defmodule FluxCore.L3.PeerTest do
   defp info(s, ns, nr, payload, pid \\ @pid), do: rx(s, Frame.info(ns, nr, payload, false, pid))
   defp ack(s, nr), do: rx(s, Frame.rr(nr, false, false))
 
-  defp wire(type, timeout \\ 500) do
+  defp wire(type, timeout \\ 3_000) do
     assert_receive {:wire, {:ok, %Frame{type: ^type} = frame}}, timeout
     frame
   end
 
-  defp message(payload, timeout \\ 500) do
+  defp message(payload, timeout \\ 3_000) do
     assert_receive {:wire, {:ok, %Frame{type: :i, pid: @pid, info: ^payload} = frame}}, timeout
     frame
   end
@@ -109,17 +109,76 @@ defmodule FluxCore.L3.PeerTest do
     assert route.cost == 27
   end
 
-  test "crossed SABM on an active link accepts and sends hello without deadlock" do
+  test "crossed SABM: UA at once, the greeting once our own SABM is answered" do
     s = station()
     wire(:sabm)
     rx(s, Frame.sabm(true))
     wire(:ua)
-    message("02   \r")
+    refute_receive {:wire, {:ok, %Frame{type: :i}}}, 80
     rx(s, Frame.ua(true))
+    message("02   \r")
     info(s, 0, 1, "03   \r")
     message(@ping)
     info(s, 1, 2, "13\r")
     assert {:ok, _} = route(s, "N0BBB")
+  end
+
+  # The frames of a neighbour that calls while we call it: its SABM, its UA to
+  # ours and its greeting, in every order. A greeting that arrives before we
+  # are connected is repeated afterwards, as any AX.25 station repeats it.
+  for order <- [
+        [:sabm, :ua, :greeting],
+        [:sabm, :greeting, :ua],
+        [:ua, :sabm, :greeting],
+        [:ua, :greeting, :sabm],
+        [:greeting, :sabm, :ua],
+        [:greeting, :ua, :sabm],
+        [:sabm, :rr, :ua, :greeting]
+      ] do
+    test "crossed call, the neighbour's frames in the order #{inspect(order)}" do
+      s = station(link_opts: [t1: 2_000, t3: 60_000, n2: 3])
+      wire(:sabm)
+
+      for step <- unquote(order) do
+        case step do
+          :sabm -> rx(s, Frame.sabm(true))
+          :ua -> rx(s, Frame.ua(true))
+          :greeting -> info(s, 0, 0, "03   \r")
+          # an acknowledgement of nothing we have sent
+          :rr -> ack(s, if(Link.state(s.link) == :connected, do: 1, else: 0))
+        end
+
+        Process.sleep(30)
+      end
+
+      # our last greeting starts at N(S)=0 and is what the neighbour counts from
+      frames = settled()
+      assert Enum.all?(frames, &(&1.type not in [:dm, :disc])), inspect(frames)
+      greeting = frames |> Enum.filter(&(&1.type == :i and &1.info == "02   \r")) |> List.last()
+      assert %Frame{ns: 0} = greeting, inspect(frames)
+
+      # did our link take the neighbour's greeting since it last started over?
+      reset_at = Enum.find_index(Enum.reverse(frames), &(&1.type == :ua))
+      since = Enum.take(frames, -(reset_at || length(frames)))
+      heard? = Enum.any?(since, &(&1.type in [:i, :rr] and &1.nr == 1))
+      unless heard?, do: info(s, 0, 0, "03   \r")
+
+      ping = Enum.find(frames, &(&1.type == :i and &1.info == @ping)) || message(@ping, 1_000)
+      assert ping.ns == 1
+      info(s, 1, 2, "13\r")
+      assert {:ok, _} = route(s, "N0BBB")
+      assert Link.state(s.link) == :connected
+      refute Enum.any?(settled(), &(&1.type in [:dm, :disc, :sabm]))
+    end
+  end
+
+  # every frame sent until the air is quiet
+  defp settled(acc \\ []) do
+    receive do
+      {:wire, {:ok, f}} -> settled([f | acc])
+    after
+      1_000 -> Enum.reverse(acc)
+    end
   end
 
   test "an incoming SABM during the initial dial guard cancels the outgoing attempt" do
