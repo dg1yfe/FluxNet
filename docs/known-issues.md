@@ -87,6 +87,10 @@ compatibility with FlexNet are in [compatibility.md](compatibility.md).
   `[[route]]`.
 - **Repeated twice:** a transmission heard on two ports that both repeat can be sent
   twice. _Workaround:_ repeat on only one of two ports that hear the same stations.
+- **Neighbour under another SSID:** without node port SSIDs, a neighbour node is only
+  recognised when it connects from the call in `neighbors` to your node call, SSID
+  included. Otherwise it is treated as a user and gets the node prompt. _Workaround:_
+  enter each other's exact node call.
 - **Restarts:** without node port SSIDs the list of heard stations is lost, and each
   station has to be heard again. With port SSIDs it is saved only on an orderly stop.
 
