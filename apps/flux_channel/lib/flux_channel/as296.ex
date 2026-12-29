@@ -65,6 +65,7 @@ defmodule FluxChannel.AS296 do
   alias FluxChannel.{KISS, TxQueue}
   alias FluxChannel.AS296.Protocol
   alias FluxCore.AX25.Address
+  alias FluxCore.Config
 
   @status_dcd 0x04
   @status_ptt 0x08
@@ -155,7 +156,11 @@ defmodule FluxChannel.AS296 do
       raise ArgumentError, "AS296 mode must be 0..6, got #{inspect(mode)}"
     end
 
-    txd = {txd(opts, :txd9600, 12), txd(opts, :txd4800, 16), txd(opts, :txd1200, 25)}
+    txd =
+      {txd(opts, :txd9600, Config.default_txd(9600)),
+       txd(opts, :txd4800, Config.default_txd(4800)),
+       txd(opts, :txd1200, Config.default_txd(1200))}
+
     {t96, t48, t12} = txd
 
     cfg = [

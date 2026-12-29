@@ -18,7 +18,8 @@ defmodule FluxCore.Config.Port do
             peer_refresh: 300,
             # the TNC's radio channel (KISS 0..15, 6PACK 0..7)
             channel: 0,
-            txd: 0,
+            # 6PACK TX delay, 10 ms units; nil = by the bit rate (default_txd/1)
+            txd: nil,
             digipeat: false,
             node_ssid: nil,
             neighbors: [],
@@ -102,8 +103,9 @@ defmodule FluxCore.Config do
       type  = "axudp"                  type    = "6pack"
       port  = 93        # local bind   serial  = "/dev/ttyUSB0"
       peers = ["44.0.0.1:93"]          channel = 0     # ring address 0..7
-                                       txd     = 0     # TX delay, 10 ms units
                                        baud    = 1200  # radio bit rate
+                                       # txd   = 25    # TX delay, 10 ms units;
+                                       #               # unset: by baud
 
   A TNC with several radios on one serial line or TCP connection gets one
   `[[port]]` per radio, with the same `serial` or `host`/`port` and its own
@@ -140,7 +142,8 @@ defmodule FluxCore.Config do
             peers: [],
             peer_refresh: 300,
             channel: 0,
-            txd: 0,
+            txd: nil,
+            baud: nil,
             t1: 3_000,
             t3: 180_000,
             t1_max: 30_000,
@@ -190,6 +193,17 @@ defmodule FluxCore.Config do
   def ports(%__MODULE__{portless: true}), do: []
   def ports(%__MODULE__{ports: [_ | _] = ports}), do: ports
   def ports(%__MODULE__{} = c), do: [legacy_port(c)]
+
+  @doc """
+  The TX delay (10 ms units) for a radio of `baud` bit/s when none is set: 25
+  below 4800, 16 below 9600, 12 from 9600. For 1200, 4800 and 9600 these are
+  `as296.dll`'s defaults, which AS296 ports use. Using them on 6PACK ports is
+  FluxNet's choice, not a FlexNet 6PACK default.
+  """
+  @spec default_txd(pos_integer()) :: 12 | 16 | 25
+  def default_txd(baud) when baud >= 9600, do: 12
+  def default_txd(baud) when baud >= 4800, do: 16
+  def default_txd(_baud), do: 25
 
   @doc """
   Why radio channel `channel` cannot be used on a port of `transport` with KISS
@@ -300,6 +314,7 @@ defmodule FluxCore.Config do
         peer_refresh: parse_pos_int(get(transport, "peer_refresh", nil)) || d.peer_refresh,
         channel: get(transport, "channel", d.channel),
         txd: get(transport, "txd", d.txd),
+        baud: parse_pos_int(get(transport, "baud", d.baud)),
         paclen: parse_paclen(get(transport, "paclen", d.paclen)),
         t1: get(timing, "t1", d.t1),
         t3: get(timing, "t3", d.t3),
@@ -363,6 +378,7 @@ defmodule FluxCore.Config do
         peer_refresh: p0.peer_refresh,
         channel: p0.channel,
         txd: p0.txd,
+        baud: p0.baud,
         digipeat: p0.digipeat,
         paclen: p0.paclen,
         node_neighbors: Enum.flat_map(ports, & &1.neighbors)
@@ -464,6 +480,7 @@ defmodule FluxCore.Config do
       peer_refresh: c.peer_refresh,
       channel: c.channel,
       txd: c.txd,
+      baud: c.baud,
       digipeat: c.digipeat,
       neighbors: c.node_neighbors,
       paclen: c.paclen
@@ -547,9 +564,9 @@ defmodule FluxCore.Config do
   def parse_as296(pm) do
     %{
       mode: as296_mode(Map.get(pm, "mode", 0)),
-      txd9600: byte_or(Map.get(pm, "txd9600"), 12),
-      txd4800: byte_or(Map.get(pm, "txd4800"), 16),
-      txd1200: byte_or(Map.get(pm, "txd1200"), 25),
+      txd9600: byte_or(Map.get(pm, "txd9600"), default_txd(9600)),
+      txd4800: byte_or(Map.get(pm, "txd4800"), default_txd(4800)),
+      txd1200: byte_or(Map.get(pm, "txd1200"), default_txd(1200)),
       pid: as296_pid(Map.get(pm, "pid", 0x0296)),
       usb_serial: str_or_nil(Map.get(pm, "usb_serial")),
       hid_path: str_or_nil(Map.get(pm, "hid_path")),

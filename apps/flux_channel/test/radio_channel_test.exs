@@ -455,7 +455,10 @@ defmodule FluxChannel.RadioChannelTest do
       SixPack.Serial.send_frame(b, ui("N0BBB", "from b"))
       wait_until(fn -> modem(b).tx_pending == 1 end)
 
-      assert List.last(written(line)) == SixPack.frame(ui("N0BBB", "from b"), channel: 1)
+      # no `txd` and no `baud`: 1200's TX delay
+      assert List.last(written(line)) ==
+               SixPack.frame(ui("N0BBB", "from b"), channel: 1, txd: 25)
+
       assert <<0xA1, 0x41, _::binary>> = List.last(written(line))
       assert modem(a).tx_pending == 0
 

@@ -189,6 +189,40 @@ defmodule FluxCore.ConfigTest do
       end
     end
 
+    test "6PACK TX delay: unset is told from 0" do
+      port = %{"type" => "6pack", "serial" => "COM1"}
+      only = fn map -> Config.from_map(map) |> Config.ports() |> hd() end
+
+      for {given, txd} <- [{%{}, nil}, {%{"txd" => 0}, 0}, {%{"txd" => 8}, 8}] do
+        assert only.(%{"port" => [Map.merge(port, given)]}).txd == txd
+        assert only.(%{"transport" => Map.merge(port, given)}).txd == txd
+      end
+    end
+
+    test "the default TX delay goes by the radio's bit rate" do
+      for {baud, txd} <- [
+            {300, 25},
+            {1200, 25},
+            {2400, 25},
+            {4799, 25},
+            {4800, 16},
+            {9599, 16},
+            {9600, 12},
+            {19_200, 12}
+          ] do
+        assert Config.default_txd(baud) == txd, "baud #{baud}"
+      end
+    end
+
+    test "baud under [transport] reaches the port" do
+      c =
+        Config.from_map(%{
+          "transport" => %{"type" => "6pack", "serial" => "COM1", "baud" => 9600}
+        })
+
+      assert [%{baud: 9600}] = Config.ports(c)
+    end
+
     test "a [node] section enables the node personality; without it stays plain" do
       refute Config.from_map(%{"mycall" => "N0CALL"}).node
 

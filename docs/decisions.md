@@ -664,3 +664,22 @@ Choices:
 
 Tested with simulated TNCs; not confirmed on a TNC with several radios.
 
+## FD-29 — Default TX delay of a 6PACK port
+
+- **Context:** A 6PACK port without `txd` sent 0. In a measurement with TNC
+  firmware the data then started about 14 ms after PTT, so a receiver that needs
+  10 to 30 ms to settle loses short frames (SABM, UA, RR). `txd` is also the
+  channel-access slot, so 0 removed the random backoff as well.
+- **Decision:** an unset `txd` follows the port's own `baud` (1200 if that is
+  unset too): below 4800 it is 25, from 4800 to below 9600 it is 16, from 9600
+  it is 12 (10 ms units). For 1200, 4800 and 9600 these are `as296.dll`'s
+  defaults, kept in one place for both (`FluxCore.Config.default_txd/1`). This
+  is FluxNet's choice, not a FlexNet 6PACK default. A `txd` that is set, 0
+  included, is used as it is. The FlexNet config import keeps a stored TX delay
+  and leaves a missing one unset.
+- **Consequences:** each transmission is keyed longer, and channel access waits
+  longer with the larger slot (half duplex: 1 to 4 slots after an own burst;
+  duplex: 2 slots + 100 ms). Ports of one TNC each use their own `baud`, which
+  is now also read under `[transport]`. KISS ports have no TX delay of their own
+  and keep slot 0; this decision does not change them. Not verified on radio.
+

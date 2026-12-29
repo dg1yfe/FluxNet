@@ -115,6 +115,30 @@ defmodule FluxCore.FlexNetImportTest do
     assert p.baud == 9600 and p.duplex == true
   end
 
+  test "6PACK TX delay: a stored value is kept, a missing one is left to the bit rate" do
+    imported = fn extra ->
+      values = Map.merge(%{"DLL" => "6PACK.DLL", "Port" => "COM1"}, extra)
+      toml = FlexNetImport.to_toml([%{channel: 0, values: values}])
+      {:ok, map} = Toml.decode(toml)
+      [port] = Config.from_map(map).ports
+      {toml, port}
+    end
+
+    rate = %{"Baudrates" => <<96, 0>>}
+
+    for {stored, txd} <- [{<<30>>, 30}, {<<0>>, 0}, {<<25, 30>>, 25}] do
+      {toml, port} = imported.(Map.put(rate, "TxDelays", stored))
+      assert toml =~ "txd = #{txd}"
+      assert port.txd == txd
+    end
+
+    for extra <- [rate, Map.put(rate, "TxDelays", <<>>)] do
+      {toml, port} = imported.(extra)
+      refute toml =~ "txd ="
+      assert port.txd == nil and port.baud == 9600
+    end
+  end
+
   test "the emitted TOML is valid FluxNet config (round-trips through Config)" do
     {:ok, map} = Toml.decode(FlexNetImport.to_toml(sample()))
     config = Config.from_map(map)

@@ -96,7 +96,7 @@ port = 8001
 # crc = "rmnc"               # KISS link CRC (tcp/serial): "none" | "rmnc" | "smack"
 # axudp:   port = 93                  peers = ["44.0.0.1:93"]
 # axip:    peers = ["44.0.0.1"]       (see the flux_rawfd helper note below)
-# 6pack:   serial = "/dev/ttyUSB0"    channel = 0   txd = 0
+# 6pack:   serial = "/dev/ttyUSB0"    channel = 0   baud = 1200   (txd follows baud)
 # several radios on one TNC: one [[port]] each, same serial or host:port, own channel
 
 [timing]

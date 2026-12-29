@@ -52,8 +52,11 @@ defmodule FluxChannel.SixPack.Serial do
     * `:channel` — 6PACK channel / TNC address 0..7 (default 0)
     * `:line` — a `FluxChannel.Line` that owns the device, when other channels
       have ports of their own; `:device` then only names it in logs
-    * `:txd` — TX-delay in 10 ms units sent with each packet (default 0;
-      clamped to 0xFB)
+    * `:txd` — TX delay in 10 ms units, sent with each packet and channel
+      access's slot (clamped to 0xFB on the wire). Unset or nil: by `:baud`,
+      25 below 4800, 16 below 9600, 12 from 9600
+      (`FluxCore.Config.default_txd/1`, FluxNet's choice, not a FlexNet 6PACK
+      default). 0 is a setting like any other
     * `:baud` — the radio's (HF) bit rate, the only source of channel
       access's scale (`0x1800 / (baud / 100)`). The TNC does **not** report its
       rate; FlexNet takes it from the channel's `Baudrates` value, and a missing or 0 rate disables
@@ -80,6 +83,7 @@ defmodule FluxChannel.SixPack.Serial do
   alias FluxChannel.{Line, SerialPort, SixPack, TxQueue}
   alias FluxChannel.SixPack.Ring
   alias FluxCore.AX25.Address
+  alias FluxCore.Config
 
   @drop_log_ms 60_000
 
@@ -117,12 +121,14 @@ defmodule FluxChannel.SixPack.Serial do
     device = Keyword.fetch!(opts, :device)
     speed = Keyword.get(opts, :speed, 9600)
     channel = Keyword.get(opts, :channel, 0)
-    txd = Keyword.get(opts, :txd, 0)
+    baud = Keyword.get(opts, :baud) || 1200
+    # only an unset TX delay (nil) is filled in; 0 stays 0
+    txd = Keyword.get(opts, :txd) || Config.default_txd(baud)
 
     tq =
       TxQueue.new(
         txd: txd,
-        baud: Keyword.get(opts, :baud, 1200),
+        baud: baud,
         duplex: Keyword.get(opts, :duplex, false),
         own_calls: Keyword.get(opts, :own_calls, [])
       )

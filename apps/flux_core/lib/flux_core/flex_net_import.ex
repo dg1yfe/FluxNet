@@ -15,7 +15,9 @@ defmodule FluxCore.FlexNetImport do
   emitted as review comments (nothing is silently dropped):
 
     * `6PACK.DLL` → `type = "sixpack"` (Port→serial, COM Baudrate→speed, TxDelays→txd,
-      Baudrates→baud, Modes bit 7→duplex)
+      Baudrates→baud, Modes bit 7→duplex). A stored TX delay is kept, 0 included;
+      without one, `txd` is left out and the port takes FluxNet's default for its
+      bit rate (`FluxCore.Config.default_txd/1`)
     * `as296.dll` → `type = "as296"` (Mode, TxD9600/TxD4800/TxD1200 1:1, with the DLL's
       defaults and clamps)
     * `KISS.DLL`  → `type = "serial"`  (Port→serial, Baudrate→speed, `Mode`&0x2→`crc="rmnc"`)
@@ -69,6 +71,8 @@ defmodule FluxCore.FlexNetImport do
   (`select_source/1`) is pure, and the reader is injectable, so both are tested
   off-Windows.
   """
+
+  alias FluxCore.Config
 
   @vstore_wow {"HKCU\\Software\\Classes\\VirtualStore\\MACHINE\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32",
                ~c"\\hkcu\\Software\\Classes\\VirtualStore\\MACHINE\\SOFTWARE\\WOW6432Node\\FlexNet\\Drv32"}
@@ -343,9 +347,9 @@ defmodule FluxCore.FlexNetImport do
       id: n,
       type: "as296",
       mode: mode,
-      txd9600: t.("TxD9600", 12, 12),
-      txd4800: t.("TxD4800", 16, 12),
-      txd1200: t.("TxD1200", 25, 25),
+      txd9600: t.("TxD9600", Config.default_txd(9600), 12),
+      txd4800: t.("TxD4800", Config.default_txd(4800), 12),
+      txd1200: t.("TxD1200", Config.default_txd(1200), 25),
       note:
         "AATiS AS296 USB modem (mode #{mode}); needs the flux_as296 sidecar. " <>
           "Do not run FlexNet with as296.dll at the same time"

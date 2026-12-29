@@ -13,6 +13,10 @@ port = 8001
 # crc    = "none"               # none | rmnc | smack  (KISS link CRC)
 # channel = 0                   # radio of a TNC with several (KISS 0..15, 6PACK 0..7);
 #                                #   smack: 0..7, rmnc: 0 only
+# baud   = 1200                 # 6pack: the radio's bit rate
+# txd    = 25                   # 6pack: TX delay, 10 ms units. Leave out: 25 / 16 / 12 for
+#                                #   baud 1200 / 4800 / 9600 (FluxNet's choice, not a
+#                                #   FlexNet 6PACK default). 0 means no delay.
 
 # ---- Many ports (work several frequencies at once) -------------------------
 # Instead of a single [transport], list a [[port]] per frequency/link. Each port
