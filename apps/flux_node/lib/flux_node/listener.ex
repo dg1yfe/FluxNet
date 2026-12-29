@@ -116,6 +116,10 @@ defmodule FluxNode.Listener do
     {:noreply, s}
   end
 
+  # a session that only finishes its onward link: the user may call anew
+  def handle_info({:detach, pid}, s),
+    do: {:noreply, %{s | sessions: drop_pid(s.sessions, pid)}}
+
   def handle_info({:DOWN, _ref, :process, pid, _reason}, s) do
     {:noreply, %{s | sessions: drop_pid(s.sessions, pid)}}
   end
@@ -190,6 +194,7 @@ defmodule FluxNode.Listener do
          router: s.router,
          mheard: s.mheard,
          users_fun: fn -> users(me) end,
+         detach_fun: fn -> send(me, {:detach, self()}) end,
          search_fun: fn dest -> search(me, dest) end,
          node_info: %{call: s.node_call, ssid_lo: s.lo, ssid_hi: s.hi, started_at: s.started_at},
          link_opts: s.link_opts}

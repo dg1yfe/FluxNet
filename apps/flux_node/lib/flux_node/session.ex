@@ -14,6 +14,11 @@ defmodule FluxNode.Session do
   The onward link keeps the **user's** callsign, with the node's call as a passed
   digipeater (`USER > TARGET via NODE*`), so the target sees who is calling.
 
+  Data one side has sent has been acknowledged to it. A user who leaves an
+  onward connection therefore ends it only once the target has that data
+  (`FluxChannel.Drain`), and a side that takes data slowly makes the other one
+  wait (RNR). A conversation listener too slow to keep up is removed.
+
   The session is transport-agnostic: the caller (the listener) supplies `:tx`
   (channel send) and `:attach` (wire a link into the channel's routing). It is
   created in response to an incoming SABM, which it feeds to the user link to
@@ -24,7 +29,13 @@ defmodule FluxNode.Session do
 
   # lines in a row that are no command before the session is ended
   @max_invalid 10
-  alias FluxChannel.Claims
+  # I-frames waiting for one side of an onward connection at which the other is
+  # stopped, and resumed
+  @high_water 24
+  @low_water 8
+  # I-frames waiting for a conversation listener at which it is removed
+  @convers_limit 64
+  alias FluxChannel.{Claims, Drain}
   alias FluxCore.AX25.Address
   alias FluxCore.L2.Link
   alias FluxCore.L3.Router
@@ -45,7 +56,7 @@ defmodule FluxNode.Session do
 
     {:ok, user} =
       Link.start_link(
-        [local: node_call, remote: remote, owner: self(), tx: tx] ++
+        [local: node_call, remote: remote, owner: self(), tx: tx, notify_tx: true] ++
           port_link_opts(link_opts, Map.get(Keyword.get(opts, :ports, %{}), opts[:port_id]))
       )
 
@@ -78,6 +89,10 @@ defmodule FluxNode.Session do
        mheard: Keyword.get(opts, :mheard),
        users_fun: Keyword.get(opts, :users_fun, fn -> [] end),
        search_fun: Keyword.get(opts, :search_fun, fn d -> {:no_route, d} end),
+       detach_fun: Keyword.get(opts, :detach_fun, fn -> :ok end),
+       drain_ms: Keyword.get(opts, :drain_ms, Drain.default_ms()),
+       # the links told to wait
+       busy: MapSet.new(),
        info: Keyword.get(opts, :node_info, %{})
      }}
   end
@@ -85,6 +100,26 @@ defmodule FluxNode.Session do
   @impl true
   def handle_info({:l2, user, {:data, _} = event}, %{user: user} = s),
     do: from_user(event, %{s | idle: 0})
+
+  def handle_info({:l2, out, {:tx_status, n, _}}, %{out: out, mode: :draining} = s) do
+    Drain.status(out, n)
+    {:noreply, s}
+  end
+
+  def handle_info({:l2, link, {:tx_status, n, _}}, %{mode: :relaying} = s) do
+    cond do
+      link == s.user -> {:noreply, throttle(s, s.out, n)}
+      link == s.out -> {:noreply, throttle(s, s.user, n)}
+      true -> {:noreply, s}
+    end
+  end
+
+  def handle_info({:l2, _, {:tx_status, _, _}}, s), do: {:noreply, s}
+
+  def handle_info({:drain_check, link, last}, s) do
+    Drain.check(link, last, s.drain_ms)
+    {:noreply, s}
+  end
 
   def handle_info({:l2, link, event}, s) do
     cond do
@@ -117,9 +152,21 @@ defmodule FluxNode.Session do
     {:noreply, reply(s, Commands.find_result({:found, call, via}))}
   end
 
-  def handle_info({:convers, bytes}, %{mode: mode} = s) when mode != :closing do
-    Link.send_data(s.user, bytes)
-    {:noreply, s}
+  def handle_info({:convers, bytes}, %{mode: mode} = s) when mode not in [:closing, :draining] do
+    cond do
+      backlog(s.user) < @convers_limit ->
+        Link.send_data(s.user, bytes)
+        {:noreply, s}
+
+      mode == :convers ->
+        :ok = Convers.drop()
+        Link.drop_queued(s.user, 0xF0, "")
+        send_line(s, "\r*** reception too slow, removed from convers\r=>")
+        {:noreply, %{s | mode: :command}}
+
+      true ->
+        {:noreply, s}
+    end
   end
 
   # A link can die without first reporting an AX.25 disconnect.
@@ -134,9 +181,12 @@ defmodule FluxNode.Session do
   def handle_info({:DOWN, ref, :process, _pid, _reason}, %{convers_monitor: ref} = s),
     do: {:stop, :normal, s}
 
-  # User traffic clears the count without moving the next minute boundary.
+  # User traffic clears the count without moving the next minute boundary, and
+  # so does data still on its way out (not other users' conversation text).
   def handle_info(:session_minute, %{idle_minutes: limit, mode: mode} = s)
-      when limit > 0 and mode != :closing do
+      when limit > 0 and mode not in [:closing, :draining] do
+    s = if delivering?(s), do: %{s | idle: 0}, else: s
+
     if s.idle + 1 >= limit do
       Link.send_data(s.user, "\r*** Timeout\r")
       Link.disconnect(s.user, :flush)
@@ -186,11 +236,33 @@ defmodule FluxNode.Session do
 
   defp from_user({:disconnected, reason}, s) do
     if s.reach.node, do: Convers.leave(reason)
-    if s.out, do: Link.disconnect(s.out)
-    {:stop, :normal, s}
+
+    cond do
+      s.out && backlog(s.out) > 0 ->
+        {:noreply, drain_out(s)}
+
+      true ->
+        if s.out, do: Link.disconnect(s.out)
+        {:stop, :normal, s}
+    end
   end
 
   defp from_user(_event, s), do: {:noreply, s}
+
+  # The user is gone, the target has not had everything yet: give the user's
+  # call free for a new session and stay until the onward link has ended.
+  defp drain_out(%{user: user} = s) do
+    s.detach_fun.()
+
+    try do
+      Link.release(user)
+    catch
+      :exit, _ -> :ok
+    end
+
+    Drain.start(s.out, s.drain_ms)
+    %{s | user: nil, mode: :draining}
+  end
 
   # ---- events from the outbound (relayed) link --------------------------------
   defp from_out(:connected, %{mode: :connecting} = s) do
@@ -201,8 +273,10 @@ defmodule FluxNode.Session do
 
   defp from_out({:data, data}, %{mode: :relaying} = s) do
     Link.send_data(s.user, data)
-    {:noreply, s}
+    {:noreply, %{s | idle: 0}}
   end
+
+  defp from_out({:disconnected, _reason}, %{mode: :draining} = s), do: {:stop, :normal, s}
 
   defp from_out({:disconnected, _reason}, %{mode: :closing} = s) do
     Claims.release(s.out)
@@ -211,6 +285,8 @@ defmodule FluxNode.Session do
   end
 
   defp from_out({:disconnected, reason}, s) do
+    Link.set_busy(s.user, false)
+    s = %{s | busy: MapSet.new()}
     if s.reach.node, do: Convers.mode(:command)
     Claims.release(s.out)
     Process.send_after(self(), {:drop_link, s.out}, Claims.linger_ms())
@@ -343,7 +419,7 @@ defmodule FluxNode.Session do
           tx: fn b -> mod.send_frame(ch, b) end,
           path: path,
           own_digi: node
-        ] ++ port_link_opts(s.link_opts, port)
+        ] ++ [notify_tx: true] ++ port_link_opts(s.link_opts, port)
       )
 
     claim =
@@ -379,6 +455,36 @@ defmodule FluxNode.Session do
   defp port_link_opts(opts, _port), do: opts
 
   # ---- helpers ----------------------------------------------------------------
+  # I-frames queued or unacknowledged on a link (0 without one)
+  defp backlog(nil), do: 0
+
+  defp backlog(link) do
+    case Link.queued(link) do
+      n when is_integer(n) -> n
+      _ -> 0
+    end
+  end
+
+  defp delivering?(%{mode: :convers}), do: false
+  defp delivering?(s), do: backlog(s.user) > 0 or backlog(s.out) > 0
+
+  defp throttle(s, source, backlog) do
+    busy? = MapSet.member?(s.busy, source)
+
+    cond do
+      backlog >= @high_water and not busy? ->
+        Link.set_busy(source, true)
+        %{s | busy: MapSet.put(s.busy, source)}
+
+      backlog <= @low_water and busy? ->
+        Link.set_busy(source, false)
+        %{s | busy: MapSet.delete(s.busy, source)}
+
+      true ->
+        s
+    end
+  end
+
   defp info_text(s) do
     i = s.info
     up = if i[:started_at], do: System.monotonic_time(:second) - i.started_at, else: 0

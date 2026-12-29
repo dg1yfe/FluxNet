@@ -27,6 +27,9 @@ defmodule FluxNode.Convers do
   @doc "Mark a logged-in session as occupied by an onward connection or back in command mode."
   def mode(mode) when mode in [:onward, :command], do: GenServer.call(__MODULE__, {:mode, mode})
 
+  @doc "Take the calling session out of its channel (too slow), back to command mode."
+  def drop, do: GenServer.call(__MODULE__, :drop)
+
   @doc "Remove a session and announce its departure if it belonged to a channel."
   def leave(reason), do: GenServer.call(__MODULE__, {:leave, reason})
 
@@ -95,6 +98,24 @@ defmodule FluxNode.Convers do
       _ ->
         {:reply, :command, s}
     end
+  end
+
+  def handle_call(:drop, {pid, _}, s) do
+    s =
+      case s.users[pid] do
+        %{mode: {:channel, channel}} -> notice(s, pid, channel, " *** Logoff\r")
+        _ -> s
+      end
+
+    s =
+      if s.users[pid] do
+        s = discard_buffer(s, pid)
+        update_in(s.users[pid], &%{&1 | mode: :command, private: nil})
+      else
+        s
+      end
+
+    {:reply, :ok, s}
   end
 
   def handle_call({:leave, reason}, {pid, _}, s), do: {:reply, :ok, remove_user(s, pid, reason)}
