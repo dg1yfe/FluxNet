@@ -31,6 +31,8 @@ defmodule FluxCore.L3.Peer do
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
   def link(peer), do: GenServer.call(peer, :link)
+  @doc "Has this neighbour ever completed the routing greeting?"
+  def negotiated?(peer), do: GenServer.call(peer, :negotiated?)
 
   @doc "The capability byte for this callsign and channel."
   def capabilities(call, status, compression_available? \\ false) do
@@ -109,7 +111,10 @@ defmodule FluxCore.L3.Peer do
       final_batches: nil,
       batch_due: nil,
       initial_ceiling: nil,
-      said_plain: false
+      said_plain: false,
+      # a greeting was exchanged at least once: this is a routing node
+      negotiated: false,
+      on_foreign: opts[:on_foreign]
     }
 
     s = register(s)
@@ -119,6 +124,7 @@ defmodule FluxCore.L3.Peer do
 
   @impl true
   def handle_call(:link, _from, s), do: {:reply, s.link, s}
+  def handle_call(:negotiated?, _from, s), do: {:reply, s.negotiated, s}
 
   @impl true
   def handle_info(:tick, s) do
@@ -163,6 +169,8 @@ defmodule FluxCore.L3.Peer do
 
   def handle_info({:l2, link, {:data, _, pid}}, %{link: link, phase: phase} = s)
       when phase in [:hello, :ready] and pid != @pid do
+    # ordinary text: whoever discovered this neighbour may want to forget it
+    if s.on_foreign && not s.negotiated, do: s.on_foreign.()
     {:noreply, retry(s)}
   end
 
@@ -328,6 +336,7 @@ defmodule FluxCore.L3.Peer do
       %{
         s
         | phase: :ready,
+          negotiated: true,
           peer_flags: flags &&& (local_flags ||| 0xFE),
           initial_ceiling: if(ceiling < 3000, do: ceiling, else: nil),
           ping_at: nil,
