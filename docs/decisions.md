@@ -736,6 +736,10 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
 10. A DAMA master link has sent REJ and the frame asked for has not arrived: its
    polls carry REJ instead of RR (and go after a REJ when it has I-frames to
    send) until it does. It has no T1, so a lost REJ would hang the link.
+11. T1 starts with the first outstanding I-frame. Only a frame that
+   acknowledges outstanding I-frames restarts or stops it, or the answer to our
+   enquiry (AX.25 v2.2). Data in either direction used to restart it, so a lost
+   frame was not made good while other traffic went on.
 
 - **Consequences:** the same unproto text sent over two ways through one node
   within a minute is passed on once per port it goes out on. A frame the node

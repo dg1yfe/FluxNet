@@ -14,7 +14,11 @@ defmodule FluxCore.L2.Link do
     * Information transfer: I-frames with modulo-8 V(S)/V(R)/V(A), a `k`-frame
       send window, and RR acknowledgement.
     * **Error recovery: REJ** (both directions) and the **timer-recovery** state
-      driven by T1 with polled RR(P=1) enquiry, up to N2 attempts.
+      driven by T1 with polled RR(P=1) enquiry, up to N2 attempts. T1 starts
+      with the first outstanding I-frame and is restarted or stopped only by a
+      frame that acknowledges outstanding I-frames or answers the enquiry, so
+      other traffic does not keep a lost frame from being made good. Recovery
+      ends with the answer (F=1) or when a frame acknowledges everything.
     * **Flow control: RNR** in both directions. A busy peer gets no I-frames,
       new or repeated, until it sends RR or REJ, and is polled meanwhile (below).
       While the owner is busy, see "Own receiver busy" below.
@@ -446,13 +450,13 @@ defmodule FluxCore.L2.Link do
   def connected(:cast, {:send, payload, pid}, data) do
     if not data.peer_busy, do: dama_credit(data, :queued)
     d = data |> enqueue(payload, pid) |> flush_sendq()
-    report_tx({:keep_state, d, connected_timers(d)})
+    report_tx({:keep_state, d, running_timers(data, d)})
   end
 
   # the slave port opened for another link's poll: send what is ready
   def connected(:cast, :dama_open, %{dama: {:slave, _, _}} = data) do
     d = flush_sendq(%{data | dama_open: true})
-    report_tx({:keep_state, %{d | dama_open: false}, connected_timers(d)})
+    report_tx({:keep_state, %{d | dama_open: false}, running_timers(data, d)})
   end
 
   def connected(:cast, :dama_closed, data), do: {:keep_state, %{data | dama_open: false}}
@@ -729,9 +733,9 @@ defmodule FluxCore.L2.Link do
       :error ->
         nr_error(data)
 
-      {:ok, data} ->
-        data = data |> accept_or_reject(f) |> flush_sendq()
-        {:keep_state, data, connected_timers(data)}
+      {:ok, acked} ->
+        d = acked |> accept_or_reject(f) |> flush_sendq()
+        {:keep_state, d, running_timers(data, d)}
     end
   end
 
@@ -740,9 +744,9 @@ defmodule FluxCore.L2.Link do
       :error ->
         nr_error(data)
 
-      {:ok, data} ->
-        data = data |> apply_super(f) |> respond_if_polled(f) |> flush_sendq()
-        {:keep_state, data, connected_timers(data)}
+      {:ok, acked} ->
+        d = acked |> apply_super(f) |> respond_if_polled(f) |> flush_sendq()
+        {:keep_state, d, running_timers(data, d)}
     end
   end
 
@@ -778,29 +782,33 @@ defmodule FluxCore.L2.Link do
       :error ->
         nr_error(data)
 
-      {:ok, data} ->
-        data = fun.(data)
+      {:ok, acked} ->
+        all_acked? = acked.unacked == [] and acked.va != data.va
+        data = fun.(acked)
 
         # a discarded I-frame with P has had its RNR F already
         data =
           if f.type == :i and data.local_busy, do: data, else: respond_if_polled(data, f)
 
-        cond do
-          # everything acknowledged → recovered
-          data.unacked == [] ->
-            data = flush_sendq(data)
-            {:next_state, :connected, %{data | retries: 0}, connected_timers(data)}
+        answered? = f.command == false and f.pf
 
-          # final response to our poll → resync and recover
-          f.command == false and f.pf ->
-            data = retransmit(data)
-            {:next_state, :connected, %{data | retries: 0}, connected_timers(data)}
+        cond do
+          # the answer to our enquiry: resync and recover
+          answered? and data.unacked != [] ->
+            recovered(retransmit(data))
+
+          # answered with nothing left out, or all that was out is acknowledged
+          answered? or all_acked? ->
+            recovered(flush_sendq(data))
 
           true ->
             {:keep_state, data}
         end
     end
   end
+
+  defp recovered(data),
+    do: {:next_state, :connected, %{data | retries: 0}, connected_timers(data)}
 
   # ---- frame-processing helpers -----------------------------------------------
   # Validate an incoming N(R) and acknowledge up to it.
@@ -1210,7 +1218,16 @@ defmodule FluxCore.L2.Link do
   defp t3_start(d), do: {{:timeout, :t3}, d.t3, :t3}
   defp t3_stop, do: {{:timeout, :t3}, :cancel}
 
-  # In connected/recovery: run T1 while frames are outstanding, else idle T3.
+  # While connected: T1 is left running when nothing new was acknowledged; it
+  # is started when the first frame goes out and restarted by progress.
+  defp running_timers(%{unacked: [_ | _], va: va}, %{unacked: [_ | _], va: va, dama: dama})
+       when not is_tuple(dama) or elem(dama, 0) != :master,
+       do: [t3_stop()]
+
+  defp running_timers(_before, data), do: connected_timers(data)
+
+  # Entering connected, or the enquiry answered: run T1 while frames are
+  # outstanding, else idle T3.
   # DAMA: a master link's T1 is started by a poll and stopped by a frame from
   # the station (dama_poll/1, dama_rx/4), nothing else touches it; a slave
   # link runs it only while frames are outstanding; neither polls on its own
@@ -1288,8 +1305,13 @@ defmodule FluxCore.L2.Link do
     actions = if master?, do: [t1_stop() | actions], else: actions
 
     # a slave link sends I-frames only while it handles the poll itself
-    {:keep_state, d,
-     actions ++ [{:next_event, :cast, {:rx, bytes}}, {:next_event, :cast, :dama_closed}]}
+    actions =
+      actions ++ [{:next_event, :cast, {:rx, bytes}}, {:next_event, :cast, :dama_closed}]
+
+    # an enquiry of the old role is over: a master link does not wait for one
+    if changed? and state == :timer_recovery,
+      do: {:next_state, :connected, d, actions},
+      else: {:keep_state, d, actions}
   end
 
   defp dama_rx(_state, bytes, _ctx, data),
