@@ -157,10 +157,10 @@ by hand**, from an elevated prompt (note the old value first, to put it back lat
 
 ```bat
 reg query "HKLM\SOFTWARE\FlexNet" /v Home /reg:32
-reg add "HKLM\SOFTWARE\FlexNet" /v Home /t REG_SZ /d "C:\fluxnet\fluxnet-26-12-01-rc.2-windows-x64" /f /reg:32
+reg add "HKLM\SOFTWARE\FlexNet" /v Home /t REG_SZ /d "C:\fluxnet\fluxnet-<ver>-windows-x64" /f /reg:32
 ```
 
-(`/d` is the folder that contains `flxapi32.dll`; `/reg:32` is what puts it in the view
+(`<ver>` is the version you unpacked. `/d` is the folder that contains `flxapi32.dll`; `/reg:32` is what puts it in the view
 FlexNet apps read.) Undo with `reg add … /d "<old value>" /f /reg:32`, or
 `reg delete "HKLM\SOFTWARE\FlexNet" /v Home /f /reg:32` if there was none.
 
@@ -183,13 +183,13 @@ From the umbrella root, on the target OS:
 ```console
 # Linux / macOS
 $ dist/build.sh
-# → dist/out/fluxnet-26-12-01-rc.2-linux-x86_64/  (+ .tar.gz)
+# → dist/out/fluxnet-<ver>-linux-x86_64/  (+ .tar.gz)
 ```
 
 ```powershell
 # Windows (a shell where mix + cargo work)
 PS> dist\build.ps1
-# → dist\out\fluxnet-26-12-01-rc.2-windows-x64\  (+ .zip)
+# → dist\out\fluxnet-<ver>-windows-x64\  (+ .zip)
 ```
 
 Each script: builds `MIX_ENV=prod mix release`, builds that OS's sidecars, copies
@@ -317,8 +317,9 @@ The copy-and-run `.zip` remains the portable/advanced option.
 Build it (needs the staged bundle; `makensis` runs on Windows *or* Linux):
 
 ```console
-$ makensis -DVERSION=26-12-01-rc.2 -DARCH=x64 \
-    -DSRCDIR="dist/out/fluxnet-26-12-01-rc.2-windows-x64" -DLICENSE="LICENSE" \
+$ VER=$(cat VERSION)
+$ makensis -DVERSION="$VER" -DARCH=x64 \
+    -DSRCDIR="dist/out/fluxnet-$VER-windows-x64" -DLICENSE="LICENSE" \
     dist/windows/fluxnet.nsi          # → FluxNet-Setup-x64.exe
 ```
 

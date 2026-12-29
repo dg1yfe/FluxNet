@@ -229,5 +229,6 @@ implementing the same **public protocol contracts** (the open AX.25 specificatio
 and carries no proprietary source, binaries, or code derived from them.
 
 - **What is compatible today, and at what level** → [`docs/compatibility.md`](docs/compatibility.md).
+- **Known issues and limitations** → [`docs/known-issues.md`](docs/known-issues.md).
 - **The clean-room boundary** → the clean-room note in [`docs/architecture.md`](docs/architecture.md)
   and decision **FD-6** in [`docs/decisions.md`](docs/decisions.md).
