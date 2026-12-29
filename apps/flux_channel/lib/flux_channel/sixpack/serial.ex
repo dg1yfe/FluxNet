@@ -5,7 +5,8 @@ defmodule FluxChannel.SixPack.Serial do
   frames are wrapped in 6PACK channel-data packets (`FluxChannel.SixPack.frame/2`)
   and written to the port; inbound bytes are deframed (`SixPack.deframe/2`, partial
   packets carried across reads), checksum-verified, the TX-delay byte stripped, and
-  the AX.25 frame routed to the matching link — the same contract as `KISS.Serial`.
+  frames for the configured channel routed to the matching link — the same
+  contract as `KISS.Serial`.
 
   Per the 6PACK spec the TNC does **no channel access**: DCD/PTT are conveyed in
   real time so that the host does it, and FlexNet's kernel does (the TNC
@@ -354,6 +355,14 @@ defmodule FluxChannel.SixPack.Serial do
   # ---- frame handling ----------------------------------------------------------
   defp handle_frame(wire, s) do
     case FluxNative.sixpack_decode(wire) do
+      # A packet needs at least the TXD byte, even with no AX.25 payload.
+      {:ok, {_ch, <<>>}} ->
+        drop(s, :bad_frame)
+
+      # Other ring channels have their own priority and data traffic.
+      {:ok, {ch, _payload}} when ch != s.channel ->
+        s
+
       # TXD 0xFC..0xFF: a TNC status/init record (e.g. the TXD 0xFF "statistics"
       # frame at init), never AX.25. FlexNet's 6PACK driver never delivers these; drop them
       # explicitly rather than relying on Frame.decode failing on a short frame.

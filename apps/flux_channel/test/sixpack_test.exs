@@ -161,6 +161,51 @@ defmodule FluxChannel.SixPackTest do
       assert FluxChannel.ChannelAccess.heard_count(s.tq.ca, now.()) == 1
     end
 
+    test "valid packets from another ring channel neither dispatch nor consume our RX announcement" do
+      :ok = FluxChannel.Monitor.subscribe(self())
+      f = ax25("N0BBB", "N0AAA", "selected radio")
+      foreign = ax25("N0BBB", "N0CCC", "other radio")
+
+      for selected <- [0, 1] do
+        other = 1 - selected
+        s = %{rx_state() | channel: selected}
+        s = Serial.on_bytes(s, <<0x90 + selected>>)
+
+        foreign_wire = SixPack.frame(foreign, channel: other, priority: false)
+        s = Serial.on_bytes(s, <<0x90 + other>> <> foreign_wire)
+        assert s.rx_announced == 1
+        assert s.tq.ca.rx_announced
+        assert s.drops == %{}
+        refute_received {:ax25_monitor, _}
+
+        status = FluxNative.sixpack_encode(other, <<0xFF>> <> foreign)
+        s = Serial.on_bytes(s, status)
+        assert s.rx_announced == 1
+        assert s.drops == %{}
+        refute_received {:ax25_monitor, _}
+
+        <<sof, symbol, rest::binary>> = foreign_wire
+        corrupt = <<sof, Bitwise.bxor(symbol, 1), rest::binary>>
+        s = Serial.on_bytes(s, corrupt)
+        assert s.drops == %{bad_checksum: 1}
+        assert s.rx_announced == 1
+        refute_received {:ax25_monitor, _}
+
+        s = Serial.on_bytes(s, SixPack.frame(f, channel: selected, priority: false))
+        assert s.rx_announced == 0
+        refute s.tq.ca.rx_announced
+        assert_received {:ax25_monitor, frame}
+        assert Frame.encode(frame) == f
+        refute_received {:ax25_monitor, _}
+      end
+    end
+
+    test "a checksum-only packet is counted as a malformed frame" do
+      wire = FluxNative.sixpack_encode(0, <<>>)
+      s = Serial.on_bytes(rx_state(), wire)
+      assert s.drops == %{bad_frame: 1}
+    end
+
     test "the slot is the port's TX delay and the scale comes from the on-air baud" do
       ca = rx_state().tq.ca
       assert {ca.slot_ms, ca.scale} == {50, 512}
