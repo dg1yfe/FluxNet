@@ -381,7 +381,7 @@ defmodule FluxStation do
              neighbor: nb,
              port_id: p.id,
              tx: fn b -> ch_mod.send_frame(ch, b) end,
-             on_link: fn link -> ch_mod.attach(ch, node_call, nb, link) end,
+             on_link: fn link -> FluxChannel.Rejoin.attach(ch_mod, ch, node_call, nb, link) end,
              link_opts: opts
            ]},
         id: {:node_neighbor, p.id, nb}

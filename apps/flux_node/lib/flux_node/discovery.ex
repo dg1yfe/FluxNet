@@ -14,7 +14,7 @@ defmodule FluxNode.Discovery do
     * with all slots taken it gives way to the next new call.
   """
   use GenServer
-  alias FluxChannel.PortMode
+  alias FluxChannel.{PortMode, Rejoin}
   alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.L2.Link
   alias FluxCore.L3.{Peer, Router}
@@ -156,7 +156,7 @@ defmodule FluxNode.Discovery do
       initial_dial_delay_ms: @initial_dial_delay_ms,
       link_opts: s.timing,
       tx: fn b -> port.mod.send_frame(port.channel, b) end,
-      on_link: fn link -> port.mod.attach(port.channel, local, call, link) end,
+      on_link: fn link -> Rejoin.attach(port.mod, port.channel, local, call, link) end,
       on_foreign: foreign(call)
     ]
 

@@ -13,6 +13,8 @@ defmodule FluxChannel.Application do
       # transmitter turns of mode-s ports.
       FluxChannel.PortMode,
       FluxChannel.Turns,
+      # Re-attaches links to a channel that was restarted.
+      FluxChannel.Rejoin,
       # The node's onward connections (our call as a passed digipeater).
       FluxChannel.Claims,
       {DynamicSupervisor, name: FluxChannel.Through.Supervisor, strategy: :one_for_one}

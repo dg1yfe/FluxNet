@@ -187,7 +187,9 @@ defmodule FluxNode.Listener do
          search_paths: s.search_paths,
          idle_minutes: s.idle_minutes,
          tx: fn b -> s.mod.send_frame(s.channel, b) end,
-         attach: fn link, local, rem -> s.mod.attach(s.channel, local, rem, link) end,
+         attach: fn link, local, rem ->
+           FluxChannel.Rejoin.attach(s.mod, s.channel, local, rem, link)
+         end,
          port_id: s.port_id,
          ports: s.ports,
          reach: s.reach,

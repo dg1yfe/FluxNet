@@ -38,7 +38,7 @@ defmodule FluxChannel.Claims do
   @doc "Claim an onward link, also reserving its exact outbound path and channel."
   def claim(link, user, target, node, channel, path) do
     frame = %Frame{src: Address.parse(user), dest: Address.parse(target), digis: path}
-    channel = channel_pid(channel)
+    channel = channel_key(channel)
     reply_path = Enum.reverse(path) |> Enum.map(&%{&1 | command: not Address.repeated?(&1)})
     reply = %{frame | src: frame.dest, dest: frame.src, digis: reply_path}
     paths = {{:tx, channel, signature(frame)}, {:rx, channel, signature(reply)}}
@@ -77,7 +77,7 @@ defmodule FluxChannel.Claims do
 
   @doc "The same check, including exact incoming claims for joined links on this channel."
   def claimed?(%Frame{} = f, channel),
-    do: onward_claimed?(f, channel_pid(channel)) or through_claim(:rx, channel, f) != nil
+    do: onward_claimed?(f, channel_key(channel)) or through_claim(:rx, channel, f) != nil
 
   defp onward_claimed?(%Frame{type: :ui}, _channel), do: false
 
@@ -107,6 +107,8 @@ defmodule FluxChannel.Claims do
   def claim_through(owner, sides) do
     entries =
       Enum.flat_map(sides, fn {channel, side, incoming, outgoing} ->
+        channel = channel_key(channel)
+
         [
           {{:rx, channel, signature(incoming)}, owner, side},
           {{:tx, channel, signature(outgoing)}, owner, side}
@@ -137,7 +139,7 @@ defmodule FluxChannel.Claims do
   defp through_claim(_direction, _channel, %Frame{type: :ui}), do: nil
 
   defp through_claim(direction, channel, f) do
-    channel = channel_pid(channel)
+    channel = channel_key(channel)
 
     case :ets.lookup(@through_table, {direction, channel, signature(f)}) do
       [{_, owner, side}] -> if Process.alive?(owner), do: {owner, side}
@@ -147,8 +149,18 @@ defmodule FluxChannel.Claims do
     ArgumentError -> nil
   end
 
-  defp channel_pid(channel) when is_pid(channel), do: channel
-  defp channel_pid(channel), do: GenServer.whereis(channel)
+  # A channel is known by its registered name, which its restart keeps, else by
+  # its pid.
+  defp channel_key(name) when is_atom(name), do: name
+
+  defp channel_key(pid) when is_pid(pid) do
+    case Process.info(pid, :registered_name) do
+      {:registered_name, name} when is_atom(name) -> name
+      _ -> pid
+    end
+  end
+
+  defp channel_key(other), do: GenServer.whereis(other)
 
   defp signature(f) do
     {addresses(f), Enum.map(f.digis, &{Address.to_string(&1), Address.repeated?(&1)})}

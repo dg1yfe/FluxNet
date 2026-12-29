@@ -289,7 +289,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
             port_link_opts(state, p.port)
 
         {:ok, link} = Link.start_link(opts)
-        :ok = mod.attach(ch, p.own, p.peer, link)
+        :ok = FluxChannel.Rejoin.attach(mod, ch, p.own, p.peer, link)
         # The link is disconnected: the SABM makes it answer UA (path reversed
         # from the SABM's digis) and report :connected -> link_state 5.
         Link.deliver(link, p.bytes)
@@ -544,7 +544,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
         port_link_opts(state, port)
 
     {:ok, link} = Link.start_link(opts)
-    :ok = mod.attach(ch, own, dest, link)
+    :ok = FluxChannel.Rejoin.attach(mod, ch, own, dest, link)
     Link.connect(link)
     state = register_link(state, qso, link, link_key(port, own, dest))
 

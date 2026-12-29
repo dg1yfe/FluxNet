@@ -35,7 +35,7 @@ defmodule FluxNode.Session do
   @low_water 8
   # I-frames waiting for a conversation listener at which it is removed
   @convers_limit 64
-  alias FluxChannel.{Claims, Drain}
+  alias FluxChannel.{Claims, Drain, Rejoin}
   alias FluxCore.AX25.Address
   alias FluxCore.L2.Link
   alias FluxCore.L3.Router
@@ -429,7 +429,7 @@ defmodule FluxNode.Session do
 
     case claim do
       :ok ->
-        mod.attach(ch, s.remote, call, out)
+        Rejoin.attach(mod, ch, s.remote, call, out)
         if s.reach.node, do: Convers.mode(:onward)
         Link.connect(out)
 

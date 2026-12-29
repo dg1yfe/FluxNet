@@ -863,7 +863,7 @@ defmodule FluxChannel.IP.Gateway do
           ] ++ s.link_opts
 
         {:ok, link} = Link.start_link(opts)
-        :ok = mod.attach(ch, local, remote, link)
+        :ok = FluxChannel.Rejoin.attach(mod, ch, local, remote, link)
         {:ok, link, s}
 
       nil ->

@@ -707,7 +707,7 @@ defmodule FluxHostmode.Session do
         ] ++ Keyword.get(s.opts, :link_opts, [])
       )
 
-    :ok = s.mod.attach(s.channel, local, remote, link)
+    :ok = FluxChannel.Rejoin.attach(s.mod, s.channel, local, remote, link)
 
     c = %{
       s.chans[ch]
