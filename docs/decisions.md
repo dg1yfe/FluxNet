@@ -585,3 +585,30 @@ grammar and prompt of stations without port SSIDs remain available. The
 observed retry intervals of the live 2002 node increase with each unanswered
 attempt. FluxNet retains the existing L2 retry policy for now. Termination
 by DM after a successful connection still needs a separate measurement.
+
+## FD-27 — Guard the initial dial of an automatically discovered neighbour
+
+A new mode-a routing neighbour can send its announcement before its routing
+link is ready to accept a SABM. On local AXUDP, an immediate discovery
+response and SABM caused a live 2002 node to answer as an ordinary user
+with PID F0. With a 250 ms test-transport delay before the SABM, the first
+link negotiated PID CE. This is a practical interoperability margin,
+and the exact minimum required by every counterpart is unknown.
+
+- Register and attach the newly discovered peer immediately. Respond to
+  the announcement on its own port as before. If the local address sorts
+  lower, wait at least 250 ms before the first SABM.
+- Accept incoming SABM during that interval. If an incoming connection
+  succeeds, the pending outgoing attempt must do nothing.
+- Leave configured-peer startup, passive discovery and later retry
+  intervals as they were.
+
+The peer's regular tick enforces the earliest dial time. The actual
+delay can exceed 250 ms by a tick or the scheduler's latency. In a fresh
+2002-node AXUDP test with the guard implemented in FluxNet and no external
+delay, the first outgoing SABM followed its discovery response by about
+303 ms and received UA and PID CE hello. The subsequent route
+advertisement, joined connection and withdrawal succeeded. A second live
+run advertised an alternate route through a second peer. After the preferred
+route was withdrawn, the original used the new cost and the alternate port.
+With both candidates withdrawn it used the addressed-SSID fallback.

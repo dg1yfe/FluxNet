@@ -300,9 +300,13 @@ defmodule FluxStation.NodeDigiE2ETest do
       inject(far, id, Frame.ui("", 0xCE), "FLXNET", "N0PEER", [])
     end
 
-    frames = received()
-    assert [{2, %{type: :ui, pid: 0xCE}}, {2, %{type: :sabm} = request}] = frames
+    assert_receive {:on, 2, %{type: :ui, pid: 0xCE} = response}, 1000
+    assert {call(response.src), call(response.dest), path(response)} == {"N0NODE", "FLXNET", []}
+    refute_receive {:on, _, %{type: :sabm}}, 100
+    assert_receive {:on, 2, %{type: :sabm} = request}, 1500
     assert {call(request.src), call(request.dest)} == {"N0NODE", "N0PEER"}
+    assert path(request) == []
+    refute_receive {:on, _, _}, 250
   end
 
   test "a lower discovery peer initiates and receives a routing hello without a prompt", %{

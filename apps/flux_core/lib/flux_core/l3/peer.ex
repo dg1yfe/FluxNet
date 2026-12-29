@@ -8,6 +8,8 @@ defmodule FluxCore.L3.Peer do
   SSID; `:port_id` identifies the neighbour's port. `:passive` accepts an
   incoming SABM without initiating connections. `:channel_status` supplies
   the channel status word (or a zero-argument function returning it).
+  `:initial_dial_delay_ms` postpones the first outgoing attempt while still
+  accepting an incoming SABM.
   """
   use GenServer
   import Bitwise
@@ -84,6 +86,8 @@ defmodule FluxCore.L3.Peer do
       port: opts[:port_id],
       link: link,
       passive: opts[:passive] == true,
+      dial_not_before_ms:
+        System.monotonic_time(:millisecond) + Keyword.get(opts, :initial_dial_delay_ms, 0),
       status: Keyword.get(opts, :channel_status, 0),
       tick_ms: Keyword.get(opts, :tick_ms, @tick_ms),
       phase: :registering,
@@ -176,13 +180,22 @@ defmodule FluxCore.L3.Peer do
   end
 
   defp begin(s) do
+    Link.accept_incoming(s.link, true)
+
     if s.passive do
-      Link.accept_incoming(s.link, true)
       %{clear(s) | phase: :idle}
     else
-      Link.accept_incoming(s.link, true)
+      dial_when_ready(%{clear(s) | phase: :waiting_to_dial})
+    end
+  end
+
+  defp dial_when_ready(s) do
+    if System.monotonic_time(:millisecond) >= s.dial_not_before_ms and
+         link_state(s.link) == :disconnected do
       Link.connect(s.link)
-      %{clear(s) | phase: :dialing, deadline: now(s) + @setup_ticks, setup_started: now(s)}
+      %{s | phase: :dialing, deadline: now(s) + @setup_ticks, setup_started: now(s)}
+    else
+      s
     end
   end
 
@@ -238,6 +251,8 @@ defmodule FluxCore.L3.Peer do
   defp drive(%{phase: :registering} = s) do
     if link_state(s.link) == :disconnected, do: register(s), else: s
   end
+
+  defp drive(%{phase: :waiting_to_dial} = s), do: dial_when_ready(s)
 
   defp drive(%{phase: :dialing} = s), do: if(now(s) >= s.deadline, do: retry(s), else: s)
 

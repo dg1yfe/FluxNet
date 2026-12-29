@@ -14,6 +14,8 @@ defmodule FluxNode.Discovery do
   @scan_period 101
   @tick_ms 100
   @setup_ms 60_000
+  # Allow the peer to allocate its routing link after the discovery response.
+  @initial_dial_delay_ms 250
   @slots 20
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, name: __MODULE__)
@@ -104,6 +106,7 @@ defmodule FluxNode.Discovery do
       port_id: id,
       router: s.reach.router,
       passive: order(s.local) > order(src),
+      initial_dial_delay_ms: @initial_dial_delay_ms,
       link_opts: s.timing,
       tx: fn b -> port.mod.send_frame(port.channel, b) end,
       on_link: fn link -> port.mod.attach(port.channel, local, call, link) end

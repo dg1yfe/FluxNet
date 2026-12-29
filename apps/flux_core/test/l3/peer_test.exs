@@ -72,6 +72,7 @@ defmodule FluxCore.L3.PeerTest do
 
   test "outgoing waits for peer hello, answers with highest SSID and delayed ping" do
     s = station()
+    assert Link.state(s.link) == :awaiting_connection
     sabm = wire(:sabm)
     assert Address.to_string(sabm.src) == "N0AAA"
     assert Address.to_string(sabm.dest) == "N0BBB"
@@ -119,6 +120,21 @@ defmodule FluxCore.L3.PeerTest do
     message(@ping)
     info(s, 1, 2, "13\r")
     assert {:ok, _} = route(s, "N0BBB")
+  end
+
+  test "an incoming SABM during the initial dial guard cancels the outgoing attempt" do
+    s = station(initial_dial_delay_ms: 250)
+    assert Link.state(s.link) == :disconnected
+    refute_receive {:wire, {:ok, %Frame{type: :sabm}}}, 30
+    rx(s, Frame.sabm(true))
+    wire(:ua)
+    message("02   \r")
+    info(s, 0, 1, "03   \r")
+    message(@ping)
+    info(s, 1, 2, "13\r")
+    assert {:ok, _} = route(s, "N0BBB")
+    refute_receive {:wire, {:ok, %Frame{type: :sabm}}}, 350
+    assert Link.state(s.link) == :connected
   end
 
   test "hello timeout closes the link and an idle active peer refuses SABM during retry" do
