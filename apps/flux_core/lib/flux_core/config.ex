@@ -370,7 +370,8 @@ defmodule FluxCore.Config do
       unless base.node and base.node_ssid_lo in 0..15 and base.node_ssid_hi in 0..15 and
                n in 0..15 and base.node_ssid_lo <= n and n <= base.node_ssid_hi do
         raise ArgumentError,
-              "[[port]] #{id}: node_ssid must be an integer in the [node] SSID range"
+              "[[port]] #{id}: node_ssid must be an integer in the [node] SSID range" <>
+                if(base.node, do: "", else: " (there is no [node] section)")
       end
     end
 
@@ -382,7 +383,7 @@ defmodule FluxCore.Config do
     {routes, route_warnings} =
       FluxCore.StaticRoute.parse(Map.get(map, "route"), Enum.map(ports, & &1.id))
 
-    %{
+    config = %{
       base
       | ports: ports,
         routes: routes,
@@ -402,6 +403,11 @@ defmodule FluxCore.Config do
         digipeat: p0.digipeat,
         paclen: p0.paclen,
         node_neighbors: Enum.flat_map(ports, & &1.neighbors)
+    }
+
+    %{
+      config
+      | route_warnings: config.route_warnings ++ FluxCore.Config.Checks.warnings(map, config)
     }
   end
 
