@@ -36,7 +36,7 @@ defmodule FluxStation do
   """
   use Supervisor
   require Logger
-  alias FluxChannel.{AS296, AXIP, AXUDP, DigipeaterNode, FlexApi, KISS, Line, SixPack}
+  alias FluxChannel.{AS296, AXIP, AXUDP, DigipeaterNode, FlexApi, KISS, Line, LoopGuard, SixPack}
   alias FluxCore.AX25.Address
   alias FluxCore.Config
   alias FluxCore.Config.Port
@@ -47,6 +47,7 @@ defmodule FluxStation do
   @router FluxStation.Router
   @heard FluxStation.Heard
   @flexapi FluxStation.FlexApi
+  @loop_guard FluxStation.LoopGuard
 
   def start_link(%Config{} = config),
     do: Supervisor.start_link(__MODULE__, config, name: __MODULE__)
@@ -79,7 +80,7 @@ defmodule FluxStation do
       end
 
     children =
-      [{PortHeard, heard_opts(config)}] ++
+      [{PortHeard, heard_opts(config)}, {LoopGuard, name: @loop_guard}] ++
         line_specs(lines) ++
         Enum.flat_map(ports, &port_children(&1, config, line_of[&1.id])) ++
         services ++
@@ -219,6 +220,7 @@ defmodule FluxStation do
              port_id: id,
              ports: port_map(c),
              reach: reach(c),
+             loop_guard: @loop_guard,
              name: digipeater_name(id)
            ]},
           id: {:digipeater, id}

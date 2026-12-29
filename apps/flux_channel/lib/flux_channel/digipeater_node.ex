@@ -13,6 +13,9 @@ defmodule FluxChannel.DigipeaterNode do
   call: the path a neighbour node sends a connect over. Both calls require
   digipeating to be enabled on the receiving and transmitting ports.
 
+  A node with port SSIDs shortens the path behind it, so the digipeater limit
+  does not end a loop between nodes. Its UI frames pass a `FluxChannel.LoopGuard`.
+
   Frames for one of the node's onward links (`FluxChannel.Claims`) are not
   repeated: they are for this station.
 
@@ -29,11 +32,12 @@ defmodule FluxChannel.DigipeaterNode do
     * `:ports` — `%{port_id => %{mod, channel}}` of the ports with digipeating
       (default none: always the same channel)
     * `:reach` — `FluxCore.Reach`, where the next station is (`out_port/4`)
+    * `:loop_guard` — the station's `FluxChannel.LoopGuard` (default none)
 
   Start this process only on ports that have digipeating enabled.
   """
   use GenServer
-  alias FluxChannel.{Claims, Through}
+  alias FluxChannel.{Claims, LoopGuard, Through}
   alias FluxCore.AX25.{Address, Digipeater, Frame}
   alias FluxCore.{NodePath, PortHeard, PortMode, Reach}
 
@@ -65,7 +69,8 @@ defmodule FluxChannel.DigipeaterNode do
        node_call: Keyword.get(opts, :node_call),
        port_id: Keyword.get(opts, :port_id, 0),
        ports: Keyword.get(opts, :ports, %{}),
-       reach: reach
+       reach: reach,
+       loop_guard: Keyword.get(opts, :loop_guard)
      }}
   end
 
@@ -114,7 +119,8 @@ defmodule FluxChannel.DigipeaterNode do
     with {:ok, rx} <- Map.fetch(s.ports, s.port_id),
          {:ok, tx} <- Map.fetch(s.ports, id),
          true <- FluxChannel.PortMode.forward?(tx.channel),
-         false <- Claims.through_outgoing?(rewritten, tx.channel) do
+         false <- Claims.through_outgoing?(rewritten, tx.channel),
+         true <- first_pass?(frame, s) do
       if frame.type == :sabm do
         if Through.start(
              Map.put(rx, :port_id, s.port_id),
@@ -129,6 +135,25 @@ defmodule FluxChannel.DigipeaterNode do
       end
     end
   end
+
+  defp first_pass?(%Frame{type: :ui} = frame, %{loop_guard: guard} = s) when guard != nil do
+    previous = frame.digis |> Enum.take_while(&Address.repeated?/1) |> List.last(frame.src)
+
+    # our own frame handed back by another station has been round already
+    not returned?(s.reach.node, frame.src, previous) and
+      LoopGuard.pass?(
+        guard,
+        {Address.to_string(frame.src), Address.to_string(frame.dest), frame.pid, frame.info},
+        {s.port_id, Address.to_string(previous)}
+      )
+  end
+
+  defp first_pass?(_frame, _s), do: true
+
+  defp returned?(node, src, previous),
+    do:
+      src.call == Address.parse(node.call).call and src.ssid in node.lo..node.hi and
+        not Address.same?(src, previous)
 
   defp ordinary(frame, s) do
     with {:repeat, repeated} <- repeat(frame, s) do

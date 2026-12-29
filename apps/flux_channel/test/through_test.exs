@@ -304,8 +304,9 @@ defmodule FluxChannel.ThroughTest do
     # the caller acknowledges nothing: the target's data piles up
     for i <- 0..29 do
       send_from(c.tx, send_info.(i))
-      assert_receive {:wire, 1, %Frame{type: type, nr: nr}} when type in [:rr, :rnr], 1_000
-      assert nr == rem(i + 1, 8)
+      # RR or RNR; the frame that announces "busy" may come in between
+      nr = rem(i + 1, 8)
+      assert_receive {:wire, 1, %Frame{type: type, nr: ^nr}} when type in [:rr, :rnr], 1_000
     end
 
     assert_receive {:wire, 1, %Frame{type: :rnr, command: false, pf: false}}, 1_000
