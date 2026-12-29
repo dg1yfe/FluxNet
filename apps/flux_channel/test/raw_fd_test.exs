@@ -73,6 +73,18 @@ defmodule FluxChannel.RawFdTest do
     assert {:ok, {_out, _code}} = Task.yield(helper, 5_000)
   end
 
+  test "steps over a temp directory left behind by a killed VM" do
+    id = "test#{System.unique_integer([:positive])}"
+    {:ok, left} = RawFd.make_priv_dir(fn -> id end)
+    on_exit(fn -> File.rm_rf(left) end)
+
+    ids = start_supervised!({Agent, fn -> [id, id <> "b"] end})
+    next = fn -> Agent.get_and_update(ids, fn [h | t] -> {h, t} end) end
+    assert {:ok, dir} = RawFd.make_priv_dir(next)
+    on_exit(fn -> File.rm_rf(dir) end)
+    assert dir == left <> "b"
+  end
+
   test "reports a missing helper binary" do
     assert {:error, {:helper_missing, "/no/such/flux_rawfd"}} =
              RawFd.open(helper: "/no/such/flux_rawfd")

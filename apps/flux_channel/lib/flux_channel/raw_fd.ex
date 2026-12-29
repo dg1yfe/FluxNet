@@ -143,16 +143,21 @@ defmodule FluxChannel.RawFd do
   defp wrap(fd, :udp), do: :socket.open(fd, %{domain: :inet, type: :dgram, protocol: :udp})
   defp wrap(fd, :raw), do: :socket.open(fd, %{domain: :inet, type: :raw, protocol: @ax25_proto})
 
-  defp make_priv_dir do
+  @doc false
+  def make_priv_dir(next_id \\ fn -> System.unique_integer([:positive]) end) do
     base = Path.join(System.tmp_dir!(), "flux_rawfd")
     File.mkdir_p!(base)
     # A unique 0700 subdir so the handoff socket isn't reachable by other users.
-    dir = Path.join(base, "s#{System.unique_integer([:positive])}")
+    dir = Path.join(base, "s#{next_id.()}")
 
     case File.mkdir(dir) do
       :ok ->
         _ = File.chmod(dir, 0o700)
         {:ok, dir}
+
+      # Left behind by a VM that was killed: the numbers start over in each VM.
+      {:error, :eexist} ->
+        make_priv_dir(next_id)
 
       err ->
         err
