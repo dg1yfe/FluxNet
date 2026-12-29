@@ -24,8 +24,9 @@ defmodule FluxChannel.KISS do
       2's data byte, and how the mark combines with another channel is not
       established here.
 
-  RX (`deframe/2`) is a pure Elixir de-escaper/splitter (a stream state machine
-  lives in the channel process; this handles a whole buffer at once). When a `crc`
+  RX (`deframe/2`) is a pure Elixir de-escaper/splitter for a whole buffer at
+  once; the channel processes read a stream with `stream/3`, which also limits
+  what an unfinished packet may hold. When a `crc`
   mode is set it verifies and strips the CRC of matching frames and **drops**
   frames that fail the check; non-checksummed frames pass through.
   """
@@ -37,6 +38,13 @@ defmodule FluxChannel.KISS do
   @tfesc 0xDD
 
   @mode %{none: 0, rmnc: 1, smack: 2}
+
+  # The longest packet taken from a stream: the bytes between two FENDs, still
+  # escaped. A frame of 256 info bytes stays under 700 with every byte escaped.
+  @max_packet 16_384
+
+  @typedoc "A stream's unfinished packet, or `:skip` while an oversized one goes by."
+  @type buffer :: binary() | :skip
 
   @doc """
   Wrap raw AX.25 bytes in a KISS data frame for radio channel `channel`. `crc` is
@@ -78,14 +86,47 @@ defmodule FluxChannel.KISS do
   def deframe(bin, crc \\ :none) when is_binary(bin) do
     parts = :binary.split(bin, <<@fend>>, [:global])
     {complete, [remainder]} = Enum.split(parts, -1)
+    {decode(complete, crc), remainder}
+  end
 
-    frames =
-      complete
-      |> Enum.reject(&(&1 == <<>>))
-      |> Enum.map(&unescape/1)
-      |> Enum.flat_map(&decode_frame(&1, crc))
+  @doc "`split/2`, then decode the packets as `deframe/2`: `{frames, buffer, dropped}`."
+  @spec stream(buffer(), binary(), :none | :rmnc | :smack) ::
+          {[{byte(), binary()}], buffer(), non_neg_integer()}
+  def stream(buf, data, crc) do
+    {packets, buf, dropped} = split(buf, data)
+    {decode(packets, crc), buf, dropped}
+  end
 
-    {frames, remainder}
+  @doc """
+  Add `data` to a stream's buffer and cut it at the FENDs: `{packets, buffer,
+  dropped}`, the packets still escaped. A packet longer than 16 KiB is dropped
+  up to its FEND and counted in `dropped`, once.
+  """
+  @spec split(buffer(), binary()) :: {[binary()], buffer(), non_neg_integer()}
+  def split(:skip, data) do
+    case :binary.split(data, <<@fend>>) do
+      [_] -> {[], :skip, 0}
+      [_, rest] -> split(<<>>, rest)
+    end
+  end
+
+  def split(buf, data) do
+    {complete, [rest]} =
+      (buf <> data) |> :binary.split(<<@fend>>, [:global]) |> Enum.split(-1)
+
+    {long, packets} = Enum.split_with(complete, &(byte_size(&1) > @max_packet))
+
+    if byte_size(rest) > @max_packet,
+      do: {packets, :skip, length(long) + 1},
+      # a copy, so as not to hold on to the whole read
+      else: {packets, :binary.copy(rest), length(long)}
+  end
+
+  defp decode(packets, crc) do
+    packets
+    |> Enum.reject(&(&1 == <<>>))
+    |> Enum.map(&unescape/1)
+    |> Enum.flat_map(&decode_frame(&1, crc))
   end
 
   # Verify/strip the link CRC per the configured mode; drop frames that fail.

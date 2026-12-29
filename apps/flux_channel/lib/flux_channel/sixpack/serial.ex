@@ -310,6 +310,7 @@ defmodule FluxChannel.SixPack.Serial do
   defp transmit(s, bytes), do: Line.write(s.line, bytes)
 
   defp on_event({:ring, n}, s), do: on_ring(n, s)
+  defp on_event(:overrun, s), do: drop(s, :too_long)
   defp on_event(event, s), do: on_priority(event, s)
 
   defp on_priority({:priority, ch, tx, rx, dcd}, %{channel: ch} = s) do

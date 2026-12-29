@@ -80,6 +80,9 @@ defmodule FluxChannel.Line do
   @doc false
   def send_timeout_ms(opts), do: Keyword.get(opts, :send_timeout_ms, @send_timeout_ms)
 
+  @doc "Packets dropped for want of a frame end: `%{too_long: count}`."
+  def drops(line), do: GenServer.call(line, :drops)
+
   @doc "Data frames received for channels no port uses: `%{channel => count}`."
   def ignored(line), do: GenServer.call(line, :ignored)
 
@@ -125,6 +128,22 @@ defmodule FluxChannel.Line do
     %{s | ignored: Map.update(s.ignored, channel, 1, &(&1 + 1))}
   end
 
+  @doc false
+  # Count `n` packets thrown away for want of a frame end in `s.drops`, and say
+  # so once.
+  def count_overrun(s, _label, 0), do: s
+
+  def count_overrun(s, label, n) do
+    unless Map.has_key?(s.drops, :too_long) do
+      Logger.warning(
+        "#{label}: dropped input with no frame end within 16 KiB " <>
+          "(noise, a wrong speed, or not the expected kind of TNC)"
+      )
+    end
+
+    %{s | drops: Map.update(s.drops, :too_long, n, &(&1 + n))}
+  end
+
   # ---- GenServer ---------------------------------------------------------------
   @impl GenServer
   def init(opts) do
@@ -138,6 +157,7 @@ defmodule FluxChannel.Line do
         ports: %{},
         used: MapSet.new(Keyword.get(opts, :channels, [])),
         ignored: %{},
+        drops: %{},
         buf: <<>>,
         parser: SixPack.new()
       }
@@ -204,6 +224,7 @@ defmodule FluxChannel.Line do
   end
 
   def handle_call(:ignored, _from, s), do: {:reply, s.ignored, s}
+  def handle_call(:drops, _from, s), do: {:reply, s.drops, s}
 
   @impl GenServer
   def handle_info({:circuits_uart, _dev, data}, %{up: true} = s) when is_binary(data),
@@ -283,10 +304,9 @@ defmodule FluxChannel.Line do
 
   # ---- receive: split by channel --------------------------------------------------
   defp demux(%{framing: :kiss} = s, data) do
-    {complete, [rest]} =
-      (s.buf <> data) |> :binary.split(<<KISS.fend()>>, [:global]) |> Enum.split(-1)
-
-    {s, out} = Enum.reduce(complete, {%{s | buf: rest}, %{}}, &kiss_packet/2)
+    {packets, buf, dropped} = KISS.split(s.buf, data)
+    s = count_overrun(%{s | buf: buf}, "KISS #{s.label_at}", dropped)
+    {s, out} = Enum.reduce(packets, {s, %{}}, &kiss_packet/2)
     deliver(s, out)
   end
 
@@ -296,6 +316,7 @@ defmodule FluxChannel.Line do
     s =
       Enum.reduce(events, %{s | parser: parser}, fn
         {:ring, n}, acc -> on_ring(acc, n)
+        :overrun, acc -> count_overrun(acc, "6PACK #{acc.label_at}", 1)
         _priority, acc -> acc
       end)
 

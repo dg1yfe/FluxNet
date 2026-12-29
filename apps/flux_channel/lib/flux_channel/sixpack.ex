@@ -20,8 +20,14 @@ defmodule FluxChannel.SixPack do
   the TNC's **priority bytes** (`10xy zccc`: x = TX count +1, y = RX count +1,
   z = DCD; the priority class `0x80`–`0xBF`), which the host's channel access
   needs.
+
+  A packet of more than 16 KiB of data bytes is dropped, reported once as an
+  `:overrun` event, and framing starts again at the next `SOF`-class byte.
   """
   import Bitwise
+
+  # the data bytes of one packet; a frame of 4000 bytes takes about 5400
+  @max_packet 16_384
 
   @type state :: %{open: boolean(), sof: byte(), acc: binary()}
 
@@ -66,7 +72,7 @@ defmodule FluxChannel.SixPack do
 
   @doc "As `deframe/2`, plus the priority bytes seen, in order: `{frames, events, state}`."
   @spec deframe_events(state(), binary()) ::
-          {[binary()], [priority() | {:ring, 0..7}], state()}
+          {[binary()], [priority() | {:ring, 0..7} | :overrun], state()}
   def deframe_events(state, bytes) when is_binary(bytes) do
     {rev, evs, state} =
       for <<b <- bytes>>, reduce: {[], [], state} do
@@ -81,7 +87,10 @@ defmodule FluxChannel.SixPack do
 
             true ->
               {frames, st} = step(b, frames, st)
-              {frames, evs, st}
+
+              if byte_size(st.acc) > @max_packet,
+                do: {frames, [:overrun | evs], %{st | open: false, acc: <<>>}},
+                else: {frames, evs, st}
           end
       end
 

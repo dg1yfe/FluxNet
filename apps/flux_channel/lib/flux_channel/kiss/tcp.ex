@@ -54,6 +54,9 @@ defmodule FluxChannel.KISS.TCP do
   @doc "Whether the underlying socket is currently connected."
   def connected?(channel), do: GenServer.call(channel, :connected?)
 
+  @doc "Packets dropped for want of a frame end: `%{too_long: count}`."
+  def drops(channel), do: GenServer.call(channel, :drops)
+
   @doc "Frames ignored as belonging to another radio channel: `%{channel => count}`."
   def ignored(channel), do: GenServer.call(channel, :ignored)
 
@@ -77,7 +80,8 @@ defmodule FluxChannel.KISS.TCP do
       line_ref: nil,
       # a shared line's state; with a socket of our own, `sock` says it
       up: false,
-      ignored: %{}
+      ignored: %{},
+      drops: %{}
     }
 
     if state.reconnect || state.line do
@@ -102,6 +106,7 @@ defmodule FluxChannel.KISS.TCP do
   def handle_call(:connected?, _from, %{line: nil} = s), do: {:reply, s.sock != nil, s}
   def handle_call(:connected?, _from, s), do: {:reply, s.up, s}
   def handle_call(:ignored, _from, s), do: {:reply, s.ignored, s}
+  def handle_call(:drops, _from, s), do: {:reply, s.drops, s}
 
   @impl GenServer
   def handle_cast({:tx, _ax25}, %{line: nil, sock: nil} = s), do: {:noreply, s}
@@ -198,8 +203,9 @@ defmodule FluxChannel.KISS.TCP do
 
   # ---- receive -----------------------------------------------------------------
   defp on_bytes(s, data) do
-    {frames, rest} = KISS.deframe(s.buf <> data, s.crc)
-    Enum.reduce(frames, %{s | buf: rest}, &on_frame/2)
+    {frames, buf, dropped} = KISS.stream(s.buf, data, s.crc)
+    s = Line.count_overrun(%{s | buf: buf}, "KISS #{s.host}:#{s.port}", dropped)
+    Enum.reduce(frames, s, &on_frame/2)
   end
 
   defp on_frame({cmd, payload}, s) do

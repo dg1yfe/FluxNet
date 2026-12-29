@@ -67,6 +67,9 @@ defmodule FluxChannel.KISS.Serial do
   """
   def monitor(channel, pid), do: FluxChannel.Monitor.subscribe(channel, pid)
 
+  @doc "Packets dropped for want of a frame end: `%{too_long: count}`."
+  def drops(channel), do: GenServer.call(channel, :drops)
+
   @doc "Frames ignored as belonging to another radio channel: `%{channel => count}`."
   def ignored(channel), do: GenServer.call(channel, :ignored)
 
@@ -113,6 +116,7 @@ defmodule FluxChannel.KISS.Serial do
        line: line,
        line_ref: nil,
        ignored: %{},
+       drops: %{},
        tq: tq
      }, {:continue, :open}}
   end
@@ -128,6 +132,7 @@ defmodule FluxChannel.KISS.Serial do
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
 
   def handle_call(:ignored, _from, s), do: {:reply, s.ignored, s}
+  def handle_call(:drops, _from, s), do: {:reply, s.drops, s}
 
   @impl GenServer
   # Port down: drop, like KISS.TCP while disconnected.
@@ -190,8 +195,9 @@ defmodule FluxChannel.KISS.Serial do
 
   # ---- receive -----------------------------------------------------------------
   defp on_bytes(s, data) do
-    {frames, rest} = KISS.deframe(s.buf <> data, s.crc)
-    Enum.reduce(frames, %{s | buf: rest}, &on_frame/2)
+    {frames, buf, dropped} = KISS.stream(s.buf, data, s.crc)
+    s = Line.count_overrun(%{s | buf: buf}, "KISS #{s.device}", dropped)
+    Enum.reduce(frames, s, &on_frame/2)
   end
 
   defp on_frame({cmd, payload}, s) do

@@ -398,6 +398,9 @@ speed  = 9600
 > suite. Physical KISS TNC interoperability still needs confirmation. Please
 > report your observations.
 
+With KISS and 6PACK, input with no frame end within 16 KiB (noise, a wrong speed, a device that is
+no TNC) is dropped, with a warning in the log. Reception goes on with the next frame.
+
 ### 5.2.1 A TNC with several radios
 
 Some TNCs and soundmodems serve two or more radios over one serial line or one TCP connection. KISS
