@@ -117,7 +117,8 @@ defmodule FluxChannel.NodeLoopTest do
       {:wire, name, %Frame{type: :ui, info: ^info}} when name != :users ->
         copies(info, [name | acc])
     after
-      700 -> Enum.reverse(acc)
+      # one listener per channel: their reports can overtake each other
+      700 -> Enum.sort(acc)
     end
   end
 
