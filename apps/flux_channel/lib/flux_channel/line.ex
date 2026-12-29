@@ -31,6 +31,8 @@ defmodule FluxChannel.Line do
     * `:crc` — the KISS link CRC of the line (default `:none`); it decides which
       bits of the command byte are the channel
     * `:device`, `:speed` — a serial line; or `:host`, `:port` — a TCP connection
+      (KISS only: a 6PACK line without `:device` returns
+      `{:error, :sixpack_needs_serial}`)
     * `:channels` — the channels the station has ports for (those that attach
       count too)
     * `:reopen_ms` — retry interval (default 5000)
@@ -53,7 +55,14 @@ defmodule FluxChannel.Line do
   # ---- API ---------------------------------------------------------------------
   def start_link(opts) do
     {gen_opts, opts} = Keyword.split(opts, [:name])
-    GenServer.start_link(__MODULE__, opts, gen_opts)
+
+    # the address assignment is written to a serial port
+    if opts[:framing] == :sixpack and not Keyword.has_key?(opts, :device) do
+      Logger.error("6PACK over TCP is not supported: a 6PACK line needs a serial device")
+      {:error, :sixpack_needs_serial}
+    else
+      GenServer.start_link(__MODULE__, opts, gen_opts)
+    end
   end
 
   @doc "Write one whole packet; `:down` when the line cannot take it."

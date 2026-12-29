@@ -43,9 +43,11 @@ defmodule FluxChannel.RadioChannelTest do
        line process crashes, the ports attach to the new one.
    19. `type` in any case; an unknown `type`: the port is skipped with a warning,
        not taken for another type (`FluxStation.LinesTest`).
+   20. A 6PACK line over TCP is not supported: starting one fails, no crash.
   """
   # not async: it logs lost lines, which `FluxChannel.SerialPortTest` counts
   use ExUnit.Case, async: false
+  import ExUnit.CaptureLog
   alias FluxChannel.{FakeUART, KISS, Line, Monitor, SixPack}
   alias FluxCore.AX25.{Address, Frame}
 
@@ -433,6 +435,16 @@ defmodule FluxChannel.RadioChannelTest do
     :gen_tcp.close(listen)
     :gen_tcp.close(tnc)
     wait_until(fn -> Enum.all?(ports, fn {_, p} -> not KISS.TCP.connected?(p) end) end)
+  end
+
+  test "20: a 6PACK line needs a serial device: over TCP it is refused" do
+    log =
+      capture_log(fn ->
+        assert Line.start_link(framing: :sixpack, host: "127.0.0.1", port: 1, channels: [0, 1]) ==
+                 {:error, :sixpack_needs_serial}
+      end)
+
+    assert log =~ "6PACK over TCP is not supported"
   end
 
   describe "a shared 6PACK line" do
