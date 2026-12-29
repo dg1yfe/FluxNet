@@ -15,14 +15,40 @@ defmodule FluxCore.L2.Link do
       send window, and RR acknowledgement.
     * **Error recovery: REJ** (both directions) and the **timer-recovery** state
       driven by T1 with polled RR(P=1) enquiry, up to N2 attempts.
-    * **Flow control: RNR** (honours a busy peer; resumes on RR/REJ; sends it
-      itself while the owner says it is busy, `set_busy/2`).
+    * **Flow control: RNR** in both directions. A busy peer gets no I-frames,
+      new or repeated, until it sends RR or REJ, and is polled meanwhile (below).
+      While the owner is busy, see "Own receiver busy" below.
     * **T3 idle keepalive** poll when the link is up but idle.
     * N(R) validity checking (out-of-window ⇒ DM + disconnect).
     * P/F: a received command with P=1 is answered by a response with F=1.
 
   Out of scope (documented, not yet built): SREJ, extended (modulo-128)
   sequencing, digipeater paths, segmentation.
+
+  ## Own receiver busy (`set_busy/2`)
+  As AX.25 v2.0/v2.2 describe it (6.4.2.2, 6.4.10 and the v2.2 state diagrams):
+
+    * Becoming busy sends RNR with the current N(R).
+    * An I-frame that arrives while busy is discarded: not delivered, not kept,
+      V(R) unchanged, no REJ. Its N(R) still acknowledges our own frames. With
+      P set it is answered with RNR F. Without P, RNR is repeated only for the
+      frame numbered V(R), that is once for each time the peer starts (again)
+      from where we stopped, not once for each frame of a burst.
+    * Supervisory frames are handled as usual; a poll gets RNR F. Our own
+      I-frames still go out.
+    * Becoming ready sends REJ if I-frames were discarded (or one is still
+      missing), so the peer sends them again at once, else RR. On a link without
+      DAMA this is a command with P, and T1 runs (timer recovery) until it is
+      answered, so a lost frame is made good by our own enquiry. A DAMA master
+      sends a response: its polls do that. A DAMA slave speaks only when polled:
+      busy and ready again send nothing, and the answer to the next poll says
+      RNR, RR or REJ.
+    * If the peer resets the link (SABM) while we are busy, the owner still
+      cannot take data: UA is followed by RNR. A new connection starts ready.
+
+  A busy peer is polled (RR or RNR with P) every T1, at least, on a timer that
+  other traffic does not restart: its RR may be lost while data keeps coming
+  from it. DAMA links have the master's polls instead.
 
   ## DAMA (`FluxCore.Dama`)
   A channel that applies port modes hands frames over with `deliver/3` and a
@@ -110,6 +136,8 @@ defmodule FluxCore.L2.Link do
             peer_busy: false,
             # the owner cannot take more: answer RNR (set_busy/2)
             local_busy: false,
+            # an I-frame was discarded since we became busy
+            busy_discarded: false,
             reject_sent: false,
             # disconnect(link, :flush) asked for: DISC once everything is sent+acked
             release_pending: false,
@@ -168,8 +196,10 @@ defmodule FluxCore.L2.Link do
   end
 
   @doc """
-  Tell the peer to stop (`true`, RNR) or to go on (`false`, RR) sending
-  I-frames. What still arrives is delivered and acknowledged as usual.
+  Say that the owner cannot take data (`true`, RNR) or can again (`false`, RR or
+  REJ). No `{:data, _}` is sent for I-frames that arrive in between; the peer
+  sends them again afterwards (see "Own receiver busy"). Only for a link that is
+  up; it has no effect on one that is not.
   """
   def set_busy(link, busy?) when is_boolean(busy?),
     do: :gen_statem.cast(link, {:set_busy, busy?})
@@ -442,8 +472,11 @@ defmodule FluxCore.L2.Link do
 
   def connected(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
-      {:ok, frame} -> frame |> rx_connected(data) |> maybe_release() |> report_tx()
-      {:error, _} -> {:keep_state, data}
+      {:ok, frame} ->
+        frame |> rx_connected(data) |> maybe_release() |> watch_peer_busy(data) |> report_tx()
+
+      {:error, _} ->
+        {:keep_state, data}
     end
   end
 
@@ -465,7 +498,24 @@ defmodule FluxCore.L2.Link do
 
   def connected(:cast, :abort, data), do: abort_link(data)
 
-  def connected(:cast, {:set_busy, busy?}, data), do: {:keep_state, tell_busy(data, busy?)}
+  def connected(:cast, {:set_busy, true}, data),
+    do: report_tx({:keep_state, become_busy(data)})
+
+  # DAMA: the master polls, no enquiry of our own
+  def connected(:cast, {:set_busy, false}, %{local_busy: true, dama: nil} = data) do
+    d = become_ready(%{data | retries: 0}, true)
+    report_tx({:next_state, :timer_recovery, d, [t1_start(d), t3_stop()]})
+  end
+
+  def connected(:cast, {:set_busy, false}, %{local_busy: true} = data),
+    do: report_tx({:keep_state, become_ready(data, false)})
+
+  # the busy peer's own timer: ask how it is
+  def connected({:timeout, :peer_busy}, :poll, %{peer_busy: true, dama: nil} = data),
+    do: data |> enter_recovery(0) |> add_action(peer_busy_start(data))
+
+  def connected({:timeout, :peer_busy}, :poll, %{peer_busy: true} = data),
+    do: {:keep_state, data, [peer_busy_start(data)]}
 
   # T1 expiry: begin timer-recovery with a polled enquiry.
   def connected({:timeout, :t1}, :t1, data), do: enter_recovery(data, 1)
@@ -511,8 +561,11 @@ defmodule FluxCore.L2.Link do
 
   def timer_recovery(:cast, {:rx, bytes}, data) do
     case Frame.decode(bytes) do
-      {:ok, frame} -> frame |> rx_recovery(data) |> maybe_release() |> report_tx()
-      {:error, _} -> {:keep_state, data}
+      {:ok, frame} ->
+        frame |> rx_recovery(data) |> maybe_release() |> watch_peer_busy(data) |> report_tx()
+
+      {:error, _} ->
+        {:keep_state, data}
     end
   end
 
@@ -523,7 +576,12 @@ defmodule FluxCore.L2.Link do
 
   def timer_recovery(:cast, :abort, data), do: abort_link(data)
 
-  def timer_recovery(:cast, {:set_busy, busy?}, data), do: {:keep_state, tell_busy(data, busy?)}
+  def timer_recovery(:cast, {:set_busy, true}, data),
+    do: report_tx({:keep_state, become_busy(data)})
+
+  # a poll is already outstanding, and its T1 covers this frame too
+  def timer_recovery(:cast, {:set_busy, false}, %{local_busy: true} = data),
+    do: report_tx({:keep_state, become_ready(data, false)})
 
   def timer_recovery(:cast, {:disconnect, :discard}, data),
     do: timer_recovery(:cast, :disconnect, discard_tx(data))
@@ -532,6 +590,10 @@ defmodule FluxCore.L2.Link do
     tx(data, Frame.disc(true))
     {:next_state, :awaiting_release, %{data | retries: 0}, [t1_start(data), t3_stop()]}
   end
+
+  # a poll is outstanding already
+  def timer_recovery({:timeout, :peer_busy}, :poll, %{peer_busy: true} = data),
+    do: {:keep_state, data, [peer_busy_start(data)]}
 
   def timer_recovery({:timeout, :t1}, :t1, data) do
     if data.retries + 1 >= data.n2 do
@@ -647,9 +709,7 @@ defmodule FluxCore.L2.Link do
 
   # ---- connected-state receive handling ---------------------------------------
   defp rx_connected(%Frame{type: :sabm, pf: pf} = f, data) do
-    d = %{reset(data) | path: reverse_path(f.digis, data.own_digi)}
-    tx(d, Frame.ua(pf))
-    notify_reset(d)
+    d = peer_reset(%{data | path: reverse_path(f.digis, data.own_digi)}, pf)
     {:keep_state, d, connected_timers(d)}
   end
 
@@ -701,9 +761,7 @@ defmodule FluxCore.L2.Link do
   end
 
   defp rx_recovery(%Frame{type: :sabm, pf: pf}, data) do
-    d = reset(data)
-    tx(d, Frame.ua(pf))
-    notify_reset(d)
+    d = peer_reset(data, pf)
     {:next_state, :connected, d, connected_timers(d)}
   end
 
@@ -721,7 +779,11 @@ defmodule FluxCore.L2.Link do
         nr_error(data)
 
       {:ok, data} ->
-        data = data |> fun.() |> respond_if_polled(f)
+        data = fun.(data)
+
+        # a discarded I-frame with P has had its RNR F already
+        data =
+          if f.type == :i and data.local_busy, do: data, else: respond_if_polled(data, f)
 
         cond do
           # everything acknowledged → recovered
@@ -748,6 +810,28 @@ defmodule FluxCore.L2.Link do
 
   defp nr_valid?(%{vs: vs, va: va}, nr), do: rem(nr - va + 8, 8) <= rem(vs - va + 8, 8)
 
+  # The peer reset the link. AX.25 clears every condition; the owner's busy one
+  # still holds, so it is announced again.
+  defp peer_reset(data, pf) do
+    d = %{reset(data) | local_busy: data.local_busy}
+    tx(d, Frame.ua(pf))
+    if d.local_busy and not slave?(d), do: tx(d, supervisory(d, false, false))
+    notify_reset(d)
+    d
+  end
+
+  # An I-frame while our owner is busy: discarded. N(R) was handled before. RNR F
+  # to a poll; else RNR again only for the frame numbered V(R), so that a peer
+  # that lost our RNR hears it once per burst. A DAMA slave only answers polls.
+  defp accept_or_reject(%{local_busy: true} = data, %Frame{ns: ns, command: cmd, pf: pf}) do
+    final = cmd and pf
+
+    if final or (ns == data.vr and not slave?(data)),
+      do: tx(data, supervisory(data, false, final))
+
+    %{data | busy_discarded: true}
+  end
+
   # An I-frame: deliver if in sequence, else send REJ once.
   defp accept_or_reject(data, %Frame{ns: ns, info: info, command: cmd, pf: pf} = f) do
     final = cmd and pf
@@ -755,11 +839,11 @@ defmodule FluxCore.L2.Link do
     if ns == data.vr do
       dama_credit(data, :i_rx)
       notify(data, data_event(data, info, f.pid))
-      d = %{data | vr: rem(data.vr + 1, 8), reject_sent: false}
+      d = %{data | vr: rem(data.vr + 1, 8), reject_sent: false, busy_discarded: false}
 
       # a master acknowledges with its queued I-frames at once when it can
       # (measured: the remaining I-frame, with P, 3-79 ms after the station's)
-      if not final and not d.local_busy and dama_can_burst?(d) do
+      if not final and dama_can_burst?(d) do
         dama_burst(d, 0, 0)
       else
         tx(d, supervisory(d, false, final))
@@ -767,17 +851,16 @@ defmodule FluxCore.L2.Link do
       end
     else
       cond do
-        data.reject_sent ->
-          data
+        # a DAMA slave ready again, polled: the REJ it owes
+        data.busy_discarded and final ->
+          answer_poll(data)
 
-        # a REJ would tell the peer to send again
-        data.local_busy ->
-          tx(data, supervisory(data, false, final))
+        data.reject_sent ->
           data
 
         true ->
           tx(data, Frame.rej(data.vr, false, final))
-          %{data | reject_sent: true}
+          %{data | reject_sent: true, busy_discarded: false}
       end
     end
   end
@@ -795,21 +878,49 @@ defmodule FluxCore.L2.Link do
   defp supervisory(%{local_busy: true, vr: vr}, command, pf), do: Frame.rnr(vr, command, pf)
   defp supervisory(%{vr: vr}, command, pf), do: Frame.rr(vr, command, pf)
 
-  defp tell_busy(%{local_busy: busy?} = data, busy?), do: data
+  defp become_busy(%{local_busy: true} = data), do: data
 
-  defp tell_busy(data, busy?) do
-    d = %{data | local_busy: busy?}
-    tx(d, supervisory(d, false, false))
+  defp become_busy(data) do
+    d = %{data | local_busy: true, busy_discarded: false}
+    unless slave?(d), do: tx(d, supervisory(d, false, false))
+    d
+  end
+
+  # REJ if the peer has something to send again, else RR; with `poll?` a command
+  # with P, which asks for the peer's state (AX.25 4.3.2). A DAMA slave waits for
+  # the poll; what it discarded stays noted until it has answered with REJ.
+  defp become_ready(%{dama: {:slave, _, _}} = data, _poll?), do: %{data | local_busy: false}
+
+  defp become_ready(data, poll?) do
+    reject? = data.busy_discarded or data.reject_sent
+    d = %{data | local_busy: false, busy_discarded: false, reject_sent: reject?}
+
+    frame =
+      if reject?,
+        do: Frame.rej(d.vr, poll?, poll?),
+        else: Frame.rr(d.vr, poll?, poll?)
+
+    tx(d, frame)
     d
   end
 
   # Answer a command poll (P=1) with a response final (F=1).
-  defp respond_if_polled(data, %Frame{command: true, pf: true}) do
+  defp respond_if_polled(data, %Frame{command: true, pf: true}), do: answer_poll(data)
+  defp respond_if_polled(data, _frame), do: data
+
+  # ready again with a REJ still owed (DAMA slave): say it now
+  defp answer_poll(%{local_busy: false, busy_discarded: true} = data) do
+    tx(data, Frame.rej(data.vr, false, true))
+    %{data | busy_discarded: false, reject_sent: true}
+  end
+
+  defp answer_poll(data) do
     tx(data, supervisory(data, false, true))
     data
   end
 
-  defp respond_if_polled(data, _frame), do: data
+  defp slave?(%{dama: {:slave, _, _}}), do: true
+  defp slave?(_data), do: false
 
   defp enter_recovery(data, retries) do
     d = %{data | retries: retries}
@@ -843,6 +954,24 @@ defmodule FluxCore.L2.Link do
 
   defp unchanged(:connected, d, actions), do: {:keep_state, d, actions}
   defp unchanged(:recovered, d, actions), do: {:next_state, :connected, d, actions}
+
+  # The peer became busy: start the timer that polls it (AX.25 6.4.9).
+  defp watch_peer_busy(result, %{peer_busy: false}) do
+    d = state_data(result)
+    if d.peer_busy, do: add_action(result, peer_busy_start(d)), else: result
+  end
+
+  defp watch_peer_busy(result, _was_busy), do: result
+
+  defp peer_busy_start(d),
+    do: {{:timeout, :peer_busy}, max(d.t1, rto(d.srtt, 0, d.t1_max)), :poll}
+
+  defp add_action({:keep_state, d}, action), do: {:keep_state, d, [action]}
+  defp add_action({:keep_state, d, actions}, action), do: {:keep_state, d, actions ++ [action]}
+  defp add_action({:next_state, s, d}, action), do: {:next_state, s, d, [action]}
+
+  defp add_action({:next_state, s, d, actions}, action),
+    do: {:next_state, s, d, actions ++ [action]}
 
   # With notify_tx: true, tell the owner {:tx_status, backlog, flags} whenever
   # it changes: backlog = I-frames queued or sent and not yet acknowledged,
@@ -994,6 +1123,10 @@ defmodule FluxCore.L2.Link do
   # A DAMA master link retransmits only when polled (dama_poll/1).
   defp retransmit(%{dama: {:master, _, _}} = data), do: data
 
+  # A busy peer gets no I-frames (AX.25 6.4.9). The unacknowledged ones go when
+  # it answers a later poll with RR, or asks with REJ.
+  defp retransmit(%{peer_busy: true} = data), do: %{data | sent_at: nil}
+
   defp retransmit(data) do
     Enum.each(data.unacked, fn {ns, {pid, info}} ->
       tx(data, Frame.info(ns, data.vr, info, false, pid || data.pid))
@@ -1040,6 +1173,8 @@ defmodule FluxCore.L2.Link do
         unacked: [],
         sendq: :queue.new(),
         peer_busy: false,
+        local_busy: false,
+        busy_discarded: false,
         reject_sent: false,
         release_pending: false,
         sent_at: nil,
@@ -1190,7 +1325,7 @@ defmodule FluxCore.L2.Link do
   defp dama_poll(data) do
     d =
       cond do
-        data.unacked != [] and data.dama_answered ->
+        data.unacked != [] and data.dama_answered and not data.peer_busy ->
           last = length(data.unacked)
 
           data.unacked

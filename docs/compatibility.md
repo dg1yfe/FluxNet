@@ -43,7 +43,7 @@ listed below as ⏳ **Planned**. The decision is [FD-13](decisions.md).
 
 | FlexNet component / feature | FluxNet equivalent | Level | Notes |
 |---|---|---|---|
-| **AX.25 L2** — connected mode | `flux_core` L2 link (`gen_statem`) | ◐ | Modulo-8 connected mode checked with Direwolf over audio loopback. Repeating other controls does not add extended-mode support to the local link. |
+| **AX.25 L2** — connected mode | `flux_core` L2 link (`gen_statem`) | ◐ | Modulo-8 connected mode checked with Direwolf over audio loopback. While it cannot take data it sends RNR and neither delivers, keeps nor acknowledges the I-frames that still arrive; ready again it sends REJ or RR (AX.25 6.4.10). A station that sends RNR gets no I-frames and is polled until ready. Busy handling is implemented, not verified on radio or against FlexNet. Repeating other controls does not add extended-mode support to the local link. |
 | **KISS** host↔TNC framing | `KISS.TCP` / `KISS.Serial` | ✅ | Public [KISS] protocol; connected mode checked with Direwolf 1.8.1 over TCP. Serial KISS, hardware TNCs and other soundmodems remain unverified. |
 | KISS **RMNC** link-CRC (`kiss.dll` RMNC mode) | `crc: :rmnc` | ◑ | Published RMNC KISS-CRC (DK7WJ lineage, shared with TheNetNode "RKISS"); golden-vector gated. |
 | KISS **SMACK** link-CRC | `crc: :smack` | ◑ | Published SMACK extension (CRC-16/ARC, cmd-MSB flag; DL5UE/DK5SG); golden-vector gated. |

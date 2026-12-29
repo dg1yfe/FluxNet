@@ -119,8 +119,8 @@ against the public AX.25 specification.
 
 **Implemented (v2.x, modulo-8):** SABM/UA/DISC/DM link setup/teardown; I-frames with a `k`-frame send
 window and RR acknowledgement; **REJ** error recovery in both directions; the **timer-recovery** state
-driven by T1 with a polled RR(P=1) enquiry up to N2 attempts; **RNR** flow control (honour/resume a
-busy peer); the **T3** idle keepalive; N(R) window validation (out-of-window ⇒ DM + disconnect); and
+driven by T1 with a polled RR(P=1) enquiry up to N2 attempts; **RNR** flow control (honour, poll and resume a
+busy peer; while its own owner is busy, take no I-frames, then ask for them again); the **T3** idle keepalive; N(R) window validation (out-of-window ⇒ DM + disconnect); and
 P/F semantics (a command with P=1 is answered by a response with F=1). **Not yet built:** SREJ,
 extended (modulo-128) sequencing, connected-mode segmentation. **DAMA** master and slave are
 built on top (`FluxChannel.Dama`, FD-20).

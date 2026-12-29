@@ -705,7 +705,13 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
    acknowledged to it, then DISC the other side. Give up after 60 s without an
    acknowledgement. A caller's DISC during setup gets DM; a target that accepts
    afterwards gets DISC.
-4. 24 I-frames waiting for one side: send RNR to the other, RR again at 8.
+4. 24 I-frames waiting for one side: send RNR to the other. While busy, its
+   I-frames are not delivered, queued or acknowledged (AX.25 6.4.10). At 8
+   send REJ if any were discarded, else RR; on a DAMA slave port only in the
+   answer to a poll. A station that sent RNR is polled until it is ready.
+   This differs from FlexNet on purpose (maintainer's decision): FlexNet still
+   stores and acknowledges some I-frames that arrive after its RNR; FluxNet
+   takes none, and N(R) stays at the first frame not taken.
 5. A conversation listener with 64 frames waiting leaves the channel and is
    told.
 6. A UI frame through the node: drop a copy from another port or station than

@@ -2,6 +2,7 @@ defmodule FluxChannel.ThroughTest do
   use ExUnit.Case, async: true
   alias FluxChannel.{BusChannel, Claims, Monitor, SharedBus, Through}
   alias FluxCore.AX25.{Address, Frame}
+  alias FluxCore.L2.Link
 
   setup do
     test = self()
@@ -301,28 +302,107 @@ defmodule FluxChannel.ThroughTest do
     accept(c)
     send_info = fn i -> target_frame(Frame.info(rem(i, 8), 0, "line #{i}", false)) end
 
-    # the caller acknowledges nothing: the target's data piles up
-    for i <- 0..29 do
-      send_from(c.tx, send_info.(i))
-      # RR or RNR; the frame that announces "busy" may come in between
-      nr = rem(i + 1, 8)
-      assert_receive {:wire, 1, %Frame{type: type, nr: ^nr}} when type in [:rr, :rnr], 1_000
-    end
+    # the caller acknowledges nothing: the target's data piles up until RNR
+    accepted =
+      Enum.find(1..30, fn n ->
+        send_from(c.tx, send_info.(n - 1))
+        nr = rem(n, 8)
+        assert_receive {:wire, 1, %Frame{type: :rr, nr: ^nr}}, 1_000
 
-    assert_receive {:wire, 1, %Frame{type: :rnr, command: false, pf: false}}, 1_000
-    send_from(c.tx, target_frame(Frame.rr(0, true, true)))
-    assert_receive {:wire, 1, %Frame{type: :rnr, pf: true}}, 1_000
-
-    # the caller catches up; everything arrives, then the target may go on
-    got =
-      Enum.reduce_while(1..10, [], fn _, got ->
-        more = Enum.map(1..min(4, 30 - length(got)), fn _ -> hd(take_i(0, 1)) end)
-        got = got ++ more
-        send_from(c.rx, caller_frame(Frame.rr(rem(length(got), 8), false, false)))
-        if length(got) == 30, do: {:halt, got}, else: {:cont, got}
+        receive do
+          {:wire, 1, %Frame{type: :rnr, command: false, pf: false}} -> true
+        after
+          100 -> false
+        end
       end)
 
-    assert got == Enum.map(0..29, &"line #{&1}")
-    assert_receive {:wire, 1, %Frame{type: :rr, command: false, pf: false}}, 1_000
+    assert accepted in 24..28
+    nr = rem(accepted, 8)
+
+    # a sender that goes on all the same: nothing is taken
+    for i <- accepted..29, do: send_from(c.tx, send_info.(i))
+    assert_receive {:wire, 1, %Frame{type: :rnr, nr: ^nr, pf: false}}, 1_000
+    send_from(c.tx, target_frame(Frame.rr(0, true, true)))
+    assert_receive {:wire, 1, %Frame{type: :rnr, nr: ^nr, pf: true}}, 1_000
+
+    # the caller catches up, then the target is asked to send again
+    assert catch_up(c, 0, accepted) == Enum.map(0..(accepted - 1), &"line #{&1}")
+    assert_receive {:wire, 1, %Frame{type: :rej, command: true, pf: true, nr: ^nr}}, 1_000
+    send_from(c.tx, target_frame(Frame.rr(0, false, true)))
+    for i <- accepted..29, do: send_from(c.tx, send_info.(i))
+    assert catch_up(c, accepted, 30) == Enum.map(accepted..29, &"line #{&1}")
+    refute_receive {:wire, 0, %Frame{type: :i}}, 100
+  end
+
+  # the caller takes the lines `have` to `upto` - 1, acknowledging each
+  defp catch_up(c, have, upto) do
+    for n <- (have + 1)..upto do
+      line = hd(take_i(0, 1))
+      send_from(c.rx, caller_frame(Frame.rr(rem(n, 8), false, false)))
+      line
+    end
+  end
+
+  # a real station on the far side of `port`
+  defp station(port, local, remote, path) do
+    {:ok, link} =
+      Link.start_link(
+        local: local,
+        remote: remote,
+        path: path,
+        owner: self(),
+        tx: &BusChannel.send_frame(port.far, &1),
+        t1: 2_000,
+        n2: 10
+      )
+
+    :ok = BusChannel.attach(port.far, local, remote, link)
+    link
+  end
+
+  # the backlog of a link once it has stopped changing
+  defp settled(link, last \\ nil) do
+    Process.sleep(1_000)
+
+    case Link.queued(link) do
+      ^last -> last
+      now -> settled(link, now)
+    end
+  end
+
+  @tag timeout: 300_000
+  test "a stalled caller: thousands of lines wait at the sender, then arrive once, in order", c do
+    opts = [t1: 2_000, n2: 10]
+    rx = %{c.rx | link_opts: opts}
+    tx = Map.put(%{c.tx | link_opts: opts}, :through_t1, 4_000)
+    sabm = frame(Frame.sabm(true), "N0AAA", "N0BBB", [{"N0NOD", false}])
+    out = frame(Frame.sabm(true), "N0AAA", "N0BBB", [{"N0NOD-1", true}])
+    target = station(tx, "N0BBB", "N0AAA", [])
+    caller = station(rx, "N0AAA", "N0BBB", ["N0NOD"])
+    {:ok, through} = Through.start_link({rx, tx, sabm, out})
+    Link.connect(caller)
+    assert_receive {:l2, ^target, :connected}, 5_000
+    assert_receive {:l2, ^caller, :connected}, 5_000
+
+    Link.set_busy(caller, true)
+    lines = Enum.map(1..3_000, &"line #{&1}\r")
+    Enum.each(lines, &Link.send_data(target, &1))
+
+    waiting = settled(target)
+    queued = Link.queued(:sys.get_state(through).caller)
+    assert queued in 24..32, "the node holds #{queued} lines"
+    assert waiting + queued == 3_000, "the rest waits at the sender"
+    refute_received {:l2, ^caller, {:data, _}}
+
+    Link.set_busy(caller, false)
+
+    got =
+      for _ <- lines do
+        assert_receive {:l2, ^caller, {:data, line}}, 10_000
+        line
+      end
+
+    assert got == lines
+    refute_receive {:l2, ^caller, {:data, _}}, 300
   end
 end

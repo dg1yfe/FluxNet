@@ -1217,7 +1217,8 @@ node_ssid = 2
   one side disconnects, what the node has already acknowledged to it is
   delivered to the other side first; if nothing gets through for 60 s the rest
   is given up. A caller who disconnects during setup gets DM. A side that falls
-  behind makes the other one wait (RNR).
+  behind makes the other one wait: the node answers RNR and takes no more data
+  from it until the slower side has caught up.
 - A port with a `node_ssid` but without `digipeat = true` repeats and joins
   nothing. The log warns about this, about a misspelt or misplaced `node_ssid`,
   about an SSID in `[node] call` that `ssid_lo` replaces, and about a static

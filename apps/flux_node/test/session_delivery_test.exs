@@ -165,32 +165,45 @@ defmodule FluxNode.SessionDeliveryTest do
   test "a target that takes nothing makes the user wait (RNR)", ctx do
     user = login(user(ctx))
     target = onward(ctx, user)
+    line = fn i -> say(user, i + 1, 2, "line #{i}\r") end
 
-    types =
-      for i <- 0..29 do
-        say(user, i + 1, 2, "line #{i}\r")
-        states(user, rem(i + 2, 8))
-      end
+    accepted =
+      Enum.find(1..30, fn n ->
+        line.(n - 1)
+        assert heard(user, [:rr]).nr == rem(n + 1, 8)
+        heard_busy?(100)
+      end)
 
-    # the RNR may still be on its way when the last line is acknowledged
-    unless :rnr in List.flatten(types), do: heard(user, [:rnr])
+    assert accepted in 24..28
 
-    # the target catches up, then the user may go on
-    got =
-      for i <- 0..29 do
+    # sent all the same: not taken, and not acknowledged
+    for i <- accepted..29, do: line.(i)
+    assert heard(user, [:rnr]).nr == rem(accepted + 1, 8)
+
+    # the target catches up, then the user is asked to send again
+    take = fn range ->
+      for i <- range do
         f = text(target, 5_000)
         ack(target, f.ns)
         assert f.info == "line #{i}\r"
       end
+    end
 
-    assert length(got) == 30
-    assert %{command: false, pf: false} = heard(user, [:rr])
+    take.(0..(accepted - 1))
+    rej = heard(user, [:rej])
+    assert {rej.command, rej.pf, rej.nr} == {true, true, rem(accepted + 1, 8)}
+    tx(user, Frame.rr(2, false, true))
+    for i <- accepted..29, do: line.(i)
+    take.(accepted..29)
+    refute_receive {:wire, 2, %Frame{type: :i}}, 200
   end
 
-  # the RR and RNR frames up to the one acknowledging `nr`
-  defp states(s, nr) do
-    f = heard(s, [:rr, :rnr])
-    if f.nr == nr, do: [f.type], else: [f.type | states(s, nr)]
+  defp heard_busy?(timeout) do
+    receive do
+      {:wire, 0, %Frame{type: :rnr}} -> true
+    after
+      timeout -> false
+    end
   end
 
   test "data on its way to the user counts against the idle limit", ctx do
