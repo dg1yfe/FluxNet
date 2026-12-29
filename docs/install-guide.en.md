@@ -1,6 +1,6 @@
 # FluxNet: Installation and Setup Guide
 
-*For radio amateurs who want to get a packet-radio station running. Release candidate 26-12-01-rc.2.*
+*For radio amateurs who want to get a packet-radio station running. Release candidate 26-12-01-rc.3.*
 
 [Deutsche Version](install-guide.de.md)
 
@@ -53,15 +53,15 @@ FluxNet needs no other software: the runtime is inside the download.
 ## 2. Download and check
 
 1. Open the releases page of the project: <https://github.com/dg1yfe/FluxNet/releases>
-2. Open release **26-12-01-rc.2** (it is marked as a pre-release) and download **one** file:
+2. Open release **26-12-01-rc.3** (it is marked as a pre-release) and download **one** file:
 
 | Your system | File |
 |---|---|
 | Windows, with installer (recommended) | `FluxNet-Setup-x64.exe` |
-| Windows, portable (copy and run) | `fluxnet-26-12-01-rc.2-windows-x64.zip` |
-| Linux, 64-bit PC | `fluxnet-26-12-01-rc.2-linux-x86_64.tar.gz` |
-| Linux, 64-bit ARM (Raspberry Pi 4/5) | `fluxnet-26-12-01-rc.2-linux-arm64.tar.gz` |
-| macOS, Apple Silicon | `fluxnet-26-12-01-rc.2-macos-arm64.tar.gz` |
+| Windows, portable (copy and run) | `fluxnet-26-12-01-rc.3-windows-x64.zip` |
+| Linux, 64-bit PC | `fluxnet-26-12-01-rc.3-linux-x86_64.tar.gz` |
+| Linux, 64-bit ARM (Raspberry Pi 4/5) | `fluxnet-26-12-01-rc.3-linux-arm64.tar.gz` |
+| macOS, Apple Silicon | `fluxnet-26-12-01-rc.3-macos-arm64.tar.gz` |
 
 **Optional: check the SHA-256 checksum.** A checksum is a fingerprint of a file; if it matches the published one, the download is complete and unchanged. Each release lists the checksums of all its files in `SHA256SUMS` (from 26-12-01-rc.2 on; rc.1 has none). Download it next to your file, then:
 
@@ -128,7 +128,7 @@ If you change `station.toml` while FluxNet runs, restart FluxNet so that it read
 
 For people who do not want an installer.
 
-1. Unpack `fluxnet-26-12-01-rc.2-windows-x64.zip` into a folder of your choice, for example `C:\fluxnet`.
+1. Unpack `fluxnet-26-12-01-rc.3-windows-x64.zip` into a folder of your choice, for example `C:\fluxnet`.
 2. Edit `station.toml` in that folder.
 3. Double-click `flux_launcher.exe` (tray launcher), or run `start.bat` from a command prompt (`stop.bat` stops it). State is kept in the `data` folder next to it.
 4. For an always-on service without the installer, follow `service\README.md` in the folder. It uses the Windows tool `erlsrv` and needs an administrator command prompt.
@@ -139,8 +139,8 @@ For people who do not want an installer.
 1. Unpack the file and go into the folder:
 
 ```sh
-tar xzf fluxnet-26-12-01-rc.2-linux-x86_64.tar.gz
-cd fluxnet-26-12-01-rc.2-linux-x86_64
+tar xzf fluxnet-26-12-01-rc.3-linux-x86_64.tar.gz
+cd fluxnet-26-12-01-rc.3-linux-x86_64
 ```
 
 2. Edit `station.toml` in that folder (your callsign and your TNC; see [section 4](#4-first-configuration-stationtoml)).
@@ -181,9 +181,9 @@ The unit restarts FluxNet if it fails and stops it cleanly on shutdown. If your 
 1. Unpack the file. **Before the first start, clear the quarantine flag** that macOS puts on downloaded files. Gatekeeper blocks downloaded programs that are not notarised, and FluxNet is not:
 
 ```sh
-tar xzf fluxnet-26-12-01-rc.2-macos-arm64.tar.gz
-xattr -dr com.apple.quarantine fluxnet-26-12-01-rc.2-macos-arm64
-cd fluxnet-26-12-01-rc.2-macos-arm64
+tar xzf fluxnet-26-12-01-rc.3-macos-arm64.tar.gz
+xattr -dr com.apple.quarantine fluxnet-26-12-01-rc.3-macos-arm64
+cd fluxnet-26-12-01-rc.3-macos-arm64
 ```
 
 2. Edit `station.toml` in that folder.
