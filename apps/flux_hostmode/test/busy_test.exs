@@ -89,21 +89,49 @@ defmodule FluxHostmode.BusyTest do
 
   defp waiting(s), do: :queue.len(:sys.get_state(s).chans[1].q)
 
+  # is the channel's link busy?
+  defp busy?(s) do
+    {_, link} = :sys.get_state(:sys.get_state(s).chans[1].link)
+    link.local_busy
+  end
+
+  # until the session holds `n` items
+  defp wait_held(c, n, tries \\ 500) do
+    cond do
+      waiting(c.s) >= n -> :ok
+      tries == 0 -> flunk("only #{waiting(c.s)} of #{n} arrived")
+      true -> Process.sleep(10) && wait_held(c, n, tries - 1)
+    end
+  end
+
   defp stall(c, n) do
     Enum.each(lines(n), &Link.send_data(c.peer, &1))
-    Process.sleep(1_000)
-    # what the link had handed over before it heard "busy" comes on top
-    assert waiting(c.s) in 24..48
-    assert :sys.get_state(c.s).chans[1].busy
+    wait_held(c, 24)
+    Process.sleep(200)
+    # the link counts them itself: not one more, however slow the session is
+    assert waiting(c.s) == 24
+    assert busy?(c.s)
+  end
+
+  test "a session too slow to look at its messages holds no more than the limit", c do
+    :sys.suspend(c.s)
+    Enum.each(lines(100), &Link.send_data(c.peer, &1))
+    Process.sleep(1_500)
+    :sys.resume(c.s)
+    wait_held(c, 24)
+    Process.sleep(200)
+    assert waiting(c.s) == 24
+    assert Link.queued(c.peer) >= 100 - 24
+    assert fetch(c.s, 100) == lines(100)
   end
 
   test "stops fetching during a long transfer, then goes on: every line once, in order", c do
     stall(c, 300)
-    assert Link.queued(c.peer) >= 300 - 48
+    assert Link.queued(c.peer) >= 300 - 24
     assert fetch(c.s, 300) == lines(300)
     assert Link.queued(c.peer) == 0
     assert cmd(c.s, "G") == <<1, 0>>
-    refute :sys.get_state(c.s).chans[1].busy
+    refute busy?(c.s)
   end
 
   test "a program that keeps fetching never makes the link busy", c do
@@ -117,7 +145,7 @@ defmodule FluxHostmode.BusyTest do
 
     got =
       Enum.map(lines(100), fn _ ->
-        refute :sys.get_state(c.s).chans[1].busy
+        refute busy?(c.s)
         hd(fetch(c.s, 1))
       end)
 
@@ -139,7 +167,7 @@ defmodule FluxHostmode.BusyTest do
     peer = c.peer
     Session.input(c.s, <<1, 1, 3, "QRES">>)
     assert_receive {:l2, ^peer, {:disconnected, :remote}}, 5_000
-    assert %{busy: false, link: nil} = :sys.get_state(c.s).chans[1]
+    assert %{link: nil} = :sys.get_state(c.s).chans[1]
   end
 
   test "the client goes away while busy: the peer gets DISC", c do

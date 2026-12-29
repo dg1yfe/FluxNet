@@ -95,6 +95,8 @@ defmodule FluxCore.L2.Link do
     * `:owner` — pid for notifications (default: caller)
     * `:t1` ms (default 3000), `:t3` ms idle keepalive (default 180000),
       `:n2` max tries (default 4)
+    * `:rx_hold` — `{high, low}`: the link goes busy when `high` delivered
+      I-frames have not been taken (`took/1`), and ready again at `low`
     * `:connect_n2`, `:connect_t1` — max tries and T1 during connection setup
       (defaults to the normal link timers)
     * `:paclen` — max info bytes per I-frame (N1, default 256); longer sends are
@@ -138,8 +140,12 @@ defmodule FluxCore.L2.Link do
             unacked: [],
             sendq: :queue.new(),
             peer_busy: false,
-            # the owner cannot take more: answer RNR (set_busy/2)
+            # the owner cannot take more: answer RNR (set_busy/2, or rx_hold)
             local_busy: false,
+            # nil | {high, low}: I-frames delivered and not yet taken (took/1) at
+            # which the link goes busy by itself, and ready again
+            rx_hold: nil,
+            held: 0,
             # an I-frame was discarded since we became busy
             busy_discarded: false,
             reject_sent: false,
@@ -207,6 +213,13 @@ defmodule FluxCore.L2.Link do
   """
   def set_busy(link, busy?) when is_boolean(busy?),
     do: :gen_statem.cast(link, {:set_busy, busy?})
+
+  @doc """
+  With `rx_hold`: the owner has taken one delivered I-frame off its hands. The
+  link counts them, so that its limit holds however late the owner gets to its
+  messages; such an owner does not call `set_busy/2`.
+  """
+  def took(link), do: :gen_statem.cast(link, :took)
 
   def disconnect(link), do: :gen_statem.cast(link, :disconnect)
 
@@ -282,6 +295,7 @@ defmodule FluxCore.L2.Link do
       notify_reset: Keyword.get(opts, :notify_reset, false),
       notify_role: Keyword.get(opts, :notify_role, false),
       paclen: Keyword.get(opts, :paclen, 256),
+      rx_hold: Keyword.get(opts, :rx_hold),
       window: Keyword.get(opts, :window, @window),
       # SRTT starts at the configured T1 and adapts to the measured round trip.
       srtt: Keyword.get(opts, :t1, @default_t1)
@@ -505,6 +519,8 @@ defmodule FluxCore.L2.Link do
   def connected(:cast, {:set_busy, true}, data),
     do: report_tx({:keep_state, become_busy(data)})
 
+  def connected(:cast, :took, data), do: took_frame(data)
+
   # DAMA: the master polls, no enquiry of our own
   def connected(:cast, {:set_busy, false}, %{local_busy: true, dama: nil} = data) do
     d = become_ready(%{data | retries: 0}, true)
@@ -582,6 +598,8 @@ defmodule FluxCore.L2.Link do
 
   def timer_recovery(:cast, {:set_busy, true}, data),
     do: report_tx({:keep_state, become_busy(data)})
+
+  def timer_recovery(:cast, :took, data), do: took_frame(data)
 
   # a poll is already outstanding, and its T1 covers this frame too
   def timer_recovery(:cast, {:set_busy, false}, %{local_busy: true} = data),
@@ -818,10 +836,29 @@ defmodule FluxCore.L2.Link do
 
   defp nr_valid?(%{vs: vs, va: va}, nr), do: rem(nr - va + 8, 8) <= rem(vs - va + 8, 8)
 
+  # one delivered I-frame taken by the owner
+  defp took_frame(%{rx_hold: {_, low}} = data) do
+    d = %{data | held: max(data.held - 1, 0)}
+
+    if d.local_busy and d.held <= low,
+      do: {:keep_state, d, [{:next_event, :cast, {:set_busy, false}}]},
+      else: {:keep_state, d}
+  end
+
+  defp took_frame(data), do: {:keep_state, data}
+
+  # count a delivered I-frame; at the limit, say busy
+  defp hold(%{rx_hold: {high, _}} = data) do
+    d = %{data | held: data.held + 1}
+    if d.held >= high, do: %{d | local_busy: true, busy_discarded: false}, else: d
+  end
+
+  defp hold(data), do: data
+
   # The peer reset the link. AX.25 clears every condition; the owner's busy one
   # still holds, so it is announced again.
   defp peer_reset(data, pf) do
-    d = %{reset(data) | local_busy: data.local_busy}
+    d = %{reset(data) | local_busy: data.local_busy, held: data.held}
     tx(d, Frame.ua(pf))
     if d.local_busy and not slave?(d), do: tx(d, supervisory(d, false, false))
     notify_reset(d)
@@ -847,15 +884,22 @@ defmodule FluxCore.L2.Link do
     if ns == data.vr do
       dama_credit(data, :i_rx)
       notify(data, data_event(data, info, f.pid))
-      d = %{data | vr: rem(data.vr + 1, 8), reject_sent: false, busy_discarded: false}
+      d = hold(%{data | vr: rem(data.vr + 1, 8), reject_sent: false, busy_discarded: false})
 
       # a master acknowledges with its queued I-frames at once when it can
       # (measured: the remaining I-frame, with P, 3-79 ms after the station's)
-      if not final and dama_can_burst?(d) do
-        dama_burst(d, 0, 0)
-      else
-        tx(d, supervisory(d, false, final))
-        d
+      cond do
+        # this frame filled rx_hold: RNR, and a slave only when polled
+        d.local_busy ->
+          if final or not slave?(d), do: tx(d, supervisory(d, false, final))
+          d
+
+        not final and dama_can_burst?(d) ->
+          dama_burst(d, 0, 0)
+
+        true ->
+          tx(d, supervisory(d, false, final))
+          d
       end
     else
       cond do
@@ -1186,6 +1230,7 @@ defmodule FluxCore.L2.Link do
         reject_sent: false,
         release_pending: false,
         sent_at: nil,
+        held: 0,
         dama_window: FluxCore.Dama.window_start(),
         dama_adaptive: data.dama != nil,
         dama_answered: true

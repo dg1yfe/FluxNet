@@ -10,9 +10,9 @@ defmodule FluxHostmode.Session do
   this session only: its links are disconnected, its settings restored, and it
   returns to terminal mode.
 
-  Received data waits until the client fetches it with `G`. A channel with too
-  much waiting (`FluxCore.L2.BusyLimits`, `:hostmode`) makes its link busy
-  (RNR) until the client has caught up.
+  Received data waits until the client fetches it with `G`. A channel's link
+  counts the I-frames not fetched and goes busy (RNR) at the `:hostmode` limit
+  of `FluxCore.L2.BusyLimits` until the client has caught up.
 
   Options: `:out` (a 1-arity fun that writes bytes to the client), `:port_id`,
   `:mod` + `:channel` (the port's transport), `:mycall` (the default own
@@ -101,9 +101,7 @@ defmodule FluxHostmode.Session do
       q: :queue.new(),
       backlog: 0,
       closing: false,
-      incoming: false,
-      # the link has been told we are busy
-      busy: false
+      incoming: false
     }
 
   defp now, do: System.monotonic_time(:millisecond)
@@ -387,7 +385,7 @@ defmodule FluxHostmode.Session do
     i =
       Enum.find_index(items, fn
         {:status, _} -> kind != :info
-        {:data, _} -> kind != :status
+        {:data, _, _} -> kind != :status
       end)
 
     case i do
@@ -396,11 +394,16 @@ defmodule FluxHostmode.Session do
 
       i ->
         {item, rest} = List.pop_at(items, i)
-        s = flow(put_in(s.chans[ch].q, :queue.from_list(rest)), ch)
+        s = put_in(s.chans[ch].q, :queue.from_list(rest))
 
         case item do
-          {:status, text} -> {s, Protocol.text(ch, 3, text)}
-          {:data, d} -> {s, Protocol.bin(ch, 7, d)}
+          {:status, text} ->
+            {s, Protocol.text(ch, 3, text)}
+
+          # fetched: the link that delivered it may count it off
+          {:data, d, from} ->
+            if from, do: Link.took(from)
+            {s, Protocol.bin(ch, 7, d)}
         end
     end
   end
@@ -708,6 +711,7 @@ defmodule FluxHostmode.Session do
           path: Enum.map(digis, &Address.to_string/1),
           notify_tx: true,
           notify_reset: true,
+          rx_hold: BusyLimits.limits(:hostmode),
           t1: s.params["F"] * 10,
           n2: max(s.params["N"], 1)
         ] ++ Keyword.get(s.opts, :link_opts, [])
@@ -753,8 +757,8 @@ defmodule FluxHostmode.Session do
     status(s, ch, "(#{ch}) LINK RESET fm " <> path_text({c.remote, c.path}))
   end
 
-  defp chan_event(s, ch, _link, {:data, info}), do: queue_data(s, ch, info)
-  defp chan_event(s, ch, _link, {:data, info, _pid}), do: queue_data(s, ch, info)
+  defp chan_event(s, ch, link, {:data, info}), do: queue_data(s, ch, link, info)
+  defp chan_event(s, ch, link, {:data, info, _pid}), do: queue_data(s, ch, link, info)
 
   defp chan_event(s, ch, _link, {:tx_status, backlog, _flags}),
     do: put_in(s.chans[ch].backlog, backlog)
@@ -778,36 +782,17 @@ defmodule FluxHostmode.Session do
 
   defp chan_event(s, _ch, _link, _event), do: s
 
-  defp queue_data(s, ch, info) do
-    chunks = for <<chunk::binary-size(256) <- info>>, do: chunk
-    rest = binary_part(info, length(chunks) * 256, byte_size(info) - length(chunks) * 256)
-    chunks = if rest == "", do: chunks, else: chunks ++ [rest]
-
-    s =
-      Enum.reduce(chunks, s, fn d, s -> update_in(s.chans[ch].q, &:queue.in({:data, d}, &1)) end)
-
-    flow(s, ch)
+  # an I-frame in pieces of at most 256 bytes, the last one naming its link
+  defp queue_data(s, ch, link, info) when byte_size(info) > 256 do
+    <<chunk::binary-size(256), rest::binary>> = info
+    s = update_in(s.chans[ch].q, &:queue.in({:data, chunk, nil}, &1))
+    queue_data(s, ch, link, rest)
   end
 
-  # Tell the channel's link to stop or go on, by the data the client has not fetched.
-  defp flow(s, ch) do
-    case s.chans[ch] do
-      %{link: nil} ->
-        s
+  defp queue_data(s, _ch, _link, ""), do: s
 
-      %{link: link, busy: busy?, q: q} ->
-        waiting = Enum.count(:queue.to_list(q), &match?({:data, _}, &1))
-
-        case BusyLimits.busy?(busy?, waiting, :hostmode) do
-          ^busy? ->
-            s
-
-          now ->
-            Link.set_busy(link, now)
-            put_in(s.chans[ch].busy, now)
-        end
-    end
-  end
+  defp queue_data(s, ch, link, info),
+    do: update_in(s.chans[ch].q, &:queue.in({:data, info, link}, &1))
 
   defp status(s, ch, text) do
     text = if s.k >= 1, do: text <> " - " <> stamp(s), else: text
