@@ -171,6 +171,13 @@ if you use them:
 - **The AS296 modem** on Linux: a udev rule for the device (§5.5).
 - **Host mode over a pty** (`[[hostmode]] pty`, §6.5) needs nothing extra.
 
+**After every update, on Linux and macOS:** use the helpers from the new bundle and repeat their
+root step. A new file has neither the capability nor the setuid bit of the old one. This applies to
+`flux_rawfd` (`setcap` on Linux, `chown`/`chmod` on macOS) and, on macOS, to `flux_tun_helper`
+(§5.7). If you keep a helper elsewhere (`$FLUXNET_RAWFD`, `$FLUX_TUN_HELPER`), replace that copy
+too: an old macOS helper can leave an AXIP port deaf. The Linux TUN device and
+`/etc/fluxnet/tun.conf` stay as they are.
+
 For an always-on station install the service unit from the bundle's `service/` folder (from
 `deploy/` in the source tree): `fluxnet.service` for systemd on Linux,
 `de.eligs.fluxnet.plist` for launchd on macOS. Point its paths at the bundle's directory, as

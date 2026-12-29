@@ -13,7 +13,10 @@ defmodule FluxChannel.RawFd do
        `:socket` of the right domain/type/protocol,
     5. the listener + temp dir are cleaned up and the ready socket returned.
 
-  The helper exits immediately after handing over the fd; the wrapped socket keeps
+  The helper keeps its own copy of the fd until we close the connection, and then
+  exits. That order matters: on macOS an fd whose only reference is in flight can
+  be shut down by the kernel, which leaves a socket that never receives anything
+  (see `docs/known-issues.md`). After the helper's exit the wrapped socket keeps
   working in the core (using an already-open raw socket needs no privilege).
 
   Known issue: the received fd itself is never closed (one leaked fd per `open/1`;
@@ -87,10 +90,8 @@ defmodule FluxChannel.RawFd do
 
     result =
       with {:ok, conn} <- :socket.accept(listener, timeout),
-           {:ok, fd} <- recv_fd(conn, timeout),
-           {:ok, sock} <- wrap(fd, mode) do
-        :socket.close(conn)
-        {:ok, sock}
+           {:ok, fd} <- recv_and_close(conn, timeout) do
+        wrap(fd, mode)
       end
 
     finish(result, task, timeout)
@@ -108,6 +109,13 @@ defmodule FluxChannel.RawFd do
       {:ok, {out, code}} when code != 0 -> {:error, {:helper_failed, code, String.trim(out)}}
       _ -> {:error, reason}
     end
+  end
+
+  # Closing the connection releases the helper, so it happens on failure too.
+  defp recv_and_close(conn, timeout) do
+    recv_fd(conn, timeout)
+  after
+    :socket.close(conn)
   end
 
   defp recv_fd(conn, timeout) do
@@ -135,16 +143,21 @@ defmodule FluxChannel.RawFd do
   defp wrap(fd, :udp), do: :socket.open(fd, %{domain: :inet, type: :dgram, protocol: :udp})
   defp wrap(fd, :raw), do: :socket.open(fd, %{domain: :inet, type: :raw, protocol: @ax25_proto})
 
-  defp make_priv_dir do
+  @doc false
+  def make_priv_dir(next_id \\ fn -> System.unique_integer([:positive]) end) do
     base = Path.join(System.tmp_dir!(), "flux_rawfd")
     File.mkdir_p!(base)
     # A unique 0700 subdir so the handoff socket isn't reachable by other users.
-    dir = Path.join(base, "s#{System.unique_integer([:positive])}")
+    dir = Path.join(base, "s#{next_id.()}")
 
     case File.mkdir(dir) do
       :ok ->
         _ = File.chmod(dir, 0o700)
         {:ok, dir}
+
+      # Left behind by a VM that was killed: the numbers start over in each VM.
+      {:error, :eexist} ->
+        make_priv_dir(next_id)
 
       err ->
         err

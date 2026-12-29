@@ -244,6 +244,8 @@ mod imp {
         })?;
         drop(theirs);
         let got = recv_fd(&ours);
+        // The helper keeps its copy of the utun until we close this socket.
+        drop(ours);
         let mut err = String::new();
         if let Some(mut e) = child.stderr.take() {
             let _ = e.read_to_string(&mut err);

@@ -141,5 +141,19 @@ compatibility with FlexNet are in [compatibility.md](compatibility.md).
 - **Why not fixed:** OTP offers no call to `close()` a raw integer fd. A fix needs
   a tiny NIF (e.g. in `flux_native`, Unix-only) or a protocol change in which the
   helper and core agree on ownership differently.
-- Not related to the rare RawFdTest failure (2026-11-05), which needs the *wrapped*
-  fd to be closed and reused; nothing closes the leaked one.
+
+### Fixed: an AXIP port on macOS could come up deaf (the "RawFdTest flake")
+
+- **What:** the socket received from `flux_rawfd` was the right one, but its receive
+  side was shut down: every `recvfrom` returned 0 bytes with no address, at once and
+  for good. An AXIP port in that state hears nothing and keeps a CPU core partly busy
+  until it is restarted. No foreign descriptor is read or closed.
+- **Cause (measured on macOS 15, Darwin 24.6):** the helper exited right after sending. If
+  the core had not received the fd yet, its only reference was the one in flight, and
+  the closing of any Unix socket (the helper's own is enough) let the kernel treat it
+  as garbage. 200 handoffs each: 114 and 145 failures with the old helper, none when
+  the helper holds the fd until receipt. On Linux 7.0, 1000 handoffs with the old
+  helper had no failure.
+- **Fix:** the helper keeps the fd until the core closes the connection. The fix is in
+  the helper, so an installed `flux_rawfd` has to be replaced (and made setuid again).
+- **Not measured:** the raw socket itself (needs root); the tests use a UDP socket.

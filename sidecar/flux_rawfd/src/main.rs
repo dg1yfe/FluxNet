@@ -5,7 +5,8 @@
 //! gates on `CAP_NET_RAW` (Linux) or root (macOS/BSD). Rather than run the whole
 //! BEAM privileged, this tiny helper is the *only* component that carries the
 //! privilege: it opens the raw socket, hands the file descriptor to the core over
-//! a Unix-domain socket via `SCM_RIGHTS`, and exits. The passed fd keeps working
+//! a Unix-domain socket via `SCM_RIGHTS`, waits until the core has taken it (the
+//! core closes the connection), and exits. The passed fd keeps working
 //! in the (unprivileged) core after this process is gone — using an already-open
 //! raw socket needs no privilege.
 //!
@@ -140,5 +141,18 @@ unsafe fn send_fd(path: &str, fd: RawFd) {
 
     if libc::sendmsg(c, &msg, 0) < 0 {
         die("sendmsg(SCM_RIGHTS) failed");
+    }
+
+    // Keep our copy of `fd` open until the core has received its own. If the only
+    // reference is the one in flight, macOS may take the socket for garbage as soon
+    // as any Unix socket closes, and shuts down its receive side for good: the core
+    // then gets a socket that is permanently at end-of-file. The core closes the
+    // connection after receiving; if it dies, the kernel does, so this always ends.
+    let mut b = 0u8;
+    loop {
+        let n = libc::read(c, &mut b as *mut u8 as *mut libc::c_void, 1);
+        if n == 0 || (n < 0 && errno() != libc::EINTR) {
+            break;
+        }
     }
 }

@@ -8,8 +8,9 @@
 //!
 //! Protocol: the caller passes one end of a Unix socket pair as descriptor 3.
 //! The helper answers with one message, `OK <utun name>` with the utun's
-//! descriptor attached (`SCM_RIGHTS`), or `ERR <reason>` without one, and
-//! exits. The utun lives as long as the caller keeps the descriptor open.
+//! descriptor attached (`SCM_RIGHTS`), or `ERR <reason>` without one. After
+//! `OK` it keeps its own copy until the caller closes the socket, then exits.
+//! The utun lives as long as the caller keeps the descriptor open.
 
 #[cfg(target_os = "macos")]
 fn main() -> std::process::ExitCode {
@@ -44,9 +45,7 @@ mod macos {
         }
         match run() {
             Ok((fd, name)) => {
-                let ok = send(&format!("OK {name}"), Some(fd));
-                // SAFETY: our copy of the utun descriptor; the caller has its own.
-                unsafe { libc::close(fd) };
+                let ok = hand_over(SOCK, &format!("OK {name}"), fd);
                 if ok {
                     ExitCode::SUCCESS
                 } else {
@@ -55,7 +54,7 @@ mod macos {
             }
             Err(e) => {
                 eprintln!("flux_tun_helper: {e}");
-                send(&format!("ERR {e}"), None);
+                send(SOCK, &format!("ERR {e}"), None);
                 ExitCode::from(1)
             }
         }
@@ -121,8 +120,29 @@ mod macos {
         }
     }
 
-    /// One message on descriptor 3, with `fd` attached if given.
-    fn send(text: &str, fd: Option<RawFd>) -> bool {
+    /// Send `fd` and close our copy only once the caller has its own, which it
+    /// shows by closing the socket. If the only reference is the one in flight,
+    /// macOS may shut down the receive side for good as soon as any Unix socket
+    /// closes. At most 5 s: an older flux_tun waits for our exit instead.
+    fn hand_over(sock: RawFd, text: &str, fd: RawFd) -> bool {
+        let ok = send(sock, text, Some(fd));
+        // SAFETY: poll and close on descriptors we own.
+        unsafe {
+            if ok {
+                let mut p = libc::pollfd {
+                    fd: sock,
+                    events: libc::POLLIN,
+                    revents: 0,
+                };
+                libc::poll(&mut p, 1, 5_000);
+            }
+            libc::close(fd);
+        }
+        ok
+    }
+
+    /// One message on `sock`, with `fd` attached if given.
+    fn send(sock: RawFd, text: &str, fd: Option<RawFd>) -> bool {
         let data = CString::new(text.replace('\0', " ")).unwrap_or_default();
         let bytes = data.as_bytes();
         let mut iov = libc::iovec {
@@ -145,7 +165,27 @@ mod macos {
                 (*c).cmsg_len = libc::CMSG_LEN(std::mem::size_of::<RawFd>() as u32) as _;
                 std::ptr::write_unaligned(libc::CMSG_DATA(c) as *mut RawFd, fd);
             }
-            libc::sendmsg(SOCK, &msg, 0) == bytes.len() as isize
+            libc::sendmsg(sock, &msg, 0) == bytes.len() as isize
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use std::net::UdpSocket;
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::UnixStream;
+        use std::time::Duration;
+
+        #[test]
+        fn holds_the_descriptor_until_the_caller_closes() {
+            let (ours, theirs) = UnixStream::pair().unwrap();
+            let fd = UdpSocket::bind("127.0.0.1:0").unwrap().into_raw_fd();
+            let t = std::thread::spawn(move || hand_over(theirs.as_raw_fd(), "OK utun9", fd));
+            std::thread::sleep(Duration::from_millis(300));
+            assert!(!t.is_finished(), "closed with the descriptor in flight");
+            drop(ours);
+            assert!(t.join().unwrap());
         }
     }
 }
