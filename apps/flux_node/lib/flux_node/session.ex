@@ -71,6 +71,8 @@ defmodule FluxNode.Session do
        # lines in a row that were no command; whether the last one was
        strikes: 0,
        idle: 0,
+       # data came in for the user since the last minute boundary
+       received?: false,
        idle_minutes: Keyword.get(opts, :idle_minutes, 0),
        convers_monitor: if(opts[:reach] && opts[:reach].node, do: Process.monitor(Convers)),
        invalid?: false,
@@ -181,19 +183,22 @@ defmodule FluxNode.Session do
   def handle_info({:DOWN, ref, :process, _pid, _reason}, %{convers_monitor: ref} = s),
     do: {:stop, :normal, s}
 
-  # User traffic clears the count without moving the next minute boundary, and
-  # so does data still on its way out (not other users' conversation text).
+  # User traffic clears the count without moving the next minute boundary. A
+  # minute in which data arrived for the user from an onward connection, or ends
+  # with data still on its way, is no idle one (other users' conversation text
+  # does not count).
   def handle_info(:session_minute, %{idle_minutes: limit, mode: mode} = s)
       when limit > 0 and mode not in [:closing, :draining] do
-    s = if delivering?(s), do: %{s | idle: 0}, else: s
+    active? = s.received? or delivering?(s)
+    idle = if active?, do: 0, else: s.idle + 1
 
-    if s.idle + 1 >= limit do
+    if idle >= limit do
       Link.send_data(s.user, "\r*** Timeout\r")
       Link.disconnect(s.user, :flush)
       {:noreply, %{s | mode: :closing}}
     else
       Process.send_after(self(), :session_minute, 60_000)
-      {:noreply, %{s | idle: s.idle + 1}}
+      {:noreply, %{s | idle: idle, received?: false}}
     end
   end
 
@@ -273,7 +278,7 @@ defmodule FluxNode.Session do
 
   defp from_out({:data, data}, %{mode: :relaying} = s) do
     Link.send_data(s.user, data)
-    {:noreply, %{s | idle: 0}}
+    {:noreply, %{s | received?: true}}
   end
 
   defp from_out({:disconnected, _reason}, %{mode: :draining} = s), do: {:stop, :normal, s}

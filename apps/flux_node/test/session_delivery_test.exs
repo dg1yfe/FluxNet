@@ -172,7 +172,8 @@ defmodule FluxNode.SessionDeliveryTest do
         states(user, rem(i + 2, 8))
       end
 
-    assert :rnr in List.flatten(types)
+    # the RNR may still be on its way when the last line is acknowledged
+    unless :rnr in List.flatten(types), do: heard(user, [:rnr])
 
     # the target catches up, then the user may go on
     got =
@@ -203,6 +204,8 @@ defmodule FluxNode.SessionDeliveryTest do
     block = text(user)
     assert block.info == "block\r"
     ack(user, block.ns)
+    # the minute in which it arrived is not an idle one at all
+    send(pid, :session_minute)
     send(pid, :session_minute)
     refute_receive {:wire, 0, %Frame{type: :i}}, 200
 
