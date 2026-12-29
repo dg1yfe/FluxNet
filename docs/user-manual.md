@@ -221,7 +221,7 @@ n2     = 4                 # max retransmission attempts before giving up
 | `monitor` | *(top level)* | boolean | `false` | Print all heard frames (the terminal's monitor). |
 | `digipeat` | *(top level)* | boolean | `false` | Daemon: run a standalone digipeater on the channel (requires `mycall`). |
 | `data_dir` | *(top level)* | string | `nil` | Reserved. See the note below — the data directory is currently set by `FLUXNET_DATA`, not by this key. |
-| `type` | `[transport]` | `"tcp"` / `"serial"` / `"axudp"` / `"axip"` / `"6pack"` / `"as296"` (`[[port]]` only) | `"tcp"` | Which transport. If omitted, FluxNet infers `serial` when a `serial` device is given, else `tcp`. `"sixpack"` is accepted as another spelling of `"6pack"`. |
+| `type` | `[transport]` | `"tcp"` / `"serial"` / `"axudp"` / `"axip"` / `"6pack"` / `"as296"` (`[[port]]` only) | `"tcp"` | Which transport. If omitted, FluxNet infers `serial` when a `serial` device is given, else `tcp`. `"sixpack"` is accepted as another spelling of `"6pack"`; upper or lower case does not matter. A port with any other value is left out, with a warning in the log. |
 | `host` | `[transport]` | string | `"127.0.0.1"` | KISS-over-TCP host. |
 | `port` | `[transport]` | integer | `8001` | KISS-over-TCP port; for `axudp`, the **local UDP bind** port (93 is the AXUDP port but privileged). |
 | `serial` | `[transport]` | string | `nil` | Serial device path (e.g. `/dev/ttyUSB0`, `COM3`) — for `serial` and `6pack`. |
@@ -430,7 +430,8 @@ only its own channel, and everything it sends, every answer included, goes out o
   channel 0 only: the checksum mark uses the same byte as the channel.
 - The ports of one TNC must agree in `type`, `speed` and `crc`, and each needs its own channel. An
   entry that does not, or whose channel is out of range, is left out with a warning in the log, and
-  the station runs with the others.
+  the station runs with the others. The first entry's settings are the ones used: if the first is the
+  wrong one, correct it (the warning names both entries and the setting).
 - Frames on a channel that no port uses are ignored; the log says so once per channel.
 - Ports belong to one TNC when their `serial` names open the same device: on Linux and macOS
   `ttyUSB0` and `/dev/ttyUSB0` are one, on Windows `COM3` and `com3`. A symbolic link and its target

@@ -639,7 +639,9 @@ Behaviour, n being a port's channel (the tests name these cases by number,
     TCP host and port (`localhost` = `127.0.0.1`), different channels: one open
     device or connection.
 12. The same channel twice on one line: the later entry is skipped.
-13. Another type, speed or CRC on one line: the later entry is skipped.
+13. Another type, speed or CRC on one line: the later entry is skipped. Which
+    of the two is right cannot be known; the warning names both entries, the
+    setting and its two values.
 14. A channel the type or CRC cannot express: the entry is skipped.
 15. On a shared line each write is one whole packet.
 16. A lost line takes all its ports down; they come back together.

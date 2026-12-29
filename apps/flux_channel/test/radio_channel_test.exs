@@ -25,7 +25,7 @@ defmodule FluxChannel.RadioChannelTest do
    10. What a station heard on channel n is answered goes out on channel n
        (`FluxStation.SharedLineE2ETest`).
 
-  Ports and lines (`FluxStation.LinesTest` has 11 to 14):
+  Ports and lines (`FluxStation.LinesTest` has 11 to 14 and 19):
 
    11. Same serial device or TCP host and port, different channels: one open
        device or connection for all of them. A device is what the name opens
@@ -41,6 +41,8 @@ defmodule FluxChannel.RadioChannelTest do
        answers again resets the modem state of every port.
    18. A port that crashes attaches again, the others go on meanwhile; when the
        line process crashes, the ports attach to the new one.
+   19. `type` in any case; an unknown `type`: the port is skipped with a warning,
+       not taken for another type (`FluxStation.LinesTest`).
   """
   # not async: it logs lost lines, which `FluxChannel.SerialPortTest` counts
   use ExUnit.Case, async: false

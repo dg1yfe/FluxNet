@@ -7,7 +7,9 @@ defmodule FluxCore.Config.Port do
   """
   defstruct id: 0,
             name: nil,
+            # :unknown when `type` (kept in type_name) is none FluxNet has
             transport: :tcp,
+            type_name: nil,
             host: "127.0.0.1",
             port: 8001,
             serial: nil,
@@ -204,6 +206,24 @@ defmodule FluxCore.Config do
   def default_txd(baud) when baud >= 9600, do: 12
   def default_txd(baud) when baud >= 4800, do: 16
   def default_txd(_baud), do: 25
+
+  # `type` in lower case -> transport
+  @types %{
+    "tcp" => :tcp,
+    "serial" => :serial,
+    "axudp" => :axudp,
+    "axip" => :axip,
+    "6pack" => :sixpack,
+    "sixpack" => :sixpack,
+    "as296" => :as296
+  }
+
+  @doc "Why the `type` of `port` cannot be used, or `nil` when it can."
+  @spec type_problem(Port.t()) :: String.t() | nil
+  def type_problem(%Port{transport: :unknown, type_name: name}),
+    do: "unknown type #{inspect(name)} (known: tcp, serial, axudp, axip, 6pack, as296)"
+
+  def type_problem(%Port{}), do: nil
 
   @doc """
   Why radio channel `channel` cannot be used on a port of `transport` with KISS
@@ -463,7 +483,7 @@ defmodule FluxCore.Config do
         list |> Enum.with_index() |> Enum.map(fn {pm, i} -> port_from_map(pm, i) end)
 
       _ ->
-        [legacy_port(base)]
+        [%{legacy_port(base) | type_name: get(section(map, "transport"), "type", nil)}]
     end
   end
 
@@ -516,10 +536,14 @@ defmodule FluxCore.Config do
   end
 
   defp port_fields(pm, d, serial, i) do
+    type = get(pm, "type", nil)
+    transport = transport_type(type, serial)
+
     %Port{
       id: get(pm, "id", i),
       name: get(pm, "name", d.name),
-      transport: transport_type(get(pm, "type", nil), serial),
+      transport: transport,
+      type_name: type,
       host: get(pm, "host", d.host),
       port: get(pm, "port", d.port),
       serial: serial,
@@ -536,7 +560,7 @@ defmodule FluxCore.Config do
       duplex: get(pm, "duplex", d.duplex) == true,
       baud: parse_pos_int(get(pm, "baud", d.baud)),
       channel_access: parse_ca(get(pm, "channel_access", nil)),
-      as296: if(get(pm, "type", nil) == "as296", do: parse_as296(pm), else: nil)
+      as296: if(transport == :as296, do: parse_as296(pm), else: nil)
     }
   end
 
@@ -624,16 +648,14 @@ defmodule FluxCore.Config do
 
   defp get(map, key, default), do: Map.get(map, key, default)
 
-  defp transport_type("serial", _serial), do: :serial
-  defp transport_type("tcp", _serial), do: :tcp
-  defp transport_type("axudp", _serial), do: :axudp
-  defp transport_type("axip", _serial), do: :axip
-  defp transport_type("6pack", _serial), do: :sixpack
-  defp transport_type("sixpack", _serial), do: :sixpack
-  defp transport_type("as296", _serial), do: :as296
   # No explicit type: infer serial if a device was given, else TCP.
-  defp transport_type(_other, serial) when is_binary(serial), do: :serial
-  defp transport_type(_other, _serial), do: :tcp
+  defp transport_type(nil, serial) when is_binary(serial), do: :serial
+  defp transport_type(nil, _serial), do: :tcp
+
+  defp transport_type(type, _serial) when is_binary(type),
+    do: Map.get(@types, String.downcase(type), :unknown)
+
+  defp transport_type(_type, _serial), do: :unknown
 
   # KISS link CRC: "none" | "rmnc" | "smack" → atom (default when absent/unknown).
   defp parse_crc("rmnc", _d), do: :rmnc

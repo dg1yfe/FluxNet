@@ -161,21 +161,24 @@ defmodule FluxStation.LinesTest do
   test "13: another type, speed or CRC on one line: the later port is skipped" do
     one = %{"channel" => 1}
 
-    for {first, second, said} <- [
-          {kiss("/dev/ttyX"), sixpack("/dev/ttyX", one), "type \"serial\", not \"6pack\""},
+    # the setting that differs, the first port's value, the later port's
+    for {first, second, {setting, used, other}} <- [
+          {kiss("/dev/ttyX"), sixpack("/dev/ttyX", one), {"type", "\"serial\"", "\"6pack\""}},
           {kiss("/dev/ttyX"), kiss("/dev/ttyX", Map.put(one, "speed", 19_200)),
-           "speed 9600, not 19200"},
+           {"speed", "9600", "19200"}},
           {sixpack("/dev/ttyX"), sixpack("/dev/ttyX", Map.put(one, "speed", 19_200)),
-           "speed 9600, not 19200"},
+           {"speed", "9600", "19200"}},
           {kiss("/dev/ttyX"), kiss("/dev/ttyX", Map.put(one, "crc", "smack")),
-           "crc \"none\", not \"smack\""},
-          {tcp(%{}), tcp(Map.put(one, "crc", "smack")), "crc \"none\", not \"smack\""}
+           {"crc", "\"none\"", "\"smack\""}},
+          {tcp(%{}), tcp(Map.put(one, "crc", "smack")), {"crc", "\"none\"", "\"smack\""}}
         ] do
       {config, [], [warning]} = plan([first, second])
       assert ids(Config.ports(config)) == [0]
       assert warning =~ "[[port]] 1:"
-      assert warning =~ "shared with [[port]] 0"
-      assert warning =~ said
+      assert warning =~ "shared with [[port]] 0, and their #{setting} differs"
+      assert warning =~ "[[port]] 1 has #{other}"
+      assert warning =~ "[[port]] 0, which comes first and is used, has #{used}"
+      assert warning =~ "correct whichever is wrong"
     end
 
     # the radios' own settings may differ
@@ -215,6 +218,37 @@ defmodule FluxStation.LinesTest do
       {config, [], []} = plan([port])
       assert ids(Config.ports(config)) == [0], inspect(port)
     end
+  end
+
+  test "19: a port of unknown type is skipped, not taken for another type" do
+    extra = %{"route" => [%{"dest" => "N0FAR-1", "port" => 1}]}
+
+    {config, lines, warnings} =
+      plan([kiss("/dev/ttyX"), %{"type" => "6pak", "serial" => "/dev/ttyX"}], extra)
+
+    assert lines == []
+    assert ids(Config.ports(config)) == [0]
+    assert config.routes == []
+    assert [port, route] = warnings
+    assert port =~ "[[port]] 1: unknown type \"6pak\""
+    assert port =~ "6pack"
+    assert route =~ "port 1 is skipped"
+
+    # any case of a known type is that type: it shares the line
+    {_, [line], []} =
+      plan([sixpack("/dev/ttyX"), %{"type" => "6PACK", "serial" => "/dev/ttyX", "channel" => 1}])
+
+    assert ids(line) == [0, 1]
+
+    log =
+      capture_log(fn ->
+        config = Config.from_map(%{"transport" => %{"type" => "kiss", "serial" => "COM1"}})
+        start_supervised!({FluxStation, config})
+      end)
+
+    assert log =~ "[[port]] 0: unknown type \"kiss\""
+    assert log =~ "no usable [[port]]"
+    refute Process.whereis(FluxStation.channel_name(0))
   end
 
   defp server do

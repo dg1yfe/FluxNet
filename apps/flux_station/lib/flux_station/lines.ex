@@ -7,10 +7,13 @@ defmodule FluxStation.Lines do
   `FluxChannel.Line`. A port that cannot be used is left out with
   a warning, and the station runs with the rest:
 
+    * a `type` FluxNet does not have (`FluxCore.Config.type_problem/1`);
     * a `channel` its transport or link CRC cannot express
       (`FluxCore.Config.channel_problem/3`);
     * the channel of an earlier port on the same line;
     * another type, line speed or KISS link CRC than the earlier ports there.
+      Which of the two is right cannot be known, so the earlier one stands and
+      the warning names both.
 
   Serial devices are compared by what they open (`SerialPort.identity/2`):
   `ttyUSB0` and `/dev/ttyUSB0` are one. Names are compared as the station
@@ -49,7 +52,8 @@ defmodule FluxStation.Lines do
     key = key(port)
 
     why =
-      Config.channel_problem(port.transport, port.kiss_crc, port.channel) ||
+      Config.type_problem(port) ||
+        Config.channel_problem(port.transport, port.kiss_crc, port.channel) ||
         clash(port, Map.get(by_line, key, []))
 
     cond do
@@ -68,17 +72,15 @@ defmodule FluxStation.Lines do
   defp clash(_p, []), do: nil
 
   defp clash(p, [first | _] = others) do
-    shared = "#{where(p)} is shared with [[port]] #{first.id}"
-
     cond do
       p.transport != first.transport ->
-        "#{shared}, which has type \"#{type(first)}\", not \"#{type(p)}\""
+        differs(p, first, "type", inspect(type(p)), inspect(type(first)))
 
       p.transport != :tcp and p.speed != first.speed ->
-        "#{shared}, which has speed #{first.speed}, not #{p.speed}"
+        differs(p, first, "speed", p.speed, first.speed)
 
       p.transport != :sixpack and p.kiss_crc != first.kiss_crc ->
-        "#{shared}, which has crc \"#{first.kiss_crc}\", not \"#{p.kiss_crc}\""
+        differs(p, first, "crc", inspect("#{p.kiss_crc}"), inspect("#{first.kiss_crc}"))
 
       other = Enum.find(others, &(&1.channel == p.channel)) ->
         "channel #{p.channel} of #{where(p)} is already [[port]] #{other.id}'s " <>
@@ -87,6 +89,12 @@ defmodule FluxStation.Lines do
       true ->
         nil
     end
+  end
+
+  defp differs(p, first, setting, value, used) do
+    "#{where(p)} is shared with [[port]] #{first.id}, and their #{setting} differs: " <>
+      "[[port]] #{p.id} has #{value}, [[port]] #{first.id}, which comes first and is used, " <>
+      "has #{used} (correct whichever is wrong)"
   end
 
   defp type(%{transport: :sixpack}), do: "6pack"

@@ -189,6 +189,41 @@ defmodule FluxCore.ConfigTest do
       end
     end
 
+    test "type is taken in any case, an unknown one is not guessed" do
+      both = fn map ->
+        for config <- [%{"port" => [map]}, %{"transport" => map}],
+            do: config |> Config.from_map() |> Config.ports() |> hd()
+      end
+
+      for {type, transport} <- [
+            {"TCP", :tcp},
+            {"Serial", :serial},
+            {"AXUDP", :axudp},
+            {"AxIp", :axip},
+            {"6PACK", :sixpack},
+            {"SixPack", :sixpack},
+            {"AS296", :as296}
+          ],
+          port <- both.(%{"type" => type, "serial" => "COM1"}) do
+        assert port.transport == transport, type
+      end
+
+      assert %{as296: %{mode: 3}} =
+               hd(Config.from_map(%{"port" => [%{"type" => "As296", "mode" => 3}]}).ports)
+
+      for type <- ["6pak", "kiss", "", 6], port <- both.(%{"type" => type, "serial" => "COM1"}) do
+        assert port.transport == :unknown, inspect(type)
+        assert Config.type_problem(port) =~ "unknown type #{inspect(type)}"
+      end
+
+      # without `type` a device means serial, else TCP
+      for {map, transport} <- [{%{"serial" => "COM1"}, :serial}, {%{}, :tcp}],
+          port <- both.(map) do
+        assert port.transport == transport
+        assert Config.type_problem(port) == nil
+      end
+    end
+
     test "6PACK TX delay: unset is told from 0" do
       port = %{"type" => "6pack", "serial" => "COM1"}
       only = fn map -> Config.from_map(map) |> Config.ports() |> hd() end
