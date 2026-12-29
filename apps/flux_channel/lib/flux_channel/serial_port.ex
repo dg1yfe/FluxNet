@@ -22,6 +22,34 @@ defmodule FluxChannel.SerialPort do
   @max_links 16
 
   @doc """
+  The device a configured name stands for, to tell whether two names are one
+  device.
+
+    * Linux and macOS: the path the serial driver opens (it puts `/dev/` before
+      a name that starts with neither `/` nor `.`), with symbolic links followed.
+      Case counts. A `COM3`-style name with no such file is compared as on
+      Windows.
+    * Windows: neither case nor a leading `\\\\.\\` counts.
+  """
+  @spec identity(String.t(), {atom(), atom()}) :: String.t()
+  def identity(name, os \\ :os.type())
+  def identity(name, {:win32, _}), do: windows_name(name)
+
+  def identity(name, _unix) do
+    path =
+      if String.starts_with?(name, ["/", "."]),
+        do: Path.expand(name),
+        else: Path.expand("/dev/" <> name)
+
+    case resolve(path) do
+      {:ok, real} -> real
+      {:error, _} -> if name =~ ~r/^(\\\\\.\\)?com\d+$/i, do: windows_name(name), else: path
+    end
+  end
+
+  defp windows_name(name), do: name |> String.replace_prefix("\\\\.\\", "") |> String.upcase()
+
+  @doc """
   Resolve a configured device name to the path to open: `{:ok, path}` or
   `{:error, message}` (the message names the configured path).
   """

@@ -27,8 +27,10 @@ defmodule FluxChannel.RadioChannelTest do
 
   Ports and lines (`FluxStation.LinesTest` has 11 to 14):
 
-   11. Same serial device (after symbolic links) or TCP host and port, different
-       channels: one open device or connection for all of them.
+   11. Same serial device or TCP host and port, different channels: one open
+       device or connection for all of them. A device is what the name opens
+       (Linux, macOS: `ttyUSB0` = `/dev/ttyUSB0`, links followed; Windows: COM
+       names in any case); `localhost` = `127.0.0.1`.
    12. Same channel twice on one line: the later port is skipped with a warning.
    13. Another type, speed or CRC on one line: the later port is skipped.
    14. A channel the type or CRC cannot express: the port is skipped with a

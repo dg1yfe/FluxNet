@@ -427,9 +427,11 @@ only its own channel, and everything it sends, every answer included, goes out o
   entry that does not, or whose channel is out of range, is left out with a warning in the log, and
   the station runs with the others.
 - Frames on a channel that no port uses are ignored; the log says so once per channel.
-- Write the device or host the same way in both entries. A symbolic link and its target count as
-  one device if the TNC is plugged in when the station starts. `localhost` and `127.0.0.1` count as
-  two hosts, so FluxNet would connect twice.
+- Ports belong to one TNC when their `serial` names open the same device: on Linux and macOS
+  `ttyUSB0` and `/dev/ttyUSB0` are one, on Windows `COM3` and `com3`. A symbolic link and its target
+  count as one only if the TNC is plugged in when the station starts.
+- `localhost` and `127.0.0.1` are one host. Write any other host the same way in both entries: a
+  name and its IP address count as two hosts, so FluxNet would connect twice.
 - With 6PACK, FluxNet assigns the TNC's address once for the line.
 
 > Tested with simulated TNCs only. It has **not** been confirmed on a TNC with several radios.

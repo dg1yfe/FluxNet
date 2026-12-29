@@ -27,6 +27,28 @@ defmodule FluxChannel.SerialPortTest do
     end
   end
 
+  describe "identity/2" do
+    test "Windows: neither case nor the device prefix counts" do
+      for name <- ["COM3", "com3", "\\\\.\\Com3"],
+          do: assert(SerialPort.identity(name, {:win32, :nt}) == "COM3")
+
+      assert SerialPort.identity("COM13", {:win32, :nt}) != "COM3"
+    end
+
+    test "Linux and macOS: the path the driver opens, links followed", %{tmp_dir: d} do
+      unix = {:unix, :linux}
+      assert SerialPort.identity("ttyFNX0", unix) == "/dev/ttyFNX0"
+      assert SerialPort.identity("/dev/ttyFNX0", unix) == "/dev/ttyFNX0"
+      assert SerialPort.identity("/dev/ttyfnx0", unix) == "/dev/ttyfnx0"
+
+      File.write!(Path.join(d, "real"), "")
+      File.ln_s!("real", Path.join(d, "l"))
+      assert SerialPort.identity(Path.join(d, "l"), unix) == Path.join(d, "real")
+      relative = Path.relative_to_cwd(Path.expand("./ttyFNX0"))
+      assert SerialPort.identity("./" <> relative, unix) == Path.expand("./ttyFNX0")
+    end
+  end
+
   describe "resolve/1" do
     test "Windows names and plain devices are untouched", %{tmp_dir: d} do
       assert {:ok, "COM3"} = SerialPort.resolve("COM3")

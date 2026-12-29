@@ -2,9 +2,9 @@ defmodule FluxStation.Lines do
   @moduledoc """
   The station's ports and the TNC connections under them.
 
-  Ports with the same serial device (after following symbolic links) or the same
-  TCP host and port are the radios of one TNC: each needs its own `channel`, and
-  they share one `FluxChannel.Line`. A port that cannot be used is left out with
+  Ports with the same serial device or the same TCP host and port are the radios
+  of one TNC: each needs its own `channel`, and they share one
+  `FluxChannel.Line`. A port that cannot be used is left out with
   a warning, and the station runs with the rest:
 
     * a `channel` its transport or link CRC cannot express
@@ -12,9 +12,11 @@ defmodule FluxStation.Lines do
     * the channel of an earlier port on the same line;
     * another type, line speed or KISS link CRC than the earlier ports there.
 
-  Names are compared as the station starts. Two different names of a serial
-  device that is not plugged in then, or two spellings of one TCP host
-  (`localhost`, `127.0.0.1`), are not recognised as the same line.
+  Serial devices are compared by what they open (`SerialPort.identity/2`):
+  `ttyUSB0` and `/dev/ttyUSB0` are one. Names are compared as the station
+  starts: a symbolic link and its target are not recognised as one while the
+  device is not plugged in. `localhost` and `127.0.0.1` are one TCP host; other
+  spellings of a host (a DNS name and its address) count as two.
   """
   alias FluxChannel.SerialPort
   alias FluxCore.AX25.Address
@@ -95,24 +97,18 @@ defmodule FluxStation.Lines do
 
   # what makes ports share a line; nil for a transport that cannot
   defp key(%{transport: t, serial: s}) when t in [:serial, :sixpack] and is_binary(s),
-    do: {:serial, device(s)}
+    do: {:serial, SerialPort.identity(s)}
 
-  defp key(%{transport: :tcp, host: host, port: port}),
-    do: {:tcp, host |> to_string() |> String.downcase(), port}
+  defp key(%{transport: :tcp, host: host, port: port}), do: {:tcp, host_name(host), port}
 
   defp key(_), do: nil
 
-  defp device(name) do
-    path =
-      case SerialPort.resolve(name) do
-        {:ok, path} -> path
-        {:error, _} -> name
-      end
-
-    # Windows takes COM names in any case, with or without the device prefix
-    if path =~ ~r/^(\\\\\.\\)?com\d+$/i,
-      do: path |> String.upcase() |> String.replace_prefix("\\\\.\\", ""),
-      else: path
+  # "localhost" connects to 127.0.0.1
+  defp host_name(host) do
+    case host |> to_string() |> String.downcase() do
+      "localhost" -> "127.0.0.1"
+      name -> name
+    end
   end
 
   defp keep(config, ports) do

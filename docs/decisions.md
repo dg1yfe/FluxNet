@@ -634,8 +634,10 @@ Behaviour, n being a port's channel (the tests name these cases by number,
 8. A KISS command frame from the TNC is ignored.
 9. A 6PACK priority byte of channel n changes DCD, RX and TX state of port n only.
 10. What a station heard on channel n is answered goes out on channel n.
-11. Same device (after symbolic links; Windows COM names in any case) or TCP
-    host and port, different channels: one open device or connection.
+11. Same device (Linux, macOS: the path the name opens, so `ttyUSB0` is
+    `/dev/ttyUSB0`, symbolic links followed; Windows: COM names in any case) or
+    TCP host and port (`localhost` = `127.0.0.1`), different channels: one open
+    device or connection.
 12. The same channel twice on one line: the later entry is skipped.
 13. Another type, speed or CRC on one line: the later entry is skipped.
 14. A channel the type or CRC cannot express: the entry is skipped.

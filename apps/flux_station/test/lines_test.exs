@@ -90,6 +90,49 @@ defmodule FluxStation.LinesTest do
     assert ids(line) == [0, 1]
   end
 
+  @tag :unix
+  test "11: a device name with and without /dev/ is one device" do
+    # not plugged in: the serial driver opens /dev/<name> for a bare name
+    for {first, second} <- [
+          {"ttyFNX0", "/dev/ttyFNX0"},
+          {"/dev/ttyFNX0", "ttyFNX0"},
+          {"ttyFNX0", "/dev//ttyFNX0"}
+        ] do
+      {_, lines, warnings} = plan([kiss(first), kiss(second, %{"channel" => 1})])
+      assert warnings == [], "#{first} / #{second}"
+      assert [line] = lines, "#{first} / #{second}"
+      assert ids(line) == [0, 1]
+
+      # and the same channel under the other name is the same channel
+      {config, [], [warning]} = plan([sixpack(first), sixpack(second)])
+      assert ids(Config.ports(config)) == [0]
+      assert warning =~ "[[port]] 1: channel 0"
+    end
+
+    # /dev/null exists everywhere: the name is followed like any path
+    {_, [line], []} = plan([kiss("null"), kiss("/dev/null", %{"channel" => 1})])
+    assert ids(line) == [0, 1]
+  end
+
+  @tag :unix
+  test "11: Linux and macOS device names differ by case" do
+    {config, lines, warnings} = plan([kiss("/dev/ttyFNX0"), kiss("/dev/ttyfnx0")])
+    assert {lines, warnings} == {[], []}
+    assert ids(Config.ports(config)) == [0, 1]
+  end
+
+  test "11: localhost and 127.0.0.1 are one TCP host" do
+    {_, lines, warnings} =
+      plan([
+        tcp(%{"host" => "127.0.0.1"}),
+        tcp(%{"host" => "LocalHost", "channel" => 1})
+      ])
+
+    assert warnings == []
+    assert [line] = lines
+    assert ids(line) == [0, 1]
+  end
+
   test "12: the same channel twice on a line: the later port is skipped" do
     extra = %{
       "node" => %{"call" => "N0NOD"},
