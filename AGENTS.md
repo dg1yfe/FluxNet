@@ -42,7 +42,7 @@ $ mix test                                # from the umbrella root
 $ bash scripts/check-clean-room.sh
 ```
 For changed Rust crates also `cargo fmt --check`, `cargo clippy -- -D warnings` and `cargo test`.
-- `FluxChannel.RawFdTest` (udp mode) fails now and then; rerun it once. Report any other failure.
+- Report every test failure, also one that goes away on a rerun.
 - Keep commits small, with a message that says what changes for the user of the station.
 - Report plainly what was not tested, above all on real hardware.
 

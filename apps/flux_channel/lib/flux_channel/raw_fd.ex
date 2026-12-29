@@ -13,7 +13,10 @@ defmodule FluxChannel.RawFd do
        `:socket` of the right domain/type/protocol,
     5. the listener + temp dir are cleaned up and the ready socket returned.
 
-  The helper exits immediately after handing over the fd; the wrapped socket keeps
+  The helper keeps its own copy of the fd until we close the connection, and then
+  exits. That order matters: on macOS an fd whose only reference is in flight can
+  be shut down by the kernel, which leaves a socket that never receives anything
+  (see `docs/known-issues.md`). After the helper's exit the wrapped socket keeps
   working in the core (using an already-open raw socket needs no privilege).
 
   Known issue: the received fd itself is never closed (one leaked fd per `open/1`;
@@ -87,10 +90,8 @@ defmodule FluxChannel.RawFd do
 
     result =
       with {:ok, conn} <- :socket.accept(listener, timeout),
-           {:ok, fd} <- recv_fd(conn, timeout),
-           {:ok, sock} <- wrap(fd, mode) do
-        :socket.close(conn)
-        {:ok, sock}
+           {:ok, fd} <- recv_and_close(conn, timeout) do
+        wrap(fd, mode)
       end
 
     finish(result, task, timeout)
@@ -108,6 +109,13 @@ defmodule FluxChannel.RawFd do
       {:ok, {out, code}} when code != 0 -> {:error, {:helper_failed, code, String.trim(out)}}
       _ -> {:error, reason}
     end
+  end
+
+  # Closing the connection releases the helper, so it happens on failure too.
+  defp recv_and_close(conn, timeout) do
+    recv_fd(conn, timeout)
+  after
+    :socket.close(conn)
   end
 
   defp recv_fd(conn, timeout) do
