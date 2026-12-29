@@ -137,16 +137,25 @@ defmodule FluxCore.L3.PeerTest do
     assert Link.state(s.link) == :connected
   end
 
-  test "hello timeout closes the link and an idle active peer refuses SABM during retry" do
+  test "hello timeout closes the link; the peer waits before calling but accepts a call" do
     s = station(tick_ms: 1)
     wire(:sabm)
     rx(s, Frame.ua(true))
     wire(:disc, 1_000)
     rx(s, Frame.ua(true))
-    rx(s, Frame.sabm(true))
-    wire(:dm)
     refute_receive {:wire, {:ok, %Frame{type: :sabm}}}, 100
     wire(:sabm, 2_500)
+    rx(s, Frame.ua(true))
+    wire(:disc, 1_000)
+    rx(s, Frame.ua(true))
+    rx(s, Frame.sabm(true))
+    wire(:ua)
+    message("02   \r")
+    # the accepted link is an ordinary one, and no own call follows
+    info(s, 0, 1, "03   \r")
+    message(@ping)
+    info(s, 1, 2, "13\r")
+    assert {:ok, _} = route(s, "N0BBB")
   end
 
   test "an acknowledged ping without a routing metric still times out the peer" do

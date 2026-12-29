@@ -4,7 +4,9 @@ defmodule FluxCore.L3.Peer do
   its round trip in ticks, and exchanges route changes in permitted turns.
   The router retains the routes and their last advertised versions.
 
-  Options follow `FluxCore.L3.Neighbor`. `:ssid_hi` is the highest local
+  Options follow `FluxCore.L3.Neighbor`. After a failed link the peer waits
+  1800 ticks before it calls again, and accepts the neighbour's call at any
+  time meanwhile. `:ssid_hi` is the highest local
   SSID; `:port_id` identifies the neighbour's port. `:passive` accepts an
   incoming SABM without initiating connections. `:channel_status` supplies
   the channel status word (or a zero-argument function returning it).
@@ -241,9 +243,11 @@ defmodule FluxCore.L3.Peer do
     end
   end
 
+  # The wait only holds back our own next call. The neighbour's call is
+  # accepted: when both sides refused while waiting, each called during the
+  # other's wait and the link never came back.
   defp retry(s) do
     reset_routes(s)
-    Link.accept_incoming(s.link, false)
     Link.disconnect(s.link, :discard)
     %{clear(s) | phase: :retry, deadline: now(s) + if(s.passive, do: 0, else: @retry_ticks)}
   end
