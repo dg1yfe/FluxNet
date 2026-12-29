@@ -733,6 +733,10 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
 9. A channel process that is restarted gets its monitor subscribers and links
    back. Joined through connections are not moved to it.
 
+10. A DAMA master link has sent REJ and the frame asked for has not arrived: its
+   polls carry REJ instead of RR (and go after a REJ when it has I-frames to
+   send) until it does. It has no T1, so a lost REJ would hang the link.
+
 - **Consequences:** the same unproto text sent over two ways through one node
   within a minute is passed on once per port it goes out on. A frame the node
   sent on a port without digipeating is not noted as its own. A loop whose first copy a node never saw

@@ -1322,10 +1322,15 @@ defmodule FluxCore.L2.Link do
   # Polled by the master's scheduler: what the station left unacknowledged
   # after answering, else new I-frames (at most window - outstanding), else
   # RR; P on the last frame. T1 starts if it is not running.
+  # A REJ is sent once. A master link has no T1 to make good its loss: until the
+  # frame asked for arrives, its polls ask again.
   defp dama_poll(data) do
+    owed? = data.reject_sent and not data.local_busy
+
     d =
       cond do
         data.unacked != [] and data.dama_answered and not data.peer_busy ->
+          if owed?, do: tx(data, Frame.rej(data.vr, true, false))
           last = length(data.unacked)
 
           data.unacked
@@ -1337,11 +1342,13 @@ defmodule FluxCore.L2.Link do
           %{data | sent_at: nil}
 
         dama_can_burst?(data) ->
+          if owed?, do: tx(data, Frame.rej(data.vr, true, false))
           dama_burst(data, 0, 0)
 
         true ->
           dama_credit(data, :empty_poll)
-          tx(data, supervisory(data, true, true))
+          poll = if owed?, do: Frame.rej(data.vr, true, true)
+          tx(data, poll || supervisory(data, true, true))
           data
       end
 
