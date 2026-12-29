@@ -31,9 +31,9 @@ compatible with today, and at what level, is tracked honestly in
 >   recovery (both directions), **RNR** flow control, a **timer-recovery** state with polled RR(P=1)
 >   enquiry up to N2, the **T3** idle keepalive, N(R) validation, P/F handling, **digipeating** (via
 >   paths with auto-reversal), **UI** beacons, and **adaptive T1** (SRTT + backoff, Karn's algorithm).
->   Plus an **L3 distance-vector router** (`L3.Router`/`RouteTable`/`Protocol`): split-horizon route
->   exchange, accumulating metric, aging — with **on-air binding** (`L3.Neighbor` runs the exchange
->   over real connected L2 links on the inter-node PID; `L3.Relay` splices a routed CONNECT).
+>   Plus an **L3 distance-vector router** (`L3.Router`/`RouteTable`/`Protocol`). With node port SSIDs,
+>   routing neighbours use `L3.Peer` for connected PID CE exchange, probes, route turns and
+>   withdrawals. Through connections join two independent AX.25 links.
 > - **`flux_channel`**: five real transports behind one behaviour — **KISS-over-TCP** (`gen_tcp`;
 >   Direwolf, soundmodem, UZ7HO, or another node), **KISS-over-serial** (`circuits_uart`; hardware
 >   TNCs), **AXUDP** (`gen_udp`) and **AXIP** (raw `:socket`, IP proto 93; the raw socket comes from
@@ -48,19 +48,18 @@ compatible with today, and at what level, is tracked honestly in
 >   with a command shell (INFO/NODES/USERS/MHEARD/CONNECT→relay/FIND). Omit it → a plain station (like a
 >   FlexNet install without `flxnod32.dll`).
 >
-> Two nodes complete a real connected-mode QSO over **actual TCP sockets** and (in a 3-station test)
-> **through a digipeater**; the L3 router converges over real links and relays a routed CONNECT; the
-> node answers connects to its SSID range and relays. Two stations also complete a QSO over **real UDP
-> sockets** (AXUDP), and the 6PACK serial codec round-trips through its deframer. Covered by
-> unit/property/integration tests (`mix test`: **316 passing**, 0 warnings). Verified interoperable
-> with **Direwolf 1.8.1**.
-> *(Live/field testing of the node personality is deferred.)* New to it? Start with the
+> Local TCP and UDP tests include three-station digipeating and routed connections. Connected mode
+> has been checked with Direwolf 1.8.1. Three-port AXUDP measurements against a live 2002 FlexNet
+> node confirmed 55 non-banner output frames in forwarding, CONNECT, FIND and conversation exchanges.
+> Uncompressed routing-link negotiation and routed traffic have also been measured over AXUDP.
+> Radio-channel testing of the node and hardware TNC coverage remain limited.
+> New to it? Start with the
 > **[User Manual](docs/user-manual.md)**. For the design, see [`docs/architecture.md`](docs/architecture.md)
 > and the module map in [`docs/stack.md`](docs/stack.md).
 
 ## Try it
 
-FluxNet can talk to a real radio through any KISS TNC or soundmodem. With
+FluxNet can use KISS TNCs or soundmodems for radio access. With
 [Direwolf](https://github.com/wb2osz/direwolf) running its KISS-over-TCP port (default 8001):
 
 ```console
@@ -132,8 +131,12 @@ personality (router + FlexNet inter-node links + command shell):
 ```toml
 [node]
 call      = "DB0XYZ"
-neighbors = ["DB0REL-1"]   # bit-exact FlexNet inter-node routing links (PID 0xCE, RTT cost)
+neighbors = ["DB0REL-1"]   # neighbour on the default port
 ```
+
+For the port-SSID routing profile, assign `node_ssid` to a `[[port]]` in the served
+range. Configure neighbours on their own ports. See the [node manual](docs/user-manual.md#7-running-a-node-the-optional-flux_node-app)
+for routing links, FIND, conversation channels and discovery mode `a`.
 
 #### AXIP: the `flux_rawfd` helper
 

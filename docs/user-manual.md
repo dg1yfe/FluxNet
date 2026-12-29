@@ -41,8 +41,8 @@ depend on any operating-system AX.25 stack. Today it can:
 | **Digipeating** | Repeat frames on behalf of other stations — either *via a path* on your own links, or as a standalone digipeater running unattended. |
 | **UI beacons** | Send connectionless "unproto" frames (beacons, APRS-style traffic), optionally through a digipeater path. |
 | **An L3 router** | A distance-vector router (split-horizon route exchange, accumulating metric, aging) that can exchange routes with a neighbour over a real connected link and splice ("relay") a routed CONNECT. |
-| **An optional node** | A connectable command node/BBS personality (`flux_node`) that answers connects to its callsign, offers a command shell (INFO/NODES/USERS/MHEARD/CONNECT/FIND/BYE), routes/relays connects, and floods/relays `FlexNet-Search` (`FIND`) queries. It is optional — leave it out and you have a plain station. |
-| **Real radios or none** | Talk to any KISS TNC or soundmodem (Direwolf, UZ7HO, hardware TNCs) over **TCP** or **serial**, reach internet-linked stations over **AXUDP / AXIP** (AX.25 over UDP or raw IP), or drive a **6PACK** serial TNC — or try the whole thing with **no radio at all** using the Direwolf + BlackHole audio loopback. |
+| **An optional node** | A connectable command node/BBS personality (`flux_node`) that answers connects to its callsign, offers a command shell (INFO/NODES/USERS/MHEARD/CONNECT/FIND/BYE), routes connections and sends `FIND` queries. With node port SSIDs it can display returning DM results and provides conversation channels. It is optional — leave it out and you have a plain station. |
+| **Real radios or none** | Use the KISS protocol with TNCs and soundmodems over **TCP** or **serial** (checked with Direwolf over TCP), reach internet-linked stations over **AXUDP / AXIP** (AX.25 over UDP or raw IP), or drive a **6PACK** serial TNC — or try the whole thing with **no radio at all** using the Direwolf + BlackHole audio loopback. |
 
 **What you need**
 
@@ -71,17 +71,17 @@ KISS parameter frames. The KISS spec (Chepponis/Karn 1987) puts carrier sense, p
 TXDELAY in the TNC, but whether your TNC's firmware does that is unverified; check its manual. The
 radio owns the RF.
 
-> **Status in a sentence.** Connected-mode QSO, digipeating, UI beacons, config/persistence, the
-> interactive terminal and the always-on daemon are implemented and verified end-to-end against
-> Direwolf 1.8.1. Five transports work — **KISS over TCP and serial**, **AXUDP** and **AXIP** (AX.25
+> **Status.** Connected-mode QSO has been checked with Direwolf 1.8.1. Digipeating, UI beacons,
+> config/persistence, the terminal and daemon are implemented and have local tests. The transports
+> include **KISS over TCP and serial**, **AXUDP** and **AXIP** (AX.25
 > over UDP / raw IP; AXIP is **Unix-only** — on Windows use AXUDP, see [§5.4](#54-axudp-and-6pack)),
 > and **6PACK** over serial — all selectable from the config — plus the **AATiS AS296** USB modem
 > ([§5.5](#55-the-aatis-as296-usb-modem-and-the-as607)). **IP over AX.25** (datagram and connected
 > mode, forwarding off by default) is described in [§5.7](#57-ip-over-ax25-tcpip-over-the-radio).
-> The L3 router engine and its on-air
-> neighbour exchange, plus the optional node, are implemented and covered by tests. A few pieces are
-> not yet wired — they are called out honestly in [§5.4](#54-axudp-and-6pack) and
-> [§7](#7-running-a-node-the-optional-flux_node-app).
+> The port-SSID node profile has been tested over AXUDP against a live 2002 FlexNet node, including
+> forwarding, connected-neighbour routing, user CONNECT, FIND replies and conversations. Serial KISS
+> and 6PACK are yet to be confirmed on physical TNCs. See [§5.4](#54-axudp-and-6pack) and
+> [§7](#7-running-a-node-the-optional-flux_node-app) for details and limitations.
 
 ---
 
@@ -114,8 +114,8 @@ everything is healthy with the test suite:
 $ mix test
 ```
 
-(At the time of writing the suite reports **316 tests passing, 0 warnings**, and FluxNet is verified
-interoperable with **Direwolf 1.8.1**.)
+The suite includes unit, property and integration tests. Connected mode has been
+checked with **Direwolf 1.8.1**.
 
 ### 2.3 Build a release (for a permanent station)
 
@@ -393,8 +393,8 @@ speed  = 9600
 ```
 
 > **Honest note.** The serial data path shares the same code as the TCP transport and passes the test
-> suite, but it has **not yet been exercised against physical TNC hardware**. Expect it to work; please
-> report anything that doesn't.
+> suite. Physical KISS TNC interoperability still needs confirmation. Please
+> report your observations.
 
 ### 5.3 Try it with no radio — Direwolf + BlackHole loopback
 
@@ -613,12 +613,10 @@ is running (and this station runs no FlexNet-API shim of its own), FluxNet logs 
 
 **macOS:** the modem is opened exclusively; no setup is needed.
 
-> **Honest scope.** No real AS296 has driven this yet. The protocol follows the observable
-> behaviour of `as296.dll` and the kit's hardware docs, cross-checked with the Linux driver's
-> documented behaviour. The
-> tests run a full QSO through the real sidecar against a loopback fake, which is not a model of the
-> firmware. Still unverified on hardware: how often the status reports come and what their bits
-> mean, the USB throughput at 9600 Bd, POCSAG reception, and the AS607 as a whole.
+> **Hardware scope.** A field report confirms receive, transmit and digipeating with an AS296
+> at 9600 bit/s. Automated tests run a full QSO through the sidecar against a loopback fake.
+> Status-report timing and bits, sustained USB throughput, POCSAG reception and the AS607
+> still need hardware verification.
 
 ### 5.6 Channel access: when a port transmits
 
@@ -1299,8 +1297,8 @@ command shell; leave it out (the default) and you have a plain station. Nothing 
 
 ### 7.2 The on-air command set your users see
 
-Commands are **prefix-matched** and case-insensitive, exactly as on FlexNet — so `C`, `CO` and
-`CONNECT` all connect. These are the exact commands:
+Commands are **prefix-matched** and case-insensitive. For example, `C`, `CO` and
+`CONNECT` all select the connect command. FluxNet currently offers these commands.
 
 | Command | Abbreviation | What it does |
 |---------|--------------|--------------|
@@ -1405,15 +1403,16 @@ only on ports where you want to discover new neighbours. At a channel timing
 scale of zero the node announces itself to `FLXNET` after about 2.1 seconds
 and every 10.1 seconds thereafter. Slower channels can have longer intervals.
 Hearing a new announcement can cause an immediate reply and an AX.25
-connection. The lower callsign starts the connection. The node reserves
+connection. The lower callsign starts the connection after a short initial guard of at least 250 ms,
+to allow the newly discovered peer to prepare its link. The node reserves
 configured neighbours first and uses up to 20 slots in total for discovery.
 Leave the letter out to keep automatic discovery off.
 
 ### 7.5 Legacy configuration and limits
 
 The node **auto-starts from the station config**: add a `[node]` section and the daemon brings up an
-L3 router, one inter-node routing link per `neighbors` entry, and the node personality — all on the
-station channel:
+L3 router, one inter-node routing link per `neighbors` entry, and the node personality.
+In multi-port configurations the neighbour belongs to its configured port.
 
 ```toml
 [node]
@@ -1435,11 +1434,11 @@ few honest caveats remain:
 - **No live RF field-test.** The node is covered by unit and loopback/shared-bus tests, but has **not
   been exercised on real RF**.
 - Without port SSIDs a flooded FIND cannot report a remote result.
-- The port-SSID rules and FIND replies have been exercised on local channels.
-  Interoperation with a live FlexNet node and the exact command prompts remain
+- The port-SSID rules, selected command responses, FIND replies, conversations and
+  uncompressed neighbour routing have been checked with a live 2002 FlexNet node over AXUDP.
+  The full command set, exact retry timing and discovery on real radio channels remain
   unverified. Compressed frames are unsupported, so the node does not offer compression.
-  Congestion, abrupt radio loss and automatic discovery with other implementations
-  still need field tests.
+  Congestion, abrupt radio loss and administrative commands remain open.
 
 ---
 

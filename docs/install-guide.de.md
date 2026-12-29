@@ -27,7 +27,7 @@ Diese Anleitung führt Dich vom Download bis zur laufenden Station. Du musst kei
 
 ## 1. Was FluxNet ist und was Du brauchst
 
-**FluxNet** ist eine 64-Bit-Packet-Radio-Station mit Router und Node für Windows, Linux und macOS. Es spricht AX.25, das übliche Packet-Radio-Protokoll, und ist auf Funkseite kompatibel zu FlexNet. Ältere FlexNet-Windows-Programme (zum Beispiel Paxon) laufen darauf. Terminalprogramme, die für ein TNC geschrieben sind (zum Beispiel TNT), können sich wie an ein TNC anhängen.
+**FluxNet** ist eine 64-Bit-Packet-Radio-Station mit Router und Node für Windows, Linux und macOS. Es spricht AX.25, das übliche Packet-Radio-Protokoll, und implementiert FlexNet-Protokolle. Ausgewählte Weiterleitungs-, Befehls- und Nachbarverbindungen wurden über AXUDP mit einem laufenden FlexNet-Node geprüft. Ältere FlexNet-Windows-Programme (zum Beispiel Paxon) laufen darauf. Terminalprogramme, die für ein TNC geschrieben sind (zum Beispiel TNT), können sich wie an ein TNC anhängen.
 
 Ein paar Begriffe, die Dir begegnen:
 
@@ -316,7 +316,7 @@ txd1200 = 25
 | 4 | senden 4800 / empfangen 4800 (CPU 1.0b und neuer) |
 | 5, 6 | nur POCSAG-Empfang (normal / invertiert), kein Senden |
 
-Unter Windows braucht das Modem keinen Treiber und keinen Treibertausch. Linux und macOS: siehe [Abschnitt 4.5](#45-aatis-as296-usb-modem). Mit einem echten AS296 noch nicht ausprobiert; die AS607-Variante (`pid = 0x0607`) ist ebenfalls ungetestet.
+Unter Windows braucht das Modem keinen Treiber und keinen Treibertausch. Linux und macOS: siehe [Abschnitt 4.5](#45-aatis-as296-usb-modem). Ein Praxisbericht bestätigt Empfang, Senden und Digipeating mit dem AS296 bei 9600 bit/s. Die AS607-Variante (`pid = 0x0607`) ist weiterhin ungetestet.
 
 ### 4.3 Mehrere Ports
 
@@ -491,10 +491,10 @@ digipeat = true
 Bei mehreren Ports schreibst Du `digipeat = true` in die `[[port]]`-Blöcke, die weitergeben sollen.
 
 Ein Frame wechselt nur dann den Port, wenn **auf beiden Ports `digipeat = true`** steht.
-Das gilt auch für Verbindungen über das Node-Rufzeichen. Die nächste Station muss auf dem
+Das gilt auch für Verbindungen über das Node-Rufzeichen. Ohne Port-SSIDs muss die nächste Station auf dem
 anderen Port direkt erreichbar sein (dort gehört oder feste Route ohne `via`). Auf dem
 Empfangsport darf sie noch nicht direkt gehört worden sein. Andernfalls gibt der
-eingeschaltete Digipeater den Frame nur auf dem Empfangsport weiter.
+eingeschaltete Digipeater den Frame nur auf dem Empfangsport weiter. Mit Port-SSIDs gelten die unten beschriebenen Node-Routingregeln.
 
 Wenn Du AXUDP und Funk für die Weitergabe freischaltest, können AXUDP-Frames auf Funk
 gesendet werden. Auch bei ausgeschaltetem Digipeater kann ein am Node angemeldeter
@@ -510,7 +510,11 @@ ssid_hi  = 15                # ... bis ssid_hi (Vorgabe 0 bis 15)
 neighbors = ["DB0REL-1"]     # Nachbar-Nodes, mit denen Routen getauscht werden
 ```
 
-Der Node hört auf allen Ports und gibt einen Connect über den Port weiter, der das Ziel erreicht. Das Ziel sieht das Rufzeichen des **Benutzers**, mit Deinem Node als Digipeater (`USER via DB0XYZ*`). Der Node sucht das Ziel zuerst in Deinen festen Routen, dann in den von Nachbarn gelernten Routen, dann unter den direkt gehörten Stationen. Mit `C <Rufzeichen> via <Digipeater>` gehst Du über einen Digipeater. Bei mehreren Ports schreibst Du `neighbors` in den `[[port]]`-Block des Ports, auf dem dieser Nachbar erreichbar ist. Die Benutzer haben die Befehle `CONNECT` (`C`), `FIND` (`F`), `NODES` (`N`), `USERS` (`U`), `MHEARD` (`MH`), `INFO` (`I`), `HELP` (`H`) und `BYE` (`B`); Kurzformen werden akzeptiert. Der Austausch der Routen mit anderen Nodes folgt FlexNet. Die Befehlstexte sind FluxNets eigene und nicht identisch mit denen eines FlexNet-Nodes. Der Node wurde noch nicht auf echtem Funk ausprobiert.
+Der Node hört auf allen Ports. Mit `CONNECT` baut er eine neue Verbindung zum Ziel auf. Er verwendet das Rufzeichen des Benutzers und einen Weg über den Node. Er sucht in festen Routen, gelernten Routen und direkt gehörten Stationen. Mit `C <Rufzeichen> via <Digipeater>` kannst Du weitere Digipeater angeben. Bei mehreren Ports trägst Du `neighbors` in den `[[port]]`-Block des Nachbarn ein.
+
+Für das Routing mit Port-SSIDs trägst Du in mindestens einem `[[port]]` eine `node_ssid` ein, zum Beispiel `node_ssid = 0` für Port 0 und `node_ssid = 1` für Port 1. Die Werte müssen im SSID-Bereich des Nodes liegen. Frames über das Node-Rufzeichen werden anhand der Routen, numerischer Portangaben, gehörter Stationen und der SSID weitergeleitet. Ein durchgehender Connect besteht aus zwei unabhängigen AX.25-Verbindungen. Auf beiden Ports muss `digipeat = true` stehen. Ohne Port-SSIDs gelten die oben beschriebenen Weiterleitungsregeln.
+
+Die Benutzer haben die Befehle `CONNECT`, `FIND`, `NODES`, `USERS`, `MHEARD`, `INFO`, `HELP` und `BYE` mit Kurzformen. Mit Port-SSIDs öffnet ein alleinstehendes `C` einen Konversationskanal. Ein laufender FlexNet-Node von 2002 hat über AXUDP eine Route von FluxNet gelernt, eine Verbindung darüber weitergeleitet und die Rücknahme der Route verarbeitet. `FIND` kann bei konfigurierten Suchpfaden zurückkehrende DM-Antworten anzeigen. Ohne Port-SSIDs werden entfernte FIND-Antworten nicht angezeigt. Einzelheiten stehen im englischen Benutzerhandbuch (Abschnitt 7). Tests des Nodes über Funk und mit weiteren Gegenstellen stehen noch aus.
 
 Ohne `[node]` hast Du eine einfache Station.
 
@@ -609,8 +613,10 @@ Die Buchstaben, die in FluxNet etwas bewirken:
 | `c` | KISS mit RMNC-Prüfsumme. `crc = "rmnc"` bewirkt dasselbe. |
 | `x` | **Senden aus**: Nichts geht in die Luft, Empfang läuft weiter. |
 | `-` | **Port aus.** |
+| `a` | Bei einem Node mit Port-SSIDs automatisch Nachbar-Nodes ankündigen und erkennen. Dabei können Frames gesendet und Verbindungen aufgebaut werden. |
+| `y` | Bei einem Node mit Port-SSIDs direkte Eingangsframes auf einem Port ohne eigene Port-SSID zulassen. |
 
-Andere Buchstaben (`p`, `a`, `y`, `t`, `r`, `z`) werden gespeichert und angezeigt, bewirken aber nichts; FluxNet warnt davor. Unbekannte Buchstaben werden mit einer Warnung ignoriert. DAMA ist nur über die Internet-Strecke (AXUDP) geprüft, nicht auf einem Funkkanal (siehe [Abschnitt 10](#10-bekannte-einschränkungen-dieses-release-candidates)).
+Andere Buchstaben (`p`, `t`, `r`, `z`) werden gespeichert und angezeigt, bewirken aber nichts; FluxNet warnt davor. Unbekannte Buchstaben werden mit einer Warnung ignoriert. DAMA ist nur über die Internet-Strecke (AXUDP) geprüft, nicht auf einem Funkkanal (siehe [Abschnitt 10](#10-bekannte-einschränkungen-dieses-release-candidates)).
 
 ---
 
@@ -671,16 +677,16 @@ Andere Buchstaben (`p`, `a`, `y`, `t`, `r`, `z`) werden gespeichert und angezeig
 
 ## 10. Bekannte Einschränkungen dieses Release Candidates
 
-Dies ist der **erste Release Candidate**. Bitte melde uns, was funktioniert und was nicht.
+Dies ist ein Release Candidate. Bitte melde uns, was funktioniert und was nicht.
 
-- **Noch keine Tests mit echter Funk-Hardware.** FluxNet wurde gegen Software-Gegenstellen getestet (Soft-Modems, AXUDP-Links, andere FluxNet-Stationen). KISS, 6PACK und das AS296 an echten TNCs und Modems stehen noch aus. Auch der Node wurde noch nicht auf echtem Funk benutzt.
+- **Begrenzte Tests mit Funk-Hardware.** Ein Praxisbericht bestätigt Empfang, Senden und Digipeating mit dem AS296 bei 9600 bit/s. Serielle KISS- und 6PACK-TNCs sind noch nicht bestätigt. Der Node wurde mit FlexNet über lokales AXUDP geprüft. Tests über Funk stehen noch aus.
 - **DAMA ist nur über die Internet-Strecke (AXUDP) geprüft**, noch nicht auf einem Funkkanal.
 - **Die Programme sind nicht signiert.** Windows SmartScreen zeigt "Unbekannter Herausgeber", und der macOS-Gatekeeper blockiert den Download, bis Du das Quarantäne-Kennzeichen entfernst (siehe Abschnitte 3.1 und 3.4).
 - **Ältere Linux-Distributionen** starten die Pakete womöglich nicht (gebaut auf Ubuntu 24.04).
 - **Kein Paket für Intel-Macs**, und noch kein `.deb`- oder `.pkg`-Paket.
 - **AXIP (rohes IP) gibt es nur unter Linux und macOS**, nicht unter Windows.
 - **IPv6 wird nicht** über AX.25 übertragen.
-- Die Befehlstexte des Nodes sind FluxNets eigene, nicht identisch mit denen eines FlexNet-Nodes.
+- Mit Port-SSIDs stimmen gemessene CONNECT-, FIND- und ausgewählte CONVERS-Ausgaben überein. Begrüßung und weitere Befehle unterscheiden sich. Komprimierte Routing-Verbindungen, exakte Wiederholzeiten und administrative Befehle sind noch unvollständig.
 
 Mehr Einzelheiten stehen in `docs/user-manual.md` (das ausführliche Handbuch, auf Englisch) und `docs/compatibility.md` (was mit FlexNet kompatibel ist und auf welcher Stufe).
 

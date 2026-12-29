@@ -15,8 +15,9 @@ port = 8001
 # ---- Many ports (work several frequencies at once) -------------------------
 # Instead of a single [transport], list a [[port]] per frequency/link. Each port
 # is an independent L2 channel with its own transport, optional digipeater, and
-# inter-node neighbours. With a [node] section the node **routes between ports**
-# (a connect heard on one port is relayed out whichever port reaches the target).
+# inter-node neighbours. A logged-in node user's CONNECT can select another port.
+# Optional node_ssid values in the served node SSID range enable port-SSID routing,
+# joined through connections, connected-neighbour negotiation and conversations.
 # There is no fixed port limit (FlexNet capped at 15).
 #
 #   [[port]]                     # port 0 — 2 m
@@ -24,12 +25,14 @@ port = 8001
 #   host = "127.0.0.1"
 #   port = 8001
 #   digipeat  = true
+#   # node_ssid = 0              # assign when enabling the port-SSID node profile
 #   neighbors = ["DB0REL-1"]     # inter-node link reachable on THIS port
 #
 #   [[port]]                     # port 1 — 70 cm soundmodem
 #   type   = "serial"
 #   serial = "/dev/ttyUSB0"
 #   digipeat = true
+#   # node_ssid = 1
 #
 #   [[port]]                     # port 2 — internet link
 #   type  = "axudp"
@@ -37,6 +40,8 @@ port = 8001
 #                                #   below 1024 needs privileges on Linux/macOS)
 #   peers = ["44.0.0.1:10093"]   # "host:port" of each partner
 #   neighbors = ["DB0FBB-1"]
+#   # node_ssid = 2
+#   # port_mode = "a"            # optional automatic discovery; can initiate connections
 #   # peer_refresh = 300         # s; partner names (dynamic DNS) are looked up again
 #
 # Cross-port repeating requires digipeat = true on both ports, even via the node
@@ -56,6 +61,10 @@ n2 = 4
 # [node]                         # uncomment to run the node/router personality.
 # call = "DB0XYZ"                # It listens on EVERY port and routes between them.
 # neighbors = ["DB0REL-1"]       # (single-port form; with [[port]] put neighbours per-port)
+# ssid_lo = 0
+# ssid_hi = 15
+# idle_minutes = 0               # optional user inactivity disconnect, zero disables
+# search_paths = [["DB0XYZ-2"]]  # FIND path example for the port-SSID profile
 
 # [flexapi]                      # Windows only: run unmodified FlexNet apps (Paxon, FLEXCTL, …)
 # executable = "C:\\Program Files\\FluxNet\\flux_flexapi.exe"

@@ -27,7 +27,7 @@ This guide takes you from the download to a working station. You do not need to 
 
 ## 1. What FluxNet is and what you need
 
-**FluxNet** is a 64-bit packet-radio station, router and node for Windows, Linux and macOS. It speaks AX.25, the standard packet-radio protocol, and it is compatible on the air with FlexNet. Legacy FlexNet Windows programs (for example Paxon) can run on it. Terminal programs written for a TNC (for example TNT) can attach to it as if it were a TNC.
+**FluxNet** is a 64-bit packet-radio station, router and node for Windows, Linux and macOS. It speaks AX.25, the standard packet-radio protocol, and implements FlexNet protocols. Selected forwarding, command and neighbour exchanges have been verified against a live FlexNet node over AXUDP. Legacy FlexNet Windows programs (for example Paxon) can run on it. Terminal programs written for a TNC (for example TNT) can attach to it as if it were a TNC.
 
 A few terms you will meet:
 
@@ -316,7 +316,7 @@ txd1200 = 25
 | 4 | send 4800 / receive 4800 (CPU 1.0b and later) |
 | 5, 6 | POCSAG paging receive only (normal / inverted), no sending |
 
-FluxNet needs no driver for the modem on Windows, and no driver swap. Linux and macOS: see [section 4.5](#45-aatis-as296-usb-modem). Not tried with a real AS296 yet; the AS607 variant (`pid = 0x0607`) is also untested.
+FluxNet needs no driver for the modem on Windows, and no driver swap. Linux and macOS: see [section 4.5](#45-aatis-as296-usb-modem). A field report confirms receive, transmit and digipeating with an AS296 at 9600 bit/s. The AS607 variant (`pid = 0x0607`) remains untested.
 
 ### 4.3 Several ports
 
@@ -491,9 +491,10 @@ digipeat = true
 With several ports, write `digipeat = true` inside the `[[port]]` blocks that should repeat.
 
 A frame can cross ports only when **both have `digipeat = true`**, including connects via
-the node call. The next station must be directly reachable on the other port (heard there
+the node call. Without node port SSIDs, the next station must be directly reachable on the other port (heard there
 or a static route without `via`) and must not have been heard directly on the receiving port.
-Otherwise an enabled digipeater repeats on the receiving port only.
+Otherwise an enabled digipeater repeats on the receiving port only. With node port SSIDs,
+see the node routing rules below.
 
 Enabling both AXUDP and radio ports can put AXUDP traffic on air. Even with digipeating
 off, a logged-in node user can open an onward connection with `CONNECT`.
@@ -508,7 +509,11 @@ ssid_hi  = 15                # ... to ssid_hi (default 0 to 15)
 neighbors = ["DB0REL-1"]     # neighbouring nodes to exchange routes with
 ```
 
-The node listens on every port and passes a connect on through whichever port reaches the target. The target sees the **user's** callsign, with your node as a digipeater (`USER via DB0XYZ*`). The node finds the target in your static routes, then in the routes learned from neighbours, then among the stations it has heard directly. Use `C <call> via <digipeater>` to go through a digipeater. With several ports, give `neighbors` inside the `[[port]]` block of the port on which that neighbour can be reached. Users get the commands `CONNECT` (`C`), `FIND` (`F`), `NODES` (`N`), `USERS` (`U`), `MHEARD` (`MH`), `INFO` (`I`), `HELP` (`H`) and `BYE` (`B`); short forms are accepted. The exchange of routes with other nodes follows FlexNet. The command texts are FluxNet's own and not identical to those of a FlexNet node. The node has not been tried on real radio yet.
+The node listens on every port. `CONNECT` opens a new link towards the target using the user's callsign and a path via the node. It looks up static routes, learned routes and directly heard stations. Use `C <call> via <digipeater>` to specify further digipeaters. With several ports, put `neighbors` in the `[[port]]` block for that neighbour.
+
+For the port-SSID routing profile assign `node_ssid` to at least one `[[port]]`, for example `node_ssid = 0` on port 0 and `node_ssid = 1` on port 1. Each value must be within the node's served SSID range. Frames via the node call follow its routing, numeric hop, heard-station and SSID rules. A through connect joins two independent AX.25 links. Both ports still require `digipeat = true` to forward frames via the node call. Without assigned port SSIDs the established forwarding rules above apply.
+
+Users get `CONNECT`, `FIND`, `NODES`, `USERS`, `MHEARD`, `INFO`, `HELP` and `BYE` with short forms. With port SSIDs bare `C` enters a conversation channel. The port-SSID profile negotiates uncompressed neighbour routing links; an original 2002 node has accepted an advertised route, carried a connection through FluxNet and processed its withdrawal over AXUDP. FIND can deliver returning DM results with configured search paths. Without port SSIDs remote FIND results cannot be reported. For full configuration see the user manual §7. The node still needs radio-channel and wider interoperability tests.
 
 Leave out `[node]` for a plain station.
 
@@ -607,8 +612,10 @@ The letters that do something in FluxNet:
 | `c` | KISS with the RMNC checksum. `crc = "rmnc"` does the same. |
 | `x` | **TX off**: nothing goes on the air, receiving continues. |
 | `-` | **Port off.** |
+| `a` | On a node with port SSIDs, announce and discover routing neighbours. This can automatically transmit frames and open connections. |
+| `y` | On a node with port SSIDs, permit direct input on a port with no assigned node SSID. |
 
-Other letters (`p`, `a`, `y`, `t`, `r`, `z`) are stored and shown but do nothing, and FluxNet warns about them. Unknown letters are ignored with a warning. DAMA has been verified over the internet (AXUDP) link only, not on a radio channel (see [section 10](#10-known-limitations-of-this-release-candidate)).
+Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and FluxNet warns about them. Unknown letters are ignored with a warning. DAMA has been verified over the internet (AXUDP) link only, not on a radio channel (see [section 10](#10-known-limitations-of-this-release-candidate)).
 
 ---
 
@@ -669,16 +676,16 @@ Other letters (`p`, `a`, `y`, `t`, `r`, `z`) are stored and shown but do nothing
 
 ## 10. Known limitations of this release candidate
 
-This is the **first release candidate**. Please tell us what works and what does not.
+This is a release candidate. Please tell us what works and what does not.
 
-- **No tests with real radio hardware yet.** FluxNet has been tested against software counterparts (soft modems, AXUDP links, other FluxNet stations). KISS, 6PACK and the AS296 on real TNCs and modems are still to be tried. The node has not been used on real radio either.
+- **Limited radio hardware verification.** A field report confirms AS296 receive, transmit and digipeating at 9600 bit/s. Serial KISS and 6PACK TNC interoperability remain unconfirmed. The node has been checked against FlexNet over local AXUDP but still needs radio-channel tests.
 - **DAMA is verified over the internet (AXUDP) link only**, not yet on a radio channel.
 - **The binaries are not signed.** Windows SmartScreen shows "unknown publisher" and macOS Gatekeeper blocks the download until you clear the quarantine flag (see sections 3.1 and 3.4).
 - **Older Linux distributions** may not run the bundles (built on Ubuntu 24.04).
 - **No bundle for Intel Macs**, and no `.deb` or `.pkg` package yet.
 - **AXIP (raw IP) works on Linux and macOS only**, not on Windows.
 - **IPv6 is not carried** over AX.25.
-- The node's command texts are FluxNet's own, not identical to a FlexNet node's.
+- The port-SSID profile matches measured CONNECT, FIND and selected CONVERS outputs; the identification banner and other commands differ. Compressed routing links, exact retry timing and administrative commands remain incomplete.
 
 For more detail see `docs/user-manual.md` (the full manual) and `docs/compatibility.md` (what is compatible with FlexNet and at what level).
 
