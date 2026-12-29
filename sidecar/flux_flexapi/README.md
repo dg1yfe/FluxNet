@@ -173,7 +173,7 @@ bridge, not per-call RPC:
 - `BridgedCore` (`src/bridge.rs`) keeps a **local mirror** of readable state. Every
   client read/poll (`l2_get_i`, `ch_state`, `l2_get_monitor`, …) is answered from
   the mirror at memory speed — **no pipe traffic**. Only *actions* (connect, send,
-  disconnect, monitor on/off) go out on stdout, and QSO numbers are sidecar-assigned
+  disconnect, monitor on/off, frames consumed) go out on stdout, and QSO numbers are sidecar-assigned
   so nothing blocks on a reply.
 - The core **pushes** deltas (`RX`, `LINK_STATE`, `CH_STATE`, `MONITOR`) in on
   stdin; a reader thread folds them into the mirror.
@@ -250,7 +250,9 @@ against the original FlexNet/32, 2000 kernel). Nothing goes on air per call:
 > output), flextalk (`l2_ialloc` + `l2_send_char`, _inferred_).
 
 `l2_get_i` returns the oldest received I-frame until `l2_bef(qso, 0x0f)` (or
-`0x11`) consumes it.
+`0x11`) consumes it. Each consumed frame is reported to the core (`RX_DONE`
+`{u16 qso}`); the core sends RNR on a link with 200 unread frames and is ready
+again at 100.
 
 ## When a client goes away (QSO lifetime)
 

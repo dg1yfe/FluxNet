@@ -1293,6 +1293,11 @@ AXUDP port's ident `AXIP UDP` and driver version `0.3` (`0.1` legacy), channel 1
 identical_strings = true
 ```
 
+**A program that stops reading.** With 200 received frames a program has not read on one
+connection, FluxNet tells that station to wait (RNR) and takes no more data from it until only
+100 are left. The station sends the rest then. A program that never reads again keeps the
+connection waiting until it ends the connection or the shim releases it.
+
 Installer details, including the VirtualStore and `Home` handling: [`dist/README.md`](../dist/README.md)
 ("Upgrading: the FlexNet-API shim and the service").
 
@@ -1339,6 +1344,9 @@ mycall   = "N0CALL-2"         # the own call (default: the station's mycall)
   program in DOSBox through a serial port set to `nullmodem` connecting to the TCP port. Neither
   setup has been tested; the bridge must pass the bytes unchanged (DOSBox's nullmodem needs its
   transparent option for that).
+
+If the program stops fetching a channel's data (`G`), FluxNet tells that station to wait (RNR)
+once 24 frames are waiting, and to go on when 8 are left. Nothing is lost.
 
 What FluxNet does not do: most of a TF TNC's own parameters (`T`, `P`, `W`, `@T2` …) are stored
 and reported back but change nothing. `F` (FRACK, 10 ms units; default 500 = 5 s) and `N`

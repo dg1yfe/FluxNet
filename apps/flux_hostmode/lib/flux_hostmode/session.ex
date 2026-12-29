@@ -10,13 +10,17 @@ defmodule FluxHostmode.Session do
   this session only: its links are disconnected, its settings restored, and it
   returns to terminal mode.
 
+  Received data waits until the client fetches it with `G`. A channel with too
+  much waiting (`FluxCore.L2.BusyLimits`, `:hostmode`) makes its link busy
+  (RNR) until the client has caught up.
+
   Options: `:out` (a 1-arity fun that writes bytes to the client), `:port_id`,
   `:mod` + `:channel` (the port's transport), `:mycall` (the default own
   call), `:channels` (n, default 10), `:link_opts`, `:version`.
   """
   use GenServer
   alias FluxCore.AX25.{Address, Frame}
-  alias FluxCore.L2.Link
+  alias FluxCore.L2.{BusyLimits, Link}
   alias FluxHostmode.{Monitor, Protocol}
 
   @esc 0x1B
@@ -97,7 +101,9 @@ defmodule FluxHostmode.Session do
       q: :queue.new(),
       backlog: 0,
       closing: false,
-      incoming: false
+      incoming: false,
+      # the link has been told we are busy
+      busy: false
     }
 
   defp now, do: System.monotonic_time(:millisecond)
@@ -390,7 +396,7 @@ defmodule FluxHostmode.Session do
 
       i ->
         {item, rest} = List.pop_at(items, i)
-        s = put_in(s.chans[ch].q, :queue.from_list(rest))
+        s = flow(put_in(s.chans[ch].q, :queue.from_list(rest)), ch)
 
         case item do
           {:status, text} -> {s, Protocol.text(ch, 3, text)}
@@ -776,7 +782,31 @@ defmodule FluxHostmode.Session do
     chunks = for <<chunk::binary-size(256) <- info>>, do: chunk
     rest = binary_part(info, length(chunks) * 256, byte_size(info) - length(chunks) * 256)
     chunks = if rest == "", do: chunks, else: chunks ++ [rest]
-    Enum.reduce(chunks, s, fn d, s -> update_in(s.chans[ch].q, &:queue.in({:data, d}, &1)) end)
+
+    s =
+      Enum.reduce(chunks, s, fn d, s -> update_in(s.chans[ch].q, &:queue.in({:data, d}, &1)) end)
+
+    flow(s, ch)
+  end
+
+  # Tell the channel's link to stop or go on, by the data the client has not fetched.
+  defp flow(s, ch) do
+    case s.chans[ch] do
+      %{link: nil} ->
+        s
+
+      %{link: link, busy: busy?, q: q} ->
+        waiting = Enum.count(:queue.to_list(q), &match?({:data, _}, &1))
+
+        case BusyLimits.busy?(busy?, waiting, :hostmode) do
+          ^busy? ->
+            s
+
+          now ->
+            Link.set_busy(link, now)
+            put_in(s.chans[ch].busy, now)
+        end
+    end
   end
 
   defp status(s, ch, text) do

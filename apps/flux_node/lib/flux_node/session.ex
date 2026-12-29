@@ -29,15 +29,11 @@ defmodule FluxNode.Session do
 
   # lines in a row that are no command before the session is ended
   @max_invalid 10
-  # I-frames waiting for one side of an onward connection at which the other is
-  # stopped, and resumed
-  @high_water 24
-  @low_water 8
   # I-frames waiting for a conversation listener at which it is removed
   @convers_limit 64
   alias FluxChannel.{Claims, Drain, Rejoin}
   alias FluxCore.AX25.Address
-  alias FluxCore.L2.Link
+  alias FluxCore.L2.{BusyLimits, Link}
   alias FluxCore.L3.Router
   alias FluxCore.{NodePath, Reach}
   alias FluxNode.{Commands, Convers, MHeard, Search}
@@ -476,17 +472,14 @@ defmodule FluxNode.Session do
   defp throttle(s, source, backlog) do
     busy? = MapSet.member?(s.busy, source)
 
-    cond do
-      backlog >= @high_water and not busy? ->
-        Link.set_busy(source, true)
-        %{s | busy: MapSet.put(s.busy, source)}
-
-      backlog <= @low_water and busy? ->
-        Link.set_busy(source, false)
-        %{s | busy: MapSet.delete(s.busy, source)}
-
-      true ->
+    case BusyLimits.busy?(busy?, backlog, :node) do
+      ^busy? ->
         s
+
+      now ->
+        Link.set_busy(source, now)
+        update = if now, do: &MapSet.put/2, else: &MapSet.delete/2
+        %{s | busy: update.(s.busy, source)}
     end
   end
 

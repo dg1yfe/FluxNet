@@ -45,11 +45,18 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   `REFUSE`) sends DM (F = the SABM's P) and reports the QSO disconnected (1).
   Connects nobody accepts are dropped when more than 64 are pending (oldest
   first).
+
+  ## An application that stops reading
+  Received I-frames wait in the sidecar until the application reads them
+  (`RX_DONE` says it has). With as many waiting as `FluxCore.L2.BusyLimits`
+  says for `:flexnet_app`, the QSO's link goes busy (RNR), and ready again when
+  enough have been read. A link without a reader therefore stays busy until the
+  QSO is released.
   """
   @behaviour FluxChannel.FlexApi.Backend
 
   alias FluxCore.AX25.{Address, Frame}
-  alias FluxCore.L2.Link
+  alias FluxCore.L2.{BusyLimits, Link}
   alias FluxCore.L3.Router
   require Logger
 
@@ -82,6 +89,10 @@ defmodule FluxChannel.FlexApi.LinkBackend do
        node: Keyword.get(opts, :node),
        # l2_set_link partners: qso => qso whose link gets what this one receives
        splice: %{},
+       # received I-frames the app has not read, per QSO (as the sidecar's queue,
+       # which stays with a QSO number across connects), and the links now busy
+       unread: %{},
+       busy: MapSet.new(),
        # l2_set_pid per QSO, for sends that name no PID (l2_puts, send_char)
        qso_pid: %{},
        links: %{},
@@ -344,7 +355,17 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   # whether the original first assembles lines is _TODO: verify_.
   def handle_action({:set_link, a, b}, state) do
     splice = state.splice |> set_partner(a, b) |> set_partner(b, a)
-    {[], %{state | splice: splice}}
+    {[], %{state | splice: splice} |> flow(a) |> flow(b)}
+  end
+
+  def handle_action({:rx_done, qso}, state) do
+    unread =
+      case state.unread do
+        %{^qso => n} when n > 1 -> %{state.unread | qso => n - 1}
+        _ -> Map.delete(state.unread, qso)
+      end
+
+    {[], flow(%{state | unread: unread}, qso)}
   end
 
   # l2_bef 4/5/6 on a pending incoming connect: forget it, no frame.
@@ -381,7 +402,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
       qso ->
         case state.qsos[state.splice[qso]] do
           nil ->
-            {[{:rx, qso, pid, info}], state}
+            {[{:rx, qso, pid, info}], waiting(state, qso, info)}
 
           plink ->
             Link.send_data(plink, info, pid)
@@ -390,7 +411,38 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     end
   end
 
-  defp teardown(state, qso, link, :release, _ls), do: drop_link(state, qso, link)
+  # one more for the app to read (the sidecar keeps no empty frame)
+  defp waiting(state, _qso, <<>>), do: state
+
+  defp waiting(state, qso, _info),
+    do: flow(%{state | unread: Map.update(state.unread, qso, 1, &(&1 + 1))}, qso)
+
+  # Tell the QSO's link to stop or go on, by what the app has not read. A spliced
+  # QSO's data does not wait for the app.
+  defp flow(state, qso) do
+    case state.qsos do
+      %{^qso => link} ->
+        busy? = MapSet.member?(state.busy, link)
+        n = if state.qsos[state.splice[qso]], do: 0, else: Map.get(state.unread, qso, 0)
+
+        case BusyLimits.busy?(busy?, n, :flexnet_app) do
+          ^busy? ->
+            state
+
+          now ->
+            Link.set_busy(link, now)
+            update = if now, do: &MapSet.put/2, else: &MapSet.delete/2
+            %{state | busy: update.(state.busy, link)}
+        end
+
+      _ ->
+        state
+    end
+  end
+
+  # released: the QSO number is not used again
+  defp teardown(state, qso, link, :release, _ls),
+    do: drop_link(%{state | unread: Map.delete(state.unread, qso)}, qso, link)
 
   defp teardown(state, qso, link, :abort, :awaiting_connection),
     do: abort_and_drop(state, qso, link)
@@ -430,6 +482,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
            | qsos: Map.delete(state.qsos, qso),
              links: Map.delete(state.links, link),
              link_keys: Map.delete(state.link_keys, qso),
+             busy: MapSet.delete(state.busy, link),
              qso_pid: Map.delete(state.qso_pid, qso),
              splice: Map.delete(state.splice, qso)
          }}

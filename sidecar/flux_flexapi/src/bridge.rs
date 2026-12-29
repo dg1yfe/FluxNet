@@ -57,6 +57,9 @@ pub mod action {
     pub const TX_RAW: u8 = 0x1C;
     /// `{u8 chan; u16 mode LE}` (set_chmode): the channel's new port mode word.
     pub const SET_CHMODE: u8 = 0x1D;
+    /// `{u16 qso}`: the client has consumed one received I-frame completely;
+    /// the core holds the link back (RNR) while too many wait.
+    pub const RX_DONE: u8 = 0x1E;
 }
 
 /// DISCONNECT `kind` byte: which `l2_bef` teardown the app asked for.
@@ -163,9 +166,10 @@ pub struct State {
     /// Per QSO: (retries, SRTT in 100 ms ticks) from the core (LINK_STATS).
     link_stats: HashMap<u16, (u8, u16)>,
     next_qso: u16,
-    /// Received I-frames per QSO, one `(PID, info)` per frame (`l2_get_i` hands
-    /// out one frame per call).
-    rx: HashMap<u16, VecDeque<(u8, Vec<u8>)>>,
+    /// Received I-frames per QSO, one `(PID, info, last)` per record
+    /// (`l2_get_i` hands out one record per call). `last` is false for all but
+    /// the final record of a frame that was split.
+    rx: HashMap<u16, VecDeque<(u8, Vec<u8>, bool)>>,
     link_state: HashMap<u16, u8>,
     ch_state: HashMap<u8, u8>,
     /// The core has sent its initial port states and idents (READY push).
@@ -408,8 +412,9 @@ impl State {
     /// (_inferred_ choice; the original would have dropped the frame).
     fn push_rx(&mut self, qso: u16, pid: u8, data: &[u8]) {
         let q = self.rx.entry(qso).or_default();
-        for chunk in data.chunks(MAX_RX_PAYLOAD) {
-            q.push_back((pid, chunk.to_vec()));
+        let mut chunks = data.chunks(MAX_RX_PAYLOAD).peekable();
+        while let Some(chunk) = chunks.next() {
+            q.push_back((pid, chunk.to_vec(), chunks.peek().is_none()));
         }
     }
     /// The oldest received I-frame of `qso`, left queued: `l2_get_i` hands
@@ -417,18 +422,19 @@ impl State {
     /// (measured against the original FlexNet/32, 2000 kernel: 4841 identical
     /// replies).
     fn peek_rx(&self, qso: u16) -> Option<(u8, Vec<u8>)> {
-        self.rx.get(&qso).and_then(VecDeque::front).cloned()
+        let (pid, info, _) = self.rx.get(&qso)?.front()?;
+        Some((*pid, info.clone()))
     }
     /// `l2_bef(0x0f)` / `(0x11)`: consume the oldest received I-frame. For a QSO
     /// set up with mode 0, 0x0f instead frees a raw-frame buffer FluxNet does
     /// not keep (as the 2002 kernel does), so only 0x11 consumes there.
-    fn consume_rx(&mut self, qso: u16, func: u8) {
+    /// True when that ended a received I-frame (the core is told, `RX_DONE`).
+    fn consume_rx(&mut self, qso: u16, func: u8) -> bool {
         if func == 0x0f && self.qso_mode.get(&qso) == Some(&0) {
-            return;
+            return false;
         }
-        if let Some(q) = self.rx.get_mut(&qso) {
-            q.pop_front();
-        }
+        let taken = self.rx.get_mut(&qso).and_then(VecDeque::pop_front);
+        taken.is_some_and(|(_, _, last)| last)
     }
 
     // ---- the TX buffer model (l2_ialloc / send_char / puts / bef 7 / send_frame)
@@ -1485,7 +1491,9 @@ impl CoreClient for BridgedCore {
             return;
         }
         if func == 0x0f || func == 0x11 {
-            self.lock().consume_rx(val, func);
+            if self.lock().consume_rx(val, func) {
+                self.emit(action::RX_DONE, &val.to_le_bytes());
+            }
             return;
         }
         if func == 7 {
@@ -1679,7 +1687,7 @@ impl CoreClient for BridgedCore {
                 }
                 6 => rx
                     .and_then(|q| q.front())
-                    .map_or(0, |(_, d)| d.len() as u16),
+                    .map_or(0, |(_, d, _)| d.len() as u16),
                 9 => rx.map_or(0, |q| q.len() as u16),
                 _ => 0,
             };
@@ -2400,6 +2408,35 @@ mod tests {
     }
 
     #[test]
+    fn a_consumed_frame_is_reported_once_however_it_was_split() {
+        let (mut core, actions, state) = setup();
+        let q = core.init_qso(&build_descriptor(b"N0PAX", b"N0NOD"), 1);
+        let done = |a: &VecActions| {
+            let all = a.0.lock().unwrap();
+            all.iter().filter(|a| a[0] == action::RX_DONE).count()
+        };
+        core.bef(0x11, q);
+        assert_eq!(done(&actions), 0, "nothing to consume");
+        // one short frame, one of 700 bytes (three records)
+        state.lock().unwrap().push_rx(q, 0xF0, b"a");
+        state.lock().unwrap().push_rx(q, 0xF0, &[b'b'; 700]);
+        assert!(core.get_i(q).is_some());
+        assert_eq!(done(&actions), 0, "reading is not consuming");
+        core.bef(0x0f, q);
+        assert_eq!(done(&actions), 1);
+        core.bef(0x11, q);
+        core.bef(0x11, q);
+        assert_eq!(done(&actions), 1, "the second frame is not finished");
+        core.bef(0x11, q);
+        assert_eq!(done(&actions), 2);
+        assert_eq!(
+            actions.0.lock().unwrap().last().unwrap(),
+            &vec![action::RX_DONE, q as u8, 0]
+        );
+        assert!(core.get_i(q).is_none());
+    }
+
+    #[test]
     fn an_unpolled_qso_is_released_after_180_s_without_a_frame() {
         let (mut core, actions, _) = setup();
         let d = build_descriptor(b"N0PAX", b"N0NOD");
@@ -2961,12 +2998,16 @@ mod tests {
             Some((0xF0, b"hi".to_vec())),
             "peeked, not dequeued"
         );
-        core.bef(0x0f, 5); // the app consumes it
-        assert_eq!(core.get_i(5), None);
         assert_eq!(core.ch_state(0), 3);
         assert_eq!(core.ch_active(0), 1);
         // none of those reads emitted an action across the pipe
         assert!(actions.0.lock().unwrap().is_empty());
+        core.bef(0x0f, 5); // the app consumes it: the core is told
+        assert_eq!(core.get_i(5), None);
+        assert_eq!(
+            *actions.0.lock().unwrap(),
+            vec![vec![action::RX_DONE, 5, 0]]
+        );
     }
 
     #[derive(Default)]

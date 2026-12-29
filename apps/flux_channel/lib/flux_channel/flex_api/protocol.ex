@@ -30,6 +30,8 @@ defmodule FluxChannel.FlexApi.Protocol do
   @a_tx_raw 0x1C
   # SET_CHMODE = {u8 chan; u16 mode LE} (set_chmode): the port mode word
   @a_set_chmode 0x1D
+  # RX_DONE = {u16 qso}: the app has read one received I-frame completely
+  @a_rx_done 0x1E
 
   # Push tags (core → sidecar).
   @p_rx 0x80
@@ -65,6 +67,7 @@ defmodule FluxChannel.FlexApi.Protocol do
           | {:drop, qso :: non_neg_integer(), ref :: non_neg_integer()}
           | {:set_link, a :: non_neg_integer(), b :: non_neg_integer()}
           | {:tx_raw, port :: byte(), ax25 :: binary()}
+          | {:rx_done, qso :: non_neg_integer()}
           | {:unknown, tag :: byte(), body :: binary()}
 
   @typedoc "A push the core sends toward the sidecar's mirror."
@@ -155,6 +158,8 @@ defmodule FluxChannel.FlexApi.Protocol do
   # SET_LINK = {u16 a; u16 b} (l2_set_link): cross-connect QSOs a and b.
   def decode_action(<<@a_set_link, a::little-16, b::little-16, _::binary>>),
     do: {:set_link, a, b}
+
+  def decode_action(<<@a_rx_done, qso::little-16, _::binary>>), do: {:rx_done, qso}
 
   def decode_action(<<tag, body::binary>>), do: {:unknown, tag, body}
 

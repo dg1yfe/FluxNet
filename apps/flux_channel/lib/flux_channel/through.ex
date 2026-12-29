@@ -14,12 +14,9 @@ defmodule FluxChannel.Through do
   use GenServer, restart: :temporary
   alias FluxChannel.{Claims, Drain, PortMode}
   alias FluxCore.AX25.{Address, Frame}
-  alias FluxCore.L2.Link
+  alias FluxCore.L2.{BusyLimits, Link}
 
   @supervisor FluxChannel.Through.Supervisor
-  # I-frames waiting for one side at which the other is stopped, and resumed
-  @high_water 24
-  @low_water 8
 
   @doc "Start a joined connect, with its outgoing port and path already selected."
   def start(rx_port, tx_port, %Frame{type: :sabm} = incoming, %Frame{} = rewritten) do
@@ -267,17 +264,14 @@ defmodule FluxChannel.Through do
   defp throttle(s, source, backlog) do
     busy? = MapSet.member?(s.busy, source)
 
-    cond do
-      backlog >= @high_water and not busy? ->
-        Link.set_busy(source, true)
-        %{s | busy: MapSet.put(s.busy, source)}
-
-      backlog <= @low_water and busy? ->
-        Link.set_busy(source, false)
-        %{s | busy: MapSet.delete(s.busy, source)}
-
-      true ->
+    case BusyLimits.busy?(busy?, backlog, :node) do
+      ^busy? ->
         s
+
+      now ->
+        Link.set_busy(source, now)
+        update = if now, do: &MapSet.put/2, else: &MapSet.delete/2
+        %{s | busy: update.(s.busy, source)}
     end
   end
 

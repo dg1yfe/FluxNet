@@ -712,6 +712,11 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
    This differs from FlexNet on purpose (maintainer's decision): FlexNet still
    stores and acknowledges some I-frames that arrive after its RNR; FluxNet
    takes none, and N(R) stays at the first frame not taken.
+   The same applies to programs that stop reading, per link: a FlexNet
+   application at 200 unread frames, ready again at 100 (FlexNet's numbers);
+   a host-mode channel at 24 frames not fetched, ready again at 8. When ready
+   again FlexNet sends an RR command with P. FluxNet does the same if nothing
+   was discarded, else REJ, so that the frames come back at once.
 5. A conversation listener with 64 frames waiting leaves the channel and is
    told.
 6. A UI frame through the node: drop a copy from another port or station than
