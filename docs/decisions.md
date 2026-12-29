@@ -687,3 +687,42 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
   is now also read under `[transport]`. KISS ports have no TX delay of their own
   and keep slot 0; this decision does not change them. Not verified on radio.
 
+## FD-30 — Node links under faults and load
+
+- **Context:** A review of the port-SSID node found links that never came back,
+  acknowledged data that was lost, and frames or link setups that repeated
+  without end. These rules are FluxNet's own unless a measurement is named.
+- **Decision, as acceptance cases.** N0NODE has ports 0 and 1; N0PEER is a
+  neighbour.
+
+1. After a failed routing link N0NODE waits 1800 ticks before it calls, and
+   answers N0PEER's SABM with UA at any time. A live 2002 node accepted the
+   SABM of a restarted FluxNet neighbour; what it does in every other state is
+   not known.
+2. N0PEER sends a route list without a greeting (a node without `node_ssid`):
+   keep the link, send nothing, say once in the log what to change.
+3. One side of a joined or onward connection disconnects: deliver what has been
+   acknowledged to it, then DISC the other side. Give up after 60 s without an
+   acknowledgement. A caller's DISC during setup gets DM; a target that accepts
+   afterwards gets DISC.
+4. 24 I-frames waiting for one side: send RNR to the other, RR again at 8.
+5. A conversation listener with 64 frames waiting leaves the channel and is
+   told.
+6. A UI frame through the node: drop a copy from another port or station than
+   the first within 60 s, the node's own frame handed back, and more than 30
+   equal copies in 30 s. FlexNet is not known to suppress duplicates.
+7. A discovered call that has not completed the greeting is forgotten 30 s (or
+   three announcement intervals) after its last announcement or at its first
+   ordinary text, and yields its slot to a new call when all 20 are taken.
+   Neighbours that greeted keep the three chances of FD-24.
+8. `idle_minutes`: data arriving for the user from an onward connection, or
+   still queued on a link, counts as activity.
+9. A channel process that is restarted gets its monitor subscribers and links
+   back. Joined through connections are not moved to it.
+
+- **Consequences:** the same unproto text sent over two ways through one node
+  within a minute is passed on once. A loop whose first copy a node never saw
+  from outside, with a round trip of more than a second and a source that is
+  not a FluxNet node's own call, is not stopped. A spoofed announcement still
+  keeps that call out of the shell for up to 30 s. Not verified on radio.
+

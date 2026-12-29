@@ -1213,7 +1213,19 @@ node_ssid = 2
   of the next hop. The limit is eight digipeaters.
 - A through SABM starts a separate connection to the target. The caller receives
   UA after the target accepts, DM on refusal and nothing on timeout. Each caller
-  attempt sends one SABM. Each leg then handles its own acknowledgements.
+  attempt sends one SABM. Each leg then handles its own acknowledgements. When
+  one side disconnects, what the node has already acknowledged to it is
+  delivered to the other side first; if nothing gets through for 60 s the rest
+  is given up. A caller who disconnects during setup gets DM. A side that falls
+  behind makes the other one wait (RNR).
+- A port with a `node_ssid` but without `digipeat = true` repeats and joins
+  nothing. The log warns about this, about a misspelt or misplaced `node_ssid`,
+  about an SSID in `[node] call` that `ssid_lo` replaces, and about a static
+  route through your own station.
+- UI frames cannot go round between nodes for ever: a copy of the same frame
+  (source, destination, PID, text) that returns from somewhere else within 60 s
+  is dropped, as is your node's own frame handed back, and more than 30 equal
+  copies in 30 s. A beacon repeated over the same way is passed on each time.
 - The 300 most recent direct transmitters are saved to `port_heard.json` on
   orderly shutdown. Entries for removed ports are ignored. If reassigning a
   port ID to another network, clear that file while the station is stopped.
@@ -1407,8 +1419,14 @@ participants. Public text and joins/leaves can be buffered for about two seconds
 
 Set `idle_minutes` under `[node]` to disconnect idle sessions after that many
 minute boundaries without incoming user data. Zero (the default) disables it.
-This timer also applies while choosing a conversation channel. Separate
-privileged session exemptions and delivery during congested links are pending.
+A download that is still arriving through the node counts as activity; other
+users' conversation text does not. This timer also applies while choosing a
+conversation channel. Separate privileged session exemptions are pending.
+
+A conversation listener that falls 64 frames behind is removed from the channel
+and told so. On an onward connection, a user who leaves does not lose what the
+target has not yet taken: the node delivers it, then disconnects. A side that
+takes data slowly makes the other one wait.
 
 ### 7.3 Onward connects and static routes
 
@@ -1461,6 +1479,15 @@ probes and take turns advertising route changes. A route can cover several
 SSIDs. When a neighbour withdraws a route, the next eligible peer takes over.
 These links operate independently of `digipeat`.
 
+After a failed link the node waits 3 minutes before it calls again, but it
+answers the neighbour's call at any time. Routes return at once when either
+node is restarted, and within about 4 minutes after a break in the path has
+ended.
+
+**FluxNet neighbours must use `node_ssid` together.** A node without it cannot
+exchange routes with one that has it. The link between them stays up, carries no
+routes, and both logs say what to change.
+
 **Mode `a` can put traffic on air automatically.** Set `port_mode = "a"`
 only on ports where you want to discover new neighbours. At a channel timing
 scale of zero the node announces itself to `FLXNET` after about 2.1 seconds
@@ -1470,6 +1497,12 @@ connection. The lower callsign starts the connection after a short initial guard
 to allow the newly discovered peer to prepare its link. The node reserves
 configured neighbours first and uses up to 20 slots in total for discovery.
 Leave the letter out to keep automatic discovery off.
+
+Anyone can send such an announcement with any call. Until a discovered call has
+completed the routing greeting it is forgotten 30 s after its last
+announcement (longer on slow channels) or at its first ordinary text, and it
+gives way to a new call when all slots are taken. Until then, connects with
+that call are treated as a routing link, not as a user's.
 
 ### 7.5 Legacy configuration and limits
 
