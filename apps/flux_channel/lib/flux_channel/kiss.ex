@@ -11,6 +11,19 @@ defmodule FluxChannel.KISS do
     * `:smack` — SMACK = CRC-16/ARC (command byte MSB `0x80`, lo-then-hi, RX
       residual `0`; Schiefer DL5UE / Deyke DK5SG).
 
+  ## Radio channels
+  The command byte's high nibble is the TNC's radio channel (KISS "port"), its
+  low nibble the command (`0` = data). The checksum marks sit in the same byte,
+  so they limit the channels:
+
+    * `:none` — channels 0..15, command byte `channel * 16`. Channel 12 gives
+      `0xC0`, which is `FEND` and goes over the line escaped, like any such byte.
+    * `:smack` — channels 0..7, command byte `0x80 + channel * 16`: the mark
+      takes the top bit. Channel 4 thus gives `0xC0` too.
+    * `:rmnc` — channel 0 only, command byte `0x20`. That value is also channel
+      2's data byte, and how the mark combines with another channel is not
+      established here.
+
   RX (`deframe/2`) is a pure Elixir de-escaper/splitter (a stream state machine
   lives in the channel process; this handles a whole buffer at once). When a `crc`
   mode is set it verifies and strips the CRC of matching frames and **drops**
@@ -23,17 +36,37 @@ defmodule FluxChannel.KISS do
   @tfend 0xDC
   @tfesc 0xDD
 
-  @cmd %{none: 0x00, rmnc: 0x20, smack: 0x80}
   @mode %{none: 0, rmnc: 1, smack: 2}
 
   @doc """
-  Wrap raw AX.25 bytes in a KISS data frame. `crc` is `:none` (default, plain
-  KISS), `:rmnc`, or `:smack` — it selects both the command byte and the CRC.
+  Wrap raw AX.25 bytes in a KISS data frame for radio channel `channel`. `crc` is
+  `:none` (default, plain KISS), `:rmnc`, or `:smack` — it selects both the
+  command byte and the CRC. A channel that `crc` cannot express raises.
   """
-  @spec frame(binary(), :none | :rmnc | :smack) :: binary()
-  def frame(ax25, crc \\ :none) when is_binary(ax25) do
-    FluxNative.kiss_frame(Map.fetch!(@cmd, crc), ax25, Map.fetch!(@mode, crc))
+  @spec frame(binary(), :none | :rmnc | :smack, 0..15) :: binary()
+  def frame(ax25, crc \\ :none, channel \\ 0) when is_binary(ax25) do
+    FluxNative.kiss_frame(command(crc, channel), ax25, Map.fetch!(@mode, crc))
   end
+
+  defp command(:none, ch) when ch in 0..15, do: ch <<< 4
+  defp command(:smack, ch) when ch in 0..7, do: 0x80 ||| ch <<< 4
+  defp command(:rmnc, 0), do: 0x20
+
+  @doc """
+  The radio channel of a received data frame, from its command byte and the
+  line's CRC mode; `nil` for a KISS command frame (low nibble not 0).
+  """
+  @spec data_channel(byte(), :none | :rmnc | :smack) :: 0..15 | nil
+  def data_channel(cmd, _crc) when (cmd &&& 0x0F) != 0, do: nil
+  def data_channel(0x20, :rmnc), do: 0
+  def data_channel(cmd, :smack), do: (cmd &&& 0x70) >>> 4
+  def data_channel(cmd, _crc), do: cmd >>> 4
+
+  @doc "The command byte of a frame as it came over the line, still escaped."
+  @spec command_byte(binary()) :: byte()
+  def command_byte(<<@fesc, @tfend, _::binary>>), do: @fend
+  def command_byte(<<@fesc, @tfesc, _::binary>>), do: @fesc
+  def command_byte(<<cmd, _::binary>>), do: cmd
 
   @doc """
   Split a buffer of KISS bytes into `{frames, remainder}` where each frame is

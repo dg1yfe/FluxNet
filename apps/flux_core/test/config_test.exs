@@ -184,7 +184,7 @@ defmodule FluxCore.ConfigTest do
 
         assert c.transport == :sixpack
         assert c.serial == "/dev/ttyUSB0"
-        assert c.sixpack_channel == 3
+        assert c.channel == 3
         assert c.txd == 8
       end
     end

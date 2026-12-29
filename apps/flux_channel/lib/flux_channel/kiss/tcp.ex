@@ -5,8 +5,16 @@ defmodule FluxChannel.KISS.TCP do
   KISS-framed and written to the socket; inbound bytes are deframed (with partial
   frames carried across reads) and routed to the matching link.
 
+  The process serves one radio channel: it takes the data frames whose command
+  byte names it and sends on it (`KISS`, "Radio channels"). Frames for other
+  channels are ignored and counted (`ignored/1`).
+
   ## Options (`start_link/1`)
     * `:host` — hostname/IP (string or charlist), `:port` — TCP port (required)
+    * `:channel` — the radio channel, 0..15 (default 0); `:crc` limits it
+    * `:line` — a `FluxChannel.Line` that owns the connection, when other
+      channels of this server have ports of their own; it then does the
+      reconnecting, and `:host`/`:port` only name it in logs
     * `:crc` — link CRC: `:none` (default), `:rmnc`, or `:smack`
       (plain KISS `cmd 0x00`, as a standard TNC expects)
     * `:reconnect` — keep the channel alive and retry when the endpoint is down
@@ -17,7 +25,7 @@ defmodule FluxChannel.KISS.TCP do
   @behaviour FluxChannel
   use GenServer
   require Logger
-  alias FluxChannel.KISS
+  alias FluxChannel.{KISS, Line}
   alias FluxCore.AX25.Address
 
   # ---- API ---------------------------------------------------------------------
@@ -43,6 +51,9 @@ defmodule FluxChannel.KISS.TCP do
   @doc "Whether the underlying socket is currently connected."
   def connected?(channel), do: GenServer.call(channel, :connected?)
 
+  @doc "Frames ignored as belonging to another radio channel: `%{channel => count}`."
+  def ignored(channel), do: GenServer.call(channel, :ignored)
+
   # ---- GenServer ---------------------------------------------------------------
   @impl GenServer
   def init(opts) do
@@ -56,10 +67,16 @@ defmodule FluxChannel.KISS.TCP do
       reconnect_ms: Keyword.get(opts, :reconnect_ms, 5_000),
       sock: nil,
       buf: <<>>,
-      routes: %{}
+      routes: %{},
+      channel: Keyword.get(opts, :channel, 0),
+      line: Keyword.get(opts, :line),
+      line_ref: nil,
+      # a shared line's state; with a socket of our own, `sock` says it
+      up: false,
+      ignored: %{}
     }
 
-    if state.reconnect do
+    if state.reconnect || state.line do
       # Non-fatal connect: come up even if the endpoint is down, then retry.
       {:ok, state, {:continue, :connect}}
     else
@@ -71,30 +88,46 @@ defmodule FluxChannel.KISS.TCP do
   end
 
   @impl GenServer
-  def handle_continue(:connect, state), do: {:noreply, ensure_connected(state)}
+  def handle_continue(:connect, %{line: nil} = state), do: {:noreply, ensure_connected(state)}
+  def handle_continue(:connect, state), do: {:noreply, Line.join(state)}
 
   @impl GenServer
   def handle_call({:attach, k, link}, _from, s),
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
 
-  def handle_call(:connected?, _from, s), do: {:reply, s.sock != nil, s}
+  def handle_call(:connected?, _from, %{line: nil} = s), do: {:reply, s.sock != nil, s}
+  def handle_call(:connected?, _from, s), do: {:reply, s.up, s}
+  def handle_call(:ignored, _from, s), do: {:reply, s.ignored, s}
 
   @impl GenServer
-  def handle_cast({:tx, _ax25}, %{sock: nil} = s), do: {:noreply, s}
+  def handle_cast({:tx, _ax25}, %{line: nil, sock: nil} = s), do: {:noreply, s}
 
-  def handle_cast({:tx, ax25}, s) do
+  def handle_cast({:tx, ax25}, %{line: nil} = s) do
     # Ignore send errors; a broken socket will surface as tcp_closed/tcp_error.
-    _ = :gen_tcp.send(s.sock, KISS.frame(ax25, s.crc))
+    _ = :gen_tcp.send(s.sock, KISS.frame(ax25, s.crc, s.channel))
     FluxChannel.Monitor.tx(ax25)
     {:noreply, s}
   end
 
-  @impl GenServer
-  def handle_info({:tcp, sock, data}, %{sock: sock} = s) do
-    {frames, rest} = KISS.deframe(s.buf <> data, s.crc)
-    Enum.each(frames, fn {_cmd, payload} -> dispatch(payload, s) end)
-    {:noreply, %{s | buf: rest}}
+  def handle_cast({:tx, _ax25}, %{up: false} = s), do: {:noreply, s}
+
+  def handle_cast({:tx, ax25}, s) do
+    if Line.write(s.line, KISS.frame(ax25, s.crc, s.channel)) == :ok,
+      do: FluxChannel.Monitor.tx(ax25)
+
+    {:noreply, s}
   end
+
+  @impl GenServer
+  def handle_info({:tcp, sock, data}, %{sock: sock} = s), do: {:noreply, on_bytes(s, data)}
+  def handle_info({:line, {:data, data}}, %{up: true} = s), do: {:noreply, on_bytes(s, data)}
+  def handle_info({:line, :up}, s), do: {:noreply, %{s | up: true, buf: <<>>}}
+  def handle_info({:line, :down}, s), do: {:noreply, %{s | up: false, buf: <<>>}}
+
+  def handle_info({:DOWN, ref, :process, _, _}, %{line_ref: ref} = s),
+    do: {:noreply, Line.rejoin(%{s | buf: <<>>})}
+
+  def handle_info(:reopen, %{up: false} = s), do: {:noreply, Line.join(%{s | buf: <<>>})}
 
   def handle_info({:tcp_closed, _sock}, s), do: closed(s, :normal)
   def handle_info({:tcp_error, _sock, reason}, s), do: closed(s, {:tcp_error, reason})
@@ -132,6 +165,26 @@ defmodule FluxChannel.KISS.TCP do
 
   defp closed(%{reconnect: false} = s, :normal), do: {:stop, :normal, s}
   defp closed(%{reconnect: false} = s, reason), do: {:stop, reason, s}
+
+  # ---- receive -----------------------------------------------------------------
+  defp on_bytes(s, data) do
+    {frames, rest} = KISS.deframe(s.buf <> data, s.crc)
+    Enum.reduce(frames, %{s | buf: rest}, &on_frame/2)
+  end
+
+  defp on_frame({cmd, payload}, s) do
+    case KISS.data_channel(cmd, s.crc) do
+      nil ->
+        s
+
+      ch when ch == s.channel ->
+        dispatch(payload, s)
+        s
+
+      ch ->
+        Line.count_ignored(s, "KISS #{s.host}:#{s.port}", ch, cmd)
+    end
+  end
 
   # ---- routing + monitor -------------------------------------------------------
   defp dispatch(<<>>, _s), do: :ok

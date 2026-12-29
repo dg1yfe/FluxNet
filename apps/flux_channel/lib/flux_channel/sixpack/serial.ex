@@ -6,7 +6,9 @@ defmodule FluxChannel.SixPack.Serial do
   and written to the port; inbound bytes are deframed (`SixPack.deframe/2`, partial
   packets carried across reads), checksum-verified, the TX-delay byte stripped, and
   frames for the configured channel routed to the matching link — the same
-  contract as `KISS.Serial`.
+  contract as `KISS.Serial`. Frames for other channels are ignored and counted
+  (`ignored/1`). When ports exist for several channels of one TNC, a
+  `FluxChannel.Line` owns the device and runs the address assignment.
 
   Per the 6PACK spec the TNC does **no channel access**: DCD/PTT are conveyed in
   real time so that the host does it, and FlexNet's kernel does (the TNC
@@ -48,6 +50,8 @@ defmodule FluxChannel.SixPack.Serial do
     * `:device` — port name, e.g. `"/dev/ttyUSB0"`, `"COM3"`, or a PTY (required)
     * `:speed` — baud (default 9600)
     * `:channel` — 6PACK channel / TNC address 0..7 (default 0)
+    * `:line` — a `FluxChannel.Line` that owns the device, when other channels
+      have ports of their own; `:device` then only names it in logs
     * `:txd` — TX-delay in 10 ms units sent with each packet (default 0;
       clamped to 0xFB)
     * `:baud` — the radio's (HF) bit rate, the only source of channel
@@ -73,11 +77,10 @@ defmodule FluxChannel.SixPack.Serial do
   use GenServer
   require Logger
   alias Circuits.UART
-  alias FluxChannel.{SerialPort, SixPack, TxQueue}
+  alias FluxChannel.{Line, SerialPort, SixPack, TxQueue}
+  alias FluxChannel.SixPack.Ring
   alias FluxCore.AX25.Address
 
-  @ring_ms 1_000
-  @ring_silent_ms 4_000
   @drop_log_ms 60_000
 
   # ---- API ---------------------------------------------------------------------
@@ -103,6 +106,9 @@ defmodule FluxChannel.SixPack.Serial do
   @doc "Frames dropped as undecodable so far, per reason: `%{reason => count}`."
   def drops(channel), do: GenServer.call(channel, :drops)
 
+  @doc "Frames ignored as belonging to another radio channel: `%{channel => count}`."
+  def ignored(channel), do: GenServer.call(channel, :ignored)
+
   # ---- GenServer ---------------------------------------------------------------
   @impl GenServer
   def init(opts) do
@@ -121,11 +127,13 @@ defmodule FluxChannel.SixPack.Serial do
         own_calls: Keyword.get(opts, :own_calls, [])
       )
 
+    line = Keyword.get(opts, :line)
     uart_mod = Keyword.get(opts, :uart_mod, UART)
-    {:ok, uart} = uart_mod.start_link()
+    # a shared line has the device open, not this port
+    {:ok, uart} = if line, do: {:ok, nil}, else: uart_mod.start_link()
 
     {:ok,
-     %{
+     Map.merge(Ring.fields(), %{
        uart_mod: uart_mod,
        uart: uart,
        device: device,
@@ -145,74 +153,38 @@ defmodule FluxChannel.SixPack.Serial do
        rx_timer: nil,
        tx_timer: nil,
        tx_timeout_ms: Keyword.get(opts, :tx_timeout_ms, 20_000),
-       # address assignment: :waiting | :answered | :silent
-       ring: :waiting,
-       ring_tncs: nil,
-       ring_since: 0,
-       ring_reply_at: nil,
-       ring_timer: nil,
+       line: line,
+       line_ref: nil,
+       ignored: %{},
        drops: %{},
        drops_pending: %{},
        drop_logged_at: nil
-     }, {:continue, :open}}
+     }), {:continue, :open}}
   end
 
   @impl GenServer
   def handle_continue(:open, s), do: {:noreply, open_port(s)}
 
-  defp open_port(s) do
+  defp open_port(%{line: nil} = s) do
     s = SerialPort.connect(s)
-    if s.up, do: start_ring(s), else: s
+    # 0xE8 right after the open and then every second while the port is open.
+    if s.up, do: s |> forget() |> Ring.start(), else: s
   end
 
-  # ---- address assignment ------------------------------------------------------
-  # 0xE8 right after the open and then every second while the port is open.
-  defp start_ring(s) do
-    if s.ring_timer, do: Process.cancel_timer(s.ring_timer)
-    s = reset_modem(s)
+  defp open_port(s), do: s |> Line.join() |> forget()
 
-    s = %{
-      s
-      | ring: :waiting,
-        ring_tncs: nil,
-        ring_since: now(),
-        ring_reply_at: nil,
-        parser: SixPack.new()
-    }
-
-    send_ring(s)
-  end
-
-  defp send_ring(s) do
-    SerialPort.write(s, <<0xE8>>)
-    %{s | ring_timer: Process.send_after(self(), :ring_tick, @ring_ms)}
-  end
-
-  defp ring_check(s) do
-    silent_for = now() - (s.ring_reply_at || s.ring_since)
-
-    cond do
-      s.ring != :silent and silent_for >= @ring_silent_ms ->
-        Logger.warning(
-          "6PACK #{s.device}: no answer to the address assignment (0xE8) for " <>
-            "#{div(silent_for, 1000)} s; the TNC is not connected, off, or not running 6PACK " <>
-            "firmware. Nothing can be sent to it until it answers."
-        )
-
-        %{s | ring: :silent}
-
-      true ->
-        s
-    end
-  end
+  # A port just (re)opened knows nothing of the TNC, nor of a packet half read.
+  defp forget(s), do: %{reset_modem(s) | parser: SixPack.new()}
 
   defp on_ring(n, s) do
-    if s.ring != :answered or s.ring_tncs != n do
-      Logger.info("6PACK #{s.device}: TNC answered the address assignment (#{n} on the ring)")
-    end
+    {fresh?, s} = Ring.answered(s, n)
+    if fresh?, do: reset_modem(s), else: s
+  end
 
-    s = if s.ring == :answered, do: s, else: reset_modem(s)
-    %{s | ring: :answered, ring_tncs: n, ring_reply_at: now()}
+  # The port is gone: drop what was queued for it.
+  defp lost(s) do
+    s = forget(%{s | up: false})
+    with_tq(s, &TxQueue.drain(&1, sender(&2)))
   end
 
   # Forget what the TNC reported or still owes us: it will not report the end of
@@ -231,6 +203,7 @@ defmodule FluxChannel.SixPack.Serial do
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
 
   def handle_call(:drops, _from, s), do: {:reply, s.drops, s}
+  def handle_call(:ignored, _from, s), do: {:reply, s.ignored, s}
 
   @impl GenServer
   def handle_cast({:tx, _ax25}, %{up: false} = s), do: {:noreply, s}
@@ -240,9 +213,19 @@ defmodule FluxChannel.SixPack.Serial do
   def handle_info({:circuits_uart, _device, data}, %{up: true} = s) when is_binary(data),
     do: {:noreply, on_bytes(s, data)}
 
-  def handle_info(:ring_tick, %{up: true} = s), do: {:noreply, s |> ring_check() |> send_ring()}
+  def handle_info(:ring_tick, %{up: true} = s), do: {:noreply, Ring.tick(s)}
 
   def handle_info(:reopen, %{up: false} = s), do: {:noreply, open_port(s)}
+
+  def handle_info({:line, {:data, data}}, %{up: true} = s), do: {:noreply, on_bytes(s, data)}
+  def handle_info({:line, :up}, s), do: {:noreply, forget(%{s | up: true})}
+  def handle_info({:line, :down}, s), do: {:noreply, lost(s)}
+
+  def handle_info({:line, :tnc_reset}, s),
+    do: {:noreply, with_tq(reset_modem(s), &TxQueue.drain(&1, sender(&2)))}
+
+  def handle_info({:DOWN, ref, :process, _, _}, %{line_ref: ref} = s),
+    do: {:noreply, s |> lost() |> Line.rejoin()}
 
   def handle_info({:tx_queue, :tick}, s),
     do: {:noreply, with_tq(s, &TxQueue.tick(&1, sender(&2)))}
@@ -279,11 +262,8 @@ defmodule FluxChannel.SixPack.Serial do
   def handle_info({:dama_now, on?}, s),
     do: {:noreply, with_tq(s, &TxQueue.dama_now(&1, on?, sender(&2)))}
 
-  def handle_info({:circuits_uart, _device, {:error, reason}}, %{up: true} = s) do
-    if s.ring_timer, do: Process.cancel_timer(s.ring_timer)
-    s = reset_modem(%{SerialPort.lost(s, reason) | ring_timer: nil, parser: SixPack.new()})
-    {:noreply, with_tq(s, &TxQueue.drain(&1, sender(&2)))}
-  end
+  def handle_info({:circuits_uart, _device, {:error, reason}}, %{up: true} = s),
+    do: {:noreply, s |> SerialPort.lost(reason) |> Ring.stop() |> lost()}
 
   # stale port messages (down, or a timer that fired after reconnecting)
   def handle_info(_msg, s), do: {:noreply, s}
@@ -309,7 +289,7 @@ defmodule FluxChannel.SixPack.Serial do
     me = self()
 
     fn ax25 ->
-      if SerialPort.write(s, SixPack.frame(ax25, channel: s.channel, txd: s.txd)) == :ok do
+      if transmit(s, SixPack.frame(ax25, channel: s.channel, txd: s.txd)) == :ok do
         FluxChannel.Monitor.tx(ax25)
         # The priority byte 0xA0|ch announces one more TX: count it once sent.
         send(me, {:sixpack_tx_sent})
@@ -318,6 +298,10 @@ defmodule FluxChannel.SixPack.Serial do
       :sent
     end
   end
+
+  defp transmit(%{line: nil} = s, bytes), do: SerialPort.write(s, bytes)
+  defp transmit(%{up: false}, _bytes), do: :down
+  defp transmit(s, bytes), do: Line.write(s.line, bytes)
 
   defp on_event({:ring, n}, s), do: on_ring(n, s)
   defp on_event(event, s), do: on_priority(event, s)
@@ -359,7 +343,11 @@ defmodule FluxChannel.SixPack.Serial do
       {:ok, {_ch, <<>>}} ->
         drop(s, :bad_frame)
 
-      # Other ring channels have their own priority and data traffic.
+      # Other ring channels have their own priority and data traffic. Their data
+      # frames are counted, their status records (TXD 0xFC..0xFF) are not.
+      {:ok, {ch, <<txd, _::binary>>}} when ch != s.channel and txd < 0xFC ->
+        Line.count_ignored(s, "6PACK #{s.device}", ch)
+
       {:ok, {ch, _payload}} when ch != s.channel ->
         s
 

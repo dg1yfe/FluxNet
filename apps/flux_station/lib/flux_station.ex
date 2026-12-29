@@ -13,6 +13,9 @@ defmodule FluxStation do
       `SixPack.Serial`); plus a `FluxChannel.DigipeaterNode`
       (`FluxStation.Digipeater<id>`) for each port with `digipeat = true`;
       with a node it also repeats connected-mode frames naming the node call.
+    * a `FluxChannel.Line` (`FluxStation.Line<id>`, the first port's id) for each
+      serial device or TCP connection that several ports use, one radio channel
+      each (`FluxStation.Lines`).
     * a `FluxCore.PortHeard` (`FluxStation.Heard`): the port each station was
       heard on, shared by the digipeaters (cross-port digipeating) and the node
     * (if `config.node`) an `FluxCore.L3.Router` (`FluxStation.Router`), one
@@ -33,12 +36,13 @@ defmodule FluxStation do
   """
   use Supervisor
   require Logger
-  alias FluxChannel.{AS296, AXIP, AXUDP, DigipeaterNode, FlexApi, KISS, SixPack}
+  alias FluxChannel.{AS296, AXIP, AXUDP, DigipeaterNode, FlexApi, KISS, Line, SixPack}
   alias FluxCore.AX25.Address
   alias FluxCore.Config
   alias FluxCore.Config.Port
   alias FluxCore.{PortHeard, Reach}
   alias FluxCore.L3.{Neighbor, Peer, Protocol, Router}
+  alias FluxStation.Lines
 
   @router FluxStation.Router
   @heard FluxStation.Heard
@@ -60,24 +64,59 @@ defmodule FluxStation do
 
   @impl true
   def init(%Config{} = config) do
-    for w <- config.route_warnings, do: Logger.warning(w)
+    {config, lines, port_warnings} = Lines.plan(config)
+    for w <- port_warnings ++ config.route_warnings, do: Logger.warning(w)
+
+    line_of = for ports <- lines, p <- ports, into: %{}, do: {p.id, line_name(hd(ports).id)}
+    ports = Config.ports(config)
+
+    services =
+      if ports == [] do
+        Logger.error("no usable [[port]]: the station runs without a channel")
+        []
+      else
+        node_specs(config) ++ flexapi_specs(config) ++ ip_specs(config)
+      end
 
     children =
       [{PortHeard, heard_opts(config)}] ++
-        Enum.flat_map(Config.ports(config), &port_children(&1, config)) ++
-        node_specs(config) ++
-        flexapi_specs(config) ++
-        ip_specs(config) ++
+        line_specs(lines) ++
+        Enum.flat_map(ports, &port_children(&1, config, line_of[&1.id])) ++
+        services ++
         hostmode_specs(config)
 
     Supervisor.init(children, strategy: :one_for_one)
   end
 
+  defp line_name(id), do: Module.concat(FluxStation, "Line#{id}")
+
+  # The owner of a serial device or TCP connection that several ports use,
+  # started before them.
+  defp line_specs(lines) do
+    for [%Port{} = first | _] = ports <- lines do
+      link =
+        case first.transport do
+          :tcp -> [host: first.host, port: first.port]
+          _ -> [device: first.serial, speed: first.speed]
+        end
+
+      framing = if first.transport == :sixpack, do: :sixpack, else: :kiss
+      channels = Enum.map(ports, & &1.channel)
+
+      opts =
+        link ++
+          [framing: framing, crc: first.kiss_crc, channels: channels, name: line_name(first.id)]
+
+      Supervisor.child_spec({Line, opts}, id: {:line, first.id})
+    end
+  end
+
   # A channel and (optionally) a digipeater for one port. Child ids are per-port
   # so two ports of the same transport don't collide on the module id.
-  defp port_children(%Port{} = p, %Config{} = config) do
+  defp port_children(%Port{} = p, %Config{} = config, line) do
     for w <- p.warnings, do: Logger.warning(w)
     {mod, opts} = channel_spec(p, config)
+    opts = if line, do: [line: line] ++ opts, else: opts
 
     [
       # every transport applies the port mode word (FluxChannel.PortMode)
@@ -93,6 +132,7 @@ defmodule FluxStation do
          device: p.serial,
          speed: p.speed,
          crc: p.kiss_crc,
+         channel: p.channel,
          channel_access: p.channel_access != false,
          duplex: p.duplex,
          own_calls: own_calls(c),
@@ -140,7 +180,7 @@ defmodule FluxStation do
        [
          device: p.serial,
          speed: p.speed,
-         channel: p.sixpack_channel,
+         channel: p.channel,
          txd: p.txd,
          # FluxNet's own default; FlexNet has none (SixPack.Serial :baud).
          baud: p.baud || 1200,
@@ -152,7 +192,14 @@ defmodule FluxStation do
   defp channel_spec(%Port{} = p, _c),
     do:
       {KISS.TCP,
-       [host: p.host, port: p.port, crc: p.kiss_crc, reconnect: true, name: channel_name(p.id)]}
+       [
+         host: p.host,
+         port: p.port,
+         crc: p.kiss_crc,
+         channel: p.channel,
+         reconnect: true,
+         name: channel_name(p.id)
+       ]}
 
   # A running node listens on every port. Only ports with `digipeat = true`
   # get a digipeater for either the station or the node call.

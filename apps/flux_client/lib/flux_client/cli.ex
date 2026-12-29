@@ -19,6 +19,12 @@ defmodule FluxClient.CLI do
   def main(opts) when is_list(opts), do: main(resolve(opts))
 
   def main(%{} = cfg) do
+    # the client sends plain KISS, so the channel's only limit is KISS's own
+    if why = Config.channel_problem(:tcp, :none, cfg.channel) do
+      IO.puts(:stderr, "config error: #{why}")
+      System.halt(2)
+    end
+
     {mod, ch} = start_transport(cfg)
     printer = spawn_link(fn -> printer_loop(cfg) end)
 
@@ -118,6 +124,7 @@ defmodule FluxClient.CLI do
       port: station.port,
       serial: station.serial,
       speed: station.speed,
+      channel: station.channel,
       monitor: Keyword.get(opts, :monitor, station.monitor),
       t1: station.t1,
       t3: station.t3,
@@ -222,12 +229,13 @@ defmodule FluxClient.CLI do
 
   # ---- transport setup ---------------------------------------------------------
   defp start_transport(%{transport: :serial} = cfg) do
-    {:ok, ch} = KISS.Serial.start_link(device: cfg.serial, speed: cfg.speed)
+    opts = [device: cfg.serial, speed: cfg.speed, channel: cfg.channel]
+    {:ok, ch} = KISS.Serial.start_link(opts)
     {KISS.Serial, ch}
   end
 
   defp start_transport(cfg) do
-    {:ok, ch} = KISS.TCP.start_link(host: cfg.host, port: cfg.port)
+    {:ok, ch} = KISS.TCP.start_link(host: cfg.host, port: cfg.port, channel: cfg.channel)
     {KISS.TCP, ch}
   end
 

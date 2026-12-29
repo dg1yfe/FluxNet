@@ -16,7 +16,8 @@ defmodule FluxCore.Config.Port do
             peers: [],
             # axudp: how often peer names are looked up again (s)
             peer_refresh: 300,
-            sixpack_channel: 0,
+            # the TNC's radio channel (KISS 0..15, 6PACK 0..7)
+            channel: 0,
             txd: 0,
             digipeat: false,
             node_ssid: nil,
@@ -104,6 +105,11 @@ defmodule FluxCore.Config do
                                        txd     = 0     # TX delay, 10 ms units
                                        baud    = 1200  # radio bit rate
 
+  A TNC with several radios on one serial line or TCP connection gets one
+  `[[port]]` per radio, with the same `serial` or `host`/`port` and its own
+  `channel` (KISS 0..15, 6PACK 0..7; default 0). The station then shares the one
+  connection between them (`FluxStation.Lines`).
+
       [[port]]                         # AATiS AS296 USB modem
       type    = "as296"
       mode    = 0          # 0 9k6 | 1 TX 9k6/RX 1k2 | 2 TX 1k2/RX 9k6 | 3 1k2 | 4 4k8 | 5/6 POCSAG RX
@@ -133,7 +139,7 @@ defmodule FluxCore.Config do
             kiss_crc: :none,
             peers: [],
             peer_refresh: 300,
-            sixpack_channel: 0,
+            channel: 0,
             txd: 0,
             t1: 3_000,
             t3: 180_000,
@@ -164,6 +170,8 @@ defmodule FluxCore.Config do
             ip: nil,
             # [[hostmode]] (FluxCore.HostmodeConfig)
             hostmode: [],
+            # every configured port was skipped (FluxStation.Lines)
+            portless: false,
             data_dir: nil
 
   @type t :: %__MODULE__{}
@@ -179,8 +187,39 @@ defmodule FluxCore.Config do
   yields one port.
   """
   @spec ports(t()) :: [Port.t()]
+  def ports(%__MODULE__{portless: true}), do: []
   def ports(%__MODULE__{ports: [_ | _] = ports}), do: ports
   def ports(%__MODULE__{} = c), do: [legacy_port(c)]
+
+  @doc """
+  Why radio channel `channel` cannot be used on a port of `transport` with KISS
+  link CRC `crc`, or `nil` when it can. Transports without radio channels take
+  any value.
+  """
+  @spec channel_problem(atom(), :none | :rmnc | :smack, term()) :: String.t() | nil
+  def channel_problem(:sixpack, _crc, ch),
+    do: unless(ch in 0..7, do: "channel #{inspect(ch)} is not a 6PACK channel (0..7)")
+
+  def channel_problem(t, crc, ch) when t in [:tcp, :serial] do
+    cond do
+      ch not in 0..15 ->
+        "channel #{inspect(ch)} is not a KISS channel (0..15)"
+
+      crc == :rmnc and ch != 0 ->
+        "channel #{ch} is not possible with crc = \"rmnc\" (port mode c): the RMNC checksum " <>
+          "mark, command byte 0x20, is also channel 2's data byte, so FluxNet uses it on " <>
+          "channel 0 only"
+
+      crc == :smack and ch > 7 ->
+        "channel #{ch} is not possible with crc = \"smack\": SMACK marks its checksum with " <>
+          "the top bit of the KISS command byte, which leaves channels 0..7"
+
+      true ->
+        nil
+    end
+  end
+
+  def channel_problem(_transport, _crc, _ch), do: nil
 
   @doc "Load and parse a TOML config file into a `%Config{}`."
   @spec load(Path.t()) :: {:ok, t()} | {:error, term()}
@@ -259,7 +298,7 @@ defmodule FluxCore.Config do
         kiss_crc: parse_crc(get(transport, "crc", nil), d.kiss_crc),
         peers: parse_peers(get(transport, "peers", d.peers)),
         peer_refresh: parse_pos_int(get(transport, "peer_refresh", nil)) || d.peer_refresh,
-        sixpack_channel: get(transport, "channel", d.sixpack_channel),
+        channel: get(transport, "channel", d.channel),
         txd: get(transport, "txd", d.txd),
         paclen: parse_paclen(get(transport, "paclen", d.paclen)),
         t1: get(timing, "t1", d.t1),
@@ -322,7 +361,7 @@ defmodule FluxCore.Config do
         kiss_crc: p0.kiss_crc,
         peers: p0.peers,
         peer_refresh: p0.peer_refresh,
-        sixpack_channel: p0.sixpack_channel,
+        channel: p0.channel,
         txd: p0.txd,
         digipeat: p0.digipeat,
         paclen: p0.paclen,
@@ -423,7 +462,7 @@ defmodule FluxCore.Config do
       kiss_crc: c.kiss_crc,
       peers: c.peers,
       peer_refresh: c.peer_refresh,
-      sixpack_channel: c.sixpack_channel,
+      channel: c.channel,
       txd: c.txd,
       digipeat: c.digipeat,
       neighbors: c.node_neighbors,
@@ -471,7 +510,7 @@ defmodule FluxCore.Config do
       kiss_crc: parse_crc(get(pm, "crc", nil), d.kiss_crc),
       peers: parse_peers(get(pm, "peers", d.peers)),
       peer_refresh: parse_pos_int(get(pm, "peer_refresh", nil)) || d.peer_refresh,
-      sixpack_channel: get(pm, "channel", d.sixpack_channel),
+      channel: get(pm, "channel", d.channel),
       txd: get(pm, "txd", d.txd),
       digipeat: get(pm, "digipeat", d.digipeat),
       node_ssid: get(pm, "node_ssid", nil),

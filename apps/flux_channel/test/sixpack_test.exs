@@ -128,6 +128,8 @@ defmodule FluxChannel.SixPackTest do
         ring_since: 0,
         ring_reply_at: nil,
         ring_timer: nil,
+        line: nil,
+        ignored: %{},
         drops: %{},
         drops_pending: %{},
         drop_logged_at: nil

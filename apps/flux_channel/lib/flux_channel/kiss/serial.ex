@@ -5,9 +5,16 @@ defmodule FluxChannel.KISS.Serial do
   written to the port; inbound bytes are deframed (partial frames carried across
   reads) and routed to the matching link — the same contract as `KISS.TCP`.
 
+  The process serves one radio channel of the TNC: it takes the data frames whose
+  command byte names it and sends on it (`KISS`, "Radio channels"). Frames for
+  other channels are ignored and counted (`ignored/1`).
+
   ## Options (`start_link/1`)
     * `:device` — port name, e.g. `"/dev/ttyUSB0"`, `"COM3"`, or a PTY (required)
     * `:speed` — baud (default 9600)
+    * `:channel` — the TNC's radio channel, 0..15 (default 0); `:crc` limits it
+    * `:line` — a `FluxChannel.Line` that owns the device, when other channels
+      of this TNC have ports of their own; `:device` then only names it in logs
     * `:crc` — link CRC: `:none` (default), `:rmnc`, or `:smack`
     * `:channel_access` — `true` (default): frames go through
       `FluxChannel.TxQueue`, FlexNet's host-side channel access. A KISS link
@@ -37,7 +44,7 @@ defmodule FluxChannel.KISS.Serial do
   @behaviour FluxChannel
   use GenServer
   alias Circuits.UART
-  alias FluxChannel.{KISS, SerialPort, TxQueue}
+  alias FluxChannel.{KISS, Line, SerialPort, TxQueue}
   alias FluxCore.AX25.Address
 
   # ---- API ---------------------------------------------------------------------
@@ -60,6 +67,9 @@ defmodule FluxChannel.KISS.Serial do
   """
   def monitor(channel, pid), do: FluxChannel.Monitor.subscribe(channel, pid)
 
+  @doc "Frames ignored as belonging to another radio channel: `%{channel => count}`."
+  def ignored(channel), do: GenServer.call(channel, :ignored)
+
   # ---- GenServer ---------------------------------------------------------------
   @impl GenServer
   def init(opts) do
@@ -80,8 +90,10 @@ defmodule FluxChannel.KISS.Serial do
           ),
         else: nil
 
+    line = Keyword.get(opts, :line)
     uart_mod = Keyword.get(opts, :uart_mod, UART)
-    {:ok, uart} = uart_mod.start_link()
+    # a shared line has the device open, not this port
+    {:ok, uart} = if line, do: {:ok, nil}, else: uart_mod.start_link()
 
     {:ok,
      %{
@@ -97,16 +109,25 @@ defmodule FluxChannel.KISS.Serial do
        buf: <<>>,
        routes: %{},
        crc: crc,
+       channel: Keyword.get(opts, :channel, 0),
+       line: line,
+       line_ref: nil,
+       ignored: %{},
        tq: tq
      }, {:continue, :open}}
   end
 
   @impl GenServer
-  def handle_continue(:open, s), do: {:noreply, SerialPort.connect(s)}
+  def handle_continue(:open, s), do: {:noreply, open(s)}
+
+  defp open(%{line: nil} = s), do: SerialPort.connect(s)
+  defp open(s), do: Line.join(%{s | buf: <<>>})
 
   @impl GenServer
   def handle_call({:attach, k, link}, _from, s),
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
+
+  def handle_call(:ignored, _from, s), do: {:reply, s.ignored, s}
 
   @impl GenServer
   # Port down: drop, like KISS.TCP while disconnected.
@@ -120,8 +141,12 @@ defmodule FluxChannel.KISS.Serial do
   def handle_cast({:tx, ax25}, s), do: {:noreply, %{s | tq: TxQueue.push(s.tq, ax25, sender(s))}}
 
   defp write(s, ax25) do
-    if SerialPort.write(s, KISS.frame(ax25, s.crc)) == :ok, do: FluxChannel.Monitor.tx(ax25)
+    if transmit(s, KISS.frame(ax25, s.crc, s.channel)) == :ok, do: FluxChannel.Monitor.tx(ax25)
   end
+
+  defp transmit(%{line: nil} = s, bytes), do: SerialPort.write(s, bytes)
+  defp transmit(%{up: false}, _bytes), do: :down
+  defp transmit(s, bytes), do: Line.write(s.line, bytes)
 
   defp sender(s) do
     fn ax25 ->
@@ -131,14 +156,15 @@ defmodule FluxChannel.KISS.Serial do
   end
 
   @impl GenServer
-  def handle_info({:circuits_uart, _device, data}, %{up: true} = s) when is_binary(data) do
-    {frames, rest} = KISS.deframe(s.buf <> data, s.crc)
+  def handle_info({:circuits_uart, _device, data}, %{up: true} = s) when is_binary(data),
+    do: {:noreply, on_bytes(s, data)}
 
-    s =
-      Enum.reduce(frames, %{s | buf: rest}, fn {_cmd, payload}, acc -> dispatch(payload, acc) end)
+  def handle_info({:line, {:data, data}}, %{up: true} = s), do: {:noreply, on_bytes(s, data)}
+  def handle_info({:line, :up}, s), do: {:noreply, %{s | up: true, buf: <<>>}}
+  def handle_info({:line, :down}, s), do: {:noreply, %{s | up: false, buf: <<>>}}
 
-    {:noreply, s}
-  end
+  def handle_info({:DOWN, ref, :process, _, _}, %{line_ref: ref} = s),
+    do: {:noreply, Line.rejoin(%{s | buf: <<>>})}
 
   # port mode s: in or out of our transmitter turn
   def handle_info({:turn_blocked, b}, %{tq: tq} = s) when tq != nil,
@@ -157,10 +183,24 @@ defmodule FluxChannel.KISS.Serial do
   def handle_info({:circuits_uart, _device, {:error, reason}}, %{up: true} = s),
     do: {:noreply, %{SerialPort.lost(s, reason) | buf: <<>>}}
 
-  def handle_info(:reopen, %{up: false} = s), do: {:noreply, SerialPort.connect(s)}
+  def handle_info(:reopen, %{up: false} = s), do: {:noreply, open(s)}
 
   # stale port messages (down, or a timer that fired after reconnecting)
   def handle_info(_msg, s), do: {:noreply, s}
+
+  # ---- receive -----------------------------------------------------------------
+  defp on_bytes(s, data) do
+    {frames, rest} = KISS.deframe(s.buf <> data, s.crc)
+    Enum.reduce(frames, %{s | buf: rest}, &on_frame/2)
+  end
+
+  defp on_frame({cmd, payload}, s) do
+    case KISS.data_channel(cmd, s.crc) do
+      nil -> s
+      ch when ch == s.channel -> dispatch(payload, s)
+      ch -> Line.count_ignored(s, "KISS #{s.device}", ch, cmd)
+    end
+  end
 
   # ---- routing + monitor (same as KISS.TCP) -----------------------------------
   defp dispatch(<<>>, s), do: s
