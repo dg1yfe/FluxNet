@@ -52,6 +52,7 @@ defmodule FluxCore.IP.Config do
   `:warnings`.
   """
   alias FluxCore.AX25.Address
+  alias FluxCore.Config.Checks
   alias FluxCore.IP.{Prefix, Routes}
 
   defstruct enabled: false,
@@ -96,11 +97,12 @@ defmodule FluxCore.IP.Config do
     {host_routes, w5} = host_routes(Map.get(m, "host_routes", []))
     identical = m["flexnet_identical"] == true
     {vc_mode, w6} = vc_mode(m)
+    enabled = Map.get(m, "enabled", true) == true
 
     %__MODULE__{
-      enabled: Map.get(m, "enabled", true) == true,
+      enabled: enabled,
       addresses: addrs,
-      call: str(m["call"]),
+      call: own_call(m["call"], enabled),
       port: int(m["port"], 0),
       mtu: int(m["mtu"], if(identical, do: 1500, else: 576)),
       forwarding: m["forwarding"] == true,
@@ -127,6 +129,11 @@ defmodule FluxCore.IP.Config do
       warnings: w1 ++ w2 ++ w3 ++ w4 ++ w5 ++ w6
     }
   end
+
+  # empty or absent: mycall
+  defp own_call(call, _enabled) when call in [nil, ""], do: nil
+  defp own_call(call, true), do: Checks.call!("[ip] call", call)
+  defp own_call(call, false), do: Checks.call(call)
 
   defp vc_mode(m) do
     case {m["vc_mode"], m["vc_all"] == true} do
@@ -239,6 +246,8 @@ defmodule FluxCore.IP.Config do
   defp route(%{} = r) do
     with {:ok, p} <- dest(r["dest"]),
          via when is_binary(via) and via != "" <- r["via"] || {:error, "no via"},
+         {:ok, via} <- hop("via", via),
+         {:ok, digis} <- digis(Map.get(r, "digis", [])),
          {:ok, mode} <- mode(r["mode"]) do
       {kind, w} = route_kind(r["kind"])
 
@@ -247,8 +256,8 @@ defmodule FluxCore.IP.Config do
          kind: kind,
          warnings: w,
          prefix: p,
-         via: Address.parse(via),
-         digis: for(d <- List.wrap(Map.get(r, "digis", [])), is_binary(d), do: Address.parse(d)),
+         via: via,
+         digis: digis,
          port: int(r["port"], 0),
          mode: mode,
          vj: r["vj"] == true
@@ -260,6 +269,19 @@ defmodule FluxCore.IP.Config do
   end
 
   defp route(_), do: {:error, "not a table"}
+
+  defp hop(what, text) do
+    case Checks.call(text) do
+      nil -> {:error, "#{what} #{inspect(text)} is not a callsign"}
+      call -> {:ok, Address.parse(call)}
+    end
+  end
+
+  defp digis(list) do
+    found = Enum.map(List.wrap(list), &hop("digi", &1))
+
+    Enum.find(found, {:ok, for({:ok, d} <- found, do: d)}, &match?({:error, _}, &1))
+  end
 
   # "permanent" (the default): learning never replaces it; "manual": a starting
   # entry that learning may replace.

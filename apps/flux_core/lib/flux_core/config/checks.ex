@@ -6,6 +6,28 @@ defmodule FluxCore.Config.Checks do
   alias FluxCore.AX25.Address
 
   @doc """
+  The one test for a callsign written in the file: letters and digits, 1 to 6,
+  optionally with an SSID 0..15. Returns it as written, but "-01" as "-1", or
+  `nil`.
+  """
+  @spec call(term()) :: String.t() | nil
+  def call(text) when is_binary(text) do
+    call = String.replace(text, ~r/-0(?=\d\z)/, "-")
+    if Address.valid?(call), do: call
+  end
+
+  def call(_), do: nil
+
+  @doc "As `call/1` for a setting the station cannot start without: raises."
+  @spec call!(String.t(), term()) :: String.t()
+  def call!(key, value) do
+    call(value) ||
+      raise ArgumentError,
+            "#{key} = #{inspect(value)} is not a callsign: write 1 to 6 letters or digits, " <>
+              "optionally with an SSID 0 to 15, in quotes, like \"N0CALL-1\""
+  end
+
+  @doc """
   `map` is the decoded file, `config` what was made of it (ports and routes
   included). Returns one line per finding.
   """

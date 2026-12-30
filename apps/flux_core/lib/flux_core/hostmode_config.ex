@@ -11,7 +11,7 @@ defmodule FluxCore.HostmodeConfig do
       mycall   = "N0CALL-2"          # the own call (default: the station's)
 
   An entry needs `tcp`, `pty` or both; entries with neither are dropped with a
-  warning. `channels` is 1..254.
+  warning, as is one whose `mycall` is not a callsign. `channels` is 1..254.
   """
   defstruct port: 0, tcp: nil, pty: nil, channels: 10, mycall: nil, warnings: []
 
@@ -39,16 +39,19 @@ defmodule FluxCore.HostmodeConfig do
     {chans, w2} = channels(Map.get(m, "channels", 10))
     pty = if is_binary(m["pty"]) and m["pty"] != "", do: m["pty"]
     port = if is_integer(m["port"]) and m["port"] >= 0, do: m["port"], else: 0
-    call = if is_binary(m["mycall"]) and m["mycall"] != "", do: m["mycall"], else: default_call
+    given = m["mycall"]
+    call = if given in [nil, ""], do: default_call, else: FluxCore.Config.Checks.call(given)
     warnings = Enum.map(w1 ++ w2, &"[[hostmode]] #{i}: #{&1}")
 
-    if tcp == nil and pty == nil do
-      [
-        %__MODULE__{
-          port: port,
-          warnings: warnings ++ ["[[hostmode]] #{i}: neither tcp nor pty given; skipped"]
-        }
-      ]
+    skip =
+      cond do
+        tcp == nil and pty == nil -> "neither tcp nor pty given"
+        given not in [nil, ""] and call == nil -> "mycall = #{inspect(given)} is not a callsign"
+        true -> nil
+      end
+
+    if skip do
+      [%__MODULE__{port: port, warnings: warnings ++ ["[[hostmode]] #{i}: #{skip}; skipped"]}]
     else
       [
         %__MODULE__{

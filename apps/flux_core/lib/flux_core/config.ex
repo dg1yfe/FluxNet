@@ -132,7 +132,7 @@ defmodule FluxCore.Config do
   """
   import Bitwise, only: [|||: 2]
 
-  alias FluxCore.Config.Port
+  alias FluxCore.Config.{Checks, Port}
   alias FluxCore.AX25.Address
 
   defstruct mycall: "N0CALL",
@@ -341,13 +341,18 @@ defmodule FluxCore.Config do
     flexapi = section(map, "flexapi")
     serial = get(transport, "serial", d.serial)
 
-    # everything below takes these two for text
-    text_call!("mycall", get(map, "mycall", d.mycall))
-    if Map.has_key?(node, "call"), do: text_call!("[node] call", node["call"])
+    mycall = Checks.call!("mycall", get(map, "mycall", d.mycall))
+
+    node_call =
+      if Map.has_key?(node, "call"),
+        do: Checks.call!("[node] call", node["call"]),
+        else: d.node_call
+
+    {path, path_warnings} = check_calls(get(map, "path", d.path), "path")
 
     base =
       %__MODULE__{
-        mycall: get(map, "mycall", d.mycall),
+        mycall: mycall,
         transport: transport_type(get(transport, "type", nil), serial),
         host: get(transport, "host", d.host),
         port: get(transport, "port", d.port),
@@ -364,11 +369,11 @@ defmodule FluxCore.Config do
         t3: get(timing, "t3", d.t3),
         t1_max: get(timing, "t1_max", d.t1_max),
         n2: get(timing, "n2", d.n2),
-        path: get(map, "path", d.path),
+        path: path,
         monitor: get(map, "monitor", d.monitor),
         digipeat: get(map, "digipeat", d.digipeat),
         node: Map.has_key?(map, "node"),
-        node_call: get(node, "call", d.node_call),
+        node_call: node_call,
         node_ssid_lo: get(node, "ssid_lo", d.node_ssid_lo),
         node_ssid_hi: get(node, "ssid_hi", d.node_ssid_hi),
         node_neighbors: get(node, "neighbors", d.node_neighbors),
@@ -380,8 +385,7 @@ defmodule FluxCore.Config do
         flexapi_profile: get(flexapi, "profile", d.flexapi_profile),
         flexapi_identical_strings: get(flexapi, "identical_strings", false) == true,
         ip: FluxCore.IP.Config.parse(Map.get(map, "ip")),
-        hostmode:
-          FluxCore.HostmodeConfig.parse(Map.get(map, "hostmode"), get(map, "mycall", d.mycall)),
+        hostmode: FluxCore.HostmodeConfig.parse(Map.get(map, "hostmode"), mycall),
         data_dir: get(map, "data_dir", d.data_dir)
       }
 
@@ -411,7 +415,7 @@ defmodule FluxCore.Config do
       base
       | ports: ports,
         routes: routes,
-        route_warnings: route_warnings ++ search_warnings,
+        route_warnings: route_warnings ++ search_warnings ++ path_warnings,
         node_search_neighbors: search,
         transport: p0.transport,
         host: p0.host,
@@ -431,15 +435,8 @@ defmodule FluxCore.Config do
 
     %{
       config
-      | route_warnings: config.route_warnings ++ FluxCore.Config.Checks.warnings(map, config)
+      | route_warnings: config.route_warnings ++ Checks.warnings(map, config)
     }
-  end
-
-  defp text_call!(_key, call) when is_binary(call), do: :ok
-
-  defp text_call!(key, other) do
-    raise ArgumentError,
-          "#{key} = #{inspect(other)} is not a callsign: write it in quotes, like \"N0CALL-1\""
   end
 
   defp idle_minutes(n) when is_integer(n) and n >= 0, do: n
@@ -450,7 +447,7 @@ defmodule FluxCore.Config do
   defp search_paths(paths) do
     unless is_list(paths) and
              Enum.all?(paths, fn path ->
-               is_list(path) and length(path) in 1..7 and Enum.all?(path, &Address.valid?/1)
+               is_list(path) and length(path) in 1..7 and Enum.all?(path, &Checks.call/1)
              end),
            do:
              raise(
@@ -488,8 +485,8 @@ defmodule FluxCore.Config do
     via = Map.get(entry, "via", [])
     hi = Map.get(entry, "ssid_hi")
 
-    if Address.valid?(call) and is_list(via) and length(via) <= 7 and
-         Enum.all?(via, &Address.valid?/1) and
+    if Checks.call(call) && is_list(via) && length(via) <= 7 &&
+         Enum.all?(via, &Checks.call/1) &&
          (is_nil(hi) or (hi in 0..15 and hi >= Address.parse(call).ssid)) do
       {:ok, %{port: port, via: Enum.map(via, &normalize/1), hi: hi}}
     else
@@ -505,8 +502,10 @@ defmodule FluxCore.Config do
   defp check_calls(nil, _where), do: {nil, []}
 
   defp check_calls(list, where) when is_list(list) do
-    {good, bad} = Enum.split_with(list, &FluxCore.AX25.Address.valid?/1)
-    {good, Enum.map(bad, &"#{where}: #{inspect(&1)} is not a callsign; skipped")}
+    {good, bad} = Enum.split_with(list, &Checks.call/1)
+
+    {Enum.map(good, &Checks.call/1),
+     Enum.map(bad, &"#{where}: #{inspect(&1)} is not a callsign; skipped")}
   end
 
   defp check_calls(other, where),

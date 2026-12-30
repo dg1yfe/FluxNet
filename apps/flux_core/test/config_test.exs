@@ -431,9 +431,120 @@ defmodule FluxCore.ConfigTest do
     end
   end
 
+  describe "callsign text" do
+    @bad ["N0CALL-X", "TOOLONGCALL", "", "N0CALL-16", "N0CALL-", "-1", "N0 CAL", "N0CALL/P"]
+    @good ["N0CALL-1", "N0CALL", "n0call-15", "DB0XYZ-0", "RELAY", "TEST", "A", "N0"]
+
+    defp all_warnings(c) do
+      c.route_warnings ++
+        Enum.flat_map(c.ports, & &1.warnings) ++
+        Enum.flat_map(c.hostmode, & &1.warnings) ++ if(c.ip, do: c.ip.warnings, else: [])
+    end
+
+    test "mycall and [node] call: the start is refused, with key, value and an example" do
+      for bad <- @bad do
+        for {key, map} <- [
+              {"mycall", %{"mycall" => bad}},
+              {"[node] call", %{"mycall" => "N0CALL", "node" => %{"call" => bad}}},
+              {"[ip] call", %{"mycall" => "N0CALL", "ip" => %{"call" => bad}}}
+            ],
+            # an empty [ip] call means mycall
+            not (key == "[ip] call" and bad == "") do
+          e = assert_raise ArgumentError, fn -> Config.from_map(map) end
+          assert e.message =~ "#{key} = #{inspect(bad)} is not a callsign"
+          assert e.message =~ ~s(like "N0CALL-1")
+        end
+      end
+    end
+
+    test "callsigns that are fine, tactical ones and calls without digits included" do
+      for good <- @good do
+        c =
+          Config.from_map(%{
+            "mycall" => good,
+            "node" => %{"call" => good},
+            "ip" => %{"call" => good},
+            "hostmode" => [%{"tcp" => 8100, "mycall" => good}]
+          })
+
+        assert {c.mycall, c.node_call, c.ip.call, hd(c.hostmode).mycall} ==
+                 {good, good, good, good}
+
+        assert all_warnings(c) == []
+      end
+
+      # a leading zero in the SSID always worked
+      c = Config.from_map(%{"mycall" => "N0CALL-01", "node" => %{"call" => "N0CALL-00"}})
+      assert {c.mycall, c.node_call} == {"N0CALL-1", "N0CALL-0"}
+    end
+
+    test "an [ip] section that is off does not stop the start" do
+      c = Config.from_map(%{"ip" => %{"enabled" => false, "call" => "N0CALL-X"}})
+      assert c.ip.call == nil
+    end
+
+    test "in lists and tables: a warning, and only that entry is skipped" do
+      c =
+        Config.from_map(%{
+          "path" => ["N0DIG-X", "N0DIG-1"],
+          "node" => %{"search_neighbors" => ["TOOLONGCALL", "N0FND"]},
+          "port" => [%{"type" => "axudp", "neighbors" => ["", "N0NBR-01"]}],
+          "route" => [
+            %{"dest" => "N0CALL-X", "port" => 0},
+            %{"dest" => "N0DST", "port" => 0, "via" => ["TOOLONGCALL"]},
+            %{"dest" => "N0OK", "port" => 0, "via" => ["N0DIG-01"]}
+          ],
+          "hostmode" => [
+            %{"tcp" => 8100, "mycall" => "N0CALL-X"},
+            %{"tcp" => 8101, "mycall" => 123},
+            %{"tcp" => 8102, "mycall" => ""}
+          ],
+          "ip" => %{
+            "route" => [
+              %{"dest" => "44.0.0.1", "via" => "N0CALL-X"},
+              %{"dest" => "44.0.0.2", "via" => "N0VIA", "digis" => ["TOOLONGCALL"]},
+              %{"dest" => "44.0.0.3", "via" => "N0VIA-01", "digis" => ["N0DIG"]}
+            ]
+          }
+        })
+
+      assert c.path == ["N0DIG-1"]
+      assert c.node_search_neighbors == ["N0FND"]
+      assert [%{neighbors: ["N0NBR-1"]}] = c.ports
+      assert [%{call: "N0OK", via: ["N0DIG-1"]}] = c.routes
+      assert [%{tcp: {_, 8102}, mycall: "N0CALL"}] = Enum.filter(c.hostmode, & &1.tcp)
+      assert [%{via: %{call: "N0VIA", ssid: 1}}] = c.ip.routes
+
+      warned = Enum.join(all_warnings(c), "\n")
+
+      for part <- [
+            ~s(path: "N0DIG-X"),
+            ~s(search_neighbors: "TOOLONGCALL"),
+            ~s(neighbors: ""),
+            "[[route]] entry 1",
+            "[[route]] entry 2",
+            ~s([[hostmode]] 0: mycall = "N0CALL-X"),
+            "[[hostmode]] 1: mycall = 123",
+            ~s(via "N0CALL-X" is not a callsign),
+            ~s(digi "TOOLONGCALL" is not a callsign)
+          ] do
+        assert warned =~ part
+      end
+
+      assert length(all_warnings(c)) == 9
+    end
+
+    test "the shipped example file loads without a warning" do
+      path = Path.expand("../../../dist/station.toml.example", __DIR__)
+      assert {:ok, c} = Config.load(path)
+      assert c.mycall == "N0CALL-1"
+      assert all_warnings(c) == []
+    end
+  end
+
   describe "merge/2 (CLI overrides win)" do
     test "present keys override, nil/unknown keys ignored" do
-      base = Config.from_map(%{"mycall" => "FROMFILE", "transport" => %{"port" => 8001}})
+      base = Config.from_map(%{"mycall" => "N0FILE", "transport" => %{"port" => 8001}})
       merged = Config.merge(base, mycall: "FROMCLI", port: 8010, call: nil, bogus: 1)
       assert merged.mycall == "FROMCLI"
       assert merged.port == 8010

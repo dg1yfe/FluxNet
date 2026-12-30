@@ -10,6 +10,7 @@ defmodule FluxCore.StaticRoute do
       via  = ["DB0ABC"]        # optional digipeaters
   """
   alias FluxCore.AX25.Address
+  alias FluxCore.Config.Checks
 
   @enforce_keys [:call, :port]
   # ssid nil = any
@@ -45,13 +46,13 @@ defmodule FluxCore.StaticRoute do
     via = Map.get(m, "via", [])
 
     cond do
-      not call?(dest) ->
+      !Checks.call(dest) ->
         {:error, "dest #{inspect(dest)} is not a callsign"}
 
       port not in port_ids ->
         {:error, "port #{inspect(port)} is not one of the ports #{inspect(port_ids)}"}
 
-      not (is_list(via) and length(via) <= @max_via and Enum.all?(via, &call?/1)) ->
+      not (is_list(via) and length(via) <= @max_via and Enum.all?(via, &Checks.call/1)) ->
         {:error, "via must be a list of at most #{@max_via} callsigns"}
 
       true ->
