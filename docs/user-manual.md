@@ -778,6 +778,9 @@ station runs.
   the slave links have ready (they use the same adaptive window).
 - After the last slave link the port stays blocked about 2 s (10 ticks and a final 1 s block).
 - T1 on slave links is long (as above); FluxNet does not poll the master on its own.
+- A lost frame does not wait for it: a poll that does not acknowledge everything makes the
+  slave link send the oldest missing frame again behind its answer, one per poll until all are
+  through.
 - A connect started while the port is a slave goes out without P, inside the master's next poll.
   The first connect to a master goes out normally, with P.
 - Disconnecting a slave link sends no DISC: the link is dropped at once, and the master's later
