@@ -412,9 +412,9 @@ Die Konsole ist standardmäßig nur von diesem Rechner aus erreichbar. Für eine
 
 Was Du siehst:
 
-- **Channels**: eine Tabelle Deiner Ports mit Name, Transport, Modus, Status und Gegenstelle. Bei einem AS296-Modem auch den Zustand des Modems.
-- **Links / QSOs**: die Verbindungen, die gerade stehen.
-- **Monitor**: die Frames, die FluxNet hört und sendet, mit einem Link **full trace** auf eine Seite (`/trace`) mit allen.
+- **Channels**: eine Tabelle Deiner Ports mit Name, Transport, Modus, Status und Gegenstelle (Status "down" heißt: Die Verbindung oder serielle Leitung zum TNC ist nicht offen). Bei einem AS296-Modem auch den Zustand des Modems.
+- **Links / QSOs**: die AX.25-Verbindungen, die stehen, gerade aufgebaut oder abgebaut werden, auch die zu Nachbar-Nodes.
+- **Monitor**: die Frames, die FluxNet hört und sendet, mit einem Link **full trace** auf eine Seite (`/trace`) mit allen. Die Zeiten sind UTC.
 - **Node**: der Zustand des Nodes, falls Du einen betreibst.
 - **IP-Seite** (`/ip`): das IP-Gateway, seine Routen und Zähler, falls Du IP über AX.25 nutzt. Dort kannst Du Routen im laufenden Betrieb hinzufügen, ändern und löschen.
 

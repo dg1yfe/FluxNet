@@ -208,6 +208,7 @@ defmodule FluxChannel.SixPack.Serial do
   def handle_call({:attach, k, link}, _from, s),
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
 
+  def handle_call(:connected?, _from, s), do: {:reply, s.up, s}
   def handle_call(:drops, _from, s), do: {:reply, s.drops, s}
   def handle_call(:ignored, _from, s), do: {:reply, s.ignored, s}
 

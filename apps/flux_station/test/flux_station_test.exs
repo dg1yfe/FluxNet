@@ -215,6 +215,26 @@ defmodule FluxStationTest do
     assert gw[:backend_opts][:link_opts] == timing, "FlexNet-API QSOs"
   end
 
+  test "console_info/1 says what each port talks to, for the web console" do
+    c =
+      Config.from_map(%{
+        "mycall" => "N0CALL",
+        "node" => %{},
+        "port" => [
+          %{"type" => "axudp", "port" => 93, "peers" => ["example.org:10093"]},
+          %{"type" => "tcp", "host" => "10.0.0.2", "port" => 8001, "neighbors" => ["N1CALL"]},
+          %{"type" => "serial", "serial" => "COM3", "speed" => 19200}
+        ]
+      })
+
+    assert %{node_call: "N0CALL", neighbors: ["N1CALL"], ports: ports} =
+             FluxStation.console_info(c)
+
+    assert ports[0] == %{transport: "AXUDP", link: "example.org:10093 (UDP 93)"}
+    assert ports[1] == %{transport: "KISS TCP", link: "10.0.0.2:8001"}
+    assert ports[2] == %{transport: "KISS", link: "COM3, 19200 baud"}
+  end
+
   describe "flexapi_specs/1 (the FlexNet-API shim child)" do
     import ExUnit.CaptureLog
 

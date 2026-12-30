@@ -412,9 +412,9 @@ By default the console is reachable from this computer only. To use another port
 
 What you see:
 
-- **Channels**: a table of your ports with name, transport, mode, status and peer. For an AS296 modem it also shows the modem state.
-- **Links / QSOs**: the connections that are currently up.
-- **Monitor**: the frames FluxNet hears and sends, with a link **full trace** to a page (`/trace`) with all of them.
+- **Channels**: a table of your ports with name, transport, mode, status and peer (status "down" means the connection or serial line to the TNC is not open). For an AS296 modem it also shows the modem state.
+- **Links / QSOs**: the AX.25 links that are up, being set up or being closed, including those to neighbour nodes.
+- **Monitor**: the frames FluxNet hears and sends, with a link **full trace** to a page (`/trace`) with all of them. Times are UTC.
 - **Node**: the state of the node, if you run one.
 - **IP page** (`/ip`): the IP gateway, its routes and counters, if you use IP over AX.25. You can add, change and delete routes there while the station runs.
 

@@ -10,6 +10,8 @@ defmodule FluxCore.Application do
   def start(_type, _args) do
     children = [
       {Registry, keys: :unique, name: FluxCore.Registry},
+      # every L2 link, for FluxCore.L2.Link.active/0
+      {Registry, keys: :unique, name: FluxCore.Links},
       {DynamicSupervisor, name: FluxCore.LinkSupervisor, strategy: :one_for_one}
     ]
 

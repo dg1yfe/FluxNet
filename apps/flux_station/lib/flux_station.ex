@@ -80,7 +80,7 @@ defmodule FluxStation do
       end
 
     children =
-      [{PortHeard, heard_opts(config)}, {LoopGuard, name: @loop_guard}] ++
+      [info_spec(config), {PortHeard, heard_opts(config)}, {LoopGuard, name: @loop_guard}] ++
         line_specs(lines) ++
         Enum.flat_map(ports, &port_children(&1, config, line_of[&1.id])) ++
         services ++
@@ -88,6 +88,49 @@ defmodule FluxStation do
 
     Supervisor.init(children, strategy: :one_for_one)
   end
+
+  # What this station was built from, for the web console (FluxWeb.Source.Station,
+  # which knows no FluxStation modules): the Agent FluxStation.Info.
+  defp info_spec(config) do
+    info = console_info(config)
+
+    %{
+      id: FluxStation.Info,
+      start: {Agent, :start_link, [fn -> info end, [name: FluxStation.Info]]}
+    }
+  end
+
+  @doc false
+  # Public for tests only.
+  def console_info(%Config{} = c) do
+    %{
+      node_call: if(c.node, do: node_call(c)),
+      neighbors: if(c.node, do: Enum.flat_map(Config.ports(c), & &1.neighbors), else: []),
+      ports:
+        Map.new(Config.ports(c), fn p ->
+          {p.id, %{transport: port_ident(p), link: link_text(p)}}
+        end)
+    }
+  end
+
+  # who or what a port talks to
+  defp link_text(%Port{transport: t} = p) when t in [:axudp, :axip] do
+    peers =
+      if p.peers == [],
+        do: "no peers",
+        else: Enum.map_join(p.peers, ", ", fn {host, port} -> "#{peer_host(host)}:#{port}" end)
+
+    if t == :axudp, do: "#{peers} (UDP #{p.port})", else: peers
+  end
+
+  defp link_text(%Port{transport: t} = p) when t in [:serial, :sixpack],
+    do: "#{p.serial}, #{p.speed} baud"
+
+  defp link_text(%Port{transport: :tcp} = p), do: "#{p.host}:#{p.port}"
+  defp link_text(_port), do: ""
+
+  defp peer_host(host) when is_tuple(host), do: host |> :inet.ntoa() |> to_string()
+  defp peer_host(host), do: to_string(host)
 
   defp line_name(id), do: Module.concat(FluxStation, "Line#{id}")
 
