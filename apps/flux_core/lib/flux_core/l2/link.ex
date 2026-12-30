@@ -29,6 +29,20 @@ defmodule FluxCore.L2.Link do
   Out of scope (documented, not yet built): SREJ, extended (modulo-128)
   sequencing, digipeater paths, segmentation.
 
+  ## How long a silent peer is tolerated
+  T1 follows the measured round trip, which on an Internet or cable link is a
+  small fraction of `:t1`. That makes the retries quick, not the patience short:
+  a link is given up after `:n2` tries *and* once `:patience` has passed since
+  the peer was last heard (`:connect_n2` and `:connect_patience` for a call).
+  Both default to what `:t1` and `:n2` describe (t1 + 2 t1 + 4 t1 ..., capped
+  at `:t1_max`: 45 s as they come). Tries beyond `:n2` are spaced at most an
+  eighth of the patience apart, so a peer that is back is soon noticed. On a
+  link whose measured T1 is long, `:n2` tries take longer than that anyway and
+  nothing changes. DAMA links keep their own T1.
+
+  `routing_timing/1` raises the bound for a routing link with the default
+  timing to what FlexNet allows: 80 s when up, 53 s for a call.
+
   ## Both ends calling, and a repeated SABM
   A SABM that crosses our own is answered with UA, and the link stays in setup
   until our own SABM is answered (AX.25 v2.2: collision of equal commands), so
@@ -111,6 +125,8 @@ defmodule FluxCore.L2.Link do
       `:n2` max tries (default 4)
     * `:rx_hold` — `{high, low}`: the link goes busy when `high` delivered
       I-frames have not been taken (`took/1`), and ready again at `low`
+    * `:patience`, `:connect_patience` ms — how long a silent peer is
+      tolerated at least (above)
     * `:connect_n2`, `:connect_t1` — max tries and T1 during connection setup
       (defaults to the normal link timers)
     * `:paclen` — max info bytes per I-frame (N1, default 256); longer sends are
@@ -126,6 +142,8 @@ defmodule FluxCore.L2.Link do
   @window 4
   # Never retransmit faster than this, however small the measured RTT.
   @t1_floor 100
+  # a FlexNet node polls a silent neighbour about 80 s, and calls about 53 s
+  @routing_timing [patience: 80_000, connect_patience: 53_000]
 
   # Non-nil defaults give the type checker real field types (init/1 overwrites
   # local/remote/tx/owner/t1/t3/n2 with the caller's values).
@@ -141,6 +159,11 @@ defmodule FluxCore.L2.Link do
             n2: @default_n2,
             connect_n2: @default_n2,
             connect_t1: nil,
+            # how long a silent peer is tolerated at least (ms)
+            patience: nil,
+            connect_patience: nil,
+            # since when the peer has left a poll or a call unanswered
+            silent_since: nil,
             path: [],
             # our own call where it is one of the path's digipeaters
             own_digi: nil,
@@ -319,6 +342,14 @@ defmodule FluxCore.L2.Link do
       srtt: Keyword.get(opts, :t1, @default_t1)
     }
 
+    data = %{
+      data
+      | patience: opts[:patience] || schedule_ms(data.t1, data.n2, data.t1_max),
+        connect_patience:
+          opts[:connect_patience] ||
+            schedule_ms(data.connect_t1 || data.t1, data.connect_n2, data.t1_max)
+    }
+
     # A link lives no longer than its owner (D2, oracle stage 1): left running
     # after its owner ended, a link stays attached in its channel and answers
     # the next SABM to its address with UA on its own.
@@ -330,6 +361,22 @@ defmodule FluxCore.L2.Link do
 
     {:ok, :disconnected, data}
   end
+
+  @doc """
+  `opts` for a routing link: unless `:t1`, `:n2` or `:t1_max` were changed from
+  their defaults, held no shorter than a FlexNet node holds one.
+  """
+  def routing_timing(opts) do
+    if Keyword.get(opts, :t1, @default_t1) == @default_t1 and
+         Keyword.get(opts, :n2, @default_n2) == @default_n2 and
+         Keyword.get(opts, :t1_max, @default_t1_max) == @default_t1_max,
+       do: Keyword.merge(@routing_timing, opts),
+       else: opts
+  end
+
+  # the time `n2` tries take when T1 starts at `t1` and is doubled each time
+  defp schedule_ms(t1, n2, t1_max),
+    do: Enum.sum(for r <- 0..(n2 - 1)//1, do: rto(t1, r, t1_max))
 
   # Configured outbound digipeater path: callsign strings become un-repeated
   # addresses; %Address{} entries are taken as they are (H bit included).
@@ -367,7 +414,7 @@ defmodule FluxCore.L2.Link do
 
   # =============================== disconnected =================================
   def disconnected(:cast, :connect, data) do
-    d = reset(data)
+    d = %{reset(data) | silent_since: now_ms()}
     tx(d, Frame.sabm(true))
     {:next_state, :awaiting_connection, d, [connect_t1_start(d), t3_stop()]}
   end
@@ -445,7 +492,7 @@ defmodule FluxCore.L2.Link do
   end
 
   def awaiting_connection({:timeout, :t1}, :t1, data) do
-    if data.retries + 1 >= data.connect_n2 do
+    if data.retries + 1 >= data.connect_n2 and waited?(data, data.connect_patience) do
       # a peer whose call crossed ours takes the link for up: tell it
       if data.crossed, do: tx(data, Frame.dm(false))
       notify(data, {:disconnected, :timeout})
@@ -453,7 +500,7 @@ defmodule FluxCore.L2.Link do
     else
       d = %{data | retries: data.retries + 1}
       tx(d, Frame.sabm(true))
-      {:keep_state, d, [connect_t1_start(d)]}
+      {:keep_state, d, [connect_retry_start(d)]}
     end
   end
 
@@ -650,14 +697,16 @@ defmodule FluxCore.L2.Link do
     do: {:keep_state, data, [peer_busy_start(data)]}
 
   def timer_recovery({:timeout, :t1}, :t1, data) do
-    if data.retries + 1 >= data.n2 do
+    data = silent_from_poll(data)
+
+    if data.retries + 1 >= data.n2 and waited?(data, data.patience) do
       tx(data, Frame.dm(true))
       notify(data, {:disconnected, :timeout})
       {:next_state, :disconnected, reset(data), [t1_stop(), t3_stop()]}
     else
       d = %{data | retries: data.retries + 1}
       tx(d, supervisory(d, true, true))
-      {:keep_state, d, [t1_start(d)]}
+      {:keep_state, d, [retry_start(d, d.n2, d.patience)]}
     end
   end
 
@@ -1029,9 +1078,48 @@ defmodule FluxCore.L2.Link do
 
   defp enter_recovery(data, retries) do
     d = %{data | retries: retries}
+
+    d =
+      if retries > 0,
+        do: silent_from_poll(d),
+        else: %{d | silent_since: d.silent_since || now_ms()}
+
     tx(d, supervisory(d, true, true))
     {:next_state, :timer_recovery, d, [t1_start(d), t3_stop()]}
   end
+
+  # No time noted: the peer has been silent for the wait that just ran out.
+  defp silent_from_poll(%{silent_since: nil} = d),
+    do: %{d | silent_since: now_ms() - rto(d.srtt, 0, d.t1_max)}
+
+  defp silent_from_poll(d), do: d
+
+  defp waited?(%{dama: nil, silent_since: since}, patience) when is_integer(since),
+    do: now_ms() - since >= patience - 5
+
+  defp waited?(_data, _patience), do: true
+
+  # T1 for another try: as measured and doubled for the first `n2`; after that,
+  # up to the end of the patience, not so far apart
+  defp retry_start(%{dama: nil, retries: retries, silent_since: since} = d, n2, patience)
+       when retries >= n2 and is_integer(since) do
+    first = rto(d.srtt, 0, d.t1_max)
+    left = patience - (now_ms() - since)
+
+    ms =
+      rto(d.srtt, retries, d.t1_max)
+      |> min(max(first, div(patience, 8)))
+      |> min(max(first, left))
+
+    {{:timeout, :t1}, ms, :t1}
+  end
+
+  defp retry_start(d, _n2, _patience), do: t1_start(d)
+
+  defp connect_retry_start(%{connect_t1: n, dama: nil} = d) when is_integer(n),
+    do: retry_start(%{d | srtt: n}, d.connect_n2, d.connect_patience)
+
+  defp connect_retry_start(d), do: retry_start(d, d.connect_n2, d.connect_patience)
 
   # A pending flush-disconnect fires once the send queue is empty and every
   # I-frame is acknowledged, from the connected state (recovery hands back to
@@ -1245,7 +1333,7 @@ defmodule FluxCore.L2.Link do
   defp ack(data, nr) do
     n = rem(nr - data.va + 8, 8)
     {_dropped, rest} = Enum.split(data.unacked, n)
-    data = %{data | va: nr, unacked: rest, retries: 0, heard: true}
+    data = %{data | va: nr, unacked: rest, retries: 0, heard: true, silent_since: nil}
 
     # an adaptive window grows when everything outstanding is acknowledged
     data =
@@ -1285,6 +1373,7 @@ defmodule FluxCore.L2.Link do
         heard: false,
         release_pending: false,
         sent_at: nil,
+        silent_since: nil,
         held: 0,
         dama_window: FluxCore.Dama.window_start(),
         dama_adaptive: data.dama != nil,

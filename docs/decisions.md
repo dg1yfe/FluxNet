@@ -753,6 +753,12 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
    Unanswered for 60 s, it asks once more; after 5 minutes it sets the link up
    again. A repeated `3+` from N0PEER is ignored, not treated as an error. The
    5 s, 60 s and 3 minutes are FluxNet's own.
+14. A peer stops answering. A link is given up after N2 tries and no sooner
+   than t1 and N2 describe with T1 doubling (45 s as they come), however short
+   the measured round trip; a routing link with the default `[timing]` after
+   80 s, and a call on one after 53 s, about the times of a FlexNet node. With
+   T1 following a fast link alone, a link died after 1.5 s of silence. Tries
+   beyond N2 are at most an eighth of that time apart. Host mode uses F x N.
 
 - **Consequences:** the same unproto text sent over two ways through one node
   within a minute is passed on once per port it goes out on. A frame the node

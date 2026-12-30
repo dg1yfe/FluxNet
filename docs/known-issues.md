@@ -74,7 +74,8 @@ compatibility with FlexNet are in [compatibility.md](compatibility.md).
   radio port, AXUDP peers can make your radio transmit. A logged-in node user's
   `CONNECT` can use the radio even without digipeating. _Workaround:_ enable repeating
   and peers only where you want this.
-- **No compressed routing links**, and retry timing differs from FlexNet's. Behaviour on
+- **No compressed routing links**, and retry timing differs from FlexNet's (FluxNet
+  holds and calls a neighbour about as long, but waits 3 minutes between calls). Behaviour on
   a congested channel is incomplete. _Affected:_ links to other nodes. _Workaround:_ none.
 - **Missing commands:** administrative commands and parts of the FlexNet command shell,
   a separate TALK function, sysop privileges. _Affected:_ node users and sysops.

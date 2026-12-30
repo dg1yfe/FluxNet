@@ -713,7 +713,10 @@ defmodule FluxHostmode.Session do
           notify_reset: true,
           rx_hold: BusyLimits.limits(:hostmode),
           t1: s.params["F"] * 10,
-          n2: max(s.params["N"], 1)
+          n2: max(s.params["N"], 1),
+          # what F and N mean to a TNC: N tries F apart, however fast the link
+          patience: s.params["F"] * 10 * max(s.params["N"], 1),
+          connect_patience: s.params["F"] * 10 * max(s.params["N"], 1)
         ] ++ Keyword.get(s.opts, :link_opts, [])
       )
 

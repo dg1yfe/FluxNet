@@ -263,7 +263,16 @@ n2     = 4                 # max retransmission attempts before giving up
 | `t1` | `[timing]` | integer (ms) | `3000` | Base retransmit/ack timer. |
 | `t3` | `[timing]` | integer (ms) | `180000` | Idle keepalive timer (3 minutes). |
 | `t1_max` | `[timing]` | integer (ms) | `30000` | Upper bound on the adaptive RTO. |
-| `n2` | `[timing]` | integer | `4` | Max retransmit attempts before the link drops. |
+| `n2` | `[timing]` | integer | `4` | Retransmit attempts before the link drops; see "How long a silent station is tolerated" below. |
+
+**How long a silent station is tolerated.** The retransmit timer follows the measured round trip,
+so on an AXUDP or other fast link the retries come quickly. They do not make FluxNet give up
+sooner: a link is held at least as long as `t1` and `n2` describe with the timer doubling each
+time, which is 45 s as they come (3 + 6 + 12 + 24). A link to a neighbour node with `t1`, `n2`
+and `t1_max` at their defaults is held 80 s, and a call to it lasts 53 s, about what a FlexNet
+node does. If you change one of the three, routing links follow your values like any other link.
+On a slow radio link the measured timer is longer, and `n2` tries take longer than these bounds
+anyway.
 
 Unknown keys are ignored, so a stray typo won't stop the station — double-check spelling if a setting
 seems not to take effect.
@@ -1621,7 +1630,9 @@ key is not consumed today — use `FLUXNET_DATA`.)
   and is bounded above by `t1_max` (default **30000 ms**).
 - **T3** — the idle "keepalive" timer: on a quiet but still-connected link, FluxNet periodically checks
   the peer is still there. Default **180000 ms** (3 minutes).
-- **N2** — the maximum number of retransmission attempts before the link is declared dead. Default **4**.
+- **N2** — the number of retransmission attempts before the link is declared dead. Default **4**.
+  Where the measured round trip is short, FluxNet makes more, up to the time `t1` and `n2` describe
+  (§3.2).
 - **SRTT** — Smoothed Round-Trip Time: FluxNet measures how long acknowledgements actually take and
   keeps a smoothed estimate (α = 7/8), using it to set the retransmit timeout (`RTO`), doubling it per
   retry (exponential backoff) and applying **Karn's algorithm** (a retransmitted frame's ack is

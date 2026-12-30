@@ -69,7 +69,7 @@ defmodule FluxCore.L3.Neighbor do
           pid: @inter_node_pid,
           paclen: :infinity
         ] ++
-          Keyword.get(opts, :link_opts, [])
+          Link.routing_timing(Keyword.get(opts, :link_opts, []))
       )
 
     if cb = Keyword.get(opts, :on_link), do: cb.(link)

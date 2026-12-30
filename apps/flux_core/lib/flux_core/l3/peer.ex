@@ -80,7 +80,7 @@ defmodule FluxCore.L3.Peer do
     neighbor = opts |> Keyword.fetch!(:neighbor) |> normalized()
 
     link_opts =
-      Keyword.merge(Keyword.get(opts, :link_opts, []),
+      Keyword.merge(Link.routing_timing(Keyword.get(opts, :link_opts, [])),
         local: local,
         remote: neighbor,
         tx: Keyword.fetch!(opts, :tx),
