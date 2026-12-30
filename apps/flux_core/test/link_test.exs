@@ -273,6 +273,18 @@ defmodule FluxCore.L2.LinkTest do
       assert %Frame{type: :i, ns: 0, nr: 0} = next_tx()
     end
 
+    test "the peer did not hear ours: it is repeated one T1 later, however backed off" do
+      {:ok, a} = start(t1: 500, t3: 60_000, n2: 8)
+      Link.connect(a)
+      # the first and three repeats; the next one would be 4 s away
+      for _ <- 1..4, do: assert(%Frame{type: :sabm} = next_tx(5_000))
+      from_peer(a, Frame.sabm(true))
+      assert %Frame{type: :ua} = next_tx()
+      assert %Frame{type: :sabm} = next_tx(2_000)
+      from_peer(a, Frame.ua(true))
+      assert_receive {:l2, ^a, :connected}, 500
+    end
+
     test "our UA and the peer's SABM in any order: nothing is lost or sent under old numbers" do
       for order <- [[:sabm, :ua], [:ua, :sabm]] do
         {:ok, a} = start(t1: 5_000, t3: 60_000, n2: 5)

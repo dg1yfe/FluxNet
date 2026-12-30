@@ -56,7 +56,8 @@ defmodule FluxCore.L2.Link do
   ## Both ends calling, and a repeated SABM
   A SABM that crosses our own is answered with UA, and the link stays in setup
   until our own SABM is answered (AX.25 v2.2: collision of equal commands), so
-  neither end sends anything under numbers the other then resets.
+  neither end sends anything under numbers the other then resets. Our SABM is
+  repeated one T1 after the first such SABM if no UA has come.
 
   A SABM on a link that is up, before any I or supervisory frame has come from
   the peer, is the same setup again (our UA, or our acknowledgement of its
@@ -495,7 +496,11 @@ defmodule FluxCore.L2.Link do
       {:ok, %Frame{type: :sabm} = f} ->
         d = %{data | path: reverse_path(f.digis, data.own_digi), crossed: true}
         tx(d, Frame.ua(f.pf))
-        {:keep_state, d}
+        # The peer listens now. If it never heard our SABM, the next one must
+        # not be a backed-off T1 away.
+        if data.crossed,
+          do: {:keep_state, d},
+          else: {:keep_state, d, [connect_t1_start(%{d | retries: 0})]}
 
       # the peer is up already (it has our UA) and gives the link up again
       {:ok, %Frame{type: :disc} = f} when data.crossed ->

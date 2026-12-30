@@ -160,6 +160,8 @@ defmodule FluxStation.ChannelRestartE2ETest do
     # the routing link of that port: the neighbour's call is answered
     send_from(far, 0, Frame.sabm(true), "N0NB0", "N0NODE")
     assert_receive {:on, 0, %Frame{type: :ua, dest: %Address{call: "N0NB0"}}}, 2_000
+    # the node was calling it at the same time: its own call is answered too
+    send_from(far, 0, Frame.ua(true), "N0NB0", "N0NODE")
     assert_receive {:on, 0, %Frame{type: :i, pid: 0xCE, info: "0" <> _}}, 2_000
   end
 end
