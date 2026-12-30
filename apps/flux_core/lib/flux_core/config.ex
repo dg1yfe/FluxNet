@@ -341,6 +341,10 @@ defmodule FluxCore.Config do
     flexapi = section(map, "flexapi")
     serial = get(transport, "serial", d.serial)
 
+    # everything below takes these two for text
+    text_call!("mycall", get(map, "mycall", d.mycall))
+    if Map.has_key?(node, "call"), do: text_call!("[node] call", node["call"])
+
     base =
       %__MODULE__{
         mycall: get(map, "mycall", d.mycall),
@@ -429,6 +433,13 @@ defmodule FluxCore.Config do
       config
       | route_warnings: config.route_warnings ++ FluxCore.Config.Checks.warnings(map, config)
     }
+  end
+
+  defp text_call!(_key, call) when is_binary(call), do: :ok
+
+  defp text_call!(key, other) do
+    raise ArgumentError,
+          "#{key} = #{inspect(other)} is not a callsign: write it in quotes, like \"N0CALL-1\""
   end
 
   defp idle_minutes(n) when is_integer(n) and n >= 0, do: n

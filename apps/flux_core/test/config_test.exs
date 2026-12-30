@@ -406,6 +406,31 @@ defmodule FluxCore.ConfigTest do
     end
   end
 
+  describe "a callsign that is not text" do
+    test "stops the load and names the key" do
+      for {value, shown} <- [{123, "123"}, {true, "true"}, {["N0CALL"], "[\"N0CALL\"]"}] do
+        assert_raise ArgumentError, ~r/\Amycall = #{Regex.escape(shown)} is not a callsign/, fn ->
+          Config.from_map(%{"mycall" => value})
+        end
+
+        assert_raise ArgumentError, ~r/\A\[node\] call = #{Regex.escape(shown)} is not/, fn ->
+          Config.from_map(%{"mycall" => "N0CALL", "node" => %{"call" => value}})
+        end
+      end
+    end
+
+    @tag :tmp_dir
+    test "from a file: an error like any other, not a crash", %{tmp_dir: dir} do
+      path = Path.join(dir, "station.toml")
+
+      File.write!(path, "mycall = 123\n")
+      assert {:error, "mycall = 123 is not a callsign" <> _} = Config.load(path)
+
+      File.write!(path, "[node]\ncall = 123\n")
+      assert {:error, "[node] call = 123 is not a callsign" <> _} = Config.load(path)
+    end
+  end
+
   describe "merge/2 (CLI overrides win)" do
     test "present keys override, nil/unknown keys ignored" do
       base = Config.from_map(%{"mycall" => "FROMFILE", "transport" => %{"port" => 8001}})
