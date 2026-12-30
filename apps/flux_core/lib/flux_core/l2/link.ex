@@ -984,6 +984,7 @@ defmodule FluxCore.L2.Link do
         resending: false,
         resend_ready: false,
         sendq: :queue.join(again, data.sendq),
+        silent_since: nil,
         sent_at: nil
     }
 
