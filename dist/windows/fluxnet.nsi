@@ -96,6 +96,9 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
 
 ; ---- UI ----------------------------------------------------------------------
 !define MUI_ABORTWARNING
+; The description under the list instead of beside it: beside it the list is so
+; narrow that the component names are cut off.
+!define MUI_COMPONENTSPAGE_SMALLDESC
 !define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\README.txt"
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Open the Quick-Start (README.txt)"
 ; No auto-run: the installer is elevated, and the tray app should run at the
@@ -114,6 +117,19 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
 !insertmacro MUI_UNPAGE_INSTFILES
 
 !insertmacro MUI_LANGUAGE "English"
+
+; Delete the registry key HKLM\<key> if it holds neither values nor subkeys
+; (NSIS has no single flag for both). Clobbers $R6, $R7.
+!macro DeleteIfEmpty key
+  ClearErrors
+  EnumRegValue $R6 HKLM "${key}" 0
+  ${If} ${Errors}
+    EnumRegKey $R7 HKLM "${key}" 0
+    ${If} $R7 == ""
+      DeleteRegKey /ifnosubkeys HKLM "${key}"
+    ${EndIf}
+  ${EndIf}
+!macroend
 
 ; Force-kill every running process whose executable path is under `dir`. Path-scoped
 ; via PowerShell/CIM so an unrelated Erlang or epmd elsewhere on the machine is left
@@ -460,12 +476,12 @@ Section "-Start the service"
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_CORE} "The station (bundled Erlang runtime + native NIF), the tray launcher, the FlexNet-API shim, and your config."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_IMPORT} "Migrate an existing FlexNet install: read its channels from the registry (HKLM\Software\FlexNet\Drv32, or your own UAC VirtualStore copy of it) and translate them into your station.toml. Pre-selected when FlexNet is detected. Never overwrites an existing config."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "Start Menu + Desktop shortcuts: the tray launcher, the web console, and 'edit station.toml'."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "Tier 1: register FluxNet as a Windows service (erlsrv, ${SERVICE}) that starts now and after every boot (a few minutes after Windows), and runs headless. Pre-selected when the service already exists."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_STARTUP} "Tier 2: launch the tray app automatically when you log in."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_FLEXAPPS} "Let unmodified FlexNet programs (Paxon, flextalk, ...) use FluxNet: enables [flexapi] in station.toml (profile 'nt' with the service, 'legacy' otherwise) and points HKLM\Software\FlexNet\Home at FluxNet (the old value is restored on uninstall). Pre-selected when FlexNet is detected."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_CORE} "The station, the tray launcher, the server for FlexNet programs and your config."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_IMPORT} "Read an installed FlexNet's channels into a new station.toml. Never overwrites one."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "Start Menu and Desktop shortcuts: the tray launcher, the web console, Edit station.toml."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "A Windows service: runs without a window, starts now and a few minutes after each boot."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_STARTUP} "Start the tray launcher when you log in."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_FLEXAPPS} "Paxon, flextalk and other FlexNet programs use FluxNet. The old FlexNet registry entry is restored on uninstall."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; ---- install-time callbacks --------------------------------------------------
@@ -571,6 +587,21 @@ Section "Uninstall"
   !insertmacro KillUnder "$INSTDIR"
   Sleep 1500
 
+  ; The rules Windows made when it asked about "Erlang" (the program that takes
+  ; AXUDP from the network): all firewall rules for programs in this folder.
+  DetailPrint "Removing firewall rules for programs in $INSTDIR..."
+  nsExec::ExecToLog `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-NetFirewallApplicationFilter | Where-Object { $$_.Program -like '$INSTDIR\*' } | Get-NetFirewallRule | Remove-NetFirewallRule"`
+  Pop $0
+
+  ; erlsrv leaves its keys behind, empty. Another Erlang's entries stay.
+  SetRegView 64
+  !insertmacro DeleteIfEmpty "${ERLSRVKEY}"
+  !insertmacro DeleteIfEmpty "SOFTWARE\Ericsson\Erlang\ErlSrv\1.1"
+  !insertmacro DeleteIfEmpty "SOFTWARE\Ericsson\Erlang\ErlSrv"
+  !insertmacro DeleteIfEmpty "SOFTWARE\Ericsson\Erlang"
+  !insertmacro DeleteIfEmpty "SOFTWARE\Ericsson"
+  SetRegView default
+
   Delete "$DESKTOP\FluxNet.lnk"
   Delete "$SMSTARTUP\FluxNet.lnk"
   RMDir /r "$SMPROGRAMS\${APPNAME}"
@@ -596,6 +627,10 @@ Section "Uninstall"
   Delete "$INSTDIR\VERSION"
   Delete "$INSTDIR\station.toml.example"
   Delete "$INSTDIR\uninstall.exe"
+  ; why a start failed (written by the station, not by the installer)
+  Delete "$INSTDIR\last-error.txt"
+  Delete "$LOCALAPPDATA\FluxNet\last-error.txt"
+  RMDir "$LOCALAPPDATA\FluxNet"
 
   ; Machine-wide FLUXNET_* were written by older installers (the service now
   ; carries them in its own erlsrv -env); remove them if present.

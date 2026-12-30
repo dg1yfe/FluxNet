@@ -706,7 +706,7 @@ Andere Buchstaben (`p`, `t`, `r`, `z`) werden gespeichert und angezeigt, bewirke
 
 **Windows: SmartScreen warnt vor dem Installer.** Der Installer ist nicht signiert. Klicke auf **Weitere Informationen** und dann auf **Trotzdem ausführen**.
 
-**Windows: Firewall.** Die Web-Konsole und FluxNets interne Verbindungen bleiben auf diesem Rechner, deshalb ist keine Windows-Firewall-Abfrage für die Erlang-Laufzeit zu erwarten. Für AXUDP erlaube eingehendes UDP auf den konfigurierten `port`, falls Windows es sperrt (allgemeines Windows-Verhalten, nicht FluxNet-spezifisch).
+**Windows: Firewall.** Die Web-Konsole und FluxNets interne Verbindungen bleiben auf diesem Rechner. Ein AXUDP-Port lauscht im Netz, deshalb fragt Windows beim ersten Start einer Tray-Station, ob **Erlang** (die Laufzeit, die FluxNet benutzt) zugelassen werden soll: Lass es zu, wenn Partner Dich erreichen sollen. Beim Dienst kommt keine Frage; erlaube dort selbst eingehendes UDP auf Deinen `port`, falls Windows es sperrt. Die Deinstallation entfernt die Regeln für FluxNets Programme.
 
 **Windows: Paxon meldet "Kernel nicht geladen".** Prüfe, ob "Support FlexNet apps" installiert wurde, ob das Profil dazu passt, wie FluxNet läuft (Dienst: `nt`, Tray: `legacy`, siehe [Abschnitt 6.2](#62-windows-flexnet-programme-wie-paxon)), ob FluxNet wirklich läuft und ob der originale FlexNet-Kernel beendet ist.
 

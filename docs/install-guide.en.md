@@ -705,7 +705,7 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 
 **Windows: SmartScreen warns about the installer.** The installer is not signed. Click **More info**, then **Run anyway**.
 
-**Windows: Firewall.** The web console and FluxNet's internal connections stay on this computer, so no Windows Firewall prompt for the Erlang runtime is expected. For AXUDP, allow incoming UDP on the `port` you configured if Windows blocks it (general Windows behaviour, not specific to FluxNet).
+**Windows: Firewall.** The web console and FluxNet's internal connections stay on this computer. An AXUDP port listens on the network, so at the first start of a tray station Windows asks whether to allow **Erlang** (the runtime FluxNet uses): allow it if partners must be able to reach you. The service gets no such question; for it, allow incoming UDP on your `port` yourself if Windows blocks it. The uninstaller removes the rules for FluxNet's programs.
 
 **Windows: Paxon says "Kernel nicht geladen".** Check that "Support FlexNet apps" was installed, that the profile matches how FluxNet runs (service: `nt`, tray: `legacy`, see [section 6.2](#62-windows-flexnet-programs-such-as-paxon)), that FluxNet is actually running, and that the original FlexNet kernel is stopped.
 
