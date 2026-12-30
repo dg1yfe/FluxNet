@@ -792,7 +792,12 @@ defmodule FluxHostmode.Session do
     queue_data(s, ch, link, rest)
   end
 
-  defp queue_data(s, _ch, _link, ""), do: s
+  # nothing for `G` to hand out: taken at once, or it would count against the
+  # link's receive limit for good
+  defp queue_data(s, _ch, link, "") do
+    Link.took(link)
+    s
+  end
 
   defp queue_data(s, ch, link, info),
     do: update_in(s.chans[ch].q, &:queue.in({:data, info, link}, &1))

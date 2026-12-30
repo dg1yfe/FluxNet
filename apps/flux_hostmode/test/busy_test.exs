@@ -152,6 +152,14 @@ defmodule FluxHostmode.BusyTest do
     assert got == lines(100)
   end
 
+  test "empty I-frames, which G never hands out, do not fill the limit", c do
+    Enum.each(1..40, fn _ -> Link.send_data(c.peer, "") end)
+    Enum.each(lines(5), &Link.send_data(c.peer, &1))
+    assert fetch(c.s, 5) == lines(5)
+    refute busy?(c.s)
+    assert Link.queued(c.peer) == 0
+  end
+
   test "D while busy: the link is disconnected, what had arrived can still be fetched", c do
     stall(c, 100)
     held = waiting(c.s)
