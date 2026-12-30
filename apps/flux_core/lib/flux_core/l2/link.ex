@@ -137,7 +137,8 @@ defmodule FluxCore.L2.Link do
     * `:t1` ms (default 3000), `:t3` ms idle keepalive (default 180000),
       `:n2` max tries (default 4)
     * `:rx_hold` — `{high, low}`: the link goes busy when `high` delivered
-      I-frames have not been taken (`took/1`), and ready again at `low`
+      I-frames have not been taken (`took/1`), and ready again at `low`. An
+      owner that hands them on to another link uses `FluxCore.L2.Relay`
     * `:patience`, `:connect_patience` ms — how long a silent peer is
       tolerated at least (above)
     * `:connect_n2`, `:connect_t1` — max tries and T1 during connection setup
@@ -189,6 +190,8 @@ defmodule FluxCore.L2.Link do
             retries: 0,
             unacked: [],
             sendq: :queue.new(),
+            # I-frames ever put on sendq (relay/3, dequeued/1)
+            queued_total: 0,
             peer_busy: false,
             # the owner cannot take more: answer RNR (set_busy/2, or rx_hold)
             local_busy: false,
@@ -248,6 +251,20 @@ defmodule FluxCore.L2.Link do
 
   @doc "The number of queued and unacknowledged I-frames, or `:not_connected`."
   def queued(link), do: safe_call(link, :queued, :not_connected)
+
+  @doc """
+  Like `send_data` (with `pid` nil: the link's own), for data handed on from
+  another link: `{:ok, mark}`, or `:not_connected` if the link is down. All of
+  `data` has left the link once `dequeued/1` reaches `mark`.
+  """
+  def relay(link, data, pid) when is_binary(data) and (is_nil(pid) or pid in 0..255),
+    do: safe_call(link, {:relay, data, pid}, :not_connected)
+
+  @doc """
+  How many I-frames have left the send queue since the link started, acknowledged
+  or dropped; `:not_connected` if the link is down.
+  """
+  def dequeued(link), do: safe_call(link, :dequeued, :not_connected)
 
   @doc "Drop unsent payloads for a PID beginning with the given prefix."
   def drop_queued(link, pid, prefix) when is_binary(prefix),
@@ -657,6 +674,12 @@ defmodule FluxCore.L2.Link do
   def connected({:call, from}, :queued, data),
     do: {:keep_state, data, [{:reply, from, backlog(data)}]}
 
+  def connected({:call, from}, {:relay, payload, pid}, data),
+    do: connected(:cast, {:send, payload, pid}, data) |> relay_reply(from)
+
+  def connected({:call, from}, :dequeued, data),
+    do: {:keep_state, data, [{:reply, from, data.queued_total - backlog(data)}]}
+
   def connected({:call, from}, request, data), do: common_call(from, request, data)
 
   def connected(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
@@ -746,6 +769,12 @@ defmodule FluxCore.L2.Link do
   def timer_recovery({:call, from}, :queued, data),
     do: {:keep_state, data, [{:reply, from, backlog(data)}]}
 
+  def timer_recovery({:call, from}, {:relay, payload, pid}, data),
+    do: timer_recovery(:cast, {:send, payload, pid}, data) |> relay_reply(from)
+
+  def timer_recovery({:call, from}, :dequeued, data),
+    do: {:keep_state, data, [{:reply, from, data.queued_total - backlog(data)}]}
+
   def timer_recovery({:call, from}, request, data), do: common_call(from, request, data)
 
   def timer_recovery(:info, {:DOWN, _, :process, owner, _}, %{owner: owner} = data),
@@ -811,6 +840,9 @@ defmodule FluxCore.L2.Link do
 
   defp queue_reply({:keep_state, data, actions}, from),
     do: {:keep_state, data, [{:reply, from, :ok} | actions]}
+
+  defp relay_reply(result, from),
+    do: add_action(result, {:reply, from, {:ok, state_data(result).queued_total}})
 
   defp common_call(from, {:accept_incoming, enabled}, data),
     do: {:keep_state, %{data | accept_incoming: enabled}, [{:reply, from, :ok}]}
@@ -1332,7 +1364,9 @@ defmodule FluxCore.L2.Link do
   defp enqueue(data, payload, pid) do
     payload
     |> segments(data.paclen)
-    |> Enum.reduce(data, fn seg, d -> %{d | sendq: :queue.in({pid, seg}, d.sendq)} end)
+    |> Enum.reduce(data, fn seg, d ->
+      %{d | sendq: :queue.in({pid, seg}, d.sendq), queued_total: d.queued_total + 1}
+    end)
   end
 
   defp segments(payload, :infinity), do: [payload]

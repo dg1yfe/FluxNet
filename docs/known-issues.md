@@ -122,8 +122,6 @@ release 26-12-01-rc.4. The levels of compatibility with FlexNet are in
   ([compatibility.md](compatibility.md)). Some programs keep loading their own old
   `flxapi32.dll` ([install guide](install-guide.en.md)). After leaving service mode, set
   the profile to `legacy` yourself (manual §6.4).
-- **A FlexNet program that stops reading** makes its link wait at 200 unread frames. On a
-  busy computer it can collect more than 200.
 - **Old `flux_flexapi` with a new station:** after 200 received frames on a connection the
   other station is told to wait, and stays waiting. _Workaround:_ use both from the same
   release.

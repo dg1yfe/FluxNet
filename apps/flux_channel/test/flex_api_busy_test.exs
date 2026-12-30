@@ -73,11 +73,29 @@ defmodule FluxChannel.FlexApi.BusyTest do
 
   defp lines(n), do: Enum.map(1..n, &"line #{&1}\r")
 
+  # what the QSO's link has delivered and not yet been told is taken, and
+  # whether it says busy
+  defp held(bstate, qso \\ 1) do
+    {_, link} = :sys.get_state(bstate.qsos[qso])
+    {link.held, link.local_busy}
+  end
+
+  # until `fun` is true
+  defp eventually(fun, tries \\ 1_000) do
+    cond do
+      fun.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(10) && eventually(fun, tries - 1)
+    end
+  end
+
   # the application has not read anything of `n` lines the peer sends
   defp stall(c, n \\ 600) do
     Enum.each(lines(n), &Link.send_data(c.peer, &1))
-    {pushes, bstate} = pump(c.bstate, c.peer, [], 1_000)
-    assert MapSet.size(bstate.busy) == 1
+    # the peer is left with all but the 200 the link takes
+    assert eventually(fn -> Link.queued(c.peer) == n - 200 end)
+    {pushes, bstate} = pump(c.bstate, c.peer)
+    assert held(bstate) == {200, true}
     {data(pushes), bstate}
   end
 
@@ -87,14 +105,14 @@ defmodule FluxChannel.FlexApi.BusyTest do
 
   test "stops reading during a long transfer, then goes on: every line once, in order", c do
     {got, bstate} = stall(c)
-    assert length(got) in 200..208, "bounded: #{length(got)} unread"
-    assert Link.queued(c.peer) >= 600 - 208
+    assert got == lines(200)
+    assert Link.queued(c.peer) == 400
 
     # ready again only at 100 unread
-    bstate = read(bstate, length(got) - 101)
-    assert MapSet.size(bstate.busy) == 1
+    bstate = read(bstate, 99)
+    assert held(bstate) == {101, true}
     bstate = read(bstate, 1)
-    assert MapSet.size(bstate.busy) == 0
+    assert held(bstate) == {100, false}
 
     # from here on it reads as the frames come
     {got, bstate} =
@@ -108,7 +126,64 @@ defmodule FluxChannel.FlexApi.BusyTest do
 
     assert got == lines(600)
     assert bstate.unread == %{}
+    assert held(bstate) == {0, false}
     assert Link.queued(c.peer) == 0
+  end
+
+  test "holds no more than 200, however late the station gets to its messages", c do
+    Enum.each(lines(600), &Link.send_data(c.peer, &1))
+    # nothing of the link's is looked at meanwhile
+    assert eventually(fn -> Link.queued(c.peer) == 400 end)
+    Process.sleep(300)
+    assert Link.queued(c.peer) == 400
+    {pushes, bstate} = pump(c.bstate, c.peer)
+    assert data(pushes) == lines(200)
+    assert held(bstate) == {200, true}
+  end
+
+  test "empty I-frames, which the application never reads, do not fill the limit", c do
+    Enum.each(1..300, fn _ -> Link.send_data(c.peer, "") end)
+    Enum.each(lines(5), &Link.send_data(c.peer, &1))
+    {got, bstate} = read_until(c, c.bstate, lines(5), [])
+    assert got == lines(5)
+    assert eventually(fn -> Link.queued(c.peer) == 0 end)
+    assert held(bstate) == {5, false}
+  end
+
+  defp read_until(c, bstate, want, got) do
+    {pushes, bstate} = pump(bstate, c.peer, [], 200)
+    got = got ++ Enum.reject(data(pushes), &(&1 == ""))
+    if length(got) < length(want), do: read_until(c, bstate, want, got), else: {got, bstate}
+  end
+
+  test "frames left unread by an earlier connection do not count for the next", c do
+    Enum.each(lines(10), &Link.send_data(c.peer, &1))
+    # acknowledged, so the station has been told of all ten
+    assert eventually(fn -> Link.queued(c.peer) == 0 end)
+    {pushes, bstate} = pump(c.bstate, c.peer)
+    assert length(data(pushes)) == 10
+    Link.disconnect(c.peer)
+    {pushes, bstate} = pump(bstate, c.peer)
+    assert {:link_state, 1, 1} in pushes
+
+    # the application connects again on the same QSO and reads nothing
+    {peer, bstate} = connect(bstate, c.chb, "DB0PR", 1)
+    {_, bstate} = stall(%{c | bstate: bstate, peer: peer})
+
+    # the ten it reads first are the old ones
+    bstate = read(bstate, 10)
+    assert held(bstate) == {200, true}
+    bstate = read(bstate, 99)
+    assert held(bstate) == {101, true}
+    bstate = read(bstate, 1)
+    assert held(bstate) == {100, false}
+  end
+
+  test "cross-connected before the partner is: released once it is", c do
+    {[], bstate} = LinkBackend.handle_action({:set_link, 1, 2}, c.bstate)
+    {_, bstate} = stall(%{c | bstate: bstate}, 250)
+    {_other, bstate} = connect(bstate, c.chb, "DB0XY", 2)
+    assert held(bstate) == {0, false}
   end
 
   test "an application that reads as it goes never makes the link busy", c do
@@ -121,7 +196,7 @@ defmodule FluxChannel.FlexApi.BusyTest do
   defp read_along(c, bstate, count) do
     assert_receive {:l2, link, _} = m when link != c.peer, 5_000
     {pushes, bstate} = LinkBackend.handle_info(m, bstate)
-    assert MapSet.size(bstate.busy) == 0
+    refute elem(held(bstate), 1)
     n = length(data(pushes))
     read_along(c, read(bstate, n), count + n)
   end
@@ -132,7 +207,7 @@ defmodule FluxChannel.FlexApi.BusyTest do
     {pushes, bstate} = pump(bstate, c.peer)
     assert {:link_state, 1, 1} in pushes
     assert {:peer_disconnected, :remote} in pushes
-    assert MapSet.size(bstate.busy) == 0
+    assert bstate.links == %{}
   end
 
   # what the sidecar does for a program that closed or crashed: l2_bef 6 (its
@@ -141,7 +216,6 @@ defmodule FluxChannel.FlexApi.BusyTest do
     {_, bstate} = stall(c, 250)
     {pushes, bstate} = LinkBackend.handle_action({:disconnect, 1, :release}, bstate)
     assert pushes == [{:link_state, 1, 0}]
-    assert bstate.busy == MapSet.new()
     assert bstate.unread == %{}
     assert bstate.links == %{}
   end
@@ -162,9 +236,10 @@ defmodule FluxChannel.FlexApi.BusyTest do
     {_, bstate} = stall(c, 250)
     {other, bstate} = connect(bstate, c.chb, "DB0XY", 2)
     {[], bstate} = LinkBackend.handle_action({:set_link, 1, 2}, bstate)
-    assert MapSet.size(bstate.busy) == 0
-    {_, _} = pump_splice(bstate, [c.peer, other])
+    assert held(bstate) == {0, false}
+    {_, bstate} = pump_splice(bstate, [c.peer, other])
     assert Link.queued(c.peer) == 0
+    assert held(bstate) == {0, false}
   end
 
   defp pump_splice(bstate, peers) do

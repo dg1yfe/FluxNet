@@ -714,10 +714,11 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
    takes none, and N(R) stays at the first frame not taken.
    The same applies to programs that stop reading, per link: a FlexNet
    application at 200 unread frames, ready again at 100 (FlexNet's numbers);
-   a host-mode channel at 24 frames not fetched, ready again at 8 (its link
-   counts them itself, so a slow host does not hold more). When ready
-   again FlexNet sends an RR command with P. FluxNet does the same if nothing
-   was discarded, else REJ, so that the frames come back at once.
+   a host-mode channel at 24 frames not fetched, ready again at 8. In all
+   these cases the link counts the frames itself, so a busy computer does not
+   take more. When ready again FlexNet sends an RR command with P. FluxNet
+   does the same if nothing was discarded, else REJ, so that the frames come
+   back at once.
 5. A conversation listener with 64 frames waiting leaves the channel and is
    told.
 6. A UI frame through the node: drop a copy from another port or station than

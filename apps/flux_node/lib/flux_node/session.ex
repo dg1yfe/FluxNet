@@ -17,7 +17,8 @@ defmodule FluxNode.Session do
   Data one side has sent has been acknowledged to it. A user who leaves an
   onward connection therefore ends it only once the target has that data
   (`FluxChannel.Drain`), and a side that takes data slowly makes the other one
-  wait (RNR). A conversation listener too slow to keep up is removed.
+  wait (RNR): each link holds no more I-frames than `FluxCore.L2.BusyLimits`
+  says for `:node`. A conversation listener too slow to keep up is removed.
 
   The session is transport-agnostic: the caller (the listener) supplies `:tx`
   (channel send) and `:attach` (wire a link into the channel's routing). It is
@@ -33,7 +34,7 @@ defmodule FluxNode.Session do
   @convers_limit 64
   alias FluxChannel.{Claims, Drain, Rejoin}
   alias FluxCore.AX25.Address
-  alias FluxCore.L2.{BusyLimits, Link}
+  alias FluxCore.L2.{BusyLimits, Link, Relay}
   alias FluxCore.L3.Router
   alias FluxCore.{NodePath, Reach}
   alias FluxNode.{Commands, Convers, MHeard, Search}
@@ -53,6 +54,7 @@ defmodule FluxNode.Session do
     {:ok, user} =
       Link.start_link(
         [local: node_call, remote: remote, owner: self(), tx: tx, notify_tx: true] ++
+          [rx_hold: BusyLimits.limits(:node)] ++
           port_link_opts(link_opts, Map.get(Keyword.get(opts, :ports, %{}), opts[:port_id]))
       )
 
@@ -89,8 +91,9 @@ defmodule FluxNode.Session do
        search_fun: Keyword.get(opts, :search_fun, fn d -> {:no_route, d} end),
        detach_fun: Keyword.get(opts, :detach_fun, fn -> :ok end),
        drain_ms: Keyword.get(opts, :drain_ms, Drain.default_ms()),
-       # the links told to wait
-       busy: MapSet.new(),
+       # what the user's link delivered and the onward one still has, and back
+       from_user: Relay.new(),
+       from_out: Relay.new(),
        info: Keyword.get(opts, :node_info, %{})
      }}
   end
@@ -99,20 +102,16 @@ defmodule FluxNode.Session do
   def handle_info({:l2, user, {:data, _} = event}, %{user: user} = s),
     do: from_user(event, %{s | idle: 0})
 
-  def handle_info({:l2, out, {:tx_status, n, _}}, %{out: out, mode: :draining} = s) do
-    Drain.status(out, n)
-    {:noreply, s}
-  end
+  # what one link has got rid of the other one no longer holds
+  def handle_info({:l2, link, {:tx_status, n, _}}, s) do
+    if s.mode == :draining and link == s.out, do: Drain.status(link, n)
 
-  def handle_info({:l2, link, {:tx_status, n, _}}, %{mode: :relaying} = s) do
     cond do
-      link == s.user -> {:noreply, throttle(s, s.out, n)}
-      link == s.out -> {:noreply, throttle(s, s.user, n)}
+      link == s.user -> {:noreply, %{s | from_out: Relay.settle(s.from_out, link)}}
+      link == s.out -> {:noreply, %{s | from_user: Relay.settle(s.from_user, link)}}
       true -> {:noreply, s}
     end
   end
-
-  def handle_info({:l2, _, {:tx_status, _, _}}, s), do: {:noreply, s}
 
   def handle_info({:drain_check, link, last}, s) do
     Drain.check(link, last, s.drain_ms)
@@ -221,18 +220,14 @@ defmodule FluxNode.Session do
     {:noreply, s}
   end
 
-  defp from_user({:data, line}, %{mode: :relaying} = s) do
-    if s.out, do: Link.send_data(s.out, line)
-    {:noreply, s}
-  end
+  # passed on: it counts until the onward link has it off its hands
+  defp from_user({:data, line}, %{mode: :relaying, out: out} = s) when is_pid(out),
+    do: {:noreply, %{s | from_user: Relay.hand_on(s.from_user, s.user, out, line)}}
 
-  defp from_user({:data, line}, %{mode: :convers} = s) do
-    {:noreply, %{s | mode: Convers.input(line)}}
-  end
-
-  defp from_user({:data, line}, %{mode: :command} = s) do
-    s = dispatch(Commands.parse(line, not is_nil(s.reach.node)), %{s | invalid?: false})
-    {:noreply, count_invalid(s)}
+  # anything else is taken as it is read
+  defp from_user({:data, line}, s) do
+    Link.took(s.user)
+    read(line, s)
   end
 
   defp from_user({:disconnected, reason}, s) do
@@ -250,9 +245,24 @@ defmodule FluxNode.Session do
 
   defp from_user(_event, s), do: {:noreply, s}
 
+  defp read(line, %{mode: :convers} = s), do: {:noreply, %{s | mode: Convers.input(line)}}
+
+  defp read(line, %{mode: :command} = s) do
+    s = dispatch(Commands.parse(line, not is_nil(s.reach.node)), %{s | invalid?: false})
+    {:noreply, count_invalid(s)}
+  end
+
+  # typed while a connect is under way, or while the session ends: ignored
+  defp read(_line, s), do: {:noreply, s}
+
+  # one side of the onward connection is gone: nothing is held for it any more
+  defp drop_relayed(s),
+    do: %{s | from_user: Relay.drop(s.from_user), from_out: Relay.drop(s.from_out)}
+
   # The user is gone, the target has not had everything yet: give the user's
   # call free for a new session and stay until the onward link has ended.
   defp drain_out(%{user: user} = s) do
+    s = drop_relayed(s)
     s.detach_fun.()
 
     try do
@@ -273,8 +283,14 @@ defmodule FluxNode.Session do
   end
 
   defp from_out({:data, data}, %{mode: :relaying} = s) do
-    Link.send_data(s.user, data)
-    {:noreply, %{s | received?: true}}
+    held = Relay.hand_on(s.from_out, s.out, s.user, data)
+    {:noreply, %{s | from_out: held, received?: true}}
+  end
+
+  # nobody left to pass it to
+  defp from_out({:data, _}, s) do
+    Link.took(s.out)
+    {:noreply, s}
   end
 
   defp from_out({:disconnected, _reason}, %{mode: :draining} = s), do: {:stop, :normal, s}
@@ -282,12 +298,11 @@ defmodule FluxNode.Session do
   defp from_out({:disconnected, _reason}, %{mode: :closing} = s) do
     Claims.release(s.out)
     Process.send_after(self(), {:drop_link, s.out}, Claims.linger_ms())
-    {:noreply, %{s | out: nil, dest: nil}}
+    {:noreply, %{drop_relayed(s) | out: nil, dest: nil}}
   end
 
   defp from_out({:disconnected, reason}, s) do
-    Link.set_busy(s.user, false)
-    s = %{s | busy: MapSet.new()}
+    s = drop_relayed(s)
     if s.reach.node, do: Convers.mode(:command)
     Claims.release(s.out)
     Process.send_after(self(), {:drop_link, s.out}, Claims.linger_ms())
@@ -314,6 +329,11 @@ defmodule FluxNode.Session do
   # a given-up onward link that the target connects again is closed again
   defp stray(link, :connected, s) do
     Link.disconnect(link)
+    s
+  end
+
+  defp stray(link, {:data, _}, s) do
+    Link.took(link)
     s
   end
 
@@ -420,7 +440,9 @@ defmodule FluxNode.Session do
           tx: fn b -> mod.send_frame(ch, b) end,
           path: path,
           own_digi: node
-        ] ++ [notify_tx: true] ++ port_link_opts(s.link_opts, port)
+        ] ++
+          [notify_tx: true, rx_hold: BusyLimits.limits(:node)] ++
+          port_link_opts(s.link_opts, port)
       )
 
     claim =
@@ -468,20 +490,6 @@ defmodule FluxNode.Session do
 
   defp delivering?(%{mode: :convers}), do: false
   defp delivering?(s), do: backlog(s.user) > 0 or backlog(s.out) > 0
-
-  defp throttle(s, source, backlog) do
-    busy? = MapSet.member?(s.busy, source)
-
-    case BusyLimits.busy?(busy?, backlog, :node) do
-      ^busy? ->
-        s
-
-      now ->
-        Link.set_busy(source, now)
-        update = if now, do: &MapSet.put/2, else: &MapSet.delete/2
-        %{s | busy: update.(s.busy, source)}
-    end
-  end
 
   defp info_text(s) do
     i = s.info

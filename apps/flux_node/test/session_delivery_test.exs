@@ -162,48 +162,171 @@ defmodule FluxNode.SessionDeliveryTest do
     assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
   end
 
+  # the node's answer to a frame of this station's: RR or RNR, and up to where
+  defp told(s) do
+    f = heard(s, [:rr, :rnr], 5_000)
+    {f.type, f.nr}
+  end
+
+  # the user sends lines up to the limit of 24, each answered before the next
+  defp fill_from_user(user) do
+    for n <- 1..24 do
+      say(user, n, 2, "line #{n - 1}\r")
+      # RNR with the frame that reaches the limit, not after it
+      assert told(user) == {if(n < 24, do: :rr, else: :rnr), rem(n + 1, 8)}
+    end
+  end
+
+  # what the node's link has delivered and not yet been told is taken
+  defp held(pid, side) do
+    {_, link} = :sys.get_state(Map.fetch!(:sys.get_state(pid), side))
+    {link.held, link.local_busy}
+  end
+
+  defp eventually(fun, tries \\ 500) do
+    cond do
+      fun.() -> true
+      tries == 0 -> false
+      true -> Process.sleep(10) && eventually(fun, tries - 1)
+    end
+  end
+
+  # the target takes the lines of `range`, acknowledging each
+  defp take(target, range) do
+    for i <- range do
+      f = text(target, 5_000)
+      ack(target, f.ns)
+      assert f.info == "line #{i}\r"
+    end
+  end
+
   test "a target that takes nothing makes the user wait (RNR)", ctx do
     user = login(user(ctx))
     target = onward(ctx, user)
     line = fn i -> say(user, i + 1, 2, "line #{i}\r") end
-
-    accepted =
-      Enum.find(1..30, fn n ->
-        line.(n - 1)
-        assert heard(user, [:rr]).nr == rem(n + 1, 8)
-        heard_busy?(100)
-      end)
-
-    assert accepted in 24..28
+    fill_from_user(user)
 
     # sent all the same: not taken, and not acknowledged
-    for i <- accepted..29, do: line.(i)
-    assert heard(user, [:rnr]).nr == rem(accepted + 1, 8)
+    for i <- 24..29, do: line.(i)
+    assert told(user) == {:rnr, rem(25, 8)}
 
-    # the target catches up, then the user is asked to send again
-    take = fn range ->
-      for i <- range do
-        f = text(target, 5_000)
-        ack(target, f.ns)
-        assert f.info == "line #{i}\r"
-      end
-    end
-
-    take.(0..(accepted - 1))
+    # ready again when 8 are left, and not before
+    take(target, 0..14)
+    refute_receive {:wire, 0, %Frame{type: :rej}}, 200
+    take(target, 15..15)
     rej = heard(user, [:rej])
-    assert {rej.command, rej.pf, rej.nr} == {true, true, rem(accepted + 1, 8)}
+    assert {rej.command, rej.pf, rej.nr} == {true, true, rem(25, 8)}
     tx(user, Frame.rr(2, false, true))
-    for i <- accepted..29, do: line.(i)
-    take.(accepted..29)
+    take(target, 16..23)
+    for i <- 24..29, do: line.(i)
+    take(target, 24..29)
     refute_receive {:wire, 2, %Frame{type: :i}}, 200
   end
 
-  defp heard_busy?(timeout) do
-    receive do
-      {:wire, 0, %Frame{type: :rnr}} -> true
-    after
-      timeout -> false
+  test "a session too slow to look at its messages takes no more than the limit", ctx do
+    user = login(user(ctx))
+    target = onward(ctx, user)
+    pid = session("N0USR")
+    :sys.suspend(pid)
+    fill_from_user(user)
+    say(user, 25, 2, "line 24\r")
+    assert told(user) == {:rnr, rem(25, 8)}
+    :sys.resume(pid)
+    take(target, 0..23)
+    assert eventually(fn -> held(pid, :user) == {0, false} end)
+  end
+
+  test "the target leaves while the user is held back: the user is heard again", ctx do
+    user = login(user(ctx))
+    target = onward(ctx, user)
+    pid = session("N0USR")
+    fill_from_user(user)
+
+    tx(target, Frame.disc(true))
+    rej_or_rr = heard(user, [:rr, :rej])
+    assert {rej_or_rr.command, rej_or_rr.pf, rej_or_rr.nr} == {true, true, rem(25, 8)}
+    tx(user, Frame.rr(2, false, true))
+    back = text(user)
+    assert back.info =~ "reconnected to N0NODE"
+    ack(user, back.ns)
+    assert held(pid, :user) == {0, false}
+
+    say(user, 25, 3, "I\r")
+    assert text(user).info =~ "N0NODE"
+  end
+
+  test "what is typed while a connect is under way does not fill the limit", ctx do
+    user = login(user(ctx))
+    pid = session("N0USR")
+    say(user, 0, 1, "C N0TGT\r")
+    sabm = heard(%{id: 2, local: "N0TGT"}, [:sabm])
+    node = sabm.digis |> List.last() |> Address.to_string()
+    target = raw(ctx, 2, "N0TGT", Address.to_string(sabm.src), [node])
+    assert told(user) == {:rr, 1}
+
+    for n <- 1..40 do
+      say(user, n, 1, "impatient\r")
+      assert told(user) == {:rr, rem(n + 1, 8)}
     end
+
+    tx(target, Frame.dm(true))
+    refused = text(user)
+    assert refused.info =~ "busy from N0TGT"
+    ack(user, refused.ns)
+    assert held(pid, :user) == {0, false}
+  end
+
+  test "empty frames and a long transfer both ways leave nothing held", ctx do
+    user = login(user(ctx))
+    target = onward(ctx, user)
+    pid = session("N0USR")
+
+    # empty lines go through as they are, and count until they have
+    for n <- 1..60 do
+      line = if rem(n, 2) == 0, do: "", else: "line #{n}\r"
+      say(user, n, 2, line)
+      assert told(user) == {:rr, rem(n + 1, 8)}
+      f = text(target, 5_000)
+      assert f.info == line
+      ack(target, f.ns)
+    end
+
+    for n <- 0..59 do
+      line = if rem(n, 2) == 0, do: "", else: "back #{n}\r"
+      say(target, n, 60, line)
+      assert heard(target, [:rr, :rnr], 5_000).type == :rr
+      f = text(user, 5_000)
+      assert f.info == line
+      ack(user, f.ns)
+    end
+
+    assert eventually(fn -> held(pid, :user) == {0, false} end)
+    assert eventually(fn -> held(pid, :out) == {0, false} end)
+  end
+
+  test "a user who leaves while the target is held back: the target is released", ctx do
+    user = login(user(ctx))
+    target = onward(ctx, user)
+    pid = session("N0USR")
+
+    # the user takes nothing: the target's lines pile up until RNR
+    for n <- 1..24 do
+      say(target, n - 1, 0, "line #{n - 1}\r")
+      type = if n < 24, do: :rr, else: :rnr
+      assert heard(target, [:rr, :rnr], 5_000).type == type
+    end
+
+    # its own last line is still on the way, so the node stays to deliver it
+    say(user, 1, 2, "last words\r")
+    assert text(target).info == "last words\r"
+    tx(user, Frame.disc(true))
+    heard(user, [:ua])
+    f = heard(target, [:rr, :rej])
+    assert {f.command, f.pf} == {true, true}
+    assert eventually(fn -> held(pid, :out) == {0, false} end)
+    tx(target, Frame.rr(1, false, true))
+    heard(target, [:disc])
+    tx(target, Frame.ua(true))
   end
 
   test "data on its way to the user counts against the idle limit", ctx do

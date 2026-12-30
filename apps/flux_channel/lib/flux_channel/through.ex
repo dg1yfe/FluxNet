@@ -9,12 +9,13 @@ defmodule FluxChannel.Through do
     * What one side sent has been acknowledged to it, so it is delivered before
       the other side is disconnected (`FluxChannel.Drain`).
     * When one side takes data more slowly than the other sends it, the sender
-      is told to wait (RNR).
+      is told to wait (RNR): its link holds no more I-frames than
+      `FluxCore.L2.BusyLimits` says for `:node`.
   """
   use GenServer, restart: :temporary
   alias FluxChannel.{Claims, Drain, PortMode}
   alias FluxCore.AX25.{Address, Frame}
-  alias FluxCore.L2.{BusyLimits, Link}
+  alias FluxCore.L2.{BusyLimits, Link, Relay}
 
   @supervisor FluxChannel.Through.Supervisor
 
@@ -92,7 +93,8 @@ defmodule FluxChannel.Through do
          rewritten: rewritten,
          caller_reply: caller_reply,
          phase: :connecting,
-         busy: MapSet.new(),
+         # per link, what it delivered and the other one still has
+         held: %{caller => Relay.new(), target => Relay.new()},
          drain_ms: Map.get(tx, :drain_ms, Drain.default_ms())
        }}
     else
@@ -110,6 +112,7 @@ defmodule FluxChannel.Through do
       own_digi: Address.to_string(own),
       data_pid: true,
       notify_tx: true,
+      rx_hold: BusyLimits.limits(:node),
       t1: 4_000
     ]
 
@@ -198,7 +201,13 @@ defmodule FluxChannel.Through do
 
   def handle_info({:l2, link, {:data, data, pid}}, %{phase: phase} = s)
       when phase in [:joining, :up] do
-    Link.send_data(other(s, link), data, pid)
+    held = Map.update!(s.held, link, &Relay.hand_on(&1, link, other(s, link), data, pid))
+    {:noreply, %{s | held: held}}
+  end
+
+  # nowhere for it to go
+  def handle_info({:l2, link, {:data, _, _}}, s) do
+    Link.took(link)
     {:noreply, s}
   end
 
@@ -211,10 +220,13 @@ defmodule FluxChannel.Through do
     if Map.fetch!(s, ended) == link, do: {:noreply, s}, else: {:stop, :normal, s}
   end
 
-  # the backlog of one side throttles the other; while closing it ends the wait
-  def handle_info({:l2, link, {:tx_status, n, _}}, %{phase: phase} = s)
-      when phase in [:joining, :up],
-      do: {:noreply, throttle(s, other(s, link), n)}
+  # what one side has got rid of the other one no longer holds; while closing
+  # the backlog ends the wait
+  def handle_info({:l2, link, {:tx_status, _, _}}, %{phase: phase} = s)
+      when phase in [:joining, :up] do
+    held = Map.update!(s.held, other(s, link), &Relay.settle(&1, link))
+    {:noreply, %{s | held: held}}
+  end
 
   def handle_info({:l2, link, {:tx_status, n, _}}, %{phase: {:closing, ended}} = s) do
     if Map.fetch!(s, ended) != link, do: Drain.status(link, n)
@@ -246,8 +258,9 @@ defmodule FluxChannel.Through do
     if reason in [:timeout, :error, :abort],
       do: Link.send_data(other, "Link failure with #{Address.to_string(peer)}\r", 0xF0)
 
+    held = Map.new(s.held, fn {link, frames} -> {link, Relay.drop(frames)} end)
     Drain.start(other, s.drain_ms)
-    {:noreply, %{s | phase: {:closing, ended}}}
+    {:noreply, %{s | phase: {:closing, ended}, held: held}}
   end
 
   defp refuse_caller(s, pf) do
@@ -259,20 +272,6 @@ defmodule FluxChannel.Through do
     }
 
     s.rx.mod.send_frame(s.rx.channel, Frame.encode(dm))
-  end
-
-  defp throttle(s, source, backlog) do
-    busy? = MapSet.member?(s.busy, source)
-
-    case BusyLimits.busy?(busy?, backlog, :node) do
-      ^busy? ->
-        s
-
-      now ->
-        Link.set_busy(source, now)
-        update = if now, do: &MapSet.put/2, else: &MapSet.delete/2
-        %{s | busy: update.(s.busy, source)}
-    end
   end
 
   defp channel(s, :caller), do: s.rx.channel

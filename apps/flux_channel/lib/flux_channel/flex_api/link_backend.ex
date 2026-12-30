@@ -48,10 +48,10 @@ defmodule FluxChannel.FlexApi.LinkBackend do
 
   ## An application that stops reading
   Received I-frames wait in the sidecar until the application reads them
-  (`RX_DONE` says it has). With as many waiting as `FluxCore.L2.BusyLimits`
-  says for `:flexnet_app`, the QSO's link goes busy (RNR), and ready again when
-  enough have been read. A link without a reader therefore stays busy until the
-  QSO is released.
+  (`RX_DONE` says it has). Each QSO's link counts them: with as many unread as
+  `FluxCore.L2.BusyLimits` says for `:flexnet_app` it goes busy (RNR), and
+  ready again when enough have been read. A link without a reader therefore
+  stays busy until the QSO is released.
   """
   @behaviour FluxChannel.FlexApi.Backend
 
@@ -89,10 +89,10 @@ defmodule FluxChannel.FlexApi.LinkBackend do
        node: Keyword.get(opts, :node),
        # l2_set_link partners: qso => qso whose link gets what this one receives
        splice: %{},
-       # received I-frames the app has not read, per QSO (as the sidecar's queue,
-       # which stays with a QSO number across connects), and the links now busy
+       # per QSO, a queue like the sidecar's (which stays with a QSO number
+       # across connects): for each I-frame the app has not read, the link that
+       # counts it, or nil if that one no longer does
        unread: %{},
-       busy: MapSet.new(),
        # l2_set_pid per QSO, for sends that name no PID (l2_puts, send_char)
        qso_pid: %{},
        links: %{},
@@ -297,14 +297,14 @@ defmodule FluxChannel.FlexApi.LinkBackend do
 
         opts =
           [local: p.own, remote: p.peer, tx: tx, owner: self(), data_pid: true, notify_tx: true] ++
-            port_link_opts(state, p.port)
+            [rx_hold: BusyLimits.limits(:flexnet_app)] ++ port_link_opts(state, p.port)
 
         {:ok, link} = Link.start_link(opts)
         :ok = FluxChannel.Rejoin.attach(mod, ch, p.own, p.peer, link)
         # The link is disconnected: the SABM makes it answer UA (path reversed
         # from the SABM's digis) and report :connected -> link_state 5.
         Link.deliver(link, p.bytes)
-        {[], register_link(state, qso, link, p.key)}
+        {[], state |> register_link(qso, link, p.key) |> release_spliced()}
     end
   end
 
@@ -355,17 +355,25 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   # whether the original first assembles lines is _TODO: verify_.
   def handle_action({:set_link, a, b}, state) do
     splice = state.splice |> set_partner(a, b) |> set_partner(b, a)
-    {[], %{state | splice: splice} |> flow(a) |> flow(b)}
+    {[], release_spliced(%{state | splice: splice})}
   end
 
   def handle_action({:rx_done, qso}, state) do
-    unread =
-      case state.unread do
-        %{^qso => n} when n > 1 -> %{state.unread | qso => n - 1}
-        _ -> Map.delete(state.unread, qso)
-      end
+    case state.unread do
+      %{^qso => frames} ->
+        {{:value, link}, rest} = :queue.out(frames)
+        if link, do: Link.took(link)
 
-    {[], flow(%{state | unread: unread}, qso)}
+        unread =
+          if :queue.is_empty(rest),
+            do: Map.delete(state.unread, qso),
+            else: %{state.unread | qso => rest}
+
+        {[], %{state | unread: unread}}
+
+      _ ->
+        {[], state}
+    end
   end
 
   # l2_bef 4/5/6 on a pending incoming connect: forget it, no frame.
@@ -397,47 +405,49 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   defp deliver(link, pid, info, state) do
     case Map.get(state.links, link) do
       nil ->
+        Link.took(link)
         {[], state}
 
       qso ->
         case state.qsos[state.splice[qso]] do
           nil ->
-            {[{:rx, qso, pid, info}], waiting(state, qso, info)}
+            {[{:rx, qso, pid, info}], waiting(state, qso, link, info)}
 
+          # a spliced QSO's data does not wait for the app
           plink ->
             Link.send_data(plink, info, pid)
+            Link.took(link)
             {[], state}
         end
     end
   end
 
   # one more for the app to read (the sidecar keeps no empty frame)
-  defp waiting(state, _qso, <<>>), do: state
+  defp waiting(state, _qso, link, <<>>) do
+    Link.took(link)
+    state
+  end
 
-  defp waiting(state, qso, _info),
-    do: flow(%{state | unread: Map.update(state.unread, qso, 1, &(&1 + 1))}, qso)
+  defp waiting(state, qso, link, _info) do
+    unread = Map.update(state.unread, qso, :queue.from_list([link]), &:queue.in(link, &1))
+    %{state | unread: unread}
+  end
 
-  # Tell the QSO's link to stop or go on, by what the app has not read. A spliced
-  # QSO's data does not wait for the app.
-  defp flow(state, qso) do
-    case state.qsos do
-      %{^qso => link} ->
-        busy? = MapSet.member?(state.busy, link)
-        n = if state.qsos[state.splice[qso]], do: 0, else: Map.get(state.unread, qso, 0)
-
-        case BusyLimits.busy?(busy?, n, :flexnet_app) do
-          ^busy? ->
-            state
-
-          now ->
-            Link.set_busy(link, now)
-            update = if now, do: &MapSet.put/2, else: &MapSet.delete/2
-            %{state | busy: update.(state.busy, link)}
-        end
-
-      _ ->
-        state
-    end
+  # A QSO with a partner no longer waits for the app: take what its link holds.
+  # The frames stay queued for the app, counted by nobody.
+  defp release_spliced(state) do
+    Enum.reduce(state.splice, state, fn {qso, partner}, state ->
+      with %{^qso => _} <- state.qsos,
+           %{^partner => _} <- state.qsos,
+           %{^qso => frames} <- state.unread do
+        list = :queue.to_list(frames)
+        Enum.each(list, &(&1 && Link.took(&1)))
+        taken = :queue.from_list(Enum.map(list, fn _ -> nil end))
+        %{state | unread: %{state.unread | qso => taken}}
+      else
+        _ -> state
+      end
+    end)
   end
 
   # released: the QSO number is not used again
@@ -482,7 +492,6 @@ defmodule FluxChannel.FlexApi.LinkBackend do
            | qsos: Map.delete(state.qsos, qso),
              links: Map.delete(state.links, link),
              link_keys: Map.delete(state.link_keys, qso),
-             busy: MapSet.delete(state.busy, link),
              qso_pid: Map.delete(state.qso_pid, qso),
              splice: Map.delete(state.splice, qso)
          }}
@@ -592,14 +601,15 @@ defmodule FluxChannel.FlexApi.LinkBackend do
         owner: self(),
         path: digis,
         data_pid: true,
-        notify_tx: true
+        notify_tx: true,
+        rx_hold: BusyLimits.limits(:flexnet_app)
       ] ++
         port_link_opts(state, port)
 
     {:ok, link} = Link.start_link(opts)
     :ok = FluxChannel.Rejoin.attach(mod, ch, own, dest, link)
     Link.connect(link)
-    state = register_link(state, qso, link, link_key(port, own, dest))
+    state = state |> register_link(qso, link, link_key(port, own, dest)) |> release_spliced()
 
     # Connecting now (SABM out); :connected follows from the link's owner-event.
     {[{:link_state, qso, @connecting}], state}
