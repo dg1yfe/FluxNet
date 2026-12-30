@@ -182,6 +182,100 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
     assert {[], _} = LinkBackend.handle_info(:refresh_routes, %{bstate | router: nil})
   end
 
+  describe "the route table as an application follows it" do
+    # What an application does with the table: look up the first station of
+    # the path and put its `via` in front, until it meets a port (8 digis at most).
+    defp app_path(routes, dest) do
+      table = Map.new(routes, fn {d, via, _, _} -> {d, via} end)
+      follow(table, dest, [])
+    end
+
+    defp follow(table, first, digis) do
+      case table[first] do
+        "#" <> port ->
+          {digis, String.to_integer(port)}
+
+        nil ->
+          {digis, nil}
+
+        via ->
+          if length(digis) == 8, do: :loop, else: follow(table, via, [via | digis])
+      end
+    end
+
+    defp connected_router(peers) do
+      {:ok, router} =
+        Router.start_link(
+          mode: :connected,
+          own: %{call: "DB0ME", lo: 0, hi: 0},
+          locals: ["DB0ME"]
+        )
+
+      for {call, cost, advertised} <- peers do
+        :ok = Router.peer_register(router, call, 1)
+        Router.peer_hello(router, call, 0)
+        if cost, do: Router.peer_metric(router, call, cost)
+        Router.peer_learn(router, call, advertised)
+      end
+
+      router
+    end
+
+    defp refresh(bstate, router, neighbors) do
+      bstate = %{bstate | router: router, neighbors: neighbors}
+      {[{:routes, routes}], _} = LinkBackend.handle_info(:refresh_routes, bstate)
+      routes
+    end
+
+    test "a neighbour is reached on its port, what is behind it through it", %{bstate: bstate} do
+      router = connected_router([{"DB0PR", 10, [{"DB0FAR", 0, 20}]}])
+      routes = refresh(bstate, router, %{"DB0PR" => %{port: 1, via: []}})
+
+      assert app_path(routes, "DB0PR") == {[], 1}
+      assert app_path(routes, "DB0FAR") == {["DB0PR"], 1}
+      refute Enum.any?(routes, fn {dest, via, _, _} -> dest == via end)
+    end
+
+    test "a neighbour configured with digipeaters is reached through them", %{bstate: bstate} do
+      router = connected_router([{"DB0PR", 10, [{"DB0FAR", 0, 20}]}])
+      routes = refresh(bstate, router, %{"DB0PR" => %{port: 2, via: ["DB0AA", "DB0BB"]}})
+
+      assert app_path(routes, "DB0PR") == {["DB0AA", "DB0BB"], 2}
+      assert app_path(routes, "DB0FAR") == {["DB0AA", "DB0BB", "DB0PR"], 2}
+    end
+
+    test "a next hop without a route of its own still ends in its port", %{bstate: bstate} do
+      # no link time measured yet, so no route to the neighbour itself
+      router = connected_router([{"DB0PR", nil, [{"DB0FAR", 0, 20}]}])
+      routes = refresh(bstate, router, %{"DB0PR" => %{port: 3, via: []}})
+
+      assert app_path(routes, "DB0FAR") == {["DB0PR"], 3}
+    end
+
+    test "two neighbours that offer each other make no loop", %{bstate: bstate} do
+      router =
+        connected_router([
+          {"DB0PR", nil, [{"DB0XY", 0, 20}]},
+          {"DB0XY", nil, [{"DB0PR", 0, 20}]}
+        ])
+
+      neighbors = %{"DB0PR" => %{port: 0, via: []}, "DB0XY" => %{port: 1, via: []}}
+      routes = refresh(bstate, router, neighbors)
+
+      for dest <- ["DB0PR", "DB0XY"], do: assert(app_path(routes, dest) != :loop)
+    end
+
+    test "the simple route-list mode exports its neighbours the same way", %{bstate: bstate} do
+      {:ok, router} = Router.start_link(locals: ["DB0ME"])
+      :ok = Router.add_neighbor(router, "DB0PR", cost: 5)
+      Router.learn(router, "DB0PR", [{"DB0FAR", 3}])
+      routes = refresh(bstate, router, %{"DB0PR" => %{port: 1, via: []}})
+
+      assert app_path(routes, "DB0PR") == {[], 1}
+      assert app_path(routes, "DB0FAR") == {["DB0PR"], 1}
+    end
+  end
+
   test "multi-port: a connect egresses the port selected in the FRAME (+0x10)" do
     # Two ports on two media. DB0PR is reachable ONLY on port 1's medium.
     {:ok, bus0} = SharedBus.start_link()

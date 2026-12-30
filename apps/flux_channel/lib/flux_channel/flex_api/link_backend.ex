@@ -19,6 +19,8 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     * `:node` — `%{call, ssid_lo, ssid_hi}` when the station's node is on: the
       node answers connects to those SSIDs itself, so they are not offered to
       FlexNet apps
+    * `:neighbors` — `%{call => %{port: id, via: [digi]}}`, the node's routing
+      neighbours, for the route table the apps read (see `export_routes/2`)
 
   QSO numbers are assigned by the sidecar and arrive in each action. A connect
   leaves from the app's own call/SSID (the FRAME descriptor's `+0x07`, e.g.
@@ -79,6 +81,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
        calls: Keyword.get(opts, :calls, []),
        link_opts: Keyword.get(opts, :link_opts, []),
        router: Keyword.get(opts, :router),
+       neighbors: Keyword.get(opts, :neighbors, %{}),
        qsos: %{},
        # {port, own, peer} per QSO with a link: SABMs to those go to the link
        link_keys: %{},
@@ -757,7 +760,7 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   def handle_info(:refresh_routes, %{router: nil} = state), do: {[], state}
 
   def handle_info(:refresh_routes, %{router: router} = state) do
-    routes = router |> Router.routes() |> Enum.map(&to_axr/1)
+    routes = router |> Router.routes() |> export_routes(state.neighbors)
     {[{:routes, routes}], state}
   end
 
@@ -805,10 +808,74 @@ defmodule FluxChannel.FlexApi.LinkBackend do
     {pushes, %{state | link_stats: now}}
   end
 
-  # Map an L3 route to an axroute record tuple. `:local` next-hop → local port 0;
-  # cost (RTT units) is clamped into the single metric byte.
-  defp to_axr(%{dest: dest, next_hop: :local, cost: cost}), do: {dest, "#0", min(cost, 255), 2}
-  defp to_axr(%{dest: dest, next_hop: nh, cost: cost}), do: {dest, nh, min(cost, 255), 3}
+  # The route table as FlexNet applications read it: `{dest, via, metric, type}`,
+  # where `via` is the station to go through, or "#N" for one reached from here
+  # on port N. An application builds a path by looking up `via` in turn and
+  # putting it in front, until it meets a port. So no record may name its own
+  # destination (a routing neighbour is "#N", or its configured digipeaters),
+  # every next hop needs a record of its own, and no chain may go in a circle.
+  # Type 2: our own call; 3: a route. The cost (RTT units) is clamped into the
+  # metric byte.
+  defp export_routes(routes, neighbors) do
+    records =
+      Map.new(routes, fn
+        %{dest: dest, next_hop: :local, cost: cost} -> {dest, {"#0", cost, 2}}
+        %{dest: dest, next_hop: dest, cost: cost} -> {dest, {nil, cost, 3}}
+        %{dest: dest, next_hop: hop, cost: cost} -> {dest, {hop, cost, 3}}
+      end)
+
+    hops =
+      for %{dest: dest, next_hop: hop, cost: cost} <- routes,
+          hop != :local and hop != dest,
+          reduce: %{} do
+        acc -> Map.update(acc, hop, cost, &min(&1, cost))
+      end
+
+    records =
+      Enum.reduce(records, records, fn
+        {dest, {nil, cost, _}}, acc -> direct(acc, dest, cost, neighbors)
+        _, acc -> acc
+      end)
+
+    hops
+    |> Enum.sort()
+    |> Enum.reduce(records, fn {hop, cost}, acc ->
+      # a next hop without a route of its own, or one that leads back to it
+      if Map.has_key?(acc, hop) and ends?(acc, hop, MapSet.new()),
+        do: acc,
+        else: direct(acc, hop, cost, neighbors)
+    end)
+    |> Enum.sort()
+    |> Enum.map(fn {dest, {via, cost, type}} -> {dest, via, min(cost, 255), type} end)
+  end
+
+  # The records that take an application to a neighbour: its port, or the
+  # digipeaters of its configured path, nearest last. A digipeater that has a
+  # route of its own keeps it.
+  defp direct(records, call, cost, neighbors) do
+    %{port: port, via: via} = Map.get(neighbors, call, %{port: 0, via: []})
+
+    {records, last} =
+      Enum.reduce(via, {records, "##{port}"}, fn digi, {acc, next} ->
+        {Map.put_new(acc, digi, {next, cost, 3}), digi}
+      end)
+
+    Map.put(records, call, {last, cost, 3})
+  end
+
+  # Does the chain of records from `call` reach a port (or leave the table)?
+  defp ends?(records, call, seen) do
+    case Map.get(records, call) do
+      nil ->
+        true
+
+      {"#" <> _, _, _} ->
+        true
+
+      {via, _, _} ->
+        not MapSet.member?(seen, call) and ends?(records, via, MapSet.put(seen, call))
+    end
+  end
 
   # Look up the QSO a link belongs to and build a push for it (drop if unknown).
   defp push_for(link, state, build) do

@@ -421,6 +421,13 @@ defmodule FluxStation do
 
   defp flexapi_channels(c), do: node_channels(c)
 
+  defp flexapi_neighbors(c) do
+    for p <- Config.ports(c), nb <- p.neighbors, into: %{} do
+      via = Map.get(p.neighbor_paths, norm(nb), %{via: []}).via
+      {norm(nb), %{port: p.id, via: via}}
+    end
+  end
+
   def port_ident(p) do
     text =
       case p.transport do
@@ -617,7 +624,9 @@ defmodule FluxStation do
             # The node answers connects to its SSID range itself.
             node: flexapi_node(c),
             link_opts: link_timing(c),
-            router: router
+            router: router,
+            # where each routing neighbour is, for the apps' route table
+            neighbors: flexapi_neighbors(c)
           ],
           route_refresh_ms: if(router, do: 5_000, else: nil),
           profile: profile,

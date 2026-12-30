@@ -255,6 +255,30 @@ defmodule FluxStationTest do
     end
 
     @tag :tmp_dir
+    test "the shim learns where each routing neighbour is", %{tmp_dir: dir} do
+      exe = Path.join(dir, "flux_flexapi")
+      File.write!(exe, "")
+
+      c =
+        Config.from_map(%{
+          "mycall" => "N0CALL",
+          "flexapi" => %{"executable" => exe},
+          "node" => %{},
+          "port" => [
+            %{"type" => "axudp", "port" => 0, "neighbors" => ["N1CALL"]},
+            %{"type" => "tcp", "neighbors" => [%{"call" => "N2CALL", "via" => ["N3CALL"]}]}
+          ]
+        })
+
+      assert [{_, opts}] = FluxStation.flexapi_specs(c)
+
+      assert opts[:backend_opts][:neighbors] == %{
+               "N1CALL" => %{port: 0, via: []},
+               "N2CALL" => %{port: 1, via: ["N3CALL"]}
+             }
+    end
+
+    @tag :tmp_dir
     test "profile defaults to legacy and is case-insensitive", %{tmp_dir: dir} do
       assert [{_, opts}] = FluxStation.flexapi_specs(shim_config(dir, %{}))
       assert opts[:profile] == "legacy"
