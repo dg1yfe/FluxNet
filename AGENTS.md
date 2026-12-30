@@ -50,3 +50,5 @@ For changed Rust crates also `cargo fmt --check`, `cargo clippy -- -D warnings` 
 The version lives in `VERSION` only; the scheme is in [dist/README.md](dist/README.md). A release is
 a pushed tag `v<VERSION>`. Update `dist/RELEASE-NOTES.md` and both install guides (German and
 English) with it. Pushing and tagging are the maintainer's call.
+The project pages `README.md` (English) and `README.de.md` (German) are updated together, like the
+install guides: status, hardware, what is tested and what isn't, and the pictures in `docs/images/`.
