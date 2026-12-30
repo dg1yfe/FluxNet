@@ -25,5 +25,6 @@ defmodule FluxStation.Application do
       end
 
     Supervisor.start_link(children, strategy: :one_for_one, name: FluxStation.RootSupervisor)
+    |> FluxCore.StartError.check()
   end
 end

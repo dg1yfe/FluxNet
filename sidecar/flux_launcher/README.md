@@ -27,6 +27,11 @@ From the tray icon:
 | **Stop Station** | run `stop.bat` |
 | **Quit Launcher** | remove the tray icon **only** — the station keeps running |
 
+If the station ends with an error, a message box shows why: the text the station wrote to
+`last-error.txt` (next to `station.toml`, else in `%LOCALAPPDATA%\FluxNet`). With no text on
+file, it says to run `start.bat` in a command window, unless the console on port 8080 answers
+(then another station, the service, runs already).
+
 > **Quit ≠ Stop.** Quitting the launcher leaves the station up (service-like), so
 > closing the tray never silently drops your links. Use **Stop Station** to actually
 > take it down.

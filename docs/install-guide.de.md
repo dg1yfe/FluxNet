@@ -684,7 +684,7 @@ Andere Buchstaben (`p`, `t`, `r`, `z`) werden gespeichert und angezeigt, bewirke
 
 ## 9. Fehlersuche
 
-**Die Station startet nicht, "config error ..." erscheint.** Die `station.toml` hat einen Syntaxfehler oder ist nicht lesbar; die Meldung nennt Datei und Grund. Prüfe die Anführungszeichen um Text (`"..."`), Listen in der Form `["DB0REL-1"]` und Abschnittsköpfe wie `[transport]`.
+**Die Station startet nicht.** Der Grund steht in `last-error.txt` neben der `station.toml`; darf FluxNet dort nicht schreiben (Tray-Launcher, FluxNet unter `C:\Program Files`), in `%LOCALAPPDATA%\FluxNet\last-error.txt`. Der Tray-Launcher unter Windows zeigt den Text in einem Meldungsfenster, der Windows-Dienst schreibt ihn außerdem in das Anwendungs-Ereignisprotokoll (Quelle `FluxNet`). Meist steckt ein Fehler in der `station.toml`: Prüfe die Anführungszeichen um Text (`"..."`), Listen in der Form `["DB0REL-1"]`, Abschnittsköpfe wie `[transport]` und Deine Rufzeichen. Der nächste erfolgreiche Start entfernt die Datei.
 
 **Eine Einstellung scheint wirkungslos.** Die meisten falsch geschriebenen Schlüssel werden ohne Meldung ignoriert. Vergleiche mit den Beispielen hier. Denke auch daran, FluxNet nach dem Bearbeiten neu zu starten.
 
@@ -719,7 +719,7 @@ Andere Buchstaben (`p`, `t`, `r`, `z`) werden gespeichert und angezeigt, bewirke
 - Mit `./start` oder `start.bat` gestartet: im Terminalfenster.
 - Linux-Dienst: `journalctl -u fluxnet` (das übliche systemd-Log).
 - macOS-launchd mit der Vorlage: `/opt/fluxnet/fluxnet.log` und `/opt/fluxnet/fluxnet.err`.
-- Windows-Dienst und Tray-Launcher: Wohin sie ein Log schreiben, ist noch nicht dokumentiert. Stürzt die Station als Dienst ab, wird eine Absturzdatei (`erl_crash.dump`) in den Ordner `data` geschrieben.
+- Windows-Dienst und Tray-Launcher: Ein laufendes Log gibt es nicht. Warum ein Start gescheitert ist, steht in `last-error.txt` (siehe "Die Station startet nicht" oben); die Meldung "distribution name conflict?" im System-Ereignisprotokoll sagt nur, dass der Dienst sofort wieder endete. Stürzt die Station als Dienst ab, wird eine Absturzdatei (`erl_crash.dump`) in den Ordner `data` geschrieben.
 - Die Web-Konsole zeigt den laufenden Verkehr auf den Seiten Monitor und `/trace`.
 
 ---

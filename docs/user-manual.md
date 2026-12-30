@@ -1152,6 +1152,11 @@ Then install it per platform (unit files and full steps are in **[`deploy/`](../
   (`Get-Service -DisplayName fluxnet_fluxnet`). `bin\fluxnet.bat` has no `remove`, and its `start` runs a separate
   foreground node, not the service. See [`deploy/windows/README.md`](../deploy/windows/README.md).
 
+**A station that does not start** (a mistake in the config, a port already in use) writes why to
+`last-error.txt` next to its config, or, where that folder is read-only, to
+`%LOCALAPPDATA%\FluxNet\` (Windows). The Windows tray launcher shows the text; the Windows
+service also writes it to the Application event log (source `FluxNet`).
+
 ### 6.3 Running a digipeater
 
 To have your always-on station repeat other stations' frames, set one key:

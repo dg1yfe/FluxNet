@@ -683,7 +683,7 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 
 ## 9. Troubleshooting
 
-**The station does not start, "config error ..." is shown.** `station.toml` has a syntax problem or cannot be read; the message names the file and the reason. Check quotes around text (`"..."`), lists written as `["DB0REL-1"]`, and section headers like `[transport]`.
+**The station does not start.** The reason is written to `last-error.txt` next to `station.toml`; if FluxNet may not write there (the tray launcher with FluxNet under `C:\Program Files`), to `%LOCALAPPDATA%\FluxNet\last-error.txt`. The Windows tray launcher shows the text in a message box, and the Windows service also puts it in the Application event log (source `FluxNet`). Most often `station.toml` has a mistake: check quotes around text (`"..."`), lists written as `["DB0REL-1"]`, section headers like `[transport]`, and your callsigns. The next successful start removes the file.
 
 **A setting seems to be ignored.** Most misspelled keys are ignored without a message. Compare with the examples here. Also remember to restart FluxNet after editing.
 
@@ -718,7 +718,7 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 - Started with `./start` or `start.bat`: in the terminal window.
 - Linux service: `journalctl -u fluxnet` (the standard systemd log).
 - macOS launchd with the template: `/opt/fluxnet/fluxnet.log` and `/opt/fluxnet/fluxnet.err`.
-- Windows service and tray launcher: where they write a log is not documented yet. If the station crashes as a service, a crash file (`erl_crash.dump`) is written into the `data` folder.
+- Windows service and tray launcher: no running log is kept. Why a start failed is in `last-error.txt` (see "The station does not start" above); the System event log's "distribution name conflict?" says only that the service stopped at once. If the station crashes as a service, a crash file (`erl_crash.dump`) is written into the `data` folder.
 - The web console shows live traffic on its Monitor and `/trace` pages.
 
 ---

@@ -6,6 +6,9 @@
 //! It is the FluxNet analog of double-clicking FLEXCTL — no service, no console
 //! window, no admin rights.
 //!
+//! A station that ends with an error (a mistake in `station.toml`, a port in
+//! use) is reported in a message box, see [`report`].
+//!
 //! In a distribution bundle this exe sits beside `start.bat`/`stop.bat` and the
 //! `fluxnet\` release (see `dist/README.md`); it drives the station through those
 //! wrappers so the co-located `station.toml` is picked up. "Quit Launcher" only
@@ -13,6 +16,9 @@
 //! Station" actually stops it.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
+
+#[cfg(any(windows, test))]
+mod report;
 
 #[cfg(not(windows))]
 fn main() {
@@ -26,9 +32,12 @@ fn main() {
 
 #[cfg(windows)]
 mod win {
-    use std::path::PathBuf;
-    use std::process::Command;
+    use std::path::{Path, PathBuf};
+    use std::process::{Child, Command};
     use std::ptr;
+    use std::time::{Duration, SystemTime};
+
+    use crate::report;
 
     use windows_sys::Win32::Foundation::{
         GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, WPARAM,
@@ -38,8 +47,9 @@ mod win {
     use windows_sys::Win32::UI::Shell::{ShellExecuteW, Shell_NotifyIconW, NOTIFYICONDATAW};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-        DispatchMessageW, GetCursorPos, GetMessageW, LoadImageW, PostQuitMessage, RegisterClassW,
-        SetForegroundWindow, TrackPopupMenu, TranslateMessage, MSG, WNDCLASSW,
+        DispatchMessageW, GetCursorPos, GetMessageW, LoadImageW, MessageBoxW, PostQuitMessage,
+        RegisterClassW, SetForegroundWindow, TrackPopupMenu, TranslateMessage, MB_ICONERROR, MB_OK,
+        MB_SETFOREGROUND, MB_TOPMOST, MSG, WNDCLASSW,
     };
 
     // ---- constants (windows-sys exposes these as plain integer aliases) --------
@@ -133,7 +143,7 @@ mod win {
         add_tray(hwnd, hicon);
 
         // Double-clicking the exe should get you a running station.
-        run_release("start");
+        start_station();
 
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
@@ -193,8 +203,10 @@ mod win {
 
         match cmd as usize {
             IDM_OPEN => open_console(),
-            IDM_START => run_release("start"),
-            IDM_STOP => run_release("stop"),
+            IDM_START => start_station(),
+            IDM_STOP => {
+                run_release("stop");
+            }
             IDM_QUIT => {
                 DestroyWindow(hwnd);
             }
@@ -237,13 +249,73 @@ mod win {
         );
     }
 
+    /// The station config `start.bat` uses: `FLUXNET_CONFIG`, else the one
+    /// next to this program.
+    fn config_path() -> Option<PathBuf> {
+        match std::env::var_os("FLUXNET_CONFIG") {
+            Some(p) => Some(PathBuf::from(p)),
+            None => Some(exe_dir()?.join("station.toml")),
+        }
+    }
+
+    /// Start the station and watch it: if it ends with an error, say so.
+    fn start_station() {
+        let started = SystemTime::now();
+        let Some(mut child) = run_release("start") else {
+            show_error("FluxNet could not be started: cmd.exe did not run.");
+            return;
+        };
+        std::thread::spawn(move || {
+            // waits as long as the station runs; "Stop Station" ends it with 0
+            let Ok(status) = child.wait() else { return };
+            if status.success() {
+                return;
+            }
+            let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+            let files = config_path()
+                .map(|c| report::error_files(&c, local.as_deref()))
+                .unwrap_or_default();
+            match report::fresh_text(&files, started) {
+                Some(text) => show_error(&text),
+                // no reason on file and the console answers: a station runs
+                // already (the service), and this one only could not join it
+                None if console_answers() => {}
+                None => {
+                    let dir = exe_dir().unwrap_or_default();
+                    show_error(&format!(
+                        "FluxNet stopped with an error ({status}).\n\n\
+                         To see why, run start.bat in a command window in\n{}",
+                        Path::display(&dir)
+                    ));
+                }
+            }
+        });
+    }
+
+    fn console_answers() -> bool {
+        let console = std::net::SocketAddr::from(([127, 0, 0, 1], 8080));
+        std::net::TcpStream::connect_timeout(&console, Duration::from_secs(1)).is_ok()
+    }
+
+    fn show_error(text: &str) {
+        let (text, title) = (w(text), w("FluxNet"));
+        unsafe {
+            MessageBoxW(
+                ptr::null_mut(),
+                text.as_ptr(),
+                title.as_ptr(),
+                MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST,
+            );
+        }
+    }
+
     /// Drive the station, hidden. Prefers the bundle's own `start.bat`/`stop.bat`
     /// (they point FLUXNET_CONFIG at the co-located station.toml), so a plain
     /// double-click actually loads config. Falls back to the release's
     /// `fluxnet\bin\fluxnet.bat <cmd>` when those wrappers aren't present.
-    fn run_release(cmd: &str) {
+    fn run_release(cmd: &str) -> Option<Child> {
         use std::os::windows::process::CommandExt;
-        let Some(dir) = exe_dir() else { return };
+        let dir = exe_dir()?;
         let sibling = dir.join(format!("{cmd}.bat"));
         let mut c = Command::new("cmd");
         c.arg("/C");
@@ -254,7 +326,7 @@ mod win {
                 .arg(cmd);
         }
         c.creation_flags(CREATE_NO_WINDOW);
-        let _ = c.spawn();
+        c.spawn().ok()
     }
 
     fn exe_dir() -> Option<PathBuf> {

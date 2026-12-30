@@ -322,7 +322,8 @@ defmodule FluxCore.Config do
             if Map.get(env, "RELEASE_COMMAND") == "eval" do
               {:skipped, path, reason}
             else
-              raise "FLUXNET_CONFIG (#{path}) could not be loaded: #{inspect(reason)}"
+              why = if is_binary(reason), do: reason, else: inspect(reason)
+              raise "FLUXNET_CONFIG (#{path}) could not be loaded: #{why}"
             end
         end
     end
