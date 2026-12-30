@@ -226,8 +226,12 @@ defmodule FluxCore.L3.PeerPairTest do
     test "a restart of the #{label} node whose DISC is lost", %{wire: wire} do
       {a, b} = pair(wire)
       {down, up} = if unquote(who) == 0, do: {a, b}, else: {b, a}
+      link = GenServer.call(down.peer, :link)
+      ref = Process.monitor(link)
       Wire.cut(wire, true)
       stop_node(down)
+      # the link says DISC as it goes, after its owner: that one is to be lost
+      assert_receive {:DOWN, ^ref, :process, _, _}, 5_000
       Wire.cut(wire, false)
       again = start_node(wire, down.call, up.call)
       assert_routes(up, again, @margin_ms)
