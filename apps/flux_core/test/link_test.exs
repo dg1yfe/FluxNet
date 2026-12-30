@@ -304,7 +304,7 @@ defmodule FluxCore.L2.LinkTest do
       assert [%Frame{type: :ua} | again] = drain_tx()
       assert Enum.map(again, &{&1.ns, &1.info}) == for(n <- 0..3, do: {n, "line #{n + 1}"})
       assert Link.queued(a) == 6
-      refute_received {:l2, ^a, :reset}
+      assert_received {:l2, ^a, :reset}
 
       from_peer(a, Frame.rr(4, false, false))
       assert Enum.map(drain_tx(), &{&1.ns, &1.info}) == [{4, "line 5"}, {5, "line 6"}]

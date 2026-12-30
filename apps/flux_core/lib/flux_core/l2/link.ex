@@ -61,8 +61,10 @@ defmodule FluxCore.L2.Link do
   A SABM on a link that is up, before any I or supervisory frame has come from
   the peer, is the same setup again (our UA, or our acknowledgement of its
   crossed call, did not reach it): UA, and everything queued or unacknowledged
-  is sent again from N(S)=0. Once the peer has been heard, a SABM is a reset:
-  the counters start again and what was under way is dropped.
+  is sent again from N(S)=0. The owner is told `:reset` as for any SABM on a
+  link that is up (with `notify_role`, `:crossed` instead). Once the peer has
+  been heard, a SABM is a reset: the counters start again and what was under
+  way is dropped.
 
   ## Own receiver busy (`set_busy/2`)
   As AX.25 v2.0/v2.2 describe it (6.4.2.2, 6.4.10 and the v2.2 state diagrams):
@@ -115,8 +117,8 @@ defmodule FluxCore.L2.Link do
   `{:data, binary, pid}` with `data_pid: true`), `{:disconnected, reason}`
   (`:local`, `:remote`, `:refused`, `:timeout`, `:error`, `:abort`), with
   `notify_role: true` `{:connected, :outgoing | :incoming}` (`:incoming` also
-  when both ends called) and `:crossed` (the peer's SABM arrived after its UA
-  to ours, before anything else), and with
+  when both ends called) and `:crossed` (the peer sent SABM again before
+  anything else was heard from it), and with
   `notify_tx: true` `{:tx_status, backlog, flags}` whenever the send backlog
   (queued + unacknowledged I-frames) or the REJ/peer-busy flags change, and
   with `notify_reset: true` `:reset` when the peer resets the link that is up
@@ -990,7 +992,8 @@ defmodule FluxCore.L2.Link do
 
     tx(d, Frame.ua(pf))
     if d.local_busy and not slave?(d), do: tx(d, supervisory(d, false, false))
-    if d.notify_role, do: notify(d, :crossed)
+    # a routing peer must not greet twice; anybody else hears of a reset
+    if d.notify_role, do: notify(d, :crossed), else: notify_reset(d)
     flush_sendq(d)
   end
 
