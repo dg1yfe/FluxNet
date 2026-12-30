@@ -7,7 +7,9 @@
 //! window, no admin rights.
 //!
 //! A station that ends with an error (a mistake in `station.toml`, a port in
-//! use) is reported in a message box, see [`report`].
+//! use) is reported in a message box, see [`report`]. "Edit station.toml" (menu,
+//! and `flux_launcher.exe --edit-config` for the Start Menu shortcut) asks for
+//! administrator rights if the file can only be saved with them.
 //!
 //! In a distribution bundle this exe sits beside `start.bat`/`stop.bat` and the
 //! `fluxnet\` release (see `dist/README.md`); it drives the station through those
@@ -85,6 +87,7 @@ mod win {
     const IDM_START: usize = 0x102;
     const IDM_STOP: usize = 0x103;
     const IDM_QUIT: usize = 0x104;
+    const IDM_EDIT: usize = 0x105;
 
     /// UTF-16, NUL-terminated — Win32 `PCWSTR` input.
     fn w(s: &str) -> Vec<u16> {
@@ -92,6 +95,12 @@ mod win {
     }
 
     pub unsafe fn run() {
+        // The Start Menu's "Edit station.toml": no tray icon, no station.
+        if std::env::args().any(|a| a == "--edit-config") {
+            edit_config();
+            return;
+        }
+
         // Single instance. A second launcher would spawn a second hidden BEAM that
         // fights the first over the web port (8080) and the FlexNet kernel mutex —
         // which is exactly how you end up with several running in parallel. If one is
@@ -183,6 +192,8 @@ mod win {
         AppendMenuW(menu, MF_STRING, IDM_START, w("Start Station").as_ptr());
         AppendMenuW(menu, MF_STRING, IDM_STOP, w("Stop Station").as_ptr());
         AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
+        AppendMenuW(menu, MF_STRING, IDM_EDIT, w("Edit station.toml").as_ptr());
+        AppendMenuW(menu, MF_SEPARATOR, 0, ptr::null());
         AppendMenuW(menu, MF_STRING, IDM_QUIT, w("Quit Launcher").as_ptr());
 
         // A popup from a tray icon needs the owner foregrounded, or it won't dismiss.
@@ -207,6 +218,7 @@ mod win {
             IDM_STOP => {
                 run_release("stop");
             }
+            IDM_EDIT => edit_config(),
             IDM_QUIT => {
                 DestroyWindow(hwnd);
             }
@@ -256,6 +268,29 @@ mod win {
             Some(p) => Some(PathBuf::from(p)),
             None => Some(exe_dir()?.join("station.toml")),
         }
+    }
+
+    /// Open the config in Notepad. Under `C:\\Program Files` saving needs
+    /// administrator rights: ask for them then, else Notepad offers only
+    /// "Save as".
+    unsafe fn edit_config() {
+        let Some(config) = config_path() else { return };
+        // opening for append changes nothing
+        let writable = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&config)
+            .is_ok();
+        let verb = w(if writable { "open" } else { "runas" });
+        let file = w("notepad.exe");
+        let args = w(&format!("\"{}\"", config.display()));
+        ShellExecuteW(
+            ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            args.as_ptr(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        );
     }
 
     /// Start the station and watch it: if it ends with an error, say so.

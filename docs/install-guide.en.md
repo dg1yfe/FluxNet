@@ -117,10 +117,10 @@ The **Components** page (hover over a line to see its description):
 
 **About the import of an old FlexNet configuration.** The importer turns the channels it understands (6PACK, KISS, AXUDP, AS296) into ports of `station.toml`. Channels it cannot translate (soundcard, IPX, node) are written as comments for you to review; nothing is silently dropped. Treat the result as a starting point and read it through.
 
-4. **After the installation**, edit `station.toml` (see [section 4](#4-first-configuration-stationtoml)). The Start Menu entry **Edit station.toml** opens it in Notepad. The file is in the install folder, `C:\Program Files\FluxNet\station.toml`. If Windows will not let you save there, start your editor as administrator.
+4. **After the installation**, edit `station.toml` (see [section 4](#4-first-configuration-stationtoml)). The Start Menu entry **Edit station.toml**, and the same entry in the tray icon's menu, open it in Notepad; Windows asks for permission first, because the file is in the install folder, `C:\Program Files\FluxNet\station.toml`, where only an administrator can save. With another editor, start it as administrator.
 5. **Start FluxNet:**
    - With the service: it is started by the installer and after every boot. After a boot it takes a few minutes: the service uses Windows' *delayed* automatic start, because an ordinary automatic start fails on Windows 11. If it does fail or stop at once, Windows tries three more times.
-   - Without the service: use the **FluxNet** shortcut (the tray launcher). A flux-capacitor icon appears in the tray; double-click it to open the web console. Right-click offers *Open Console*, *Start Station*, *Stop Station* and *Quit Launcher*. Note: *Quit Launcher* only removes the icon, the station keeps running. Use *Stop Station* to stop it.
+   - Without the service: use the **FluxNet** shortcut (the tray launcher). A flux-capacitor icon appears in the tray; double-click it to open the web console. Right-click offers *Open Console*, *Start Station*, *Stop Station*, *Edit station.toml* and *Quit Launcher*. Note: *Quit Launcher* only removes the icon, the station keeps running. Use *Stop Station* to stop it.
 
 If you change `station.toml` while FluxNet runs, restart FluxNet so that it reads the file again.
 

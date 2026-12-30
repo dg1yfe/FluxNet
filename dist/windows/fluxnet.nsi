@@ -303,7 +303,11 @@ Section "Start Menu & Desktop shortcuts" SEC_SHORTCUTS
   CreateDirectory "$SMPROGRAMS\${APPNAME}"
   CreateShortcut "$SMPROGRAMS\${APPNAME}\FluxNet (tray launcher).lnk" "$INSTDIR\flux_launcher.exe"
   WriteINIStr "$SMPROGRAMS\${APPNAME}\FluxNet Console.url" "InternetShortcut" "URL" "http://localhost:8080"
-  CreateShortcut "$SMPROGRAMS\${APPNAME}\Edit station.toml.lnk" "notepad.exe" '"$INSTDIR\station.toml"'
+  ; Through the launcher, which asks for administrator rights: without them
+  ; nothing under Program Files can be saved. (station.toml stays writable for
+  ; administrators only: it names programs that the service, running as
+  ; LocalSystem, starts.)
+  CreateShortcut "$SMPROGRAMS\${APPNAME}\Edit station.toml.lnk" "$INSTDIR\flux_launcher.exe" "--edit-config" "$SYSDIR\notepad.exe"
   CreateShortcut "$SMPROGRAMS\${APPNAME}\Uninstall FluxNet.lnk" "$INSTDIR\uninstall.exe"
   CreateShortcut "$DESKTOP\FluxNet.lnk" "$INSTDIR\flux_launcher.exe"
 SectionEnd

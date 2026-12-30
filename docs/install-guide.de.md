@@ -117,10 +117,10 @@ Die Seite **Components** (fahre mit der Maus über eine Zeile, dann erscheint di
 
 **Zum Import einer alten FlexNet-Konfiguration.** Der Import macht aus den Kanälen, die er versteht (6PACK, KISS, AXUDP, AS296), Ports in der `station.toml`. Kanäle, die er nicht übersetzen kann (Soundkarte, IPX, Node), stehen als Kommentare zum Nachprüfen drin; nichts fällt stillschweigend weg. Sieh das Ergebnis als Ausgangspunkt und lies es durch.
 
-4. **Nach der Installation** bearbeitest Du die `station.toml` (siehe [Abschnitt 4](#4-erste-konfiguration-stationtoml)). Der Startmenü-Eintrag **Edit station.toml** öffnet sie im Editor. Die Datei liegt im Installationsordner, `C:\Program Files\FluxNet\station.toml`. Lässt Windows Dich dort nicht speichern, starte Deinen Editor als Administrator.
+4. **Nach der Installation** bearbeitest Du die `station.toml` (siehe [Abschnitt 4](#4-erste-konfiguration-stationtoml)). Der Startmenü-Eintrag **Edit station.toml** und der gleichnamige Eintrag im Menü des Tray-Symbols öffnen sie im Editor; vorher fragt Windows um Erlaubnis, denn die Datei liegt im Installationsordner, `C:\Program Files\FluxNet\station.toml`, wo nur ein Administrator speichern kann. Einen anderen Editor starte als Administrator.
 5. **FluxNet starten:**
    - Mit Dienst: Der Installer startet ihn, danach startet er nach jedem Booten. Nach dem Booten dauert das einige Minuten: Der Dienst benutzt den *verzögerten* automatischen Start von Windows, weil der gewöhnliche automatische Start unter Windows 11 fehlschlägt. Scheitert er trotzdem oder endet die Station sofort wieder, versucht Windows es noch dreimal.
-   - Ohne Dienst: Nimm die Verknüpfung **FluxNet** (der Tray-Launcher). Im Tray erscheint ein Flux-Kompensator-Symbol; ein Doppelklick öffnet die Web-Konsole. Rechtsklick bietet *Open Console*, *Start Station*, *Stop Station* und *Quit Launcher*. Achtung: *Quit Launcher* entfernt nur das Symbol, die Station läuft weiter. Zum Beenden nimm *Stop Station*.
+   - Ohne Dienst: Nimm die Verknüpfung **FluxNet** (der Tray-Launcher). Im Tray erscheint ein Flux-Kompensator-Symbol; ein Doppelklick öffnet die Web-Konsole. Rechtsklick bietet *Open Console*, *Start Station*, *Stop Station*, *Edit station.toml* und *Quit Launcher*. Achtung: *Quit Launcher* entfernt nur das Symbol, die Station läuft weiter. Zum Beenden nimm *Stop Station*.
 
 Wenn Du die `station.toml` änderst, während FluxNet läuft, starte FluxNet neu, damit die Datei neu gelesen wird.
 

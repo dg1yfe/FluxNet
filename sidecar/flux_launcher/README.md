@@ -25,6 +25,7 @@ From the tray icon:
 | **Open Console…** | same |
 | **Start Station** | run `start.bat` (idempotent — safe if already running) |
 | **Stop Station** | run `stop.bat` |
+| **Edit station.toml** | open it in Notepad, with administrator rights (UAC) if it cannot be saved without |
 | **Quit Launcher** | remove the tray icon **only** — the station keeps running |
 
 If the station ends with an error, a message box shows why: the text the station wrote to
@@ -35,6 +36,10 @@ file, it says to run `start.bat` in a command window, unless the console on port
 > **Quit ≠ Stop.** Quitting the launcher leaves the station up (service-like), so
 > closing the tray never silently drops your links. Use **Stop Station** to actually
 > take it down.
+
+`flux_launcher.exe --edit-config` only opens the config that way, without a tray icon; the
+installer's "Edit station.toml" shortcut uses it. The file is not made writable for ordinary
+users: it names programs that the service (LocalSystem) starts.
 
 ## Where it lives
 
