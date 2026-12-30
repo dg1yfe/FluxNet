@@ -1,6 +1,6 @@
 # FluxNet: Installation and Setup Guide
 
-*For radio amateurs who want to get a packet-radio station running. Release candidate 26-12-01-rc.3.*
+*For radio amateurs who want to get a packet-radio station running. Release candidate 26-12-01-rc.4.*
 
 [Deutsche Version](install-guide.de.md)
 
@@ -53,15 +53,15 @@ FluxNet needs no other software: the runtime is inside the download.
 ## 2. Download and check
 
 1. Open the releases page of the project: <https://github.com/dg1yfe/FluxNet/releases>
-2. Open release **26-12-01-rc.3** (it is marked as a pre-release) and download **one** file:
+2. Open release **26-12-01-rc.4** (it is marked as a pre-release) and download **one** file:
 
 | Your system | File |
 |---|---|
 | Windows, with installer (recommended) | `FluxNet-Setup-x64.exe` |
-| Windows, portable (copy and run) | `fluxnet-26-12-01-rc.3-windows-x64.zip` |
-| Linux, 64-bit PC | `fluxnet-26-12-01-rc.3-linux-x86_64.tar.gz` |
-| Linux, 64-bit ARM (Raspberry Pi 4/5) | `fluxnet-26-12-01-rc.3-linux-arm64.tar.gz` |
-| macOS, Apple Silicon | `fluxnet-26-12-01-rc.3-macos-arm64.tar.gz` |
+| Windows, portable (copy and run) | `fluxnet-26-12-01-rc.4-windows-x64.zip` |
+| Linux, 64-bit PC | `fluxnet-26-12-01-rc.4-linux-x86_64.tar.gz` |
+| Linux, 64-bit ARM (Raspberry Pi 4/5) | `fluxnet-26-12-01-rc.4-linux-arm64.tar.gz` |
+| macOS, Apple Silicon | `fluxnet-26-12-01-rc.4-macos-arm64.tar.gz` |
 
 **Optional: check the SHA-256 checksum.** A checksum is a fingerprint of a file; if it matches the published one, the download is complete and unchanged. Each release lists the checksums of all its files in `SHA256SUMS` (from 26-12-01-rc.2 on; rc.1 has none). Download it next to your file, then:
 
@@ -128,7 +128,7 @@ If you change `station.toml` while FluxNet runs, restart FluxNet so that it read
 
 For people who do not want an installer.
 
-1. Unpack `fluxnet-26-12-01-rc.3-windows-x64.zip` into a folder of your choice, for example `C:\fluxnet`.
+1. Unpack `fluxnet-26-12-01-rc.4-windows-x64.zip` into a folder of your choice, for example `C:\fluxnet`.
 2. Edit `station.toml` in that folder.
 3. Double-click `flux_launcher.exe` (tray launcher), or run `start.bat` from a command prompt (`stop.bat` stops it). State is kept in the `data` folder next to it.
 4. For an always-on service without the installer, follow `service\README.md` in the folder. It uses the Windows tool `erlsrv` and needs an administrator command prompt.
@@ -139,8 +139,8 @@ For people who do not want an installer.
 1. Unpack the file and go into the folder:
 
 ```sh
-tar xzf fluxnet-26-12-01-rc.3-linux-x86_64.tar.gz
-cd fluxnet-26-12-01-rc.3-linux-x86_64
+tar xzf fluxnet-26-12-01-rc.4-linux-x86_64.tar.gz
+cd fluxnet-26-12-01-rc.4-linux-x86_64
 ```
 
 2. Edit `station.toml` in that folder (your callsign and your TNC; see [section 4](#4-first-configuration-stationtoml)).
@@ -181,9 +181,9 @@ The unit restarts FluxNet if it fails and stops it cleanly on shutdown. If your 
 1. Unpack the file. **Before the first start, clear the quarantine flag** that macOS puts on downloaded files. Gatekeeper blocks downloaded programs that are not notarised, and FluxNet is not:
 
 ```sh
-tar xzf fluxnet-26-12-01-rc.3-macos-arm64.tar.gz
-xattr -dr com.apple.quarantine fluxnet-26-12-01-rc.3-macos-arm64
-cd fluxnet-26-12-01-rc.3-macos-arm64
+tar xzf fluxnet-26-12-01-rc.4-macos-arm64.tar.gz
+xattr -dr com.apple.quarantine fluxnet-26-12-01-rc.4-macos-arm64
+cd fluxnet-26-12-01-rc.4-macos-arm64
 ```
 
 2. Edit `station.toml` in that folder.
@@ -227,7 +227,7 @@ FluxNet is configured with one text file, **`station.toml`**. Open it in any pla
 
 FluxNet reads the file when it starts. After a change, restart FluxNet.
 
-Unknown or misspelled keys are silently ignored, so if a setting seems to do nothing, check the spelling. If the file has a syntax error, FluxNet reports a "config error" with the path and the reason.
+Most unknown or misspelled keys are silently ignored, so if a setting seems to do nothing, check the spelling. If the file has a syntax error, FluxNet reports a "config error" with the path and the reason.
 
 ### 4.1 Your callsign
 
@@ -318,6 +318,21 @@ txd1200 = 25
 
 FluxNet needs no driver for the modem on Windows, and no driver swap. Linux and macOS: see [section 4.5](#45-aatis-as296-usb-modem). A field report confirms receive, transmit and digipeating with an AS296 at 9600 bit/s. The AS607 variant (`pid = 0x0607`) remains untested.
 
+**e) 6PACK TNC**
+
+```toml
+mycall = "N0CALL-1"
+
+[transport]
+type   = "6pack"
+serial = "/dev/ttyUSB0"
+speed  = 9600                # baud rate of the serial line
+baud   = 1200                # bit rate on the radio
+# txd  = 25                  # TX delay, units of 10 ms; leave out to follow baud
+```
+
+**TX delay.** This is the pause between keying the transmitter and the data. Without `txd`, a 6PACK port takes it from `baud`: 250 ms below 4800 bit/s, 160 ms from 4800, 120 ms from 9600. These values have not been tried on the air; set `txd` if your radio needs more or less. With KISS, set the TX delay in the TNC or soundmodem itself.
+
 ### 4.3 Several ports
 
 To work several frequencies or links at once, drop `[transport]` and write one `[[port]]` block per port (double square brackets). The ports are numbered 0, 1, 2 ... in the order you write them.
@@ -342,7 +357,23 @@ port  = 10093
 peers = ["partner.example.net:10093"]
 ```
 
-There is no fixed limit on the number of ports. Inside a `[[port]]` block you use the same keys as in `[transport]` (`type`, `host`, `port`, `serial`, `speed`, `crc`, `peers`).
+There is no fixed limit on the number of ports. Inside a `[[port]]` block you use the same keys as in `[transport]` (`type`, `host`, `port`, `serial`, `speed`, `crc`, `peers`, `channel`, `txd`, `baud`). A port with an unknown `type` or `crc` is left out, with a warning in the log.
+
+**A TNC with two radios: one port per radio.** Give each radio its own `[[port]]`, with the same `serial` (or the same `host` and `port`) and its own `channel`:
+
+```toml
+[[port]]                     # first radio of the TNC
+type    = "serial"
+serial  = "/dev/ttyUSB0"
+channel = 0
+
+[[port]]                     # second radio of the same TNC
+type    = "serial"
+serial  = "/dev/ttyUSB0"
+channel = 1
+```
+
+FluxNet opens the device once. A port without `channel` uses the first radio (0) only. Both entries need the same `type`, `speed` and `crc`; with `crc = "rmnc"` only channel 0 works. This works for KISS and 6PACK and has not been tried on a real TNC with two radios. Details: user manual, section 5.2.1.
 
 ### 4.4 Timing (normally leave alone)
 
@@ -355,6 +386,8 @@ t1_max = 30000     # upper limit for that wait (default 30000)
 t3     = 180000    # idle check on a quiet link, ms (default 180000 = 3 minutes)
 n2     = 4         # how many tries before a link is declared dead (default 4)
 ```
+
+With these defaults a silent station is given at least 45 seconds, and a neighbour node 80 seconds, however fast the link is.
 
 ### 4.5 AATiS AS296 USB modem
 
@@ -460,6 +493,7 @@ mycall   = "N0CALL-2"        # call used by the program; default: your mycall
 You need `tcp`, `pty` or both. Details:
 
 - **Channels:** channels 1 to `channels` are packet links; channel 0 carries beacons (unproto), the monitor and status texts. `channels` can be 1 to 254, default 10, and must be the same number as in your program (in TNT: `tnc_channels`, default 10).
+- **A program that stops reading:** when data is no longer fetched, FluxNet asks the other station to wait and goes on later. Nothing is lost.
 - **One program at a time.** A second connection is closed at once. Every new connection starts a fresh session, as a TNC does after power-on; when the program disconnects, its links are released.
 - **Own SSID:** if you also run a node or the FlexNet programs interface, give host mode its own SSID (as in `N0CALL-2` above); otherwise they compete for the same connects.
 - **TCP or pty?** TCP works on every system. A pty (a pseudo serial port) is available on Linux and macOS only; Windows has none, so use TCP there.
@@ -516,6 +550,8 @@ For the port-SSID routing profile assign `node_ssid` to at least one `[[port]]`,
 Users get `CONNECT`, `FIND`, `NODES`, `USERS`, `MHEARD`, `INFO`, `HELP` and `BYE` with short forms. With port SSIDs bare `C` enters a conversation channel. The port-SSID profile negotiates uncompressed neighbour routing links; an original 2002 node has accepted an advertised route, carried a connection through FluxNet and processed its withdrawal over AXUDP. FIND can deliver returning DM results with configured search paths. Without port SSIDs remote FIND results cannot be reported. For full configuration see the user manual §7. The node still needs radio-channel and wider interoperability tests.
 
 Leave out `[node]` for a plain station.
+
+**Mixed neighbours.** If one of two neighbouring FluxNet nodes has `node_ssid` and the other has none, their link stays up but no routes are exchanged. Use it on both or on neither.
 
 **Fixed routes.** If FluxNet has not heard a station, or you want it reached in a certain way, add a route. `port` is the number of the `[[port]]` block (the first is 0). Without an SSID, `dest` covers all SSIDs.
 
@@ -615,11 +651,22 @@ The letters that do something in FluxNet:
 | `a` | On a node with port SSIDs, announce and discover routing neighbours. This can automatically transmit frames and open connections. |
 | `y` | On a node with port SSIDs, permit direct input on a port with no assigned node SSID. |
 
-Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and FluxNet warns about them. Unknown letters are ignored with a warning. DAMA has been verified over the internet (AXUDP) link only, not on a radio channel (see [section 10](#10-known-limitations-of-this-release-candidate)).
+Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and FluxNet warns about them. Unknown letters are ignored with a warning. DAMA has been checked over the internet (AXUDP) link and in simulation, not on a radio channel (see [section 10](#10-known-limitations-of-this-release-candidate)).
 
 ---
 
 ## 8. Updating and uninstalling
+
+### Coming from rc.2 or rc.3: check these
+
+- `channel` on a KISS port now counts. A port without it hears the first radio (0) only.
+- Two `[[port]]`s on one device or one TCP connection need different channels, else the second is left out.
+- `baud` under `[transport]` now counts (6PACK).
+- A 6PACK port without `txd` now has a longer TX delay and waits longer before sending. If you copied `txd = 0` from an old example, remove it.
+- A port with an unknown `type` or `crc` is left out, with a warning in the log. `crc` in capitals (`"SMACK"`) now takes effect.
+- A mistyped main callsign, or one without quotes, stops the start.
+- **macOS and Linux:** use the new helper programs (`flux_rawfd`, `flux_tun_helper`) and repeat their root step, also for copies you keep elsewhere. An old macOS helper can leave an AXIP port deaf.
+- **FlexNet programs:** the station and `flux_flexapi` must come from the same release. The installer takes care of this. With the ZIP, check `executable` under `[flexapi]` and the registry value `Home`: both must point to the new folder.
 
 ### Windows
 
@@ -638,7 +685,9 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 
 **The station does not start, "config error ..." is shown.** `station.toml` has a syntax problem or cannot be read; the message names the file and the reason. Check quotes around text (`"..."`), lists written as `["DB0REL-1"]`, and section headers like `[transport]`.
 
-**A setting seems to be ignored.** Misspelled keys are ignored without a message. Compare with the examples here. Also remember to restart FluxNet after editing.
+**A setting seems to be ignored.** Most misspelled keys are ignored without a message. Compare with the examples here. Also remember to restart FluxNet after editing.
+
+**A port is missing, or a second radio is not heard.** Read the log. A port that cannot be used is left out with a warning. `ignoring frames on channel 1, which no port uses` means that radio has no `[[port]]` of its own (see [section 4.3](#43-several-ports)).
 
 **"Connection refused" with KISS over TCP.** Direwolf (or your soft modem) is not running or not listening on that port. Check the `KISSPORT` line in Direwolf's config (default 8001), and that `host` and `port` in `[transport]` match. FluxNet reconnects automatically when the soft modem comes back.
 
@@ -678,8 +727,10 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 
 This is a release candidate. Please tell us what works and what does not.
 
-- **Limited radio hardware verification.** A field report confirms AS296 receive, transmit and digipeating at 9600 bit/s. Serial KISS and 6PACK TNC interoperability remain unconfirmed. The node has been checked against FlexNet over local AXUDP but still needs radio-channel tests.
-- **DAMA is verified over the internet (AXUDP) link only**, not yet on a radio channel.
+- **Little testing on radio hardware.** No KISS or 6PACK TNC has been confirmed on real hardware. The one report from radio is for the AS296 (receive, transmit, digipeating at 9600 bit/s). 6PACK, KISS and host mode were tested with TNC3 firmware in an emulator, before the last link fixes.
+- **Several radios on one TNC** have not been tried on a real TNC.
+- **Links between nodes** were compared with FlexNet over local AXUDP, not again after the last fixes, and not on radio.
+- **DAMA** has been checked over the internet (AXUDP) and in simulation, not on a radio channel.
 - **The binaries are not signed.** Windows SmartScreen shows "unknown publisher" and macOS Gatekeeper blocks the download until you clear the quarantine flag (see sections 3.1 and 3.4).
 - **Older Linux distributions** may not run the bundles (built on Ubuntu 24.04).
 - **No bundle for Intel Macs**, and no `.deb` or `.pkg` package yet.
@@ -687,6 +738,6 @@ This is a release candidate. Please tell us what works and what does not.
 - **IPv6 is not carried** over AX.25.
 - The port-SSID profile matches measured CONNECT, FIND and selected CONVERS outputs; the identification banner and other commands differ. Compressed routing links, exact retry timing and administrative commands remain incomplete.
 
-For more detail see `docs/user-manual.md` (the full manual) and `docs/compatibility.md` (what is compatible with FlexNet and at what level).
+All known problems are listed in [known-issues.md](known-issues.md). For more detail see `docs/user-manual.md` (the full manual) and `docs/compatibility.md` (what is compatible with FlexNet and at what level).
 
 73 and good packet!
