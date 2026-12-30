@@ -665,7 +665,7 @@ Andere Buchstaben (`p`, `t`, `r`, `z`) werden gespeichert und angezeigt, bewirke
 - `baud` unter `[transport]` gilt jetzt (6PACK).
 - Ein 6PACK-Port ohne `txd` hat jetzt einen längeren Sendevorlauf und wartet länger vor dem Senden. Hast Du `txd = 0` aus einem alten Beispiel übernommen, entferne die Zeile.
 - Ein Port mit unbekanntem `type` oder `crc` wird ausgelassen, mit einer Warnung im Log. `crc` in Großbuchstaben (`"SMACK"`) wirkt jetzt.
-- Ein vertipptes eigenes Rufzeichen oder eines ohne Anführungszeichen verhindert den Start.
+- Rufzeichen werden jetzt geprüft. Ein vertipptes `mycall`, `[node] call` oder `[ip] call` verhindert den Start; die Meldung nennt den Schlüssel. Ein falsches Rufzeichen in einem Routen-, Nachbar-, `path`- oder Host-Mode-Eintrag lässt diesen Eintrag aus, mit einer Warnung im Log.
 - **macOS und Linux:** Nimm die neuen Hilfsprogramme (`flux_rawfd`, `flux_tun_helper`) und wiederhole ihren Root-Schritt, auch für Kopien an anderer Stelle. Ein altes Hilfsprogramm unter macOS kann einen AXIP-Port taub lassen.
 - **FlexNet-Programme:** Station und `flux_flexapi` müssen aus demselben Release stammen. Der Installer sorgt dafür. Beim ZIP prüfe `executable` unter `[flexapi]` und den Registry-Wert `Home`: beide müssen auf den neuen Ordner zeigen.
 

@@ -664,7 +664,7 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 - `baud` under `[transport]` now counts (6PACK).
 - A 6PACK port without `txd` now has a longer TX delay and waits longer before sending. If you copied `txd = 0` from an old example, remove it.
 - A port with an unknown `type` or `crc` is left out, with a warning in the log. `crc` in capitals (`"SMACK"`) now takes effect.
-- A mistyped main callsign, or one without quotes, stops the start.
+- Callsigns are now checked. A mistyped `mycall`, `[node] call` or `[ip] call` stops the start, with a message naming the key. A bad callsign in a route, neighbour, `path` or host mode entry skips that entry, with a warning in the log.
 - **macOS and Linux:** use the new helper programs (`flux_rawfd`, `flux_tun_helper`) and repeat their root step, also for copies you keep elsewhere. An old macOS helper can leave an AXIP port deaf.
 - **FlexNet programs:** the station and `flux_flexapi` must come from the same release. The installer takes care of this. With the ZIP, check `executable` under `[flexapi]` and the registry value `Home`: both must point to the new folder.
 

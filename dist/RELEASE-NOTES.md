@@ -52,7 +52,11 @@ be restarted is heard by the node again. DAMA links no longer hang for good.
 - **An unknown `type` or `crc` skips the port** with a warning in the log. So does a serial port
   without `serial`. If it was your only port, the station runs without one: read the log.
   `crc = "SMACK"` or `"RMNC"` in capitals now takes effect; before, it was ignored.
-- **A mistyped main callsign, or one without quotes, stops the start.** The message names the key.
+- **Callsigns are now checked.** A mistyped `mycall`, `[node] call` or `[ip] call` stops the start;
+  the message names the key. A bad callsign in a list (routes, neighbours, `path`, host mode)
+  skips that entry with a warning in the log.
+  This includes a callsign with more than 6 characters before the SSID: rc.3 accepted such a
+  `mycall` silently. Check yours before updating.
 - **macOS and Linux: replace the helper programs** (`flux_rawfd`, `flux_tun_helper`) with the new
   ones and repeat their root setup. This includes copies you keep in another place.
 - **FlexNet programs:** the station and `flux_flexapi` must come from the same release. The
