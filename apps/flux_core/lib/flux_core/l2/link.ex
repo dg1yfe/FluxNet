@@ -347,9 +347,9 @@ defmodule FluxCore.L2.Link do
 
   @doc """
   The links that are not disconnected, for a display: `local`, `remote`, the
-  digipeater `path` (all as strings), the `state`, and since when the link has
-  been connected (`since`, Unix seconds; `nil` while the first connect is under
-  way). A link that does not answer within 200 ms is left out.
+  digipeater `path` (all as strings), the `state`, and when it was last
+  connected (`since`, Unix seconds; `nil` if it never was). A link that does not
+  answer within 200 ms is left out.
   """
   def active do
     for {pid, since} <- registered(),

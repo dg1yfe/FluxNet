@@ -61,7 +61,8 @@ defmodule FluxWeb.Source.Station do
         local: l.local,
         remote: l.remote <> via,
         state: state_name(l.state),
-        since: since(l.since)
+        # no time of an earlier connection while a new one is being set up
+        since: since(if(l.state != :awaiting_connection, do: l.since))
       }
     end)
   end
