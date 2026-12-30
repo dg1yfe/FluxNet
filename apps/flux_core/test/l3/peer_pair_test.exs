@@ -162,6 +162,29 @@ defmodule FluxCore.L3.PeerPairTest do
     assert_routes(a, b, @margin_ms)
   end
 
+  defp turn_requests(acc \\ 0) do
+    receive do
+      {:wire, _, %{type: :i, info: <<?3, rest::binary>>}} ->
+        turn_requests(acc + if(String.ends_with?(rest, "+\r"), do: 1, else: 0))
+
+      {:wire, _, _} ->
+        turn_requests(acc)
+    after
+      0 -> acc
+    end
+  end
+
+  test "two nodes do not keep passing the turn to and fro", %{wire: wire} do
+    Wire.watch(wire)
+    {_a, _b} = pair(wire)
+    # long enough for everything asked after a connect
+    Process.sleep(3_000)
+    assert turn_requests() in 1..4
+    # 1500 ticks on, nothing has changed: nobody asks
+    Process.sleep(1500 * @tick_ms)
+    assert turn_requests() == 0
+  end
+
   # both SABMs are on the air before either arrives
   for {label, script} <- [
         {"the lower node's SABM first", [{@a, :pass}, {@b, :pass}, {@a, :pass}, {@b, :pass}]},

@@ -4,6 +4,13 @@ defmodule FluxCore.L3.Peer do
   its round trip in ticks, and exchanges route changes in permitted turns.
   The router retains the routes and their last advertised versions.
 
+  A neighbour may keep its changes until it is asked for the turn (a live
+  FlexNet node does). So the turn is asked for (`3+`) although there is nothing
+  to send: once after every greeting, after our own routes; and when the
+  neighbour has taken the turn and no route has followed, unless such a request
+  has already brought nothing within the last 1800 ticks. A request unanswered
+  for 600 ticks is repeated once; at 3000 ticks the link is set up again.
+
   Options follow `FluxCore.L3.Neighbor`. After a failed link the peer waits
   1800 ticks before it calls again, and accepts the neighbour's call at any
   time meanwhile. `:ssid_hi` is the highest local
@@ -25,6 +32,12 @@ defmodule FluxCore.L3.Peer do
   @retry_ticks 1800
   @probe_timeout 3000
   @turn_timeout 3000
+  # ask for the turn: this long after it became possible, and once more if
+  # nothing came back
+  @ask_ticks 50
+  @reask_ticks 600
+  # a request that brought no route keeps the next one of its kind away
+  @ask_gap_ticks 1800
   # Short route batches have time to gather entries without a full-table dump.
   @batch_ticks 10
   @tick_ms 100
@@ -111,6 +124,16 @@ defmodule FluxCore.L3.Peer do
       final_batches: nil,
       batch_due: nil,
       initial_ceiling: nil,
+      # a metric has come in: the neighbour can be asked for its routes
+      measured: false,
+      # why we will ask for the turn (:connect | :followup | nil), and when
+      ask: nil,
+      ask_at: nil,
+      asked_at: nil,
+      reasked: false,
+      # the turn is ending because the neighbour asked, and it has asked before
+      answering: false,
+      granted: false,
       said_plain: false,
       # a greeting was exchanged at least once: this is a routing node
       negotiated: false,
@@ -253,7 +276,14 @@ defmodule FluxCore.L3.Peer do
         final_batches: nil,
         batch_due: nil,
         initial_ceiling: nil,
-        deadline: nil
+        deadline: nil,
+        measured: false,
+        ask: nil,
+        ask_at: nil,
+        asked_at: nil,
+        reasked: false,
+        answering: false,
+        granted: false
     }
 
   defp connected(s, role) do
@@ -351,7 +381,14 @@ defmodule FluxCore.L3.Peer do
           turn_due: nil,
           ending_visits: 0,
           final_batches: nil,
-          batch_due: nil
+          batch_due: nil,
+          measured: false,
+          ask: :connect,
+          ask_at: nil,
+          asked_at: nil,
+          reasked: false,
+          answering: false,
+          granted: false
       }
     end
   end
@@ -368,7 +405,7 @@ defmodule FluxCore.L3.Peer do
 
     cost = cost(mean(samples), peer_mean)
     :ok = Router.peer_metric(s.router, s.neighbor, cost)
-    %{s | samples: samples, ping_at: nil, ping_due: now(s) + ping_delay(cost) + 1}
+    %{s | samples: samples, ping_at: nil, ping_due: now(s) + ping_delay(cost) + 1, measured: true}
   end
 
   defp receive_message(s, {:ceiling, value, refresh}) do
@@ -380,7 +417,15 @@ defmodule FluxCore.L3.Peer do
     if entries != [] and turn in [:accumulate, :ending] do
       retry(s)
     else
-      if entries != [], do: Router.peer_learn(s.router, s.neighbor, entries)
+      s =
+        if entries != [] do
+          Router.peer_learn(s.router, s.neighbor, entries)
+          # it does send: what a request of ours was for is here
+          %{s | ask: if(s.ask == :followup, do: nil, else: s.ask), asked_at: nil}
+        else
+          s
+        end
+
       route_control(s, suffix)
     end
   end
@@ -393,11 +438,24 @@ defmodule FluxCore.L3.Peer do
 
   defp route_control(%{turn: :accumulate} = s, ?+) do
     updates = updates(s)
-    %{s | turn: :ending, ending_visits: updates.destinations + 10, batch_due: nil}
+
+    %{
+      s
+      | turn: :ending,
+        ending_visits: updates.destinations + 10,
+        batch_due: nil,
+        answering: true
+    }
   end
 
   defp route_control(%{turn: :waiting} = s, ?-), do: %{s | turn: :accumulate, turn_due: nil}
-  defp route_control(%{turn: :need} = s, ?-), do: %{s | turn: :ending, ending_visits: 0}
+
+  defp route_control(%{turn: :need} = s, ?-),
+    do: %{s | turn: :ending, ending_visits: 0, answering: false}
+
+  # the request repeated, our minus not yet with the neighbour
+  defp route_control(%{turn: :ending, answering: true} = s, ?+), do: s
+  defp route_control(%{turn: :need, granted: true} = s, ?+), do: s
   defp route_control(s, _), do: retry(s)
 
   defp pause(s, paused) do
@@ -452,10 +510,18 @@ defmodule FluxCore.L3.Peer do
       updates = updates(s)
       s = turn_updates(s, updates)
       if updates.destinations > 0, do: Router.peer_scan_done(s.router)
-      s
+      ask_when_due(s)
     else
       s
     end
+  end
+
+  defp drive_turn(%{turn: :waiting, reasked: false} = s) do
+    waited = now(s) - (s.turn_due - @turn_timeout)
+
+    if waited >= @reask_ticks and room?(s) and queue(s, PeerMessage.routes([], ?+)),
+      do: %{s | reasked: true},
+      else: s
   end
 
   defp drive_turn(s), do: s
@@ -469,11 +535,7 @@ defmodule FluxCore.L3.Peer do
 
   defp turn_updates(%{turn: :need} = s, %{entries: []}), do: s
 
-  defp turn_updates(%{turn: :need} = s, _updates) do
-    if queue(s, PeerMessage.routes([], ?+)),
-      do: %{s | turn: :waiting, turn_due: now(s) + @turn_timeout},
-      else: s
-  end
+  defp turn_updates(%{turn: :need} = s, _updates), do: ask_turn(s)
 
   defp turn_updates(%{turn: :accumulate} = s, %{entries: []}), do: %{s | batch_due: nil}
 
@@ -499,10 +561,57 @@ defmodule FluxCore.L3.Peer do
     end
   end
 
+  defp ask_turn(s) do
+    if queue(s, PeerMessage.routes([], ?+)) do
+      %{
+        s
+        | turn: :waiting,
+          turn_due: now(s) + @turn_timeout,
+          ask: nil,
+          ask_at: nil,
+          reasked: false
+      }
+    else
+      s
+    end
+  end
+
+  # ask for the turn although there is nothing to send
+  defp ask_when_due(%{turn: :need, ask: why, measured: true} = s) when why != nil do
+    cond do
+      s.ask_at == nil ->
+        %{s | ask_at: now(s) + @ask_ticks}
+
+      now(s) >= s.ask_at ->
+        case ask_turn(s) do
+          %{turn: :waiting} = asked -> %{asked | asked_at: now(s)}
+          unsent -> unsent
+        end
+
+      true ->
+        s
+    end
+  end
+
+  defp ask_when_due(s), do: s
+
   defp finish_turn(s, batches) do
     case queue_batches(s, batches, ?-) do
-      [] -> %{s | turn: :need, ending_visits: 0, final_batches: nil}
+      [] -> gave_turn(%{s | turn: :need, ending_visits: 0, final_batches: nil})
       pending -> %{s | ending_visits: 0, final_batches: pending}
+    end
+  end
+
+  # the neighbour asked and has the turn now: whatever it asked for should follow
+  defp gave_turn(%{answering: false} = s), do: s
+
+  defp gave_turn(s) do
+    s = %{s | answering: false, granted: true}
+
+    cond do
+      s.ask != nil -> %{s | ask_at: nil}
+      s.asked_at != nil and now(s) - s.asked_at < @ask_gap_ticks -> s
+      true -> %{s | ask: :followup, ask_at: nil}
     end
   end
 

@@ -746,6 +746,13 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
    commands). A SABM again before anything was heard from the peer is the same
    setup: UA, and what is queued is sent again from N(S)=0. A live 2002 node
    resets its counters on the late UA and greets again.
+13. A live 2002 node sends its route changes only when asked for the turn with
+   `3+`. N0NODE asks once after every greeting, after its own routes, also with
+   nothing to send, and again 5 s after N0PEER has taken the turn without sending
+   a route, unless such a request brought nothing within the last 3 minutes.
+   Unanswered for 60 s, it asks once more; after 5 minutes it sets the link up
+   again. A repeated `3+` from N0PEER is ignored, not treated as an error. The
+   5 s, 60 s and 3 minutes are FluxNet's own.
 
 - **Consequences:** the same unproto text sent over two ways through one node
   within a minute is passed on once per port it goes out on. A frame the node

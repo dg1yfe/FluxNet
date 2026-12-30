@@ -297,7 +297,89 @@ defmodule FluxCore.L3.PeerTest do
     :ok = Router.peer_metric(s.router, "N0DDD", 3)
     message("3+\r")
     ack(s, 3)
+    # asked once more after a minute; the neighbour acknowledges that too
+    message("3+\r")
+    ack(s, 4)
     wire(:disc, 3_500)
+  end
+
+  # A neighbour that holds its routes: whoever has the turn sends them only when
+  # asked for it with "3+". We are the lower address and start with the turn.
+  describe "asking the neighbour for its routes" do
+    defp greeted(opts, metric \\ "15\r") do
+      s = station([passive: true, tick_ms: 2] ++ opts)
+      rx(s, Frame.sabm(true))
+      wire(:ua)
+      message("02   \r")
+      info(s, 0, 1, "03   \r")
+      message(@ping)
+      info(s, 1, 2, metric)
+      s
+    end
+
+    # no further "3+" for `ms`
+    defp no_more_asking(ms),
+      do: refute_receive({:wire, {:ok, %Frame{type: :i, info: "3+\r"}}}, ms)
+
+    test "after the neighbour has taken the turn, it is asked back" do
+      s = greeted([])
+      info(s, 2, 2, "3+\r")
+      message("3-\r")
+      message("3+\r")
+      info(s, 3, 4, "3N0DST 1327 -\r")
+      assert {:ok, %{next_hop: "N0BBB"}} = route(s, "N0DST-2")
+    end
+
+    test "it takes the turn again and sends nothing: asked again, but not for ever" do
+      s = greeted([])
+      info(s, 2, 2, "3+\r")
+      message("3-\r")
+      message("3+\r")
+      info(s, 3, 4, "3N0DST 1327 -\r")
+      assert {:ok, _} = route(s, "N0DST-2")
+      # it has a change: asks for the turn and then holds the change
+      info(s, 4, 4, "3+\r")
+      message("3-\r")
+      message("3+\r")
+      info(s, 5, 6, "3-\r")
+      # an answer without routes, then another turn: no asking back this time
+      info(s, 6, 6, "3+\r")
+      message("3-\r")
+      ack(s, 7)
+      no_more_asking(500)
+      assert Link.state(s.link) != :disconnected
+    end
+
+    test "as the higher address it asks although it has nothing to send" do
+      s = greeted(local: "N0CCC", neighbor: "N0BBB")
+      message("3+\r")
+      info(s, 2, 3, "3N0DST 1327 -\r")
+      assert {:ok, _} = route(s, "N0DST-2")
+      no_more_asking(500)
+    end
+
+    test "no answer in a minute: asked once more" do
+      # a high metric: the next ping is well beyond this test
+      s = greeted([local: "N0CCC", neighbor: "N0BBB"], "1200\r")
+      message("3+\r")
+      ack(s, 3)
+      # 600 ticks of 2 ms
+      refute_receive {:wire, {:ok, %Frame{type: :i, info: "3+\r"}}}, 900
+      message("3+\r", 1_500)
+      ack(s, 4)
+      no_more_asking(500)
+      info(s, 2, 4, "3N0DST 1327 -\r")
+      assert {:ok, _} = route(s, "N0DST-2")
+    end
+
+    test "a repeated request for the turn does not reset the link" do
+      s = greeted([])
+      info(s, 2, 2, "3+\r")
+      message("3-\r")
+      info(s, 3, 3, "3+\r")
+      refute_receive {:wire, {:ok, %Frame{type: :disc}}}, 100
+      assert Link.state(s.link) == :connected
+    end
   end
 
   test "a foreign PID disconnects the ordinary routing exchange" do
