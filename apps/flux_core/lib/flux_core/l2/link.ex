@@ -29,6 +29,16 @@ defmodule FluxCore.L2.Link do
   Out of scope (documented, not yet built): SREJ, extended (modulo-128)
   sequencing, digipeater paths, segmentation.
 
+  ## Lost frames
+  A REJ is sent once; if it is lost, or a frame has nothing behind it to show
+  the gap, a checkpoint recovers it. On an ordinary link a response with F=1
+  whose N(R) leaves frames out has them sent again at once (after RNR, when the
+  peer is ready), and T1 asks for such a response. A DAMA slave treats the
+  master's poll (RR or REJ command with P) as the checkpoint, as a FlexNet
+  slave does: behind its RR F it sends the oldest unacknowledged frame again,
+  then one per poll or new acknowledgement until none is left, and nothing new
+  meanwhile. It sends only when polled, also after a REJ.
+
   ## How long a silent peer is tolerated
   T1 follows the measured round trip, which on an Internet or cable link is a
   small fraction of `:t1`. That makes the retries quick, not the patience short:
@@ -186,6 +196,10 @@ defmodule FluxCore.L2.Link do
             # an I-frame was discarded since we became busy
             busy_discarded: false,
             reject_sent: false,
+            # DAMA slave: repeating lost frames, one at a time
+            resending: false,
+            # frames are to be sent again once the busy peer is ready
+            resend_ready: false,
             # in setup: the peer's SABM crossed ours and has had its UA
             crossed: false,
             # an I or supervisory frame has come from the peer since the setup
@@ -834,7 +848,7 @@ defmodule FluxCore.L2.Link do
         nr_error(data)
 
       {:ok, acked} ->
-        d = acked |> accept_or_reject(f) |> flush_sendq()
+        d = acked |> accept_or_reject(f) |> catch_up(data.va, f) |> flush_sendq()
         {:keep_state, d, running_timers(data, d)}
     end
   end
@@ -845,7 +859,14 @@ defmodule FluxCore.L2.Link do
         nr_error(data)
 
       {:ok, acked} ->
-        d = acked |> apply_super(f) |> respond_if_polled(f) |> flush_sendq()
+        d =
+          acked
+          |> apply_super(f)
+          |> respond_if_polled(f)
+          |> resend_due(f)
+          |> catch_up(data.va, f)
+          |> flush_sendq()
+
         {:keep_state, d, running_timers(data, d)}
     end
   end
@@ -883,12 +904,15 @@ defmodule FluxCore.L2.Link do
         nr_error(data)
 
       {:ok, acked} ->
-        all_acked? = acked.unacked == [] and acked.va != data.va
+        acked_from = data.va
+        all_acked? = acked.unacked == [] and acked.va != acked_from
         data = fun.(acked)
 
         # a discarded I-frame with P has had its RNR F already
         data =
           if f.type == :i and data.local_busy, do: data, else: respond_if_polled(data, f)
+
+        data = catch_up(data, acked_from, f)
 
         answered? = f.command == false and f.pf
 
@@ -957,6 +981,8 @@ defmodule FluxCore.L2.Link do
       | vs: 0,
         retries: 0,
         unacked: [],
+        resending: false,
+        resend_ready: false,
         sendq: :queue.join(again, data.sendq),
         sent_at: nil
     }
@@ -1027,6 +1053,42 @@ defmodule FluxCore.L2.Link do
     data = %{data | peer_busy: false}
     retransmit(data)
   end
+
+  # An ordinary link: what an F response leaves out was lost, send it now, or
+  # once the peer that answered RNR is ready. (REJ has sent it already.)
+  defp resend_due(%{dama: nil, unacked: [_ | _]} = data, %Frame{type: type} = f)
+       when type != :rej do
+    if (f.pf and not f.command) or (data.resend_ready and not data.peer_busy),
+      do: retransmit(data),
+      else: data
+  end
+
+  defp resend_due(data, _frame), do: data
+
+  # A DAMA slave with its port open: polled (RR or REJ command with P) with
+  # frames unacknowledged, or repeating and one more acknowledged, it sends the
+  # oldest again.
+  defp catch_up(
+         %{
+           dama: {:slave, _, _},
+           dama_open: true,
+           peer_busy: false,
+           unacked: [{ns, {pid, info}} | _]
+         } = data,
+         va,
+         %Frame{} = f
+       ) do
+    polled? = f.command and f.pf and f.type in [:rr, :rej]
+
+    if polled? or (data.resending and data.va != va) do
+      tx(data, Frame.info(ns, data.vr, info, false, pid || data.pid))
+      %{data | resending: true, sent_at: nil}
+    else
+      data
+    end
+  end
+
+  defp catch_up(data, _va, _frame), do: data
 
   # our receive state: RR, or RNR while the owner is busy
   defp supervisory(%{local_busy: true, vr: vr}, command, pf), do: Frame.rnr(vr, command, pf)
@@ -1291,6 +1353,8 @@ defmodule FluxCore.L2.Link do
   # Send queued I-frames while the window allows and the peer is not busy. A
   # DAMA master link sends them only when polled (dama_poll/1).
   defp flush_sendq(%{peer_busy: true} = data), do: data
+  # new frames wait until the lost ones are through
+  defp flush_sendq(%{resending: true} = data), do: data
   defp flush_sendq(%{dama: {:master, _, _}} = data), do: data
   # a slave link sends I-frames only while its port is open (a marked poll)
   defp flush_sendq(%{dama: {:slave, _, _}, dama_open: false} = data), do: data
@@ -1316,9 +1380,14 @@ defmodule FluxCore.L2.Link do
   # A DAMA master link retransmits only when polled (dama_poll/1).
   defp retransmit(%{dama: {:master, _, _}} = data), do: data
 
+  # a slave repeats one frame at a time, when polled (catch_up/3)
+  defp retransmit(%{dama: {:slave, _, _}} = data),
+    do: %{data | resending: data.unacked != [], sent_at: nil}
+
   # A busy peer gets no I-frames (AX.25 6.4.9). The unacknowledged ones go when
-  # it answers a later poll with RR, or asks with REJ.
-  defp retransmit(%{peer_busy: true} = data), do: %{data | sent_at: nil}
+  # it is ready again, or asks with REJ.
+  defp retransmit(%{peer_busy: true} = data),
+    do: %{data | sent_at: nil, resend_ready: data.unacked != []}
 
   defp retransmit(data) do
     Enum.each(data.unacked, fn {ns, {pid, info}} ->
@@ -1326,7 +1395,7 @@ defmodule FluxCore.L2.Link do
     end)
 
     # Karn's algorithm: a retransmitted frame's ack is ambiguous — don't measure it.
-    %{data | sent_at: nil}
+    %{data | sent_at: nil, resend_ready: false}
   end
 
   # Drop acknowledged frames and advance V(A); sample the RTT when the window empties.
@@ -1341,7 +1410,9 @@ defmodule FluxCore.L2.Link do
         do: %{data | dama_window: min(data.dama_window + 1, FluxCore.Dama.window_max())},
         else: data
 
-    if rest == [], do: measure_rtt(data), else: data
+    if rest == [],
+      do: measure_rtt(%{data | resending: false, resend_ready: false}),
+      else: data
   end
 
   defp measure_rtt(%{sent_at: nil} = data), do: data
@@ -1369,6 +1440,8 @@ defmodule FluxCore.L2.Link do
         local_busy: false,
         busy_discarded: false,
         reject_sent: false,
+        resending: false,
+        resend_ready: false,
         crossed: false,
         heard: false,
         release_pending: false,
@@ -1533,15 +1606,10 @@ defmodule FluxCore.L2.Link do
   # Polled by the master's scheduler: what the station left unacknowledged
   # after answering, else new I-frames (at most window - outstanding), else
   # RR; P on the last frame. T1 starts if it is not running.
-  # A REJ is sent once. A master link has no T1 to make good its loss: until the
-  # frame asked for arrives, its polls ask again.
   defp dama_poll(data) do
-    owed? = data.reject_sent and not data.local_busy
-
     d =
       cond do
         data.unacked != [] and data.dama_answered and not data.peer_busy ->
-          if owed?, do: tx(data, Frame.rej(data.vr, true, false))
           last = length(data.unacked)
 
           data.unacked
@@ -1553,13 +1621,11 @@ defmodule FluxCore.L2.Link do
           %{data | sent_at: nil}
 
         dama_can_burst?(data) ->
-          if owed?, do: tx(data, Frame.rej(data.vr, true, false))
           dama_burst(data, 0, 0)
 
         true ->
           dama_credit(data, :empty_poll)
-          poll = if owed?, do: Frame.rej(data.vr, true, true)
-          tx(data, poll || supervisory(data, true, true))
+          tx(data, supervisory(data, true, true))
           data
       end
 

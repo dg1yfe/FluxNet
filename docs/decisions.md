@@ -734,13 +734,23 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
 9. A channel process that is restarted gets its monitor subscribers and links
    back. Joined through connections are not moved to it.
 
-10. A DAMA master link has sent REJ and the frame asked for has not arrived: its
-   polls carry REJ instead of RR (and go after a REJ when it has I-frames to
-   send) until it does. It has no T1, so a lost REJ would hang the link.
+10. A frame is lost and no REJ shows it (the REJ was lost, or nothing came
+   behind the frame). A checkpoint recovers it. Ordinary link: an F response
+   whose N(R) leaves frames out has them sent again at once (after RNR, when the
+   peer is ready); T1 asks for such a response. DAMA station: a master's poll
+   (RR or REJ command with P) that leaves frames unacknowledged is answered with
+   RR F and the oldest one, then one per poll or new acknowledgement until none
+   is left. A DAMA master sends one REJ and nothing more: its polls do the rest.
+   This follows a FlexNet node as far as it is known (not measured). FluxNet
+   differs: it sends that one REJ (a FlexNet master is understood to send
+   none); a station sends only when polled, also after a REJ; an I-frame with P
+   acknowledging part of what is out does not start repeating by itself.
 11. T1 starts with the first outstanding I-frame. Only a frame that
    acknowledges outstanding I-frames restarts or stops it, or the answer to our
-   enquiry (AX.25 v2.2). Data in either direction used to restart it, so a lost
-   frame was not made good while other traffic went on.
+   enquiry (AX.25 v2.2), on DAMA links too. Data in either direction used to
+   restart it, so a lost frame was not made good while other traffic went on.
+   FlexNet restarts it with what it sends, and on DAMA links with every frame
+   received (not measured); its T1 there is 90 s, and the poll recovers first.
 12. Both ends call at once: each answers the other's SABM with UA and is
    connected when the UA to its own arrives (AX.25 v2.2, collision of equal
    commands). A SABM again before anything was heard from the peer is the same

@@ -64,6 +64,12 @@ defmodule FluxChannel.DamaE2ETest do
     from_a = for {t, :rx, %Frame{src: %{call: "N0MST"}} = f} <- log, do: {t, f}
     from_b = for {t, :tx, %Frame{src: %{call: "N0SLV"}} = f} <- log, do: {t, f}
 
+    # nothing was lost, so nothing is sent twice by either side
+    for frames <- [from_a, from_b] do
+      sent = for {_, %Frame{type: :i} = f} <- frames, do: f.info
+      assert sent == Enum.uniq(sent)
+    end
+
     # A marks all it sends; B never does
     assert from_a != [] and Enum.all?(from_a, fn {_, f} -> f.dama end)
     refute Enum.any?(from_b, fn {_, f} -> f.dama end)
