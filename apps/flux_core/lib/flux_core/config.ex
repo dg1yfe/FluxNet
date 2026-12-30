@@ -10,6 +10,8 @@ defmodule FluxCore.Config.Port do
             # :unknown when `type` (kept in type_name) is none FluxNet has
             transport: :tcp,
             type_name: nil,
+            # `crc` as written, for the warning
+            crc_name: nil,
             host: "127.0.0.1",
             port: 8001,
             serial: nil,
@@ -207,6 +209,9 @@ defmodule FluxCore.Config do
   def default_txd(baud) when baud >= 4800, do: 16
   def default_txd(_baud), do: 25
 
+  # `crc` in lower case
+  @crcs %{"none" => :none, "rmnc" => :rmnc, "smack" => :smack}
+
   # `type` in lower case -> transport
   @types %{
     "tcp" => :tcp,
@@ -225,12 +230,27 @@ defmodule FluxCore.Config do
 
   def type_problem(%Port{}), do: nil
 
+  @doc "Why the TNC settings of `port` cannot be used, or `nil` when they can."
+  @spec tnc_problem(Port.t()) :: String.t() | nil
+  def tnc_problem(%Port{transport: t, serial: s})
+      when t in [:serial, :sixpack] and (not is_binary(s) or s == ""),
+      do: "type #{inspect(type_word(t))} needs serial = \"<device>\""
+
+  def tnc_problem(%Port{transport: t, kiss_crc: :unknown, crc_name: name})
+      when t in [:tcp, :serial],
+      do: "unknown crc #{inspect(name)} (known: none, rmnc, smack)"
+
+  def tnc_problem(%Port{}), do: nil
+
+  defp type_word(:sixpack), do: "6pack"
+  defp type_word(:serial), do: "serial"
+
   @doc """
   Why radio channel `channel` cannot be used on a port of `transport` with KISS
   link CRC `crc`, or `nil` when it can. Transports without radio channels take
   any value.
   """
-  @spec channel_problem(atom(), :none | :rmnc | :smack, term()) :: String.t() | nil
+  @spec channel_problem(atom(), :none | :rmnc | :smack | :unknown, term()) :: String.t() | nil
   def channel_problem(:sixpack, _crc, ch),
     do: unless(ch in 0..7, do: "channel #{inspect(ch)} is not a 6PACK channel (0..7)")
 
@@ -489,7 +509,15 @@ defmodule FluxCore.Config do
         list |> Enum.with_index() |> Enum.map(fn {pm, i} -> port_from_map(pm, i) end)
 
       _ ->
-        [%{legacy_port(base) | type_name: get(section(map, "transport"), "type", nil)}]
+        transport = section(map, "transport")
+
+        [
+          %{
+            legacy_port(base)
+            | type_name: get(transport, "type", nil),
+              crc_name: get(transport, "crc", nil)
+          }
+        ]
     end
   end
 
@@ -530,7 +558,9 @@ defmodule FluxCore.Config do
     duplex = FluxCore.PortMode.set?(word, FluxCore.PortMode.duplex())
 
     crc =
-      if FluxCore.PortMode.set?(word, FluxCore.PortMode.rmnc_crc()), do: :rmnc, else: p.kiss_crc
+      if FluxCore.PortMode.set?(word, FluxCore.PortMode.rmnc_crc()) and p.kiss_crc != :unknown,
+        do: :rmnc,
+        else: p.kiss_crc
 
     %{
       p
@@ -555,6 +585,7 @@ defmodule FluxCore.Config do
       serial: serial,
       speed: get(pm, "speed", d.speed),
       kiss_crc: parse_crc(get(pm, "crc", nil), d.kiss_crc),
+      crc_name: get(pm, "crc", nil),
       peers: parse_peers(get(pm, "peers", d.peers)),
       peer_refresh: parse_pos_int(get(pm, "peer_refresh", nil)) || d.peer_refresh,
       channel: get(pm, "channel", d.channel),
@@ -663,11 +694,14 @@ defmodule FluxCore.Config do
 
   defp transport_type(_type, _serial), do: :unknown
 
-  # KISS link CRC: "none" | "rmnc" | "smack" → atom (default when absent/unknown).
-  defp parse_crc("rmnc", _d), do: :rmnc
-  defp parse_crc("smack", _d), do: :smack
-  defp parse_crc("none", _d), do: :none
-  defp parse_crc(_other, d), do: d
+  # KISS link CRC: "none" | "rmnc" | "smack" in any case → atom; the default when
+  # absent, :unknown for anything else (tnc_problem/1).
+  defp parse_crc(nil, d), do: d
+
+  defp parse_crc(name, _d) when is_binary(name),
+    do: Map.get(@crcs, String.downcase(name), :unknown)
+
+  defp parse_crc(_other, _d), do: :unknown
 
   # Parse AXUDP peers: a list of "host:port" strings → [{host_charlist, port}].
   defp parse_peers(peers) when is_list(peers), do: Enum.map(peers, &parse_peer/1)

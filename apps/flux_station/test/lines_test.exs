@@ -314,4 +314,53 @@ defmodule FluxStation.LinesTest do
     refute Process.whereis(FluxStation.channel_name(0))
     refute Process.whereis(FluxStation.router())
   end
+
+  test "the link CRC is read in any case" do
+    for {written, crc} <- [{"SMACK", :smack}, {"Rmnc", :rmnc}, {"None", :none}] do
+      {config, _, warnings} = plan([kiss("/dev/ttyX", %{"crc" => written})])
+      assert warnings == []
+      assert [%{kiss_crc: ^crc}] = Config.ports(config)
+    end
+
+    assert Config.from_map(%{"transport" => %{"crc" => "SMACK"}}).kiss_crc == :smack
+  end
+
+  test "an unknown link CRC: the port is skipped, not run without a CRC" do
+    {config, _, warnings} =
+      plan([
+        kiss("/dev/ttyX", %{"crc" => "smak"}),
+        tcp(%{"crc" => true, "port_mode" => "c"}),
+        kiss("/dev/ttyY")
+      ])
+
+    assert [a, b] = warnings
+    assert a =~ "[[port]] 0: unknown crc \"smak\" (known: none, rmnc, smack); port skipped"
+    assert b =~ "[[port]] 1: unknown crc true"
+    assert ids(Config.ports(config)) == [2]
+
+    # no KISS line there: the key does not matter
+    {_, _, []} = plan([%{"type" => "axudp", "port" => 0, "crc" => "smak"}])
+
+    {_, _, [warning]} =
+      Lines.plan(Config.from_map(%{"transport" => %{"type" => "tcp", "crc" => "crc16"}}))
+
+    assert warning =~ "unknown crc \"crc16\""
+  end
+
+  test "a serial or 6PACK port without a serial device is skipped with a warning" do
+    {config, _, warnings} =
+      plan([
+        %{"type" => "serial"},
+        %{"type" => "6pack", "serial" => ""},
+        tcp(%{})
+      ])
+
+    assert [a, b] = warnings
+    assert a =~ ~s([[port]] 0: type "serial" needs serial = "<device>"; port skipped)
+    assert b =~ ~s([[port]] 1: type "6pack" needs serial = "<device>")
+    assert ids(Config.ports(config)) == [2]
+
+    {config, _, [_]} = Lines.plan(Config.from_map(%{"transport" => %{"type" => "serial"}}))
+    assert Config.ports(config) == []
+  end
 end

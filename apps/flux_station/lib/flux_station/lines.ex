@@ -8,6 +8,8 @@ defmodule FluxStation.Lines do
   a warning, and the station runs with the rest:
 
     * a `type` FluxNet does not have (`FluxCore.Config.type_problem/1`);
+    * a serial or 6PACK port without a `serial` device, or an unknown KISS link
+      CRC (`FluxCore.Config.tnc_problem/1`);
     * a `channel` its transport or link CRC cannot express
       (`FluxCore.Config.channel_problem/3`);
     * the channel of an earlier port on the same line;
@@ -53,6 +55,7 @@ defmodule FluxStation.Lines do
 
     why =
       Config.type_problem(port) ||
+        Config.tnc_problem(port) ||
         Config.channel_problem(port.transport, port.kiss_crc, port.channel) ||
         clash(port, Map.get(by_line, key, []))
 

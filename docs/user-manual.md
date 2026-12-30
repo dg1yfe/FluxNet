@@ -231,9 +231,9 @@ n2     = 4                 # max retransmission attempts before giving up
 | `type` | `[transport]` | `"tcp"` / `"serial"` / `"axudp"` / `"axip"` / `"6pack"` / `"as296"` (`[[port]]` only) | `"tcp"` | Which transport. If omitted, FluxNet infers `serial` when a `serial` device is given, else `tcp`. `"sixpack"` is accepted as another spelling of `"6pack"`; upper or lower case does not matter. A port with any other value is left out, with a warning in the log. |
 | `host` | `[transport]` | string | `"127.0.0.1"` | KISS-over-TCP host. |
 | `port` | `[transport]` | integer | `8001` | KISS-over-TCP port; for `axudp`, the **local UDP bind** port (93 is the AXUDP port but privileged). |
-| `serial` | `[transport]` | string | `nil` | Serial device path (e.g. `/dev/ttyUSB0`, `COM3`) — for `serial` and `6pack`. |
+| `serial` | `[transport]` | string | `nil` | Serial device path (e.g. `/dev/ttyUSB0`, `COM3`) — for `serial` and `6pack`. A port of those types without it is left out, with a warning in the log. |
 | `speed` | `[transport]` | integer | `9600` | Serial baud rate. |
-| `crc` | `[transport]` | `"none"`/`"rmnc"`/`"smack"` | `"none"` | KISS link CRC (`tcp`/`serial`): host↔TNC integrity check. `rmnc` = RMNC/FlexNet CRC, `smack` = SMACK (CRC-16/ARC). Leave `none` for a plain KISS TNC/soundmodem. |
+| `crc` | `[transport]` | `"none"`/`"rmnc"`/`"smack"` | `"none"` | KISS link CRC (`tcp`/`serial`): host↔TNC integrity check. `rmnc` = RMNC/FlexNet CRC, `smack` = SMACK (CRC-16/ARC). Leave `none` for a plain KISS TNC/soundmodem. Upper or lower case does not matter. A `tcp`/`serial` port with any other value is left out, with a warning in the log. |
 | `peers` | `[transport]` | list of `"host:port"` | `[]` | `axudp`/`axip`: peers to transmit to and accept datagrams from (`axudp` authenticates source IP:port, `axip` source IP — its port is ignored). |
 | `peer_refresh` | `[transport]`, `[[port]]` | integer (s) | `300` | `axudp`: how often peers given by **name** are looked up again (§5.4). |
 | `dest`, `port`, `via` | `[[route]]` | callsign, port `id`, list of callsigns | —, —, `[]` | A static route (§7.3): `dest` (without an SSID: all SSIDs) is reached on `port`, optionally through the digipeaters `via`. |
