@@ -1503,7 +1503,7 @@ defmodule FluxCore.L2.Link do
   # the station (dama_poll/1, dama_rx/4), nothing else touches it; a slave
   # link runs it only while frames are outstanding; neither polls on its own
   # when idle (T3 off).
-  defp connected_timers(%{dama: {:master, _, _}}), do: [t3_stop()]
+  defp connected_timers(%{dama: {:master, _, _}}), do: [t1_stop(), t3_stop()]
 
   defp connected_timers(%{dama: {:slave, _, _}} = data) do
     if data.unacked == [], do: [t1_stop(), t3_stop()], else: [t1_start(data), t3_stop()]
@@ -1570,19 +1570,22 @@ defmodule FluxCore.L2.Link do
         dama_answered: true
     }
 
-    # on a role change the timers follow it at once (a master link's T1 is
-    # kept by its port's scheduler, in ticks)
+    # an enquiry of the old role is over: a master link does not wait for one
+    next = if changed? and state == :timer_recovery, do: :connected, else: state
+
+    # on a role change the timers follow it at once. A master link's T1 is kept
+    # by its port's scheduler only while it is connected: a call, a disconnect
+    # and an enquiry keep their own.
     actions = if changed? and up?, do: connected_timers(d), else: []
-    actions = if master?, do: [t1_stop() | actions], else: actions
+    actions = if master? and next == :connected, do: [t1_stop() | actions], else: actions
 
     # a slave link sends I-frames only while it handles the poll itself
     actions =
       actions ++ [{:next_event, :cast, {:rx, bytes}}, {:next_event, :cast, :dama_closed}]
 
-    # an enquiry of the old role is over: a master link does not wait for one
-    if changed? and state == :timer_recovery,
-      do: {:next_state, :connected, d, actions},
-      else: {:keep_state, d, actions}
+    if next == state,
+      do: {:keep_state, d, actions},
+      else: {:next_state, next, d, actions}
   end
 
   defp dama_rx(_state, bytes, _ctx, data),
