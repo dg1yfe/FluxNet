@@ -109,7 +109,7 @@ Die Seite **Components** (fahre mit der Maus über eine Zeile, dann erscheint di
 | **FluxNet (required)** | immer | Die Station selbst, der Tray-Launcher und die Dateien für FlexNet-Programme. |
 | **Import my existing FlexNet config** | nur angehakt, wenn der Installer ein altes FlexNet auf dem PC findet | Liest die Kanäle Deiner alten FlexNet-Installation aus der Windows-Registry und macht daraus eine erste `station.toml`. Eine vorhandene `station.toml` wird nie überschrieben. Schlägt der Import fehl, bekommst Du die normale Startdatei und eine Meldung. Siehe Hinweis unten. |
 | **Start Menu & Desktop shortcuts** | ja | Verknüpfungen für den Launcher, die Web-Konsole, "Edit station.toml" und die Deinstallation. |
-| **Run as a Windows service (start at boot)** | nein (ja, wenn FluxNet schon als Dienst installiert ist) | FluxNet läuft dann ohne Fenster im Hintergrund und startet mit Windows. Wähle das für einen Dauerbetrieb als Node oder Digipeater. |
+| **Run as a Windows service (start at boot)** | nein (ja, wenn FluxNet schon als Dienst installiert ist) | FluxNet läuft dann ohne Fenster im Hintergrund und startet einige Minuten nach Windows. Wähle das für einen Dauerbetrieb als Node oder Digipeater. |
 | **Start the tray launcher at login** | nein | Startet das Tray-Symbol beim Anmelden. Für den Schreibtisch-Betrieb. |
 | **Support FlexNet apps (Paxon, flextalk, ...)** | nein (ja, wenn der Installer FlexNet erkennt) | Lässt unveränderte FlexNet-Programme FluxNet benutzen. Siehe [Abschnitt 6.2](#62-windows-flexnet-programme-wie-paxon). |
 
@@ -119,7 +119,7 @@ Die Seite **Components** (fahre mit der Maus über eine Zeile, dann erscheint di
 
 4. **Nach der Installation** bearbeitest Du die `station.toml` (siehe [Abschnitt 4](#4-erste-konfiguration-stationtoml)). Der Startmenü-Eintrag **Edit station.toml** öffnet sie im Editor. Die Datei liegt im Installationsordner, `C:\Program Files\FluxNet\station.toml`. Lässt Windows Dich dort nicht speichern, starte Deinen Editor als Administrator.
 5. **FluxNet starten:**
-   - Mit Dienst: Der Installer startet ihn, danach startet er bei jedem Booten.
+   - Mit Dienst: Der Installer startet ihn, danach startet er nach jedem Booten. Nach dem Booten dauert das einige Minuten: Der Dienst benutzt den *verzögerten* automatischen Start von Windows, weil der gewöhnliche automatische Start unter Windows 11 fehlschlägt. Scheitert er trotzdem oder endet die Station sofort wieder, versucht Windows es noch dreimal.
    - Ohne Dienst: Nimm die Verknüpfung **FluxNet** (der Tray-Launcher). Im Tray erscheint ein Flux-Kompensator-Symbol; ein Doppelklick öffnet die Web-Konsole. Rechtsklick bietet *Open Console*, *Start Station*, *Stop Station* und *Quit Launcher*. Achtung: *Quit Launcher* entfernt nur das Symbol, die Station läuft weiter. Zum Beenden nimm *Stop Station*.
 
 Wenn Du die `station.toml` änderst, während FluxNet läuft, starte FluxNet neu, damit die Datei neu gelesen wird.
@@ -131,7 +131,7 @@ Für alle, die keinen Installer wollen.
 1. Entpacke `fluxnet-26-12-01-rc.4-windows-x64.zip` in einen Ordner Deiner Wahl, zum Beispiel `C:\fluxnet`.
 2. Bearbeite die `station.toml` in diesem Ordner.
 3. Starte per Doppelklick `flux_launcher.exe` (Tray-Launcher) oder `start.bat` in einer Eingabeaufforderung (`stop.bat` beendet). Zustandsdaten liegen im Ordner `data` daneben.
-4. Für einen Dauerbetrieb als Dienst ohne Installer folge der Datei `service\README.md` im Ordner. Sie benutzt das Windows-Werkzeug `erlsrv` und braucht eine Eingabeaufforderung als Administrator.
+4. Für einen Dauerbetrieb als Dienst ohne Installer folge der Datei `service\README.md` im Ordner (samt ihren Starteinstellungen). Sie benutzt das Windows-Werkzeug `erlsrv` und braucht eine Eingabeaufforderung als Administrator.
 5. Für FlexNet-Programme ohne Installer musst Du einen Registry-Wert von Hand setzen, siehe [Abschnitt 6.2](#62-windows-flexnet-programme-wie-paxon).
 
 ### 3.3 Linux

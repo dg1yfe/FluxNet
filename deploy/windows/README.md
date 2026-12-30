@@ -21,7 +21,20 @@ set ERLSRV=%CD%\erts-17.1\bin\erlsrv.exe
 
 rem 3. Start it (it also starts at every boot):
 "%ERLSRV%" start fluxnet_fluxnet
+
+rem 4. Delayed automatic start, and restarts if it fails. NAME is the Windows
+rem    service name erlsrv generated (reg query below), e.g. fluxnet01dd...
+sc config NAME start= delayed-auto
+sc failure NAME reset= 86400 actions= restart/15000/restart/30000/restart/60000//0
+sc failureflag NAME 1
 ```
+
+Step 4 matters. Right after boot Windows 11 hands out a service's internal name as
+its display name for some seconds (measured: about 20 s), and `erlsrv` looks its
+settings up under the display name. With the ordinary automatic start that `install`
+sets, the service therefore fails at boot ("Could not get registry keys for erlang
+service"), although starting it by hand works. Delayed automatic start comes later,
+a few minutes after Windows.
 
 erlsrv knows the service as **`fluxnet_fluxnet`** (`<release>_<release>`, as Elixir's
 `bin\fluxnet.bat install` registers it); that is also its **display name** in the

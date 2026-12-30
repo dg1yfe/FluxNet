@@ -109,7 +109,7 @@ The **Components** page (hover over a line to see its description):
 | **FluxNet (required)** | always | The station itself, the tray launcher and the files for FlexNet programs. |
 | **Import my existing FlexNet config** | only if the installer finds an old FlexNet on this PC | Reads the channels of your old FlexNet installation from the Windows registry and writes a starting `station.toml` from them. It never overwrites an existing `station.toml`. If the import fails, you get the normal starter file instead and a message. See the note below. |
 | **Start Menu & Desktop shortcuts** | yes | Shortcuts for the launcher, the web console, "Edit station.toml" and the uninstaller. |
-| **Run as a Windows service (start at boot)** | no (yes if FluxNet is already installed as a service) | FluxNet then runs in the background without a window and starts with Windows. Choose this for a permanent node or digipeater. |
+| **Run as a Windows service (start at boot)** | no (yes if FluxNet is already installed as a service) | FluxNet then runs in the background without a window and starts a few minutes after Windows. Choose this for a permanent node or digipeater. |
 | **Start the tray launcher at login** | no | Starts the tray icon when you log in. For desktop use. |
 | **Support FlexNet apps (Paxon, flextalk, ...)** | no (yes if the installer detects FlexNet) | Lets unmodified FlexNet programs use FluxNet. See [section 6.2](#62-windows-flexnet-programs-such-as-paxon). |
 
@@ -119,7 +119,7 @@ The **Components** page (hover over a line to see its description):
 
 4. **After the installation**, edit `station.toml` (see [section 4](#4-first-configuration-stationtoml)). The Start Menu entry **Edit station.toml** opens it in Notepad. The file is in the install folder, `C:\Program Files\FluxNet\station.toml`. If Windows will not let you save there, start your editor as administrator.
 5. **Start FluxNet:**
-   - With the service: it is started by the installer and at every boot.
+   - With the service: it is started by the installer and after every boot. After a boot it takes a few minutes: the service uses Windows' *delayed* automatic start, because an ordinary automatic start fails on Windows 11. If it does fail or stop at once, Windows tries three more times.
    - Without the service: use the **FluxNet** shortcut (the tray launcher). A flux-capacitor icon appears in the tray; double-click it to open the web console. Right-click offers *Open Console*, *Start Station*, *Stop Station* and *Quit Launcher*. Note: *Quit Launcher* only removes the icon, the station keeps running. Use *Stop Station* to stop it.
 
 If you change `station.toml` while FluxNet runs, restart FluxNet so that it reads the file again.
@@ -131,7 +131,7 @@ For people who do not want an installer.
 1. Unpack `fluxnet-26-12-01-rc.4-windows-x64.zip` into a folder of your choice, for example `C:\fluxnet`.
 2. Edit `station.toml` in that folder.
 3. Double-click `flux_launcher.exe` (tray launcher), or run `start.bat` from a command prompt (`stop.bat` stops it). State is kept in the `data` folder next to it.
-4. For an always-on service without the installer, follow `service\README.md` in the folder. It uses the Windows tool `erlsrv` and needs an administrator command prompt.
+4. For an always-on service without the installer, follow `service\README.md` in the folder (including its start settings). It uses the Windows tool `erlsrv` and needs an administrator command prompt.
 5. For FlexNet programs without the installer you have to enter one registry value by hand, see [section 6.2](#62-windows-flexnet-programs-such-as-paxon).
 
 ### 3.3 Linux

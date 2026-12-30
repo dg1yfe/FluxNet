@@ -345,6 +345,29 @@ Section /o "Run as a Windows service (start at boot)" SEC_SERVICE
     ${If} $0 != 0
       DetailPrint "erlsrv set ${SERVICE} failed (exit code $0)."
     ${EndIf}
+    ; How Windows starts it, under its own (SCM) name. Right after boot Windows
+    ; hands out a service's internal name as its display name for some seconds
+    ; (measured on Windows 11: about 20 s), and erlsrv finds its settings by
+    ; the display name, so an ordinary automatic start fails ("Could not get
+    ; registry keys"). Delayed automatic start comes after that; should it still
+    ; fail, or the station stop at once, Windows tries again three times
+    ; (failureflag: also for a service that stops with an error, not only one
+    ; that crashes).
+    SetRegView 64
+    ReadRegStr $R5 HKLM "${ERLSRVKEY}" "InternalServiceName"
+    SetRegView default
+    nsExec::ExecToLog 'sc.exe config "$R5" start= delayed-auto'
+    Pop $0
+    ${If} $0 != 0
+      DetailPrint "sc config (delayed start) failed (exit code $0)."
+    ${EndIf}
+    nsExec::ExecToLog 'sc.exe failure "$R5" reset= 86400 actions= restart/15000/restart/30000/restart/60000//0'
+    Pop $0
+    ${If} $0 != 0
+      DetailPrint "sc failure (restart on failure) failed (exit code $0)."
+    ${EndIf}
+    nsExec::ExecToLog 'sc.exe failureflag "$R5" 1'
+    Pop $0
     ; Started by the hidden last section, once station.toml is final.
     StrCpy $ServiceReady "1"
   ${EndIf}
@@ -436,7 +459,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_CORE} "The station (bundled Erlang runtime + native NIF), the tray launcher, the FlexNet-API shim, and your config."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_IMPORT} "Migrate an existing FlexNet install: read its channels from the registry (HKLM\Software\FlexNet\Drv32, or your own UAC VirtualStore copy of it) and translate them into your station.toml. Pre-selected when FlexNet is detected. Never overwrites an existing config."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "Start Menu + Desktop shortcuts: the tray launcher, the web console, and 'edit station.toml'."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "Tier 1: register FluxNet as a Windows service (erlsrv, ${SERVICE}) that starts now and at every boot, and runs headless. Pre-selected when the service already exists."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "Tier 1: register FluxNet as a Windows service (erlsrv, ${SERVICE}) that starts now and after every boot (a few minutes after Windows), and runs headless. Pre-selected when the service already exists."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_STARTUP} "Tier 2: launch the tray app automatically when you log in."
   !insertmacro MUI_DESCRIPTION_TEXT ${SEC_FLEXAPPS} "Let unmodified FlexNet programs (Paxon, flextalk, ...) use FluxNet: enables [flexapi] in station.toml (profile 'nt' with the service, 'legacy' otherwise) and points HKLM\Software\FlexNet\Home at FluxNet (the old value is restored on uninstall). Pre-selected when FlexNet is detected."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END

@@ -203,7 +203,7 @@ An optional NSIS installer wraps the Windows bundle in a click-through setup
 (`dist/windows/fluxnet.nsi`). It installs to `C:\Program Files\FluxNet\` with a
 components page offering **Tier 1 — Windows service** (registers `fluxnet_fluxnet`
 — the display name; the Windows service name is erlsrv-generated — via `erlsrv` with `FLUXNET_CONFIG`/`FLUXNET_DATA` in the service's own environment,
-starts it now and at every boot; an upgrade or uninstall stops and removes the old
+starts it now and after every boot (delayed automatic start with restart on failure); an upgrade or uninstall stops and removes the old
 service first) and/or **Tier 2 —
 tray launcher** (Start-Menu/Desktop shortcuts, optional start-at-login), keeps
 `station.toml`/`data\` across upgrades and uninstall, and adds an Add/Remove-Programs
