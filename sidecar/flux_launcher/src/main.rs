@@ -444,20 +444,16 @@ mod win {
                 .map(|c| report::error_files(&c, local.as_deref()))
                 .unwrap_or_default();
             // watches as long as the station runs; "Stop Station" ends it with 0
-            let mut shown = None;
+            let mut shown = report::Shown::default();
             let status = loop {
                 match child.try_wait() {
                     Ok(Some(status)) => break status,
                     Ok(None) => {}
                     Err(_) => return,
                 }
-                // what it runs without, once
-                let warning = report::fresh_warning(&files, started);
-                if warning.is_some() && warning != shown {
-                    shown = warning;
-                    if let Some(text) = &shown {
-                        show_warning(text);
-                    }
+                // what it runs without, each warning once
+                if let Some(text) = shown.news(&files, started) {
+                    show_warning(&text);
                 }
                 std::thread::sleep(Duration::from_secs(2));
             };
