@@ -21,6 +21,8 @@
 
 #[cfg(any(windows, test))]
 mod report;
+#[cfg(any(windows, test))]
+mod station;
 
 #[cfg(not(windows))]
 fn main() {
@@ -42,6 +44,7 @@ mod win {
     use std::time::{Duration, SystemTime};
 
     use crate::report;
+    use crate::station;
 
     use windows_sys::Win32::Foundation::{
         GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, WPARAM,
@@ -264,7 +267,7 @@ mod win {
 
     unsafe fn open_console() {
         let op = w("open");
-        let url = w("http://localhost:8080");
+        let url = w(&format!("http://localhost:{}", console_port()));
         ShellExecuteW(
             ptr::null_mut(),
             op.as_ptr(),
@@ -273,6 +276,10 @@ mod win {
             ptr::null(),
             SW_SHOWNORMAL,
         );
+    }
+
+    fn console_port() -> u16 {
+        station::console_port(std::env::var("FLUX_WEB_PORT").ok().as_deref())
     }
 
     /// The station config `start.bat` uses: `FLUXNET_CONFIG`, else the one
@@ -350,7 +357,7 @@ mod win {
     }
 
     fn console_answers() -> bool {
-        let console = std::net::SocketAddr::from(([127, 0, 0, 1], 8080));
+        let console = std::net::SocketAddr::from(([127, 0, 0, 1], console_port()));
         std::net::TcpStream::connect_timeout(&console, Duration::from_secs(1)).is_ok()
     }
 
