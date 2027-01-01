@@ -67,6 +67,20 @@ defmodule FluxChannel.AS296Test do
     end
   end
 
+  # Port mode "s" unblocks a port whether or not its modem is there.
+  describe "transmitter turns without a modem" do
+    @tag :capture_log
+    test "a frame queued while the helper is missing is not put in flight" do
+      {:ok, ch} = AS296.start_link(executable: "/nonexistent/flux_as296", txd9600: 0)
+      AS296.send_frame(ch, ui_frame())
+      send(ch, {:turn_blocked, true})
+      Process.sleep(300)
+      send(ch, {:turn_blocked, false})
+      assert %{queued: 1} = AS296.info(ch)
+      assert :sys.get_state(ch).tq.in_flight == nil
+    end
+  end
+
   describe "end to end through the sidecar's loopback fake" do
     unless File.exists?(@exe), do: @describetag(skip: "flux_as296 not built (#{@exe})")
 
@@ -86,6 +100,38 @@ defmodule FluxChannel.AS296Test do
         n == 0 -> flunk("condition not met")
         true -> Process.sleep(20) && wait_until(f, n - 1)
       end
+    end
+
+    @tag :tmp_dir
+    @tag :capture_log
+    test "a frame queued while the helper is missing goes out once it is back", %{tmp_dir: dir} do
+      exe = Path.join(dir, Path.basename(@exe))
+
+      {:ok, ch} =
+        AS296.start_link(
+          executable: exe,
+          env: [{"FLUX_AS296_FAKE", "loopback"}],
+          duplex: true,
+          txd9600: 0,
+          retry: [first_ms: 500, max_ms: 500]
+        )
+
+      :ok = FluxChannel.Monitor.subscribe(ch)
+      AS296.send_frame(ch, ui_frame())
+      # past the retry timer of the failed start
+      Process.sleep(100)
+      send(ch, {:turn_blocked, false})
+      assert %{queued: 1} = AS296.info(ch)
+      # nothing went out: there is no modem yet
+      refute_receive {:ax25_monitor_tx, _}, 50
+
+      # put there in one step, so a half-copied program is never started
+      File.cp!(@exe, exe <> ".new")
+      File.chmod!(exe <> ".new", 0o755)
+      File.rename!(exe <> ".new", exe)
+
+      assert_receive {:ax25_monitor_tx, _}, 3_000
+      wait_until(fn -> AS296.info(ch).queued == 0 end)
     end
 
     test "the device comes up and its status report arrives" do

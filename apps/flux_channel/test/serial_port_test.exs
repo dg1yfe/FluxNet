@@ -108,6 +108,57 @@ defmodule FluxChannel.SerialPortTest do
       assert Process.alive?(pid)
     end
 
+    # a port with channel access, its UART and the process that owns the device
+    defp turn_port(mod, nil) do
+      {pid, uart} = start(mod, txd: 0)
+      {pid, uart, pid}
+    end
+
+    defp turn_port(mod, framing) do
+      {line, uart} = start(FluxChannel.Line, framing: framing, channels: [0])
+      {:ok, pid} = mod.start_link(device: "shared", line: line, txd: 0)
+      {pid, uart, line}
+    end
+
+    # Port mode "s" unblocks a port whether or not its device is there: what
+    # was queued goes nowhere, and the port sends again once it is back.
+    for {name, mod, framing} <- [
+          {"KISS", FluxChannel.KISS.Serial, nil},
+          {"6PACK", Serial, nil},
+          {"KISS on a shared line", FluxChannel.KISS.Serial, :kiss},
+          {"6PACK on a shared line", Serial, :sixpack}
+        ] do
+      @tag :capture_log
+      test "#{name}: a transmitter turn without the device does not stop TX for good" do
+        mod = unquote(mod)
+
+        {pid, uart, owner} = turn_port(mod, unquote(framing))
+
+        frame =
+          %{Frame.ui("hi", 0xF0) | dest: Address.parse("N0BBB"), src: Address.parse("N0CALL")}
+          |> Frame.encode()
+
+        sent = fn -> Enum.count(FakeUART.written(uart), &(byte_size(&1) > 1)) end
+
+        wait_until(fn -> :sys.get_state(pid).up end)
+        send(pid, {:turn_blocked, true})
+        GenServer.cast(pid, {:tx, frame})
+        assert sent.() == 0
+
+        FakeUART.set_result(uart, {:error, :enoent})
+        send(owner, {:circuits_uart, "x", {:error, :eio}})
+        wait_until(fn -> not :sys.get_state(pid).up end)
+        send(pid, {:turn_blocked, false})
+        assert :sys.get_state(pid).tq.in_flight == nil
+
+        FakeUART.set_result(uart, :ok)
+        wait_until(fn -> :sys.get_state(pid).up end)
+        before = sent.()
+        GenServer.cast(pid, {:tx, frame})
+        wait_until(fn -> sent.() > before end)
+      end
+    end
+
     test "the failure is logged once per state change, not per retry" do
       log =
         capture_log(fn ->

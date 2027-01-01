@@ -83,7 +83,11 @@ defmodule FluxChannel.TxQueue do
     do: drain(report_busy(%{tq | ca: CA.update(tq.ca, flags, now())}), send)
 
   @doc "Inside / outside the port's transmitter turn (port mode `s`)."
-  def set_turn(tq, blocked, send), do: drain(%{tq | ca: %{tq.ca | turn_blocked: blocked}}, send)
+  def set_turn(tq, blocked, send), do: drain(turn(tq, blocked), send)
+
+  @doc "`set_turn/3` without trying to send."
+  @spec turn(t(), boolean()) :: t()
+  def turn(tq, blocked), do: %{tq | ca: %{tq.ca | turn_blocked: blocked}}
 
   # The channel's L1 state, on every change: the transmitter-turn machine needs
   # to know when it is busy (DCD, PTT or receiving), the FlexNet-API's

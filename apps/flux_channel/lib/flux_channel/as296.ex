@@ -310,9 +310,10 @@ defmodule FluxChannel.AS296 do
 
   def handle_info(:reopen, %{port: nil} = s), do: {:noreply, open_sidecar(s)}
 
-  # port mode s: in or out of our transmitter turn
-  def handle_info({:turn_blocked, b}, %{tq: tq} = s) when tq != nil,
-    do: {:noreply, %{s | tq: TxQueue.set_turn(tq, b, sender(s))}}
+  # port mode s: in or out of our transmitter turn. It comes whether or not the
+  # modem is there, so kick/1 decides about sending.
+  def handle_info({:turn_blocked, b}, s),
+    do: {:noreply, kick(%{s | tq: TxQueue.turn(s.tq, b)})}
 
   def handle_info({:dama_now, on?}, %{device: :up} = s),
     do: {:noreply, %{s | tq: TxQueue.dama_now(s.tq, on?, sender(s))}}
