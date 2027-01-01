@@ -34,6 +34,8 @@ fn main() {
 
 #[cfg(windows)]
 mod win {
+    use std::ffi::{OsStr, OsString};
+    use std::os::windows::ffi::{OsStrExt, OsStringExt};
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command};
     use std::ptr;
@@ -45,6 +47,7 @@ mod win {
         GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, WPARAM,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
     use windows_sys::Win32::System::Threading::CreateMutexW;
     use windows_sys::Win32::UI::Shell::{ShellExecuteW, Shell_NotifyIconW, NOTIFYICONDATAW};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -92,6 +95,17 @@ mod win {
     /// UTF-16, NUL-terminated — Win32 `PCWSTR` input.
     fn w(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    fn w_os(s: &OsStr) -> Vec<u16> {
+        s.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    /// `C:\Windows\System32`, as Windows says it (not as the environment does).
+    fn system_dir() -> Option<PathBuf> {
+        let mut buf = [0u16; 260];
+        let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        (n > 0 && n < buf.len()).then(|| PathBuf::from(OsString::from_wide(&buf[..n])))
     }
 
     pub unsafe fn run() {
@@ -280,15 +294,23 @@ mod win {
             .append(true)
             .open(&config)
             .is_ok();
+        // Notepad from Windows' own folder, and started there: a bare name is
+        // looked for in the current folder too, and what is found would get the
+        // administrator rights.
+        let Some(system) = system_dir() else {
+            show_error("FluxNet: Windows did not name its system folder.");
+            return;
+        };
         let verb = w(if writable { "open" } else { "runas" });
-        let file = w("notepad.exe");
+        let file = w_os(system.join("notepad.exe").as_os_str());
         let args = w(&format!("\"{}\"", config.display()));
+        let folder = w_os(system.as_os_str());
         ShellExecuteW(
             ptr::null_mut(),
             verb.as_ptr(),
             file.as_ptr(),
             args.as_ptr(),
-            ptr::null(),
+            folder.as_ptr(),
             SW_SHOWNORMAL,
         );
     }
@@ -352,7 +374,7 @@ mod win {
         use std::os::windows::process::CommandExt;
         let dir = exe_dir()?;
         let sibling = dir.join(format!("{cmd}.bat"));
-        let mut c = Command::new("cmd");
+        let mut c = Command::new(system_dir()?.join("cmd.exe"));
         c.arg("/C");
         if sibling.exists() {
             c.arg(&sibling);

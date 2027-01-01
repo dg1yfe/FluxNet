@@ -114,9 +114,10 @@ defmodule FluxCore.StartError do
   # The service runs under erlsrv, which sets this variable; it may write to the
   # event log (it is LocalSystem).
   defp event_log(message, %{"ERLSRV_SERVICE_NAME" => _}) do
-    if match?({:win32, _}, :os.type()) do
+    with {:win32, _} <- :os.type(),
+         {:ok, windows} <- windows_dir() do
       System.cmd(
-        "eventcreate",
+        Path.join([windows, "System32", "eventcreate.exe"]),
         ~w(/L APPLICATION /T ERROR /SO FluxNet /ID 1 /D) ++
           [String.slice("FluxNet did not start. " <> message, 0, 1000)],
         stderr_to_stdout: true
@@ -125,4 +126,20 @@ defmodule FluxCore.StartError do
   end
 
   defp event_log(_message, _env), do: :ok
+
+  # Windows' folder from the registry, where Windows keeps it: this runs as
+  # LocalSystem, so nothing is looked up by name or through the environment.
+  defp windows_dir do
+    with {:ok, reg} <- :win32reg.open([:read]) do
+      key = ~c"\\hklm\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
+
+      result =
+        with :ok <- :win32reg.change_key(reg, key),
+             {:ok, dir} <- :win32reg.value(reg, ~c"SystemRoot"),
+             do: {:ok, to_string(dir)}
+
+      :win32reg.close(reg)
+      result
+    end
+  end
 end

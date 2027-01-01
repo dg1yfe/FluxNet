@@ -67,6 +67,16 @@ Unicode true
 ; The same on a 32-bit Windows (no WOW6432Node). _inferred_ path, not measured.
 !define VSTORE_FLEXNET_NATIVE "Software\Classes\VirtualStore\MACHINE\SOFTWARE\FlexNet"
 !define ENVKEY "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+; The installer and uninstaller run with administrator rights: they start every
+; program by its full path, never by name, which Windows would look for next to
+; the setup program and in the current folder first (anyone can write to a
+; Downloads or Temp folder). dist/windows/check-elevated-paths.sh checks it.
+!define POWERSHELL "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+; Keeps cmd.exe, and what the .bat files run through it, from looking into the
+; current folder first.
+!macro NoCurrentFolderSearch
+  System::Call 'Kernel32::SetEnvironmentVariable(t "NoDefaultCurrentDirectoryInExePath", t "1")i'
+!macroend
 ; The Windows service. `fluxnet.bat install` (Elixir's release script) registers
 ; it with `erlsrv add "<release>_<release>"`, so the erlsrv name (= the service's
 ; display name) is fluxnet_fluxnet. The Windows (SCM) service name is erlsrv's
@@ -99,8 +109,11 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
 ; The description under the list instead of beside it: beside it the list is so
 ; narrow that the component names are cut off.
 !define MUI_COMPONENTSPAGE_SMALLDESC
-!define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\README.txt"
+; Notepad by its path: opening the file by its type would start whatever the
+; user has registered for .txt, with the installer's rights.
+!define MUI_FINISHPAGE_SHOWREADME ""
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Open the Quick-Start (README.txt)"
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION ShowReadme
 ; No auto-run: the installer is elevated, and the tray app should run at the
 ; user's normal privilege (launch it from the Start Menu shortcut).
 
@@ -136,7 +149,7 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
 ; alone; catches detached erl.exe/epmd.exe that taskkill /T (parent tree) misses.
 ; `$$_` renders as PowerShell's `$_`; the whole command is one back-quoted string.
 !macro KillUnder dir
-  nsExec::ExecToLog `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -like '${dir}\*' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+  nsExec::ExecToLog `"${POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -like '${dir}\*' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
 !macroend
 
 ; Path of the INSTALLED release's erlsrv.exe, or "" if there is none. The erts
@@ -190,14 +203,14 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
     ; If the Windows service is still there (erlsrv missing or failed), stop and
     ; delete it by its real name with the system's sc.exe.
     ${If} $R5 != ""
-      nsExec::Exec 'sc.exe query "$R5"'
+      nsExec::Exec '"$SYSDIR\sc.exe" query "$R5"'
       Pop $R6
       ${If} $R6 == "0"
         DetailPrint "Windows service $R5 still present; removing it with sc.exe."
-        nsExec::ExecToLog 'sc.exe stop "$R5"'
+        nsExec::ExecToLog '"$SYSDIR\sc.exe" stop "$R5"'
         Pop $R6
         Sleep 2000
-        nsExec::ExecToLog 'sc.exe delete "$R5"'
+        nsExec::ExecToLog '"$SYSDIR\sc.exe" delete "$R5"'
         Pop $R6
       ${EndIf}
     ${EndIf}
@@ -246,12 +259,12 @@ Section "FluxNet (required)" SEC_CORE
   ; re-registers it if selected (.onInit pre-selects it when one exists).
   !insertmacro RemoveService
   ${If} ${FileExists} "$INSTDIR\fluxnet\bin\fluxnet.bat"
-    nsExec::ExecToLog 'cmd.exe /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" stop"'
+    nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" stop"'
   ${EndIf}
-  nsExec::ExecToLog 'taskkill /F /T /IM flux_launcher.exe'
-  nsExec::ExecToLog 'taskkill /F /IM flux_flexapi.exe'
-  nsExec::ExecToLog 'taskkill /F /IM flux_as296.exe'
-  nsExec::ExecToLog 'taskkill /F /IM flux_tun.exe'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /IM flux_launcher.exe'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM flux_flexapi.exe'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM flux_as296.exe'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM flux_tun.exe'
   !insertmacro KillUnder "$INSTDIR"
   Sleep 1500
 
@@ -306,7 +319,7 @@ Section /o "Import my existing FlexNet config" SEC_IMPORT
   DetailPrint "Importing FlexNet config from the Windows registry..."
   System::Call 'Kernel32::SetEnvironmentVariable(t "FLUXNET_IMPORT_TARGET", t "$INSTDIR\station.toml")i'
   System::Call 'Kernel32::SetEnvironmentVariable(t "FLUXNET_CONFIG", p 0)i'
-  nsExec::ExecToLog 'cmd.exe /c ""${FLUXBAT}" eval FluxCore.FlexNetImport.cli_import()"'
+  nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""${FLUXBAT}" eval FluxCore.FlexNetImport.cli_import()"'
   Pop $0
   System::Call 'Kernel32::SetEnvironmentVariable(t "FLUXNET_IMPORT_TARGET", p 0)i'
   ${If} $0 != 0
@@ -343,7 +356,7 @@ Section /o "Run as a Windows service (start at boot)" SEC_SERVICE
   ; -args_file vm.args (loopback epmd/dist). `add` refuses an existing name, so
   ; drop any old registration first (SEC_CORE already did; this is idempotent).
   !insertmacro RemoveService
-  nsExec::ExecToLog 'cmd.exe /c ""${FLUXBAT}" install"'
+  nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""${FLUXBAT}" install"'
   Pop $0
   !insertmacro ServiceRegistered $1
   !insertmacro FindErlsrv $R9
@@ -376,17 +389,17 @@ Section /o "Run as a Windows service (start at boot)" SEC_SERVICE
     SetRegView 64
     ReadRegStr $R5 HKLM "${ERLSRVKEY}" "InternalServiceName"
     SetRegView default
-    nsExec::ExecToLog 'sc.exe config "$R5" start= delayed-auto'
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" config "$R5" start= delayed-auto'
     Pop $0
     ${If} $0 != 0
       DetailPrint "sc config (delayed start) failed (exit code $0)."
     ${EndIf}
-    nsExec::ExecToLog 'sc.exe failure "$R5" reset= 86400 actions= restart/15000/restart/30000/restart/60000//0'
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" failure "$R5" reset= 86400 actions= restart/15000/restart/30000/restart/60000//0'
     Pop $0
     ${If} $0 != 0
       DetailPrint "sc failure (restart on failure) failed (exit code $0)."
     ${EndIf}
-    nsExec::ExecToLog 'sc.exe failureflag "$R5" 1'
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" failureflag "$R5" 1'
     Pop $0
     ; Started by the hidden last section, once station.toml is final.
     StrCpy $ServiceReady "1"
@@ -485,7 +498,17 @@ SectionEnd
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; ---- install-time callbacks --------------------------------------------------
+Function ShowReadme
+  Exec '"$SYSDIR\notepad.exe" "$INSTDIR\README.txt"'
+FunctionEnd
+
+Function un.onInit
+  !insertmacro NoCurrentFolderSearch
+FunctionEnd
+
 Function .onInit
+  !insertmacro NoCurrentFolderSearch
+
   ; Pre-select "Import my FlexNet config" when this PC has a FlexNet install: the
   ; kernel reads HKLM\Software\FlexNet\Drv32\Channel N at boot, so Channel 0's DLL
   ; value is the tell-tale. Left unchecked otherwise (the user can still tick it;
@@ -581,16 +604,16 @@ Section "Uninstall"
   ; child BEAM), else the running files block removal. All harmless no-ops.
   ; (Elixir's fluxnet.bat has no `remove` command; erlsrv does it.)
   !insertmacro RemoveService
-  nsExec::ExecToLog 'cmd.exe /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" stop"'
-  nsExec::ExecToLog 'taskkill /F /T /IM flux_launcher.exe'
-  nsExec::ExecToLog 'taskkill /F /IM flux_flexapi.exe'
+  nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" stop"'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /IM flux_launcher.exe'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM flux_flexapi.exe'
   !insertmacro KillUnder "$INSTDIR"
   Sleep 1500
 
   ; The rules Windows made when it asked about "Erlang" (the program that takes
   ; AXUDP from the network): all firewall rules for programs in this folder.
   DetailPrint "Removing firewall rules for programs in $INSTDIR..."
-  nsExec::ExecToLog `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-NetFirewallApplicationFilter | Where-Object { $$_.Program -like '$INSTDIR\*' } | Get-NetFirewallRule | Remove-NetFirewallRule"`
+  nsExec::ExecToLog `"${POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -Command "Get-NetFirewallApplicationFilter | Where-Object { $$_.Program -like '$INSTDIR\*' } | Get-NetFirewallRule | Remove-NetFirewallRule"`
   Pop $0
 
   ; erlsrv leaves its keys behind, empty. Another Erlang's entries stay.

@@ -82,6 +82,11 @@ jobs:
         shell: bash
         run: bash dist/windows/check-uninstall.sh dist/out/fluxnet-*-windows-x64
 
+      # The installer is elevated: it starts nothing by a bare name.
+      - name: Check how elevated programs are started
+        shell: bash
+        run: bash dist/windows/check-elevated-paths.sh
+
       - name: Install NSIS
         run: choco install nsis --no-progress -y
 
