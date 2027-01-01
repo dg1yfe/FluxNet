@@ -328,10 +328,10 @@ type   = "6pack"
 serial = "/dev/ttyUSB0"
 speed  = 9600                # Baudrate der seriellen Leitung
 baud   = 1200                # Bitrate auf dem Funkkanal
-# txd  = 25                  # Sendevorlauf in 10 ms; weglassen, dann richtet er sich nach baud
+# txd  = 25                  # Sendevorlauf in 10 ms; weglassen ergibt 25
 ```
 
-**Sendevorlauf (TX-Delay).** Das ist die Pause zwischen dem Tasten des Senders und den Daten. Ohne `txd` richtet sich ein 6PACK-Port nach `baud`: 250 ms unter 4800 bit/s, 160 ms ab 4800, 120 ms ab 9600. Diese Werte sind nicht über Funk erprobt; setze `txd`, wenn Dein Funkgerät mehr oder weniger braucht. Bei KISS stellst Du den Sendevorlauf im TNC oder Soft-Modem selbst ein.
+**Sendevorlauf (TX-Delay).** Das ist die Pause zwischen dem Tasten des Senders und den Daten. Ohne `txd` nimmt ein 6PACK-Port bei jeder Bitrate 250 ms (`txd = 25`). Grundlage ist eine Rückmeldung von einem Funkgerät bei 9600 bit/s, bei dem 100 ms zu kurz waren und 250 ms funktionierten; wo die Grenze liegt, ist nicht bekannt. Setze `txd`, wenn Dein Funkgerät mehr oder weniger braucht. Bei KISS stellst Du den Sendevorlauf im TNC oder Soft-Modem selbst ein.
 
 ### 4.3 Mehrere Ports
 

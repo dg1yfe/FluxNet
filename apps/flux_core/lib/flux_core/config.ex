@@ -22,7 +22,7 @@ defmodule FluxCore.Config.Port do
             peer_refresh: 300,
             # the TNC's radio channel (KISS 0..15, 6PACK 0..7)
             channel: 0,
-            # 6PACK TX delay, 10 ms units; nil = by the bit rate (default_txd/1)
+            # 6PACK TX delay, 10 ms units; nil = sixpack_txd/0
             txd: nil,
             digipeat: false,
             node_ssid: nil,
@@ -109,7 +109,7 @@ defmodule FluxCore.Config do
       peers = ["44.0.0.1:93"]          channel = 0     # ring address 0..7
                                        baud    = 1200  # radio bit rate
                                        # txd   = 25    # TX delay, 10 ms units;
-                                       #               # unset: by baud
+                                       #               # unset: 25
 
   A TNC with several radios on one serial line or TCP connection gets one
   `[[port]]` per radio, with the same `serial` or `host`/`port` and its own
@@ -199,10 +199,15 @@ defmodule FluxCore.Config do
   def ports(%__MODULE__{} = c), do: [legacy_port(c)]
 
   @doc """
-  The TX delay (10 ms units) for a radio of `baud` bit/s when none is set: 25
-  below 4800, 16 below 9600, 12 from 9600. For 1200, 4800 and 9600 these are
-  `as296.dll`'s defaults, which AS296 ports use. Using them on 6PACK ports is
-  FluxNet's choice, not a FlexNet 6PACK default.
+  The TX delay (10 ms units) of a 6PACK port without `txd`: 25, at every bit
+  rate. FluxNet's choice, not a FlexNet 6PACK default (FD-29).
+  """
+  @spec sixpack_txd() :: 25
+  def sixpack_txd, do: 25
+
+  @doc """
+  `as296.dll`'s TX delay (10 ms units) for a rate of `baud` bit/s, which AS296
+  ports start with: 25 below 4800, 16 below 9600, 12 from 9600.
   """
   @spec default_txd(pos_integer()) :: 12 | 16 | 25
   def default_txd(baud) when baud >= 9600, do: 12

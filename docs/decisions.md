@@ -673,19 +673,23 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
 - **Context:** A 6PACK port without `txd` sent 0. In a measurement with TNC
   firmware the data then started about 14 ms after PTT, so a receiver that needs
   10 to 30 ms to settle loses short frames (SABM, UA, RR). `txd` is also the
-  channel-access slot, so 0 removed the random backoff as well.
-- **Decision:** an unset `txd` follows the port's own `baud` (1200 if that is
-  unset too): below 4800 it is 25, from 4800 to below 9600 it is 16, from 9600
-  it is 12 (10 ms units). For 1200, 4800 and 9600 these are `as296.dll`'s
-  defaults, kept in one place for both (`FluxCore.Config.default_txd/1`). This
-  is FluxNet's choice, not a FlexNet 6PACK default. A `txd` that is set, 0
-  included, is used as it is. The FlexNet config import keeps a stored TX delay
+  channel-access slot, so 0 removed the random backoff as well. The first
+  defaults went by the bit rate (25, 16 from 4800, 12 from 9600, as on AS296).
+  One field report then said that on a real radio at 9600 bit/s `txd = 10` was
+  too short for the receiver and 25 worked. 12 is probably too short there as
+  well; the exact limit is not known.
+- **Decision:** an unset `txd` is 25 (250 ms) at every bit rate
+  (`FluxCore.Config.sixpack_txd/0`). This is FluxNet's choice, not a FlexNet
+  6PACK default. A `txd` that is set, 0 included, is used as it is. AS296 ports
+  keep `as296.dll`'s defaults. The FlexNet config import keeps a stored TX delay
   and leaves a missing one unset.
-- **Consequences:** each transmission is keyed longer, and channel access waits
-  longer with the larger slot (half duplex: 1 to 4 slots after an own burst;
-  duplex: 2 slots + 100 ms). Ports of one TNC each use their own `baud`, which
-  is now also read under `[transport]`. KISS ports have no TX delay of their own
-  and keep slot 0; this decision does not change them. Not verified on radio.
+- **Consequences:** a radio that manages with less is keyed longer than needed:
+  set `txd` there. Channel access waits longer with the larger slot (half
+  duplex: 1 to 4 slots after an own burst; duplex: 2 slots + 100 ms). `baud`
+  no longer has a say in the TX delay; it still sizes channel access's base
+  wait, and is also read under `[transport]`. KISS ports have no TX delay of
+  their own and keep slot 0; this decision does not change them. Apart from the
+  one report, not verified on radio.
 
 ## FD-30 — Node links under faults and load
 
@@ -777,4 +781,3 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
   from outside, with a round trip of more than a second and a source that is
   not a FluxNet node's own call, is not stopped. A spoofed announcement still
   keeps that call out of the shell for up to 30 s. Not verified on radio.
-

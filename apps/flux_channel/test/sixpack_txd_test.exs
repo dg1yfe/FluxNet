@@ -3,13 +3,13 @@ defmodule FluxChannel.SixPackTxdTest do
   The TX delay of a 6PACK port, in 10 ms units. It goes out as the TXD byte of
   every packet and is channel access's slot. `baud` is the radio's bit rate.
 
-    1. `txd` not set: 1200 -> 25, 4800 -> 16, 9600 -> 12.
-    2. Other rates: below 4800 -> 25, from 4800 below 9600 -> 16, from 9600 -> 12.
-    3. Neither `txd` nor `baud` set: as for 1200, 25.
+    1. `txd` not set: 25 at 1200, 4800 and 9600.
+    2. Other rates: 25 as well.
+    3. Neither `txd` nor `baud` set: 25.
     4. `txd` set, 0 included: exactly that.
-    5. Two ports of one TNC: each by its own `baud`.
+    5. Two ports of one TNC with different `baud`: 25 both.
 
-  These defaults are FluxNet's choice, not a FlexNet 6PACK default.
+  This default is FluxNet's choice, not a FlexNet 6PACK default.
   """
   use ExUnit.Case, async: false
   alias FluxChannel.{FakeUART, Line, SixPack}
@@ -52,28 +52,21 @@ defmodule FluxChannel.SixPackTxdTest do
     {txd, tq.ca.slot_ms}
   end
 
-  test "1: an unset TX delay goes by the bit rate" do
-    for {baud, txd} <- [{1200, 25}, {4800, 16}, {9600, 12}] do
-      assert delay(baud: baud) == {txd, txd * 10}
+  test "1: an unset TX delay is 25" do
+    for baud <- [1200, 4800, 9600] do
+      assert delay(baud: baud) == {25, 250}
       # the station passes an unset value on as nil
-      assert delay(baud: baud, txd: nil) == {txd, txd * 10}
+      assert delay(baud: baud, txd: nil) == {25, 250}
     end
   end
 
-  test "2: rates between and beyond" do
-    for {baud, txd} <- [
-          {300, 25},
-          {2400, 25},
-          {4799, 25},
-          {9599, 16},
-          {19_200, 12},
-          {38_400, 12}
-        ] do
-      assert delay(baud: baud) == {txd, txd * 10}, "baud #{baud}"
+  test "2: at other rates too" do
+    for baud <- [300, 2400, 19_200, 38_400] do
+      assert delay(baud: baud) == {25, 250}, "baud #{baud}"
     end
   end
 
-  test "3: with no bit rate either it is 1200's" do
+  test "3: with no bit rate either" do
     assert delay([]) == {25, 250}
     assert delay(baud: nil, txd: nil) == {25, 250}
   end
@@ -84,7 +77,7 @@ defmodule FluxChannel.SixPackTxdTest do
     end
   end
 
-  test "5: two ports of one TNC, each by its own bit rate" do
+  test "5: two ports of one TNC with different bit rates" do
     name = :"txd_line#{System.unique_integer([:positive])}"
 
     start_supervised!(
@@ -105,7 +98,7 @@ defmodule FluxChannel.SixPackTxdTest do
     Enum.each(ports, &Serial.send_frame(&1, ui()))
     wait_until(fn -> length(sent(uart)) == 2 end)
 
-    assert Enum.sort(sent(uart)) == [{0, 25}, {1, 12}]
-    assert Enum.map(ports, &:sys.get_state(&1).tq.ca.slot_ms) == [250, 120]
+    assert Enum.sort(sent(uart)) == [{0, 25}, {1, 25}]
+    assert Enum.map(ports, &:sys.get_state(&1).tq.ca.slot_ms) == [250, 250]
   end
 end

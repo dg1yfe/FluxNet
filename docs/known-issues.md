@@ -26,8 +26,9 @@ release 26-12-01-rc.4. The levels of compatibility with FlexNet are in
 
 ### TX delay
 
-- **6PACK:** without `txd` the delay follows `baud`. These values have not been tried on the
-  air. Set `txd` (units of 10 ms) if your radio needs more or less.
+- **6PACK:** without `txd` the delay is 25 (250 ms) at every bit rate. This rests on one report
+  from a radio at 9600 bit/s, where 10 was too short and 25 worked; how much a radio needs is not
+  known. Set `txd` (units of 10 ms) if yours needs more, or less to save air time.
 - **KISS:** FluxNet sends no TXDELAY, persistence or slot time. Set them in the TNC or
   soundmodem.
 

@@ -281,7 +281,7 @@ defmodule FluxStation.LinesTest do
     assert Process.whereis(FluxStation.Line0)
   end
 
-  test "6PACK TX delay: unset follows each port's own bit rate, 0 stays" do
+  test "6PACK TX delay: unset is 25 at every bit rate, a set one stays, 0 too" do
     device = "/dev/tty.fluxnet-none"
 
     config =
@@ -297,7 +297,7 @@ defmodule FluxStation.LinesTest do
     capture_log(fn -> start_supervised!({FluxStation, config}) end)
 
     assert Enum.map(0..3, &:sys.get_state(FluxStation.channel_name(&1)).txd) ==
-             [25, 12, 0, 16]
+             [25, 25, 0, 25]
   end
 
   test "14: with no usable port the station still starts" do

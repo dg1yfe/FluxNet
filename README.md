@@ -243,7 +243,7 @@ port = 8001
 # axudp:   port = 93                  peers = ["44.0.0.1:93"]
 # axip:    peers = ["44.0.0.1"]       (see the flux_rawfd helper note below)
 # AS296:   use a [[port]] entry with type = "as296" (install guide)
-# 6pack:   serial = "/dev/ttyUSB0"    channel = 0   baud = 1200   (txd follows baud)
+# 6pack:   serial = "/dev/ttyUSB0"    channel = 0   baud = 1200   (txd 25 unless set)
 # several radios on one TNC: one [[port]] each, same serial or host:port, own channel
 
 [timing]

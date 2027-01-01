@@ -238,11 +238,11 @@ n2     = 4                 # max retransmission attempts before giving up
 | `peer_refresh` | `[transport]`, `[[port]]` | integer (s) | `300` | `axudp`: how often peers given by **name** are looked up again (§5.4). |
 | `dest`, `port`, `via` | `[[route]]` | callsign, port `id`, list of callsigns | —, —, `[]` | A static route (§7.3): `dest` (without an SSID: all SSIDs) is reached on `port`, optionally through the digipeaters `via`. |
 | `channel` | `[transport]`, `[[port]]` | integer | `0` | The TNC's radio channel (§5.2.1). `tcp`/`serial` (KISS): 0–15; 0–7 with `crc = "smack"`, only 0 with `"rmnc"`. `6pack`: 0–7, the TNC's ring address. |
-| `txd` | `[transport]`, `[[port]]` | integer | by `baud`: 25 below 4800, 16 below 9600, 12 from 9600 | `6pack`: TX delay (10 ms units), sent with each packet and used as channel access's slot. A value you set, `0` included, is used as it is. FluxNet's choice, not a FlexNet 6PACK default (§5.4). |
+| `txd` | `[transport]`, `[[port]]` | integer | 25 | `6pack`: TX delay (10 ms units), sent with each packet and used as channel access's slot. Left out, it is 25 at every bit rate. A value you set, `0` included, is used as it is. FluxNet's choice, not a FlexNet 6PACK default (§5.4). |
 | `id` | `[[port]]` | integer | its position (0, 1, 2, …) | The port's number: what `[[hostmode]] port`, the node, the FlexNet-API and the console use to name it. |
 | `name` | `[[port]]` | string | none | A label for your own notes. FluxNet does not show or use it yet. |
 | `paclen` | `[transport]`, `[[port]]` | integer | `256` | The most info bytes in one I-frame (AX.25 N1) on the links the node and FlexNet applications open on that port; longer data is split (other links split at 256). Lower it if a partner drops long frames. |
-| `baud` | `[transport]`, `[[port]]` | integer | `nil` (6PACK: 1200, FluxNet's own default) | `6pack`: the radio's bit rate; sizes channel access's base wait (§5.6) and picks the TX delay if `txd` is not set. The TNC does not report it. |
+| `baud` | `[transport]`, `[[port]]` | integer | `nil` (6PACK: 1200, FluxNet's own default) | `6pack`: the radio's bit rate; sizes channel access's base wait (§5.6). The TNC does not report it. |
 | `duplex` | `[[port]]` | boolean | `false` | KISS serial / `6pack` / `as296`: FlexNet's duplex port mode — no carrier sense, short backoff (§5.6). Same as `d` in `port_mode`. |
 | `port_mode` | `[[port]]` | letters | `""` | FlexNet's port mode letters (`x`, `-`, `s`, `u`, `d`, `c`, …), §5.6.1. |
 | `channel_access` | `[[port]]` | `"flexnet"` / `"none"` | `"flexnet"` (KISS serial) | `"none"` writes KISS-serial frames at once, without the post-burst wait (§5.6). |
@@ -599,25 +599,20 @@ type    = "6pack"
 serial  = "/dev/ttyUSB0"
 speed   = 9600
 channel = 0                 # TNC/ring address 0–7 (several radios: §5.2.1)
-baud    = 1200              # the radio's bit rate (TX delay and channel access)
-# txd   = 25                # TX delay, 10 ms units; leave out to have it follow baud
+baud    = 1200              # the radio's bit rate (channel access)
+# txd   = 25                # TX delay, 10 ms units; leave out for 25
 ```
 
 **TX delay.** `txd` is the time between keying the transmitter and the data, in 10 ms units. It is
-also the slot of channel access (§5.6). If you leave it out, FluxNet takes it from the port's `baud`:
+also the slot of channel access (§5.6). **If you leave it out, it is 25 (250 ms), at every `baud`.**
 
-| `baud` | `txd` |
-|---|---|
-| below 4800 (this includes 1200, the default `baud`) | 25 |
-| 4800 to below 9600 | 16 |
-| 9600 and above | 12 |
-
-This is FluxNet's choice, not a FlexNet 6PACK default; for 1200, 4800 and 9600 the values are the
-ones AS296 ports start with. A value you set is used as it is, `0` included. With `0` the data starts
-about 14 ms after PTT (measured with one TNC firmware): a receiver that needs 10 to 30 ms to settle
-then loses short frames, and channel access has no random backoff. Earlier versions of this manual
-showed `txd = 0` in the example above; if you copied it, remove the line. Set your own value if your
-radio needs more or less time; the defaults have not been tried on the air.
+This is FluxNet's choice, not a FlexNet 6PACK default. It rests on one report from a real radio at
+9600 bit/s, where `txd = 10` was too short for the receiver and 25 worked; where the limit lies is
+not known. A value you set is used as it is, `0` included. With `0` the data starts about 14 ms after
+PTT (measured with one TNC firmware): a receiver that needs 10 to 30 ms to settle then loses short
+frames, and channel access has no random backoff. Earlier versions of this manual showed `txd = 0`
+in the example above; if you copied it, remove the line. Set your own value if your radio needs more
+time, or if you know that it manages with less.
 
 > **Honest scope.** AXUDP is tested over real UDP sockets (two stations complete a QSO on localhost).
 > AXIP's packet pipeline (IP-header stripping, source-IP auth, FCS, routing) is tested with synthetic
@@ -704,7 +699,7 @@ same, with the same model, for **6PACK**, **AS296** and **KISS over serial**:
   received frame), frames wait in the port's queue. KISS reports no DCD, so a KISS port never waits
   for a carrier.
 - **Backoff.** After each of its own bursts, a half-duplex port waits **slot × (1–4, random) + base**.
-  - The slot is the port's TX delay (6PACK: `txd`, or by `baud` if not set, §5.4).
+  - The slot is the port's TX delay (6PACK: `txd`, 25 if not set, §5.4).
   - The base is `scale × 6 + 1000` ms (at most 2550 ms, about 1.4 s at 9600 Bd), once a station
     has been heard on the port.
   - While the channel is busy, the wait is the slot × (stations heard − 1).
@@ -715,8 +710,7 @@ same, with the same model, for **6PACK**, **AS296** and **KISS over serial**:
 - `channel_access = "none"` on a `[[port]]` turns this off for KISS serial (each frame is written at
   once, as before). KISS over TCP (Direwolf and other soundmodems) does not use it.
 
-For 6PACK, also set `baud` to the radio's bit rate: it sizes the base wait, and the TX delay if
-`txd` is not set. The TNC does not report
+For 6PACK, also set `baud` to the radio's bit rate: it sizes the base wait. The TNC does not report
 its rate, so this setting is the only source, as in FlexNet (its channel's `Baudrates` value; the
 importer carries it over). The default 1200 is FluxNet's own: FlexNet has none and disables a 6PACK
 channel without a rate, and the importer skips such a channel.

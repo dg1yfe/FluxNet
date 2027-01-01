@@ -16,8 +16,8 @@ defmodule FluxCore.FlexNetImport do
 
     * `6PACK.DLL` → `type = "sixpack"` (Port→serial, COM Baudrate→speed, TxDelays→txd,
       Baudrates→baud, Modes bit 7→duplex). A stored TX delay is kept, 0 included;
-      without one, `txd` is left out and the port takes FluxNet's default for its
-      bit rate (`FluxCore.Config.default_txd/1`)
+      without one, `txd` is left out and the port takes FluxNet's default
+      (`FluxCore.Config.sixpack_txd/0`)
     * `as296.dll` → `type = "as296"` (Mode, TxD9600/TxD4800/TxD1200 1:1, with the DLL's
       defaults and clamps)
     * `KISS.DLL`  → `type = "serial"`  (Port→serial, Baudrate→speed, `Mode`&0x2→`crc="rmnc"`)

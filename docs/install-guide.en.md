@@ -328,10 +328,10 @@ type   = "6pack"
 serial = "/dev/ttyUSB0"
 speed  = 9600                # baud rate of the serial line
 baud   = 1200                # bit rate on the radio
-# txd  = 25                  # TX delay, units of 10 ms; leave out to follow baud
+# txd  = 25                  # TX delay, units of 10 ms; leave out for 25
 ```
 
-**TX delay.** This is the pause between keying the transmitter and the data. Without `txd`, a 6PACK port takes it from `baud`: 250 ms below 4800 bit/s, 160 ms from 4800, 120 ms from 9600. These values have not been tried on the air; set `txd` if your radio needs more or less. With KISS, set the TX delay in the TNC or soundmodem itself.
+**TX delay.** This is the pause between keying the transmitter and the data. Without `txd`, a 6PACK port uses 250 ms (`txd = 25`) at every bit rate. This rests on one report from a radio at 9600 bit/s, where 100 ms was too short and 250 ms worked; where the limit lies is not known. Set `txd` if your radio needs more or less. With KISS, set the TX delay in the TNC or soundmodem itself.
 
 ### 4.3 Several ports
 
