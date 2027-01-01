@@ -34,14 +34,18 @@ defmodule FluxCore.L2.LinkRxHoldTest do
   defp held(link), do: elem(:sys.get_state(link), 1).held
 
   describe "Relay: handed on to another link" do
-    test "taken when the last piece is acknowledged there, at once if that link is down" do
+    test "taken when the last piece is acknowledged there; held while that link is down" do
       a = up(rx_hold: {3, 1}, t1: 5_000)
       {:ok, b} = start(t1: 5_000, paclen: 4)
       from_peer(a, Frame.info(0, 0, "one"))
       from_peer(a, Frame.info(1, 0, "two"))
       assert held(a) == 2
 
-      assert Relay.hand_on(Relay.new(), a, b, "nowhere") == Relay.new()
+      # nobody received it: it stays counted until the owner releases it
+      nowhere = Relay.hand_on(Relay.new(), a, b, "nowhere")
+      assert Relay.settle(nowhere, b) == nowhere
+      assert held(a) == 2
+      assert Relay.drop(nowhere) == Relay.new()
       assert held(a) == 1
 
       drain_tx()
