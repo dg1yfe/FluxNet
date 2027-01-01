@@ -114,20 +114,21 @@ defmodule FluxStation do
   end
 
   # who or what a port talks to
-  defp link_text(%Port{transport: t} = p) when t in [:axudp, :axip] do
-    peers =
-      if p.peers == [],
-        do: "no peers",
-        else: Enum.map_join(p.peers, ", ", fn {host, port} -> "#{peer_host(host)}:#{port}" end)
+  defp link_text(%Port{transport: :axudp} = p),
+    do: "#{peer_list(p, fn {host, port} -> "#{peer_host(host)}:#{port}" end)} (UDP #{p.port})"
 
-    if t == :axudp, do: "#{peers} (UDP #{p.port})", else: peers
-  end
+  # AXIP is its own IP protocol: a peer is a host, there is no port number
+  defp link_text(%Port{transport: :axip} = p),
+    do: peer_list(p, fn {host, _} -> peer_host(host) end)
 
   defp link_text(%Port{transport: t} = p) when t in [:serial, :sixpack],
     do: "#{p.serial}, #{p.speed} baud"
 
   defp link_text(%Port{transport: :tcp} = p), do: "#{p.host}:#{p.port}"
   defp link_text(_port), do: ""
+
+  defp peer_list(%Port{peers: []}, _text), do: "no peers"
+  defp peer_list(%Port{peers: peers}, text), do: Enum.map_join(peers, ", ", text)
 
   defp peer_host(host) when is_tuple(host), do: host |> :inet.ntoa() |> to_string()
   defp peer_host(host), do: to_string(host)

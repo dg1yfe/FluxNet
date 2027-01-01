@@ -223,7 +223,9 @@ defmodule FluxStationTest do
         "port" => [
           %{"type" => "axudp", "port" => 93, "peers" => ["example.org:10093"]},
           %{"type" => "tcp", "host" => "10.0.0.2", "port" => 8001, "neighbors" => ["N1CALL"]},
-          %{"type" => "serial", "serial" => "COM3", "speed" => 19200}
+          %{"type" => "serial", "serial" => "COM3", "speed" => 19200},
+          # AXIP is IP protocol 93: there are no port numbers
+          %{"type" => "axip", "peers" => ["10.0.0.3", "example.org"]}
         ]
       })
 
@@ -233,6 +235,7 @@ defmodule FluxStationTest do
     assert ports[0] == %{transport: "AXUDP", link: "example.org:10093 (UDP 93)"}
     assert ports[1] == %{transport: "KISS TCP", link: "10.0.0.2:8001"}
     assert ports[2] == %{transport: "KISS", link: "COM3, 19200 baud"}
+    assert ports[3] == %{transport: "AXIP", link: "10.0.0.3, example.org"}
   end
 
   describe "flexapi_specs/1 (the FlexNet-API shim child)" do
