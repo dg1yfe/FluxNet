@@ -8,16 +8,7 @@ defmodule FluxWeb.Application do
     # a fault in it is a warning, and the station runs on.
     console = %{
       id: FluxWeb.Console,
-      start:
-        {Supervisor, :start_link,
-         [
-           [
-             # Taps the station channel and fans heard frames out on PubSub for TraceLive.
-             FluxWeb.Trace,
-             FluxWeb.Endpoint
-           ],
-           [strategy: :one_for_one]
-         ]},
+      start: {__MODULE__, :start_console, []},
       type: :supervisor
     }
 
@@ -28,6 +19,30 @@ defmodule FluxWeb.Application do
 
     Supervisor.start_link(children, strategy: :one_for_one, name: FluxWeb.Supervisor)
     |> FluxCore.StartError.check()
+  end
+
+  @doc false
+  def start_console do
+    # A port that cannot be had is found out first: the web server would log an
+    # error at every try.
+    with :ok <- port_free(Application.get_env(:flux_web, FluxWeb.Endpoint, [])) do
+      # Trace taps the station channel and fans heard frames out on PubSub for TraceLive.
+      Supervisor.start_link([FluxWeb.Trace, FluxWeb.Endpoint], strategy: :one_for_one)
+    end
+  end
+
+  defp port_free(config) do
+    with true <- config[:server],
+         port when is_integer(port) <- config[:http][:port] do
+      options = [reuseaddr: true] ++ Keyword.take(config[:http], [:ip])
+
+      case :gen_tcp.listen(port, options) do
+        {:ok, socket} -> :gen_tcp.close(socket)
+        error -> error
+      end
+    else
+      _ -> :ok
+    end
   end
 
   defp console_failure(reason) do

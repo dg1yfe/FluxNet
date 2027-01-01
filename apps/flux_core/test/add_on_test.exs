@@ -3,7 +3,7 @@ defmodule FluxCore.AddOnTest do
   use ExUnit.Case, async: false
   import ExUnit.CaptureLog
 
-  alias FluxCore.AddOn
+  alias FluxCore.{AddOn, StartError}
 
   defmodule Fake do
     @moduledoc "An add-on that does what `plan` says at each start and reports the start."
@@ -153,6 +153,48 @@ defmodule FluxCore.AddOnTest do
     assert count(log, "is not available") == 2
     # the same sentence stays in the file once
     assert count(File.read!(file), "is not available") == 1
+  end
+
+  test "one that has recovered: its warning is removed, one log line, a new one next time",
+       %{warnings: file} do
+    other = "[other] it is not available: still broken."
+
+    log =
+      capture_log(fn ->
+        sup = station(guard(:runs, stable_ms: 100))
+        assert_receive {:started, first, _}, 1_000
+        Process.exit(first, :kill)
+        assert_receive {:started, second, _}, 1_000
+        StartError.warn(other)
+        # not yet: it may fail again at once
+        assert File.read!(file) =~ "[fake] the add-on"
+        Process.sleep(300)
+
+        text = File.read!(file)
+        refute text =~ "[fake] the add-on"
+        assert text =~ other
+        assert text =~ "FluxNet is running, with a warning."
+
+        Process.exit(second, :kill)
+        assert_receive {:started, _third, _}, 1_000
+        assert File.read!(file) =~ "[fake] the add-on"
+        Supervisor.stop(sup)
+      end)
+
+    assert count(log, "[fake] the add-on is available again") == 1
+    assert count(log, "[fake] the add-on is not available") == 2
+  end
+
+  test "the last warning gone, the file is gone", %{warnings: file} do
+    capture_log(fn ->
+      sup = station(guard(:runs, stable_ms: 50))
+      assert_receive {:started, first, _}, 1_000
+      Process.exit(first, :kill)
+      assert_receive {:started, _second, _}, 1_000
+      Process.sleep(200)
+      refute File.exists?(file)
+      Supervisor.stop(sup)
+    end)
   end
 
   test "stopping the station stops the add-on" do

@@ -19,6 +19,8 @@ defmodule FluxCore.StartError do
   @file_name "last-error.txt"
   @failed "FluxNet did not start."
   @warning "FluxNet is running, with a warning."
+  # where an entry of the file begins
+  @entry ~S"(?=^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d FluxNet )"
 
   @doc """
   The places the file is written to, the preferred one first. `env` is a map of
@@ -78,6 +80,31 @@ defmodule FluxCore.StartError do
 
       path ->
         path
+    end
+  end
+
+  @doc """
+  Take back the warning `message`: what was missing is there again. A file with
+  nothing left in it is removed. Never raises.
+  """
+  @spec recovered(String.t(), %{optional(String.t()) => String.t()}) :: :ok
+  def recovered(message, env \\ System.get_env()) do
+    drop_all = fn -> Enum.each(paths(env), &drop(&1, message)) end
+    :global.trans({__MODULE__, self()}, drop_all, [node()])
+    :ok
+  rescue
+    _ -> :ok
+  end
+
+  defp drop(path, message) do
+    with {:ok, old} <- File.read(path) do
+      entries = String.split(old, Regex.compile!(@entry, "m"), trim: true)
+
+      case Enum.reject(entries, &String.contains?(&1, lines(message))) do
+        ^entries -> :ok
+        [] -> File.rm(path)
+        rest -> File.write(path, rest)
+      end
     end
   end
 

@@ -117,6 +117,7 @@ defmodule FluxChannel.IP.Gateway do
   @tick_ms 50
   # the test clock (process dictionary key)
   @clock {__MODULE__, :clock}
+  @tun_what "[ip] the host side of IP over AX.25"
   # The L2 default T1, the reconnect pace when the link options name none.
   @default_t1 3_000
   # The PIDs an IP link carries; more than @max_bad_pids others in a row close it.
@@ -283,14 +284,18 @@ defmodule FluxChannel.IP.Gateway do
   defp tun_failed(s, cause) do
     {delay, tell?, retry} = AddOn.failed(s.tun_retry)
 
-    if tell? do
-      AddOn.tell(
-        "[ip] the host side of IP over AX.25",
-        cause,
-        "On Windows it needs the FluxNet service (administrator rights); elsewhere " <>
-          "see the install guide. Traffic forwarded between radio ports is not affected."
-      )
-    end
+    retry =
+      if tell? do
+        AddOn.tell(
+          retry,
+          @tun_what,
+          cause,
+          "On Windows it needs the FluxNet service (administrator rights); elsewhere " <>
+            "see the install guide. Traffic forwarded between radio ports is not affected."
+        )
+      else
+        retry
+      end
 
     {delay, %{s | tun_retry: retry}}
   end
@@ -476,6 +481,10 @@ defmodule FluxChannel.IP.Gateway do
 
   def handle_info(:tun_reopen, %{tun: nil} = s), do: {:noreply, open_tun(s)}
 
+  # only a device that is up has recovered, not a helper that is merely running
+  def handle_info(:add_on_stable, %{tun_state: :up} = s),
+    do: {:noreply, %{s | tun_retry: AddOn.recovered(s.tun_retry, @tun_what)}}
+
   # the helper runs but was refused the device: ask it again
   def handle_info(:tun_retry, %{tun: {:port, port}, tun_state: :refused, ip: ip} = s) do
     AddOn.command(
@@ -492,7 +501,9 @@ defmodule FluxChannel.IP.Gateway do
 
   defp on_tun({:state, :up, info}, s) do
     Logger.info("[ip] TUN up: #{info}")
-    %{s | tun_state: :up, tun_retry: AddOn.up(s.tun_retry)}
+    retry = AddOn.up(s.tun_retry)
+    AddOn.watch(retry)
+    %{s | tun_state: :up, tun_retry: retry}
   end
 
   defp on_tun({:state, :refused, info}, s) do

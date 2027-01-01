@@ -42,7 +42,7 @@ defmodule FluxWeb.ConsolePortTest do
           )
 
         Application.put_env(:flux_web, FluxWeb.Endpoint, config)
-        Application.put_env(:flux_core, :add_on, first_ms: 20, max_ms: 100)
+        Application.put_env(:flux_core, :add_on, first_ms: 20, max_ms: 100, stable_ms: 200)
 
         assert {:ok, _} = Application.ensure_all_started(:flux_web)
         # more failures than a supervisor would put up with
@@ -59,9 +59,14 @@ defmodule FluxWeb.ConsolePortTest do
             _ -> false
           end
         end)
+
+        Process.sleep(400)
       end)
 
     assert length(String.split(log, "the web console is not available")) == 2
     assert log =~ "FLUX_WEB_PORT"
+    # the warning says it; no error line at every try
+    refute log =~ "[error]"
+    assert log =~ "the web console is available again"
   end
 end

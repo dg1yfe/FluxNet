@@ -140,9 +140,16 @@ defmodule FluxStation do
 
   defp pty_failure(reason, path),
     do:
-      {"the pty #{path} cannot be served (#{StartError.describe(reason)})",
+      {"the pty #{path} cannot be served (#{pty_cause(reason)})",
        "Check `pty` in [[hostmode]] (it must not name an existing file) and that flux_pty " <>
          "is installed."}
+
+  defp pty_cause({:shutdown, {:sidecar_exit, status}}) when is_integer(status),
+    do: "flux_pty ended with exit status #{status}"
+
+  defp pty_cause({:shutdown, {:sidecar_exit, _}}), do: "flux_pty ended"
+  defp pty_cause({:shutdown, {:no_sidecar, exe}}), do: "the helper #{exe} is missing"
+  defp pty_cause(reason), do: StartError.describe(reason)
 
   # What this station was built from, for the web console (FluxWeb.Source.Station,
   # which knows no FluxStation modules): the Agent FluxStation.Info.

@@ -237,6 +237,83 @@ defmodule FluxStation.AddOnE2ETest do
       assert count(File.read!(warnings), "is not available") == 1
     end
 
+    test "a pty helper that is killed is named in plain words",
+         %{tmp_dir: dir, radio: radio, udp: udp, warnings: warnings} do
+      exe = helper(dir, "flux_pty", "kill -9 $$")
+      System.put_env("FLUXNET_PTY", exe)
+      pty = Path.join(dir, "tnc0")
+
+      log =
+        capture_log(fn ->
+          station = station(udp, %{"hostmode" => [%{"port" => 0, "pty" => pty}]})
+          eventually(fn -> starts(exe) >= 3 end)
+          assert_station_runs(station, radio, "N0TST-1")
+          stop_supervised!(FluxStation)
+        end)
+
+      for text <- [log, File.read!(warnings)] do
+        assert text =~ "flux_pty ended with exit status 137"
+        refute text =~ "sidecar_exit"
+      end
+    end
+
+    test "flux_as296 that runs again: its warning is gone, one log line says so",
+         %{tmp_dir: dir, udp: udp, warnings: warnings} do
+      Application.put_env(:flux_core, :add_on, first_ms: 20, max_ms: 100, stable_ms: 200)
+      exe = helper(dir, "flux_as296", ~s([ -f "$0.ok" ] || exit 3\nexec cat >/dev/null))
+
+      log =
+        capture_log(fn ->
+          station(udp, %{
+            "port" => [
+              %{"type" => "axudp", "port" => 0, "peers" => ["127.0.0.1:#{udp}"]},
+              %{"type" => "as296", "executable" => exe}
+            ]
+          })
+
+          eventually(fn -> File.exists?(warnings) end)
+          File.write!(exe <> ".ok", "")
+          eventually(fn -> not File.exists?(warnings) end)
+          Process.sleep(300)
+          stop_supervised!(FluxStation)
+        end)
+
+      assert count(log, "the AS296 modem port is available again") == 1
+    end
+
+    test "flux_tun that gets the device at last: its warning is gone",
+         %{tmp_dir: dir, udp: udp, warnings: warnings} do
+      Application.put_env(:flux_core, :add_on, first_ms: 20, max_ms: 100, stable_ms: 200)
+
+      # STATE refused "denied", until "$0.ok" exists: then STATE up
+      exe =
+        helper(dir, "flux_tun", """
+        while dd bs=1 count=4 of="$0.len" 2>/dev/null && [ -s "$0.len" ]; do
+          n=$(od -An -tu1 "$0.len" | awk 'NR==1{print $1*16777216+$2*65536+$3*256+$4}')
+          dd bs=1 count="$n" of=/dev/null 2>/dev/null
+          if [ -f "$0.ok" ]; then
+            printf '\\000\\000\\000\\004\\202\\001up'
+          else
+            printf '\\000\\000\\000\\010\\202\\002denied'
+          fi
+        done
+        """)
+
+      log =
+        capture_log(fn ->
+          station(udp, %{"ip" => %{"address" => "44.0.0.1", "executable" => exe}})
+          eventually(fn -> File.exists?(warnings) end)
+          # running, but refused: not recovered however long it runs
+          Process.sleep(500)
+          assert File.exists?(warnings)
+          File.write!(exe <> ".ok", "")
+          eventually(fn -> not File.exists?(warnings) end)
+          stop_supervised!(FluxStation)
+        end)
+
+      assert count(log, "the host side of IP over AX.25 is available again") == 1
+    end
+
     test "a pty that cannot be served: the station runs, one warning",
          %{tmp_dir: dir, radio: radio, udp: udp, warnings: warnings} do
       exe = helper(dir, "flux_pty", "exit 1")

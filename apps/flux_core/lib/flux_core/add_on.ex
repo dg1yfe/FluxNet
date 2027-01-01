@@ -5,11 +5,14 @@ defmodule FluxCore.AddOn do
   never stops the station: the ports and the node keep running, the add-on is
   started again, each time later (after 5 s, doubling up to 5 minutes), and the
   operator is told once, in the log and in `last-error.txt`
-  (`FluxCore.StartError.warn/2`). One that ran for 10 minutes starts over.
+  (`FluxCore.StartError.warn/2`). One that ran for 10 minutes starts over: it
+  counts as recovered, its warning is taken out of the file and one log line
+  says so.
 
   `wrap/2` puts a child spec under such a guard. A process that has to outlive
-  its helper program counts the attempts with `retry/1`, `up/1` and `failed/1`
-  and uses `tell/3` itself.
+  its helper program counts the attempts with `retry/1`, `up/1` and `failed/1`,
+  warns with `tell/4`, and after `watch/1` hands `:add_on_stable` to
+  `recovered/2`.
 
   The timing can be set with `config :flux_core, :add_on, first_ms:, max_ms:,
   stable_ms:` (tests).
@@ -25,7 +28,9 @@ defmodule FluxCore.AddOn do
               stable_ms: 600_000,
               next_ms: nil,
               up_at: nil,
-              told: false
+              told: false,
+              # the warning that is out
+              message: nil
   end
 
   @typedoc "Why an add-on is down and what the operator can do about it."
@@ -54,9 +59,31 @@ defmodule FluxCore.AddOn do
 
   defp now, do: System.monotonic_time(:millisecond)
 
+  @doc false
+  # It runs: with a warning out, `:add_on_stable` comes to the caller once it
+  # has run long enough to count as recovered.
+  def watch(%Retry{message: nil}), do: :ok
+  def watch(%Retry{} = r), do: Process.send_after(self(), :add_on_stable, r.stable_ms)
+
+  @doc false
+  # `:add_on_stable` came: if it has run that long since it was last started,
+  # take the warning back. A later failure is a new one.
+  def recovered(%Retry{message: message, up_at: up_at} = r, what)
+      when is_binary(message) and is_integer(up_at) do
+    if now() - up_at >= r.stable_ms do
+      StartError.recovered(message)
+      Logger.info("#{what} is available again.")
+      %{r | message: nil, told: false, next_ms: nil}
+    else
+      r
+    end
+  end
+
+  def recovered(%Retry{} = r, _what), do: r
+
   # ---- telling the operator ----------------------------------------------------
   @doc "One warning: what is missing, why, and what to do about it."
-  def tell(what, cause, remedy) do
+  def tell(%Retry{} = r, what, cause, remedy) do
     message =
       "#{what} is not available: #{String.trim_trailing(cause, ".")}. The station runs without it and " <>
         "tries again now and then. #{remedy}"
@@ -64,7 +91,7 @@ defmodule FluxCore.AddOn do
     message = message |> String.replace(~r/\s*[\r\n]+\s*/, " ") |> String.trim()
     Logger.warning(message)
     StartError.warn(message)
-    :ok
+    %{r | message: message}
   end
 
   # ---- helper programs (ports) -------------------------------------------------
@@ -129,6 +156,9 @@ defmodule FluxCore.AddOn do
   @impl true
   def handle_info(:retry, %{pid: nil} = s), do: {:noreply, start_add_on(s)}
 
+  def handle_info(:add_on_stable, %{pid: pid} = s) when is_pid(pid),
+    do: {:noreply, %{s | retry: recovered(s.retry, s.what)}}
+
   def handle_info({:EXIT, pid, reason}, %{pid: pid} = s) when is_pid(pid),
     do: {:noreply, down(%{s | pid: nil}, reason)}
 
@@ -157,20 +187,30 @@ defmodule FluxCore.AddOn do
       end
 
     case result do
-      {:ok, pid} -> %{s | pid: pid, retry: up(s.retry)}
-      {:ok, pid, _info} -> %{s | pid: pid, retry: up(s.retry)}
+      {:ok, pid} -> started(s, pid)
+      {:ok, pid, _info} -> started(s, pid)
       :ignore -> down(s, :ignore)
       {:error, reason} -> down(s, reason)
     end
+  end
+
+  defp started(s, pid) do
+    retry = up(s.retry)
+    watch(retry)
+    %{s | pid: pid, retry: retry}
   end
 
   defp down(s, reason) do
     {delay, tell?, retry} = failed(s.retry)
     {cause, remedy} = s.explain.(reason)
 
-    if tell?,
-      do: tell(s.what, cause, remedy),
-      else: Logger.debug("#{s.what} is still not available: #{cause}")
+    retry =
+      if tell? do
+        tell(retry, s.what, cause, remedy)
+      else
+        Logger.debug("#{s.what} is still not available: #{cause}")
+        retry
+      end
 
     Process.send_after(self(), :retry, delay)
     %{s | retry: retry}

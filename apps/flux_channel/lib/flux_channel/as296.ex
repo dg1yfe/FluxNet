@@ -73,6 +73,7 @@ defmodule FluxChannel.AS296 do
   alias FluxCore.AX25.Address
   alias FluxCore.Config
 
+  @what "[as296] the AS296 modem port"
   @status_dcd 0x04
   @status_ptt 0x08
   @status_busy 0x02
@@ -156,7 +157,9 @@ defmodule FluxChannel.AS296 do
       {t96, t48, t12} = s.txd
       cfg = [txd9600: t96, txd4800: t48, txd1200: t12] ++ s.cfg
       AddOn.command(port, Protocol.config(cfg))
-      %{s | port: port, info: "starting", retry: AddOn.up(s.retry)}
+      retry = AddOn.up(s.retry)
+      AddOn.watch(retry)
+      %{s | port: port, info: "starting", retry: retry}
     else
       sidecar_down(s, "the helper #{inspect(exe)} is missing")
     end
@@ -168,14 +171,18 @@ defmodule FluxChannel.AS296 do
   defp sidecar_down(s, cause) do
     {delay, tell?, retry} = AddOn.failed(s.retry)
 
-    if tell? do
-      AddOn.tell(
-        "[as296] the AS296 modem port",
-        cause,
-        "Check `executable` in its [[port]] (or FLUXNET_AS296) and that no virus " <>
-          "scanner blocks flux_as296."
-      )
-    end
+    retry =
+      if tell? do
+        AddOn.tell(
+          retry,
+          @what,
+          cause,
+          "Check `executable` in its [[port]] (or FLUXNET_AS296) and that no virus " <>
+            "scanner blocks flux_as296."
+        )
+      else
+        retry
+      end
 
     Process.send_after(self(), :reopen, delay)
 
@@ -309,6 +316,9 @@ defmodule FluxChannel.AS296 do
   def handle_info({:EXIT, _from, reason}, s), do: {:stop, reason, s}
 
   def handle_info(:reopen, %{port: nil} = s), do: {:noreply, open_sidecar(s)}
+
+  def handle_info(:add_on_stable, s),
+    do: {:noreply, %{s | retry: AddOn.recovered(s.retry, @what)}}
 
   # port mode s: in or out of our transmitter turn. It comes whether or not the
   # modem is there, so kick/1 decides about sending.
