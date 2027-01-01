@@ -766,7 +766,7 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
    nothing to send, and again 5 s after N0PEER has taken the turn without sending
    a route, unless such a request brought nothing within the last 3 minutes.
    Unanswered for 60 s, it asks once more; after 5 minutes it sets the link up
-   again. A repeated `3+` from N0PEER is ignored, not treated as an error. The
+   again. A repeated `3+` from N0PEER is not an error (FD-31, case 6). The
    5 s, 60 s and 3 minutes are FluxNet's own.
 14. A peer stops answering. A link is given up after N2 tries and no sooner
    than t1 and N2 describe with T1 doubling (45 s as they come), however short
@@ -781,3 +781,55 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
   from outside, with a round trip of more than a second and a source that is
   not a FluxNet node's own call, is not stopped. A spoofed announcement still
   keeps that call out of the shell for up to 30 s. Not verified on radio.
+
+## FD-31 — One routing link for FlexNet and (X)Net neighbours
+
+- **Context:** (X)Net speaks the same routing link with differences, and FluxNet
+  dropped the link on several of them. The rules come from a description of
+  (X)Net's behaviour. FluxNet has not been tried with a real (X)Net.
+  On its own, (X)Net greets at once in both roles, repeats its greeting about
+  every 189 s until it has ours (and sends neither probes nor routes until
+  then), probes first within about 21 s and then about every 189 s, and looks
+  for changes to send about every 21 s, asking for the turn if it lacks it.
+- **Decision:** no setting for the neighbour's type. FluxNet accepts what either
+  sends and sends what both understand. As acceptance cases, N0NODE with port
+  SSIDs, N0XNT its neighbour:
+
+1. N0XNT greets `30 3F 25 21 0D`: highest SSID 15, no capabilities. A greeting
+   is `0`, `0x30` + highest SSID, any further bytes, CR; the fifth byte names
+   capabilities unless it is that CR. A greeting without one is accepted also
+   when our callsign would need a capability. We send our six bytes as before.
+2. It greets again on a link that is up: forget its routes and what was offered
+   to it and take the initial turn. Send our greeting again only if the last one
+   is more than 60 s old (the 60 s are FluxNet's own). We never greet to ask
+   for routes.
+3. Route entries while we have the turn: learn them, keep the turn.
+4. Entries while we are ending our turn: learn them, finish with `3-`. Another
+   `3+` then: that one minus answers both.
+5. `3+` while our own `3+` is unanswered (the requests crossed): send nothing,
+   keep waiting.
+6. `3+` while we do not have the turn and have not asked: answer `3-`. While an
+   earlier minus of ours is not yet acknowledged, that one answers it.
+7. A minus while we have the turn or are ending it: ignored; entries in the same
+   message count.
+8. A minus nobody asked for while we do not have the turn: pass it back, at most
+   once in 60 s. The limit is FluxNet's own; two nodes that both pass such a
+   minus back would otherwise answer each other for ever.
+9. N0XNT reports a link time of 600 ticks or more, its greeting named no
+   capabilities and our own mean is below 300: the value is left out of the cost
+   and we probe again after 300 ticks. The value and the 30 s follow the
+   description; the limit of 300 is FluxNet's choice. A link time that arrives
+   before the greeting is ignored. We never send one unasked.
+10. A cost limit without flag character is accepted; ours has one as before.
+11. PID CF: ignored. PID F0 with exactly a link time or a probe: as PID CE.
+    Other text with another PID ends the exchange as before. A PID CE message
+    that is not understood, path queries included: ignored, logged once.
+
+- **Not done:** path queries (types 6 and 7). Answering them needs forwarding
+  between neighbours, and what to answer when the query is for the node itself
+  is not described. No compression.
+- **Consequences:** a FlexNet node may drop a link on messages out of turn;
+  FluxNet now takes them, and it answers a later `3+` with a minus where it used
+  to ignore it. Exchanges in turn are unchanged. Tested between FluxNet nodes and
+  against a scripted neighbour, not against a real (X)Net and not again against
+  a FlexNet node.

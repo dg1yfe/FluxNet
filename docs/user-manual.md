@@ -1511,6 +1511,16 @@ ended.
 exchange routes with one that has it. The link between them stays up, carries no
 routes, and both logs say what to change.
 
+**(X)Net neighbours** are set up like any other: in `neighbors`, on a station with
+`node_ssid`. There is no setting for the kind of neighbour. FluxNet takes (X)Net's
+shorter greeting, learns routes it sends without being asked, keeps the link when
+requests for the turn cross, and measures again after 30 seconds when (X)Net has
+not measured the link yet. **This was built from a description of how (X)Net
+behaves and tested against a scripted stand-in. It has not yet been confirmed
+with a real (X)Net.** FluxNet does not answer path queries, so (X)Net users see no
+path through your node. If you try it, check that `NODES` shows destinations
+learned from (X)Net and that (X)Net lists your node, and report what you see.
+
 **Mode `a` can put traffic on air automatically.** Set `port_mode = "a"`
 only on ports where you want to discover new neighbours. At a channel timing
 scale of zero the node announces itself to `FLXNET` after about 2.1 seconds

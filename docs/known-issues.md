@@ -55,6 +55,12 @@ release 26-12-01-rc.4. The levels of compatibility with FlexNet are in
   radio port, AXUDP peers can make your radio transmit. A logged-in node user's
   `CONNECT` can use the radio even without digipeating. _Workaround:_ enable repeating
   and peers only where you want this.
+- **(X)Net neighbours: not yet confirmed.** Built from a description of how (X)Net behaves and
+  tested against a scripted stand-in only, never against a real (X)Net. _Affected:_ links to
+  (X)Net nodes. _Workaround:_ none; watch the log and `NODES`, and report what you see.
+- **No path queries.** FluxNet ignores the path query and its answer on routing links, and says so
+  once in the log. _Affected:_ users of a neighbouring node, for example (X)Net, who see no path
+  to or through your node. _Workaround:_ none.
 - **Neighbour without `node_ssid`:** next to a neighbour with `node_ssid`, the link stays up
   but no routes are exchanged. _Workaround:_ give both nodes `node_ssid`, or neither. Both
   say so once in their logs.
