@@ -61,8 +61,8 @@ release 26-12-01-rc.4. The levels of compatibility with FlexNet are in
 - **No path queries.** FluxNet ignores the path query and its answer on routing links, and says so
   once in the log. _Affected:_ users of a neighbouring node, for example (X)Net, who see no path
   to or through your node. _Workaround:_ none.
-- **Neighbour without `node_ssid`:** next to a neighbour with `node_ssid`, no routes are
-  exchanged. The link is given up after 60 seconds and set up again when the neighbour calls. _Workaround:_ give both nodes `node_ssid`, or neither. Both
+- **Neighbour without `node_ssid`:** next to a neighbour with `node_ssid`, the link stays up
+  but no routes are exchanged. _Workaround:_ give both nodes `node_ssid`, or neither. Both
   say so once in their logs.
 - **Neighbour under another SSID:** without node port SSIDs, a neighbour node is only
   recognised when it connects from the call in `neighbors` to your node call, SSID

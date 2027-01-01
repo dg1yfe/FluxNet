@@ -278,6 +278,8 @@ defmodule FluxCore.L3.PeerPairTest do
        ]},
       id: {:peer, call}
     )
+
+    router
   end
 
   defp wire_types(acc \\ []) do
@@ -289,7 +291,7 @@ defmodule FluxCore.L3.PeerPairTest do
   end
 
   for first <- [:port_ssid_node, :plain_node] do
-    test "next to a node without node_ssid the link is tried seldom, said once (#{first} first)",
+    test "next to a node without node_ssid the link stays quiet, said once (#{first} first)",
          %{wire: wire} do
       Wire.watch(wire)
 
@@ -298,20 +300,54 @@ defmodule FluxCore.L3.PeerPairTest do
           if unquote(first) == :plain_node, do: start_plain_node(wire, @b, @a)
           start_node(wire, @a, @b)
           if unquote(first) != :plain_node, do: start_plain_node(wire, @b, @a)
+          # past the greeting's time limit and several redials of the plain node
           Process.sleep(3_000)
           wire_types()
-          # each call is held for the greeting's time limit (600 ticks), and
-          # the plain node calls again 2 s later
           Process.sleep(6_000)
         end)
 
       seen = wire_types()
-      refute :dm in seen
-      assert Enum.count(seen, &(&1 == :sabm)) <= 2, inspect(seen)
-      assert Enum.count(seen, &(&1 == :disc)) <= 2, inspect(seen)
+
+      assert Enum.reject(seen, &(&1 in [:i, :rr])) == [],
+             "link setup or teardown still going on: #{inspect(seen)}"
 
       assert [_, _] = String.split(log, "N0BBB on port 0 has no node_ssid"), log
       assert log =~ "set node_ssid on a [[port]] of that node"
     end
+  end
+
+  test "next to a node without node_ssid: ten minutes, one connect, few frames", %{wire: wire} do
+    Wire.watch(wire)
+    clock = :atomics.new(1, signed: true)
+
+    start_supervised!(
+      {Peer,
+       router: router(@a),
+       local: @a,
+       neighbor: @b,
+       ssid_hi: 2,
+       port_id: 0,
+       passive: true,
+       tick_ms: @tick_ms,
+       clock: fn -> :atomics.get(clock, 1) end,
+       link_opts: [t1: 500, n2: 3, t3: 60_000],
+       tx: fn bytes -> Wire.send_from(wire, @a, bytes) end,
+       on_link: fn link -> Wire.plug(wire, @a, link) end}
+    )
+
+    plain = start_plain_node(wire, @b, @a)
+
+    # 6000 ticks; the plain node sends its list every 30 s
+    for step <- 1..600 do
+      :atomics.add(clock, 1, 10)
+      if rem(step, 30) == 0, do: Router.advertise_now(plain)
+      Process.sleep(5)
+    end
+
+    seen = wire_types()
+    assert Enum.count(seen, &(&1 == :sabm)) == 1, inspect(seen)
+    assert Enum.count(seen, &(&1 == :ua)) == 1, inspect(seen)
+    assert Enum.reject(seen, &(&1 in [:sabm, :ua, :i, :rr])) == [], inspect(seen)
+    assert length(seen) <= 60, inspect(seen)
   end
 end

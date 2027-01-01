@@ -830,9 +830,10 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
     at most once in 60 s.
 13. A link time above 4095 ticks counts as 4095; a route cost above 10000
     withdraws; a cost limit above 10000 counts as 10000.
-14. A route list without CR before the greeting (a FluxNet node without
-    `node_ssid`): no answer. A greeting that follows is taken; without one the
-    link ends after the usual 60 s, and the next call is taken as usual.
+14. The route list of a FluxNet node without `node_ssid` (whole entries, no CR)
+    before the greeting: no answer, the link is kept (FD-30). A greeting that
+    follows is taken. Anything else without a greeting ends the link after the
+    usual 60 s.
 
 - **Not done:** path queries (types 6 and 7). Answering them needs forwarding
   between neighbours, and what to answer when the query is for the node itself

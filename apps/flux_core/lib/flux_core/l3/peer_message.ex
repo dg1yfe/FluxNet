@@ -76,6 +76,17 @@ defmodule FluxCore.L3.PeerMessage do
   def decode(_), do: :unknown
 
   @doc """
+  Is `bytes` the route list of a FluxNet node without port SSIDs: one or more
+  entries, each closed by its space, and no CR? No such node greets.
+  """
+  def plain_list?(<<?3, list::binary>>) when list != "",
+    do:
+      binary_part(list, byte_size(list) - 1, 1) == " " and
+        match?({_, false}, entries(list, [], false))
+
+  def plain_list?(_), do: false
+
+  @doc """
   Is `bytes` exactly a link time report or a probe? Some nodes send these two
   with PID F0.
   """

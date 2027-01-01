@@ -484,27 +484,27 @@ defmodule FluxCore.L3.PeerTest do
   end
 
   describe "a route list without CR before the greeting" do
-    @cr_less "3N0DST 0?5 "
-
-    defp called do
+    defp called(first) do
       s = station(passive: true, tick_ms: 1)
       rx(s, Frame.sabm(true))
       wire(:ua)
       message("02   \r")
-      info(s, 0, 1, @cr_less)
+      info(s, 0, 1, first)
       s
     end
 
-    test "a greeting that follows is taken" do
-      s = called()
+    test "a plain route list: the link is kept, and a greeting that follows is taken" do
+      s = called("3N0DST 0?5 N0ABC 0?12 ")
+      # well past the greeting's time limit of 600 ticks
+      refute_receive {:wire, {:ok, %Frame{type: :disc}}}, 1_500
       info(s, 1, 1, "03   \r")
       message(@ping)
       info(s, 2, 2, "13\r")
       assert {:ok, _} = route(s, "N0BBB")
     end
 
-    test "none follows: the link is given up, and the next call is taken as usual" do
-      s = called()
+    test "anything else: given up without a greeting, and the next call is taken as usual" do
+      s = called("3N0DST 0?5 rubbish")
       refute_receive {:wire, {:ok, %Frame{type: :disc}}}, 300
       wire(:disc, 2_000)
       rx(s, Frame.ua(true))
@@ -513,6 +513,15 @@ defmodule FluxCore.L3.PeerTest do
       message("02   \r")
       info(s, 0, 1, "03   \r")
       message(@ping)
+    end
+
+    test "what counts as a plain route list" do
+      assert PeerMessage.plain_list?("3N0DST 0?5 ")
+      assert PeerMessage.plain_list?("3N0AAA 000 N0B   3?29999 ")
+
+      for other <- ["3", "3+", "3N0DST 0?5", "3N0DST 0?5 \r", "3N0DST 0?5 x", "3       0?5 "] do
+        refute PeerMessage.plain_list?(other), inspect(other)
+      end
     end
   end
 

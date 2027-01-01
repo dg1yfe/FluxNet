@@ -30,8 +30,10 @@ defmodule FluxCore.L3.Peer do
       quick probes in a row the usual delay applies, but not less than 300.
     * Of a route list with entries that cannot be read, the others and the turn
       are taken; this is logged at most once in 600 ticks.
-    * A route list without CR before the greeting is not answered. Without a
-      greeting the link ends like any other that brought none.
+    * The route list of a node without port SSIDs (whole entries, no CR) before
+      any greeting is not answered, and the link is kept: such a node would only
+      call again. A greeting that follows is still taken. Anything else that
+      brings no greeting ends with the greeting's time limit.
     * PID CF is ignored, a link time report or probe with PID F0 counts, and a
       message that is not understood is ignored. Other text with another PID
       still ends the exchange.
@@ -222,24 +224,24 @@ defmodule FluxCore.L3.Peer do
   end
 
   # A route list before any greeting, without the closing CR, is what a FluxNet
-  # node without port SSIDs sends. It cannot take part in this exchange: say
-  # nothing and go on waiting for a greeting until its time is up. The link is
-  # then set up again, as it is for any neighbour that does not greet.
+  # node without port SSIDs sends. It cannot take part in this exchange, and it
+  # calls again 2 s after every disconnect, so refusing or dropping its link
+  # only loads the channel. Keep the link, say nothing on it.
   def handle_info(
-        {:l2, link, {:data, <<?3, rest::binary>>, @pid}},
+        {:l2, link, {:data, <<?3, _::binary>> = bytes, @pid}},
         %{link: link, phase: :hello} = s
-      )
-      when binary_part(rest, byte_size(rest), -1) != "\r" do
-    unless s.said_plain do
-      Logger.warning(
-        "routing neighbour #{s.neighbor} on port #{s.port} has no node_ssid (it sends the " <>
-          "plain route list): no routes are exchanged with it. Either set node_ssid on a " <>
-          "[[port]] of that node, or remove node_ssid from this one."
-      )
-    end
-
-    {:noreply, %{s | said_plain: true}}
+      ) do
+    if PeerMessage.plain_list?(bytes),
+      do: {:noreply, plain(s)},
+      else: {:noreply, handle_message(s, bytes)}
   end
+
+  # a node that greets after all is taken at its word
+  def handle_info(
+        {:l2, link, {:data, <<?0, _::binary>> = bytes, @pid}},
+        %{link: link, phase: :plain} = s
+      ),
+      do: {:noreply, handle_message(%{s | phase: :hello, deadline: now(s) + @setup_ticks}, bytes)}
 
   def handle_info({:l2, link, {:data, bytes, @pid}}, %{link: link, phase: phase} = s)
       when phase in [:hello, :ready] do
@@ -424,6 +426,18 @@ defmodule FluxCore.L3.Peer do
       {:hello, _, _} = hello -> s |> note_software(bytes) |> receive_message(hello) |> drive()
       message -> receive_message(s, message) |> drive()
     end
+  end
+
+  defp plain(s) do
+    unless s.said_plain do
+      Logger.warning(
+        "routing neighbour #{s.neighbor} on port #{s.port} has no node_ssid (it sends the " <>
+          "plain route list): no routes are exchanged with it. Either set node_ssid on a " <>
+          "[[port]] of that node, or remove node_ssid from this one."
+      )
+    end
+
+    %{s | phase: :plain, deadline: nil, said_plain: true}
   end
 
   defp note_unknown(%{said_unknown: true} = s, _bytes), do: s

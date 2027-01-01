@@ -551,7 +551,7 @@ Users get `CONNECT`, `FIND`, `NODES`, `USERS`, `MHEARD`, `INFO`, `HELP` and `BYE
 
 Leave out `[node]` for a plain station.
 
-**Mixed neighbours.** If one of two neighbouring FluxNet nodes has `node_ssid` and the other has none, no routes are exchanged. The node with `node_ssid` gives the link up after 60 seconds, and the other calls again. Use it on both or on neither.
+**Mixed neighbours.** If one of two neighbouring FluxNet nodes has `node_ssid` and the other has none, their link stays up but no routes are exchanged. Use it on both or on neither.
 
 **Fixed routes.** If FluxNet has not heard a station, or you want it reached in a certain way, add a route. `port` is the number of the `[[port]]` block (the first is 0). Without an SSID, `dest` covers all SSIDs.
 
