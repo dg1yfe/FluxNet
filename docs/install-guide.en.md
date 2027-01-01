@@ -115,7 +115,7 @@ The **Components** page (hover over a line to see its description):
 
 **Where the data is** (the heard list and other things FluxNet writes down): the **service** keeps it in `C:\Program Files\FluxNet\data`. The **tray launcher** may not write there and keeps it in your own folder, `%LOCALAPPDATA%\FluxNet\data` (type that into the Explorer's address bar). So service and tray launcher have **separate data**; if you switch from one to the other, nothing is copied. The uninstaller keeps both.
 
-**Service or tray launcher?** Pick one way of running FluxNet and do not run both against the same station. The *launcher* is for a PC at your desk: no service, no admin rights, a tray icon. The *service* is for a PC that should run on its own. IP over AX.25 on Windows works only with the service (see [section 7.2](#72-ip-over-ax25)).
+**Service or tray launcher?** Pick one way of running FluxNet and do not run both against the same station. The *launcher* is for a PC at your desk: no service, no admin rights, a tray icon. The *service* is for a PC that should run on its own. IP over AX.25 on Windows works only with the service (see [section 7.2](#72-ip-over-ax25)). If the service is installed and starts by itself, the tray launcher starts no station of its own while it runs, and asks first in the minutes before: a second station would take its ports.
 
 **About the import of an old FlexNet configuration.** The importer turns the channels it understands (6PACK, KISS, AXUDP, AS296) into ports of `station.toml`. Channels it cannot translate (soundcard, IPX, node) are written as comments for you to review; nothing is silently dropped. Treat the result as a starting point and read it through.
 

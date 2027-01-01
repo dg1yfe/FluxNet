@@ -44,20 +44,28 @@ mod win {
     use std::time::{Duration, SystemTime};
 
     use crate::report;
-    use crate::station;
+    use crate::station::{self, Service, Start};
 
     use windows_sys::Win32::Foundation::{
         GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, LRESULT, POINT, WPARAM,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Registry::{
+        RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_DWORD, RRF_RT_REG_SZ,
+    };
+    use windows_sys::Win32::System::Services::{
+        CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatus, SC_MANAGER_CONNECT,
+        SERVICE_AUTO_START, SERVICE_QUERY_STATUS, SERVICE_STATUS, SERVICE_STOPPED,
+    };
     use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
     use windows_sys::Win32::System::Threading::CreateMutexW;
     use windows_sys::Win32::UI::Shell::{ShellExecuteW, Shell_NotifyIconW, NOTIFYICONDATAW};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
         DispatchMessageW, GetCursorPos, GetMessageW, LoadImageW, MessageBoxW, PostQuitMessage,
-        RegisterClassW, SetForegroundWindow, TrackPopupMenu, TranslateMessage, MB_ICONERROR, MB_OK,
-        MB_SETFOREGROUND, MB_TOPMOST, MSG, WNDCLASSW,
+        RegisterClassW, SetForegroundWindow, TrackPopupMenu, TranslateMessage, IDYES,
+        MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_SETFOREGROUND,
+        MB_TOPMOST, MB_YESNO, MSG, WNDCLASSW,
     };
 
     // ---- constants (windows-sys exposes these as plain integer aliases) --------
@@ -169,7 +177,7 @@ mod win {
         add_tray(hwnd, hicon);
 
         // Double-clicking the exe should get you a running station.
-        start_station();
+        start_unless_service(false);
 
         let mut msg: MSG = std::mem::zeroed();
         while GetMessageW(&mut msg, ptr::null_mut(), 0, 0) > 0 {
@@ -231,7 +239,7 @@ mod win {
 
         match cmd as usize {
             IDM_OPEN => open_console(),
-            IDM_START => start_station(),
+            IDM_START => start_unless_service(true),
             IDM_STOP => {
                 run_release("stop");
             }
@@ -322,6 +330,105 @@ mod win {
         );
     }
 
+    /// Start a station, unless the Windows service is it already or will be:
+    /// both take the same ports, and the one that comes second does not start.
+    /// `from_menu`: the user chose "Start Station" and expects an answer.
+    fn start_unless_service(from_menu: bool) {
+        match station::tray_start(service()) {
+            Start::Now => start_station(),
+            Start::ServiceRuns => {
+                if from_menu {
+                    message(
+                        "FluxNet is running as a Windows service already.",
+                        MB_OK | MB_ICONINFORMATION,
+                    );
+                }
+            }
+            Start::Ask => {
+                let answer = message(
+                    "FluxNet is installed as a Windows service, which starts by itself, \
+                     a few minutes after Windows.\n\n\
+                     A station started here takes the same ports, and the service could \
+                     then not start.\n\n\
+                     Start a station here anyway?",
+                    MB_YESNO | MB_DEFBUTTON2 | MB_ICONQUESTION,
+                );
+                if answer == IDYES {
+                    start_station();
+                }
+            }
+        }
+    }
+
+    /// The service the installer registers through erlsrv, if it is there.
+    fn service() -> Option<Service> {
+        // erlsrv notes the name Windows knows its service by, a generated one
+        let mut name = [0u16; 256];
+        let mut size = std::mem::size_of_val(&name) as u32;
+        let key = w("SOFTWARE\\Ericsson\\Erlang\\ErlSrv\\1.1\\fluxnet_fluxnet");
+        let value = w("InternalServiceName");
+        // SAFETY: NUL-terminated names, and a buffer of the size given.
+        let found = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                key.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_SZ,
+                ptr::null_mut(),
+                name.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        if found != 0 {
+            return None;
+        }
+        // SAFETY: the name is NUL-terminated (RegGetValueW sees to that), and
+        // both handles are closed again.
+        let running = unsafe {
+            let manager = OpenSCManagerW(ptr::null(), ptr::null(), SC_MANAGER_CONNECT);
+            if manager.is_null() {
+                return None;
+            }
+            let handle = OpenServiceW(manager, name.as_ptr(), SERVICE_QUERY_STATUS);
+            CloseServiceHandle(manager);
+            if handle.is_null() {
+                return None;
+            }
+            let mut status: SERVICE_STATUS = std::mem::zeroed();
+            let asked = QueryServiceStatus(handle, &mut status);
+            CloseServiceHandle(handle);
+            asked != 0 && status.dwCurrentState != SERVICE_STOPPED
+        };
+        let auto = service_start_type(&name) == Some(SERVICE_AUTO_START);
+        Some(Service { auto, running })
+    }
+
+    /// `name` NUL-terminated.
+    fn service_start_type(name: &[u16]) -> Option<u32> {
+        let mut key: Vec<u16> = "SYSTEM\\CurrentControlSet\\Services\\"
+            .encode_utf16()
+            .collect();
+        let end = name.iter().position(|&c| c == 0)?;
+        key.extend_from_slice(&name[..end]);
+        key.push(0);
+        let value = w("Start");
+        let mut start = 0u32;
+        let mut size = std::mem::size_of::<u32>() as u32;
+        // SAFETY: NUL-terminated names, and a DWORD of the size given.
+        let found = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                key.as_ptr(),
+                value.as_ptr(),
+                RRF_RT_REG_DWORD,
+                ptr::null_mut(),
+                (&mut start as *mut u32).cast(),
+                &mut size,
+            )
+        };
+        (found == 0).then_some(start)
+    }
+
     /// Start the station and watch it: if it ends with an error, say so.
     fn start_station() {
         let started = SystemTime::now();
@@ -362,14 +469,19 @@ mod win {
     }
 
     fn show_error(text: &str) {
+        message(text, MB_OK | MB_ICONERROR);
+    }
+
+    /// A message box in front of everything; returns the button pressed.
+    fn message(text: &str, style: u32) -> i32 {
         let (text, title) = (w(text), w("FluxNet"));
         unsafe {
             MessageBoxW(
                 ptr::null_mut(),
                 text.as_ptr(),
                 title.as_ptr(),
-                MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST,
-            );
+                style | MB_SETFOREGROUND | MB_TOPMOST,
+            )
         }
     }
 
