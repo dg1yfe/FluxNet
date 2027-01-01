@@ -448,7 +448,7 @@ FluxNet liefert keine originalen FlexNet-Programme mit. Paxon und die anderen bl
 
 Der Installer wählt für Dich: Dienst angehakt ergibt `nt`, sonst `legacy`.
 
-> **Stolperfalle beim Zurückwechseln vom Dienst zum Tray-Launcher.** Wenn Du den Dienst bei einem späteren Update abwählst, wird das Profil **nicht** zurückgestellt. Eine Tray-Station ohne Administratorrechte kann `nt` nicht benutzen (das folgt aus den Windows-Regeln und ist noch nicht live getestet), und Paxon meldet dann "Kernel nicht geladen". Wenn Du den Dienst nicht mehr nutzt, ändere die `station.toml` selbst:
+> **Stolperfalle beim Zurückwechseln vom Dienst zum Tray-Launcher.** Wenn Du den Dienst bei einem späteren Update abwählst, wird das Profil **nicht** zurückgestellt. Einer Tray-Station ohne Administratorrechte verweigert Windows `nt` ("Zugriff verweigert"). Die Station startet und läuft dann mit Ports und Knoten, aber **ohne** die Unterstützung für FlexNet-Programme: Paxon meldet "Kernel nicht geladen", und der Tray-Launcher zeigt eine Warnung. Nimm den Dienst, starte FluxNet als Administrator oder ändere das Profil. Wenn Du den Dienst nicht mehr nutzt, ändere die `station.toml` selbst:
 >
 > ```toml
 > [flexapi]
@@ -688,6 +688,8 @@ Andere Buchstaben (`p`, `t`, `r`, `z`) werden gespeichert und angezeigt, bewirke
 
 **Die Station startet nicht.** Der Grund steht in `last-error.txt` neben der `station.toml`; darf FluxNet dort nicht schreiben (Tray-Launcher, FluxNet unter `C:\Program Files`), in `%LOCALAPPDATA%\FluxNet\last-error.txt`. Der Tray-Launcher unter Windows zeigt den Text in einem Meldungsfenster, der Windows-Dienst schreibt ihn außerdem in das Anwendungs-Ereignisprotokoll (Quelle `FluxNet`). Meist steckt ein Fehler in der `station.toml`: Prüfe die Anführungszeichen um Text (`"..."`), Listen in der Form `["DB0REL-1"]`, Abschnittsköpfe wie `[transport]` und Deine Rufzeichen. Der nächste erfolgreiche Start entfernt die Datei.
 
+**Die Station läuft, aber mit einer Warnung.** Manche Teile von FluxNet sind Zusätze: die Unterstützung für FlexNet-Programme (`[flexapi]`), IP über AX.25 (`[ip]`), der Host-Modus (`[[hostmode]]`), die Web-Konsole und das Hilfsprogramm eines AS296-Modems (dieser Port ist solange "down"). Fällt einer davon aus, beim Start oder später, laufen die Ports und der Knoten weiter. FluxNet versucht es erneut, zuerst nach 5 Sekunden und am Ende höchstens alle 5 Minuten, und sagt einmal, was fehlt, warum und was Du tun kannst: im Log und in `last-error.txt` (dieselben Orte wie oben), mit der Überschrift "FluxNet is running, with a warning." Der Tray-Launcher unter Windows zeigt den Text als Warnung an, der Dienst schreibt eine Warnung ins Anwendungs-Ereignisprotokoll.
+
 **Eine Einstellung scheint wirkungslos.** Die meisten falsch geschriebenen Schlüssel werden ohne Meldung ignoriert. Vergleiche mit den Beispielen hier. Denke auch daran, FluxNet nach dem Bearbeiten neu zu starten.
 
 **Ein Port fehlt, oder ein zweites Funkgerät wird nicht gehört.** Lies das Log. Ein unbrauchbarer Port wird mit einer Warnung ausgelassen. `ignoring frames on channel 1, which no port uses` heißt: Dieses Funkgerät hat keinen eigenen `[[port]]` (siehe [Abschnitt 4.3](#43-mehrere-ports)).
@@ -702,7 +704,7 @@ Andere Buchstaben (`p`, `t`, `r`, `z`) werden gespeichert und angezeigt, bewirke
 
 **Linux: AXIP kommt nicht hoch.** Das Hilfsprogramm `flux_rawfd` braucht sein Privileg (`sudo setcap cap_net_raw+ep flux_rawfd`). Unter Windows gibt es AXIP nicht; nimm dort AXUDP.
 
-**Ein Port ist schon belegt.** Etwas anderes benutzt bereits den TCP-Port der Web-Konsole (8080), Deinen AXUDP-`port` oder den TCP-Port eines `[[hostmode]]`-Eintrags. Wähle einen freien Port. Für die Web-Konsole nimm `FLUX_WEB_PORT`. Prüfe auch, dass nicht zwei FluxNet-Instanzen laufen (zum Beispiel Tray-Launcher und Dienst zusammen).
+**Ein Port ist schon belegt.** Etwas anderes benutzt bereits den TCP-Port der Web-Konsole (8080), Deinen AXUDP-`port` oder den TCP-Port eines `[[hostmode]]`-Eintrags. Wähle einen freien Port. Ein belegter AXUDP-Port verhindert den Start; ein belegter Port der Web-Konsole oder des Host-Modus gibt nur eine Warnung (siehe "Die Station läuft, aber mit einer Warnung" oben). Für die Web-Konsole nimm `FLUX_WEB_PORT`. Prüfe auch, dass nicht zwei FluxNet-Instanzen laufen (zum Beispiel Tray-Launcher und Dienst zusammen).
 
 **AXUDP: Es kommt nichts an.** Prüfe, ob der Partner Deine Adresse und Deinen Port hat, ob Firewall oder Router UDP auf Deinen `port` durchlassen und ob Adresse und Port des Partners in Deiner `peers`-Liste stehen. Pakete von Adressen, die nicht in `peers` stehen, werden verworfen.
 
@@ -710,7 +712,7 @@ Andere Buchstaben (`p`, `t`, `r`, `z`) werden gespeichert und angezeigt, bewirke
 
 **Windows: Firewall.** Die Web-Konsole und FluxNets interne Verbindungen bleiben auf diesem Rechner. Ein AXUDP-Port lauscht im Netz, deshalb fragt Windows beim ersten Start einer Tray-Station, ob **Erlang** (die Laufzeit, die FluxNet benutzt) zugelassen werden soll: Lass es zu, wenn Partner Dich erreichen sollen. Beim Dienst kommt keine Frage; erlaube dort selbst eingehendes UDP auf Deinen `port`, falls Windows es sperrt. Die Deinstallation entfernt die Regeln für FluxNets Programme.
 
-**Windows: Paxon meldet "Kernel nicht geladen".** Prüfe, ob "Support FlexNet apps" installiert wurde, ob das Profil dazu passt, wie FluxNet läuft (Dienst: `nt`, Tray: `legacy`, siehe [Abschnitt 6.2](#62-windows-flexnet-programme-wie-paxon)), ob FluxNet wirklich läuft und ob der originale FlexNet-Kernel beendet ist.
+**Windows: Paxon meldet "Kernel nicht geladen".** Sieh nach, ob in `last-error.txt` eine Warnung steht (siehe "Die Station läuft, aber mit einer Warnung" oben). Prüfe, ob "Support FlexNet apps" installiert wurde, ob das Profil dazu passt, wie FluxNet läuft (Dienst: `nt`, Tray: `legacy`, siehe [Abschnitt 6.2](#62-windows-flexnet-programme-wie-paxon)), ob FluxNet wirklich läuft und ob der originale FlexNet-Kernel beendet ist.
 
 **macOS: "kann nicht geöffnet werden, da der Entwickler nicht verifiziert werden kann" oder das Programm wird beendet.** Der Gatekeeper blockiert den Download. Führe einmal `xattr -dr com.apple.quarantine <Paketordner>` auf dem entpackten Ordner aus.
 
@@ -721,7 +723,7 @@ Andere Buchstaben (`p`, `t`, `r`, `z`) werden gespeichert und angezeigt, bewirke
 - Mit `./start` oder `start.bat` gestartet: im Terminalfenster.
 - Linux-Dienst: `journalctl -u fluxnet` (das übliche systemd-Log).
 - macOS-launchd mit der Vorlage: `/opt/fluxnet/fluxnet.log` und `/opt/fluxnet/fluxnet.err`.
-- Windows-Dienst und Tray-Launcher: Ein laufendes Log gibt es nicht. Warum ein Start gescheitert ist, steht in `last-error.txt` (siehe "Die Station startet nicht" oben); die Meldung "distribution name conflict?" im System-Ereignisprotokoll sagt nur, dass der Dienst sofort wieder endete. Stürzt die Station als Dienst ab, wird eine Absturzdatei (`erl_crash.dump`) in den Ordner `data` geschrieben.
+- Windows-Dienst und Tray-Launcher: Ein laufendes Log gibt es nicht. Warum ein Start gescheitert ist oder worauf eine laufende Station verzichten muss, steht in `last-error.txt` (siehe "Die Station startet nicht" oben); die Meldung "distribution name conflict?" im System-Ereignisprotokoll sagt nur, dass der Dienst sofort wieder endete. Stürzt die Station als Dienst ab, wird eine Absturzdatei (`erl_crash.dump`) in den Ordner `data` geschrieben.
 - Die Web-Konsole zeigt den laufenden Verkehr auf den Seiten Monitor und `/trace`.
 
 ---

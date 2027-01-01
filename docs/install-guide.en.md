@@ -448,7 +448,7 @@ FluxNet does not ship any original FlexNet programs. Paxon and the others stay w
 
 The installer chooses for you: service ticked gives `nt`, otherwise `legacy`.
 
-> **Pitfall when you go back from the service to the tray launcher.** Unticking the service later does **not** switch the profile back. A tray station started without administrator rights cannot use `nt` (this comes from Windows' rules and is not tested live yet), and Paxon then says "Kernel nicht geladen". If you stop using the service, edit `station.toml` yourself:
+> **Pitfall when you go back from the service to the tray launcher.** Unticking the service later does **not** switch the profile back. Windows refuses `nt` to a tray station started without administrator rights ("access denied"). The station then starts and runs, ports and node included, but **without** support for FlexNet programs: Paxon says "Kernel nicht geladen", and the tray launcher shows a warning. Run the service, start FluxNet as administrator, or change the profile. If you stop using the service, edit `station.toml` yourself:
 >
 > ```toml
 > [flexapi]
@@ -687,6 +687,8 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 
 **The station does not start.** The reason is written to `last-error.txt` next to `station.toml`; if FluxNet may not write there (the tray launcher with FluxNet under `C:\Program Files`), to `%LOCALAPPDATA%\FluxNet\last-error.txt`. The Windows tray launcher shows the text in a message box, and the Windows service also puts it in the Application event log (source `FluxNet`). Most often `station.toml` has a mistake: check quotes around text (`"..."`), lists written as `["DB0REL-1"]`, section headers like `[transport]`, and your callsigns. The next successful start removes the file.
 
+**The station runs, with a warning.** Some parts of FluxNet are extras: support for FlexNet programs (`[flexapi]`), IP over AX.25 (`[ip]`), host mode (`[[hostmode]]`), the web console, and the helper program of an AS296 modem (that port is down meanwhile). If one of them fails, at start or later, the ports and the node keep running. FluxNet tries it again, after 5 seconds at first and at most every 5 minutes in the end, and says once what is missing, why, and what you can do: in the log and in `last-error.txt` (same places as above), headed "FluxNet is running, with a warning." The Windows tray launcher shows it in a warning box, and the service puts a warning in the Application event log.
+
 **A setting seems to be ignored.** Most misspelled keys are ignored without a message. Compare with the examples here. Also remember to restart FluxNet after editing.
 
 **A port is missing, or a second radio is not heard.** Read the log. A port that cannot be used is left out with a warning. `ignoring frames on channel 1, which no port uses` means that radio has no `[[port]]` of its own (see [section 4.3](#43-several-ports)).
@@ -701,7 +703,7 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 
 **Linux: AXIP does not come up.** The helper `flux_rawfd` needs its privilege (`sudo setcap cap_net_raw+ep flux_rawfd`). AXIP does not exist on Windows; use AXUDP there.
 
-**A port number is already in use.** Something else already uses the TCP port of the web console (8080), your AXUDP `port`, or the TCP port of a `[[hostmode]]` entry. Pick a free port. For the web console use `FLUX_WEB_PORT`. Also check that you do not have two FluxNet instances running (for example tray launcher and service together).
+**A port number is already in use.** Something else already uses the TCP port of the web console (8080), your AXUDP `port`, or the TCP port of a `[[hostmode]]` entry. Pick a free port. A busy AXUDP port stops the start; a busy port of the web console or of host mode only gives a warning (see "The station runs, with a warning" above). For the web console use `FLUX_WEB_PORT`. Also check that you do not have two FluxNet instances running (for example tray launcher and service together).
 
 **AXUDP: nothing arrives.** Check that the partner has your address and your port, that your firewall or router allows UDP to your `port`, and that the partner's address and port are in your `peers` list. Packets from addresses not listed in `peers` are dropped.
 
@@ -709,7 +711,7 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 
 **Windows: Firewall.** The web console and FluxNet's internal connections stay on this computer. An AXUDP port listens on the network, so at the first start of a tray station Windows asks whether to allow **Erlang** (the runtime FluxNet uses): allow it if partners must be able to reach you. The service gets no such question; for it, allow incoming UDP on your `port` yourself if Windows blocks it. The uninstaller removes the rules for FluxNet's programs.
 
-**Windows: Paxon says "Kernel nicht geladen".** Check that "Support FlexNet apps" was installed, that the profile matches how FluxNet runs (service: `nt`, tray: `legacy`, see [section 6.2](#62-windows-flexnet-programs-such-as-paxon)), that FluxNet is actually running, and that the original FlexNet kernel is stopped.
+**Windows: Paxon says "Kernel nicht geladen".** Look for a warning in `last-error.txt` (see "The station runs, with a warning" above). Check that "Support FlexNet apps" was installed, that the profile matches how FluxNet runs (service: `nt`, tray: `legacy`, see [section 6.2](#62-windows-flexnet-programs-such-as-paxon)), that FluxNet is actually running, and that the original FlexNet kernel is stopped.
 
 **macOS: "cannot be opened because it is from an unidentified developer" or the program is killed.** Gatekeeper blocks the download. Run `xattr -dr com.apple.quarantine <bundle folder>` once on the unpacked folder.
 
@@ -720,7 +722,7 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 - Started with `./start` or `start.bat`: in the terminal window.
 - Linux service: `journalctl -u fluxnet` (the standard systemd log).
 - macOS launchd with the template: `/opt/fluxnet/fluxnet.log` and `/opt/fluxnet/fluxnet.err`.
-- Windows service and tray launcher: no running log is kept. Why a start failed is in `last-error.txt` (see "The station does not start" above); the System event log's "distribution name conflict?" says only that the service stopped at once. If the station crashes as a service, a crash file (`erl_crash.dump`) is written into the `data` folder.
+- Windows service and tray launcher: no running log is kept. Why a start failed, or what a running station does without, is in `last-error.txt` (see "The station does not start" above); the System event log's "distribution name conflict?" says only that the service stopped at once. If the station crashes as a service, a crash file (`erl_crash.dump`) is written into the `data` folder.
 - The web console shows live traffic on its Monitor and `/trace` pages.
 
 ---

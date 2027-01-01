@@ -1163,6 +1163,12 @@ Then install it per platform (unit files and full steps are in **[`deploy/`](../
 `%LOCALAPPDATA%\FluxNet\` (Windows). The Windows tray launcher shows the text; the Windows
 service also writes it to the Application event log (source `FluxNet`).
 
+**A failing extra does not stop the station.** The FlexNet API (`[flexapi]`), IP over AX.25,
+host mode, the web console and an AS296 port's helper program are started again if they fail,
+after 5 seconds at first and at most every 5 minutes, while the ports and the node keep running.
+The first failure is logged and written to `last-error.txt` under the heading "FluxNet is
+running, with a warning.", with the cause and what to do; the tray launcher shows it.
+
 ### 6.3 Running a digipeater
 
 To have your always-on station repeat other stations' frames, set one key:

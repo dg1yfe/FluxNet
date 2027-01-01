@@ -22,6 +22,10 @@ Does not start?
     The reason is in last-error.txt next to station.toml (or, if FluxNet may
     not write there, in %LOCALAPPDATA%\FluxNet); the tray launcher shows it.
 
+Runs with a warning?
+    An extra (FlexNet API, IP, host mode, web console, AS296 helper) failed.
+    The ports and the node run on; the same file says what is missing and why.
+
 Always-on?
     Install as a Windows service (erlsrv) - see service\README.md.
 
