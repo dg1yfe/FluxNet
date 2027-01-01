@@ -1,67 +1,96 @@
-# FluxNet 26-12-01-rc.4 (release candidate)
+# FluxNet 26-12-01-rc.5 (release candidate)
 
-**Install guides:** [English](https://github.com/dg1yfe/FluxNet/blob/v26-12-01-rc.4/docs/install-guide.en.md)
-· [Deutsch](https://github.com/dg1yfe/FluxNet/blob/v26-12-01-rc.4/docs/install-guide.de.md):
+**Install guides:** [English](https://github.com/dg1yfe/FluxNet/blob/v26-12-01-rc.5/docs/install-guide.en.md)
+· [Deutsch](https://github.com/dg1yfe/FluxNet/blob/v26-12-01-rc.5/docs/install-guide.de.md):
 download, install, configure and run FluxNet, step by step.
 
-## Please update
+## First success on real TNC hardware
 
-rc.4 fixes serious problems of rc.2 and rc.3. This is what you may have seen.
+A tester ran rc.4 with **6PACK on a TNC2C** (9600 bit/s, Linux) and confirmed:
 
-**rc.2 and rc.3:**
+- receiving, transmitting and digipeating (with `txd = 25`, see "New"),
+- recovery after the TNC was switched off and on again,
+- recovery after the USB cable was pulled and plugged in again.
 
-- A TNC or soundmodem with two radios: a station heard on one radio is answered on the other.
-- A link over the internet is dropped after a short silence, about 1.5 seconds.
-- A lost frame is not sent again while data flows the other way. The transfer stalls.
-- AXIP on macOS: now and then a port hears nothing and keeps the computer busy. IP over AX.25
-  on macOS had the same weakness.
+**Not confirmed yet:** a connect over radio, other TNCs and firmware, and any KISS TNC. Thank you,
+and please keep the reports coming.
 
-**rc.3, nodes:**
+## Windows: please use the new installer
 
-- After a restart, the link between two nodes with `node_ssid` does not come back.
-- A node with `node_ssid` next to one without: both repeat their link setup without end.
-- On connections through the node, the end of a transfer is lost.
-- Static routes that point at each other send one beacon round and round and flood the channel.
+The installer of rc.4 and earlier started Windows tools (`cmd`, PowerShell, `sc`, `taskkill`) by
+name only, **with administrator rights**. Windows then looks for them first in the folder the setup
+program is in, often Downloads. **A program of that name put there by someone else would have run as
+administrator.** In our test the rc.4 installer ran such planted programs and the new one did not.
+We know of no case in real use.
 
-**rc.2 only (fixed since rc.3):**
+Delete old installer files. Update by running the new installer over your installation; that also
+replaces the uninstaller.
 
-- Two neighbouring FluxNet nodes send each other greetings and error texts without end.
-- A mistyped callsign in `FIND` can bring down the node.
+## Fixed
 
-**Also fixed:** a TNC over TCP that stops reading no longer hangs the port. A port that had to
-be restarted is heard by the node again. DAMA links no longer hang for good.
+**Nodes**
+
+- **(X)Net neighbours: no routes were exchanged.** The link came up, but FluxNet did not understand
+  (X)Net's greeting and dropped it. It understands it now, and no longer drops a neighbour link on
+  messages out of turn. **Whether routes then arrive from a real (X)Net is not confirmed:** in one
+  report the neighbour still sent none once its greeting was accepted, and we don't know why.
+- On a connection through your node, data could be acknowledged and then thrown away when the other
+  side had gone. The sender is now asked to wait instead.
+- One unreadable entry from a neighbour cost its whole route list.
+
+**Windows**
+
+- The service did not start after a reboot.
+- A station that did not start said nothing. The tray launcher now shows why, and the reason is in
+  `last-error.txt`.
+- "Edit station.toml" could not save the file.
+- With the node enabled, FlexNet programs such as Paxon could not connect to a neighbour node, or to
+  anything behind it. (Checked with a test program, not yet with Paxon itself.)
+- A tray station installed under `C:\Program Files` kept no data (heard list, IP routes changed in
+  the console).
+- Installer: component names were cut off. Uninstalling now also removes FluxNet's firewall rules.
+
+**All systems**
+
+- The web console showed no links, no transport or peer for most ports, every port as "up" and an
+  empty node line.
+- A failing add-on (FlexNet programs, IP over AX.25, host mode, AS296 helper) or a web console port
+  already in use stopped the whole station. Now the ports and the node keep running, FluxNet warns
+  once and tries the add-on again.
+- Linux service: an error in the log at every `systemctl stop` or `restart`.
+- A busy computer could take in more frames than the receive limit.
 
 ## New
 
-- **Several radios on one TNC** (KISS and 6PACK): one `[[port]]` per radio, each with its own
-  `channel`. Not tried on a real TNC with several radios.
-- **6PACK TX delay:** a port without `txd` now gets one that fits its `baud` (250 ms at 1200,
-  160 ms at 4800, 120 ms at 9600 bit/s).
-- **"Please wait" (RNR):** when a FlexNet program or a host-mode terminal stops reading, or the
-  next link of a connection through your node is slow, FluxNet asks the sending station to wait.
+- **6PACK TX delay:** without `txd` it is now **250 ms at every bit rate** (before: 160 ms at 4800
+  and 120 ms at 9600 bit/s). 100 ms was too short for one receiver at 9600 bit/s.
+- **Tray menu:** "Edit station.toml".
+- **Compared with a FlexNet node again** (over AXUDP on a test bench): after restarts and cut
+  connections, and when both nodes call at once, the link and the routes come back (one rare
+  exception over the internet, see the known issues).
 
 ## What to check when updating
 
-- **`channel` on a KISS port now counts.** Before, it was ignored. A port with `channel = 1` now
-  hears radio 1 only. Without `channel` it hears radio 0 only.
-- **Two `[[port]]`s on one device or one TCP connection need different channels.** Otherwise the
-  second one is left out.
-- **`baud` under `[transport]` now counts** (6PACK).
-- **6PACK without `txd`:** the TX delay and the waits before sending are longer. A `txd` you set
-  is used as before. If you copied `txd = 0` from an old example, remove the line.
-- **An unknown `type` or `crc` skips the port** with a warning in the log. So does a serial port
-  without `serial`. If it was your only port, the station runs without one: read the log.
-  `crc = "SMACK"` or `"RMNC"` in capitals now takes effect; before, it was ignored.
-- **Callsigns are now checked.** A mistyped `mycall`, `[node] call` or `[ip] call` stops the start;
-  the message names the key. A bad callsign in a list (routes, neighbours, `path`, host mode)
-  skips that entry with a warning in the log.
-  This includes a callsign with more than 6 characters before the SSID: rc.3 accepted such a
-  `mycall` silently. Check yours before updating.
-- **macOS and Linux: replace the helper programs** (`flux_rawfd`, `flux_tun_helper`) with the new
-  ones and repeat their root setup. This includes copies you keep in another place.
-- **FlexNet programs:** the station and `flux_flexapi` must come from the same release. The
-  Windows installer takes care of this. With the ZIP, check that `executable` under `[flexapi]`
-  and the registry value `Home` point to the new folder.
+- **TX delay (6PACK):** a `txd` you set yourself is still used. If it is below 25 and others don't
+  decode you, set 25 or remove the line. This also applies to a `txd` that the import of your old
+  FlexNet settings wrote.
+- **Windows service:** it now starts some minutes after boot (4 to 11 in our test machines). Update
+  with "Run as a Windows service" ticked. If you registered the service by hand (ZIP), see step 4 in
+  `service\README.md`.
+- **Windows tray station under Program Files:** its data is now in `%LOCALAPPDATA%\FluxNet\data`
+  (type that into the Explorer's address bar).
+- **Windows, service and tray launcher:** while the service runs, the launcher starts no second
+  station. In the minutes before it, the launcher asks first.
+- **`last-error.txt`** next to `station.toml` (or in `%LOCALAPPDATA%\FluxNet`) says why a start
+  failed, or what a running station is missing. Look there after updating.
+- **Linux service:** copy the new `service/fluxnet.service` to `/etc/systemd/system/` again, then
+  `sudo systemctl daemon-reload`.
+- **FlexNet programs:** the station and `flux_flexapi` must come from the same release. The Windows
+  installer takes care of this. With the ZIP, check that `executable` under `[flexapi]` and the
+  registry value `Home` point to the new folder.
+- **Coming from rc.2 or rc.3?** Some settings changed their meaning in rc.4. Read
+  [updating](https://github.com/dg1yfe/FluxNet/blob/v26-12-01-rc.5/docs/install-guide.en.md#8-updating-and-uninstalling)
+  first.
 
 ## What is in it
 
@@ -75,17 +104,17 @@ FluxNet is a 64-bit AX.25 packet-radio station, router and node for Linux, macOS
 - **IP over AX.25**, with routes you can edit while the station runs.
 - **FlexNet programs on Windows** such as Paxon, through an optional add-on.
 - **Host mode** for terminal programs such as TNT, over TCP or a pseudo-terminal.
-- **Web console:** ports, links, monitor, IP routes and trace.
+- **Web console:** ports, links, node, monitor, IP routes and trace.
 
 ## Downloads and getting started
 
 | File | For |
 |---|---|
 | `FluxNet-Setup-x64.exe` | Windows 10/11 x64 installer (service and/or tray launcher) |
-| `fluxnet-26-12-01-rc.4-windows-x64.zip` | Windows x64 portable folder |
-| `fluxnet-26-12-01-rc.4-linux-x86_64.tar.gz` | Linux on 64-bit PCs |
-| `fluxnet-26-12-01-rc.4-linux-arm64.tar.gz` | Linux on 64-bit ARM (e.g. Raspberry Pi 4/5, 64-bit OS) |
-| `fluxnet-26-12-01-rc.4-macos-arm64.tar.gz` | macOS on Apple silicon |
+| `fluxnet-26-12-01-rc.5-windows-x64.zip` | Windows x64 portable folder |
+| `fluxnet-26-12-01-rc.5-linux-x86_64.tar.gz` | Linux on 64-bit PCs |
+| `fluxnet-26-12-01-rc.5-linux-arm64.tar.gz` | Linux on 64-bit ARM (e.g. Raspberry Pi 4/5, 64-bit OS) |
+| `fluxnet-26-12-01-rc.5-macos-arm64.tar.gz` | macOS on Apple silicon |
 | `SHA256SUMS` | SHA-256 checksums of the five packages |
 
 - **Windows:** run the installer, or unpack the zip and start `flux_launcher.exe`. Put your own
@@ -95,18 +124,18 @@ FluxNet is a 64-bit AX.25 packet-radio station, router and node for Linux, macOS
 
 ## Known limitations
 
-- **No KISS or 6PACK TNC has been confirmed on real hardware.** The one report from radio is for
-  the AS296 modem (receive, transmit, digipeating at 9600 bit/s). Nothing new in this release has
-  been tried on radio.
-- 6PACK, KISS and host mode were tested with TNC3 firmware in an emulator, before the last link
-  fixes.
-- Links between nodes were compared with an original FlexNet node over AXUDP before the last
-  fixes. They have not been compared again.
-- DAMA has been checked over the internet (AXUDP) and in simulation, not on radio.
+- **(X)Net** neighbours are not confirmed with a real (X)Net.
+- **Path queries** between nodes are not answered, so users of a neighbouring node see no path to or
+  through yours.
+- **Radio:** little has been tried. No KISS TNC, no connect over radio, no node and no DAMA on
+  radio. Apart from 6PACK, the field reports from radio are for the AS296 modem (receive,
+  transmit, digipeating).
+- The Windows fixes were tried in Windows 11 virtual machines with test builds, not yet with the
+  released installer and not on a real PC.
 - The programs are not signed: Windows and macOS warn you. The Linux packages are built on
   Ubuntu 24.04. No Intel Mac package. No raw AXIP on Windows.
 
-The full list: [known issues](https://github.com/dg1yfe/FluxNet/blob/v26-12-01-rc.4/docs/known-issues.md).
+The full list: [known issues](https://github.com/dg1yfe/FluxNet/blob/v26-12-01-rc.5/docs/known-issues.md).
 
 ## License
 

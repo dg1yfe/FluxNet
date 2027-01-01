@@ -1,21 +1,22 @@
 # Known issues and limitations
 
 What a station operator should know before relying on FluxNet. The list is for
-release 26-12-01-rc.4. The levels of compatibility with FlexNet are in
+release 26-12-01-rc.5. The levels of compatibility with FlexNet are in
 [compatibility.md](compatibility.md).
 
 ## TNCs and radio hardware
 
-### No KISS or 6PACK TNC has been confirmed on real hardware
+### Little confirmed on real TNC hardware
 
-- **What happens:** unknown. KISS over TCP has been checked with Direwolf, and one field report
-  covers an AATiS AS296 modem (receive, transmit, digipeating at 9600 bit/s). 6PACK, KISS
-  and host mode were tested with TNC3 firmware in an emulator, before the last link fixes.
-- **Affected:** everyone with a hardware TNC. An AS607 modem is untested too.
+- **Confirmed:** 6PACK with one TNC2C at 9600 bit/s on Linux (receive, transmit, digipeating,
+  recovery after switching the TNC off and on and after pulling the USB cable), and the AATiS
+  AS296 modem (receive, transmit, digipeating). Both rest on field reports. KISS over TCP has
+  been checked with Direwolf, without a radio.
+- **Not confirmed:** any KISS TNC, an AS607 modem, other 6PACK TNCs and firmware versions, and
+  with 6PACK a connect over radio, long frames, a busy channel and long runs.
 - **Workaround:** test on a quiet channel first, watch the log, and report what you see.
-- A first 6PACK test on a real TNC failed because the TNC had no address. FluxNet now
-  assigns one; this has not been confirmed on a TNC. A warning that the TNC has not
-  answered, or a count of bad checksums, points to this.
+- With 6PACK, a warning that the TNC has not answered the address assignment, or a count of bad
+  checksums, means it has no address.
 
 ### Several radios on one TNC
 
@@ -47,16 +48,19 @@ release 26-12-01-rc.4. The levels of compatibility with FlexNet are in
 
 ## Node, digipeater and routing
 
-- **Not tried on radio.** The node's routing was compared with a FlexNet node over AXUDP
-  only, and not again after the last fixes. Choosing a port when digipeating without node
+- **Not tried on radio.** The node was compared with a FlexNet node over AXUDP only. The
+  neighbour links (restarts, cuts, calls that cross, routes) were compared again for this
+  release; forwarding, `FIND` and conversation channels were not. Choosing a port when digipeating without node
   port SSIDs is provisional: FlexNet's rule is not confirmed. _Workaround:_ watch what goes
   on air when you enable repeating.
 - **Internet frames can go on air.** With `digipeat = true` on an AXUDP port and on a
   radio port, AXUDP peers can make your radio transmit. A logged-in node user's
   `CONNECT` can use the radio even without digipeating. _Workaround:_ enable repeating
   and peers only where you want this.
-- **(X)Net neighbours: not yet confirmed.** Built from a description of how (X)Net behaves and
-  tested against a scripted stand-in only, never against a real (X)Net. _Affected:_ links to
+- **(X)Net neighbours: not yet confirmed.** One report with rc.4 showed no route exchange,
+  because FluxNet did not understand (X)Net's greeting. That is changed, from a description of
+  how (X)Net behaves and tested against a scripted stand-in only. The same report saw no routes
+  from its neighbour even once the greeting was accepted; why is not known. _Affected:_ links to
   (X)Net nodes. _Workaround:_ none; watch the log and `NODES`, and report what you see.
 - **No path queries.** FluxNet ignores the path query and its answer on routing links, and says so
   once in the log. _Affected:_ users of a neighbouring node, for example (X)Net, who see no path
@@ -77,8 +81,10 @@ release 26-12-01-rc.4. The levels of compatibility with FlexNet are in
 - **Typed for a station that has just left:** when the station a node user is connected to
   disconnects, lines the user typed for it that had not reached your node yet (the node had
   asked him to wait, or they were still on the way) arrive after the return to the node and
-  are read as node commands. AX.25 does not say when a line was typed. _Workaround:_ none;
-  the node answers what is no command with an error.
+  are read as node commands. The same can happen when a `CONNECT` is refused or fails: lines
+  typed during the attempt that were still in the user's TNC then arrive at the node prompt.
+  AX.25 does not say when a line was typed. _Workaround:_ none; the node answers what is no
+  command with an error.
 - **Missing commands:** administrative commands and parts of the FlexNet command shell,
   a separate TALK function, sysop privileges. _Affected:_ node users and sysops.
   _Workaround:_ use the configuration file for administration.
@@ -119,6 +125,10 @@ release 26-12-01-rc.4. The levels of compatibility with FlexNet are in
   seen on radio.
 - **Datagrams out of order** (AXUDP, AXIP): when one overtakes another, a late old
   acknowledgement looks like an error and the link is dropped. _Workaround:_ connect again.
+- **Both nodes call at once and a packet is overtaken** (AXUDP, AXIP): if the first, old call
+  request arrives after its repeat has already set the link up, FluxNet disconnects and the link
+  stays down for about 3 minutes. Seen only in a test that held a packet back on purpose.
+  _Workaround:_ wait; FluxNet calls again.
 - **"Please wait" (RNR)** has not been checked on radio or against FlexNet.
 - AX.25 links use modulo 8 only.
 - Raw AXIP does not work on Windows. _Workaround:_ use AXUDP, which is what FlexNet/32
@@ -133,7 +143,17 @@ release 26-12-01-rc.4. The levels of compatibility with FlexNet are in
 - **FlexNet applications (Windows):** not every API call behaves like the original
   ([compatibility.md](compatibility.md)). Some programs keep loading their own old
   `flxapi32.dll` ([install guide](install-guide.en.md)). After leaving service mode, set
-  the profile to `legacy` yourself (manual §6.4).
+  the profile to `legacy` yourself (manual §6.4); a tray station otherwise runs without
+  support for FlexNet programs and warns.
+- **Two connections joined by a FlexNet program** (cross-connect): FluxNet passes data from
+  one to the other without asking the sender to wait, so it can pile up when the other side
+  is slow.
+- **Windows fixes of this release** were tried in Windows 11 virtual machines with test builds,
+  not yet with the released installer and not on a real PC. FlexNet programs connecting to a
+  neighbour node were checked with a test program, not with Paxon.
+- **Windows service:** it starts some minutes after boot (4 to 11 in the test machines).
+- **Linux service:** the fix for the error at `systemctl stop` was tried in a container, not
+  yet under systemd on a real machine.
 - **Old `flux_flexapi` with a new station:** after 200 received frames on a connection the
   other station is told to wait, and stays waiting. _Workaround:_ use both from the same
   release.

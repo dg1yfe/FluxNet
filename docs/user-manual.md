@@ -153,8 +153,8 @@ installing. The Linux bundles are built on Ubuntu 24.04 and use the system's C l
 so an older distribution may not run them; build your own with `dist/build.sh` there (§2.3).
 
 ```console
-$ tar xzf fluxnet-26-12-01-rc.4-linux-x86_64.tar.gz
-$ cd fluxnet-26-12-01-rc.4-linux-x86_64
+$ tar xzf fluxnet-26-12-01-rc.5-linux-x86_64.tar.gz
+$ cd fluxnet-26-12-01-rc.5-linux-x86_64
 $ $EDITOR station.toml            # your call, your TNC or soundmodem (§3)
 $ ./start                         # foreground; ./stop, ./console; web console on :8080
 ```
@@ -1544,7 +1544,8 @@ shorter greeting, learns routes it sends without being asked, keeps the link whe
 requests for the turn cross, and measures again after 30 seconds when (X)Net has
 not measured the link yet. **This was built from a description of how (X)Net
 behaves and tested against a scripted stand-in. It has not yet been confirmed
-with a real (X)Net.** FluxNet does not answer path queries, so (X)Net users see no
+with a real (X)Net** (a report with rc.4 saw no routes from one even with the
+greeting accepted, cause unknown). FluxNet does not answer path queries, so (X)Net users see no
 path through your node. If you try it, check that `NODES` shows destinations
 learned from (X)Net and that (X)Net lists your node, and report what you see.
 

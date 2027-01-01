@@ -1,6 +1,6 @@
 # FluxNet: Installation and Setup Guide
 
-*For radio amateurs who want to get a packet-radio station running. Release candidate 26-12-01-rc.4.*
+*For radio amateurs who want to get a packet-radio station running. Release candidate 26-12-01-rc.5.*
 
 [Deutsche Version](install-guide.de.md)
 
@@ -53,15 +53,15 @@ FluxNet needs no other software: the runtime is inside the download.
 ## 2. Download and check
 
 1. Open the releases page of the project: <https://github.com/dg1yfe/FluxNet/releases>
-2. Open release **26-12-01-rc.4** (it is marked as a pre-release) and download **one** file:
+2. Open release **26-12-01-rc.5** (it is marked as a pre-release) and download **one** file:
 
 | Your system | File |
 |---|---|
 | Windows, with installer (recommended) | `FluxNet-Setup-x64.exe` |
-| Windows, portable (copy and run) | `fluxnet-26-12-01-rc.4-windows-x64.zip` |
-| Linux, 64-bit PC | `fluxnet-26-12-01-rc.4-linux-x86_64.tar.gz` |
-| Linux, 64-bit ARM (Raspberry Pi 4/5) | `fluxnet-26-12-01-rc.4-linux-arm64.tar.gz` |
-| macOS, Apple Silicon | `fluxnet-26-12-01-rc.4-macos-arm64.tar.gz` |
+| Windows, portable (copy and run) | `fluxnet-26-12-01-rc.5-windows-x64.zip` |
+| Linux, 64-bit PC | `fluxnet-26-12-01-rc.5-linux-x86_64.tar.gz` |
+| Linux, 64-bit ARM (Raspberry Pi 4/5) | `fluxnet-26-12-01-rc.5-linux-arm64.tar.gz` |
+| macOS, Apple Silicon | `fluxnet-26-12-01-rc.5-macos-arm64.tar.gz` |
 
 **Optional: check the SHA-256 checksum.** A checksum is a fingerprint of a file; if it matches the published one, the download is complete and unchanged. Each release lists the checksums of all its files in `SHA256SUMS` (from 26-12-01-rc.2 on; rc.1 has none). Download it next to your file, then:
 
@@ -93,6 +93,8 @@ Select-String Setup SHA256SUMS
 2. **SmartScreen warning ("unknown publisher")?** Click **More info**, then **Run anyway**. This is expected: the installer is not signed yet.
 3. Go through the installer pages. The installer is in English.
 
+> **Do not run an installer of 26-12-01-rc.4 or earlier again; delete old copies.** They start Windows tools by name with administrator rights, so a program of that name lying next to the setup file (for example in Downloads) would run as administrator. Update by running the new installer over your installation, which also replaces the uninstaller.
+
 | Page | What to do |
 |---|---|
 | **Welcome** | Click Next. |
@@ -109,7 +111,7 @@ The **Components** page (hover over a line to see its description):
 | **FluxNet (required)** | always | The station itself, the tray launcher and the files for FlexNet programs. |
 | **Import my existing FlexNet config** | only if the installer finds an old FlexNet on this PC | Reads the channels of your old FlexNet installation from the Windows registry and writes a starting `station.toml` from them. It never overwrites an existing `station.toml`. If the import fails, you get the normal starter file instead and a message. See the note below. |
 | **Start Menu & Desktop shortcuts** | yes | Shortcuts for the launcher, the web console, "Edit station.toml" and the uninstaller. |
-| **Run as a Windows service (start at boot)** | no (yes if FluxNet is already installed as a service) | FluxNet then runs in the background without a window and starts a few minutes after Windows. Choose this for a permanent node or digipeater. |
+| **Run as a Windows service (start at boot)** | no (yes if FluxNet is already installed as a service) | FluxNet then runs in the background without a window and starts some minutes after Windows. Choose this for a permanent node or digipeater. |
 | **Start the tray launcher at login** | no | Starts the tray icon when you log in. For desktop use. |
 | **Support FlexNet apps (Paxon, flextalk, ...)** | no (yes if the installer detects FlexNet) | Lets unmodified FlexNet programs use FluxNet. See [section 6.2](#62-windows-flexnet-programs-such-as-paxon). |
 
@@ -121,7 +123,7 @@ The **Components** page (hover over a line to see its description):
 
 4. **After the installation**, edit `station.toml` (see [section 4](#4-first-configuration-stationtoml)). The Start Menu entry **Edit station.toml**, and the same entry in the tray icon's menu, open it in Notepad; Windows asks for permission first, because the file is in the install folder, `C:\Program Files\FluxNet\station.toml`, where only an administrator can save. With another editor, start it as administrator.
 5. **Start FluxNet:**
-   - With the service: it is started by the installer and after every boot. After a boot it takes a few minutes: the service uses Windows' *delayed* automatic start, because an ordinary automatic start fails on Windows 11. If it does fail or stop at once, Windows tries three more times.
+   - With the service: it is started by the installer and after every boot. After a boot it takes some minutes (4 to 11 in our test machines): the service uses Windows' *delayed* automatic start, because an ordinary automatic start fails on Windows 11. If it does fail or stop at once, Windows tries three more times.
    - Without the service: use the **FluxNet** shortcut (the tray launcher). A flux-capacitor icon appears in the tray; double-click it to open the web console. Right-click offers *Open Console*, *Start Station*, *Stop Station*, *Edit station.toml* and *Quit Launcher*. Note: *Quit Launcher* only removes the icon, the station keeps running. Use *Stop Station* to stop it.
 
 If you change `station.toml` while FluxNet runs, restart FluxNet so that it reads the file again.
@@ -130,7 +132,7 @@ If you change `station.toml` while FluxNet runs, restart FluxNet so that it read
 
 For people who do not want an installer.
 
-1. Unpack `fluxnet-26-12-01-rc.4-windows-x64.zip` into a folder of your choice, for example `C:\fluxnet`.
+1. Unpack `fluxnet-26-12-01-rc.5-windows-x64.zip` into a folder of your choice, for example `C:\fluxnet`.
 2. Edit `station.toml` in that folder.
 3. Double-click `flux_launcher.exe` (tray launcher), or run `start.bat` from a command prompt (`stop.bat` stops it). State is kept in the `data` folder next to it (if that folder cannot be written, for example under `C:\Program Files`, in `%LOCALAPPDATA%\FluxNet\data`). A service keeps its own `data` folder, separate from what the tray launcher uses.
 4. For an always-on service without the installer, follow `service\README.md` in the folder (including its start settings). It uses the Windows tool `erlsrv` and needs an administrator command prompt.
@@ -141,8 +143,8 @@ For people who do not want an installer.
 1. Unpack the file and go into the folder:
 
 ```sh
-tar xzf fluxnet-26-12-01-rc.4-linux-x86_64.tar.gz
-cd fluxnet-26-12-01-rc.4-linux-x86_64
+tar xzf fluxnet-26-12-01-rc.5-linux-x86_64.tar.gz
+cd fluxnet-26-12-01-rc.5-linux-x86_64
 ```
 
 2. Edit `station.toml` in that folder (your callsign and your TNC; see [section 4](#4-first-configuration-stationtoml)).
@@ -183,9 +185,9 @@ The unit restarts FluxNet if it fails and stops it cleanly on shutdown. If your 
 1. Unpack the file. **Before the first start, clear the quarantine flag** that macOS puts on downloaded files. Gatekeeper blocks downloaded programs that are not notarised, and FluxNet is not:
 
 ```sh
-tar xzf fluxnet-26-12-01-rc.4-macos-arm64.tar.gz
-xattr -dr com.apple.quarantine fluxnet-26-12-01-rc.4-macos-arm64
-cd fluxnet-26-12-01-rc.4-macos-arm64
+tar xzf fluxnet-26-12-01-rc.5-macos-arm64.tar.gz
+xattr -dr com.apple.quarantine fluxnet-26-12-01-rc.5-macos-arm64
+cd fluxnet-26-12-01-rc.5-macos-arm64
 ```
 
 2. Edit `station.toml` in that folder.
@@ -262,7 +264,7 @@ speed  = 9600                # baud rate of the serial line (default 9600)
 
 Typical device names: `/dev/ttyUSB0` or `/dev/ttyACM0` (Linux), `/dev/tty.usbserial-XXXX` (macOS), `COM3` (Windows). If your TNC uses a link checksum, add `crc = "rmnc"` or `crc = "smack"`; leave it out (`"none"`) for a plain KISS TNC.
 
-> Not yet tried with real TNC hardware (see [section 10](#10-known-limitations-of-this-release-candidate)).
+> KISS is not yet confirmed with real TNC hardware (see [section 10](#10-known-limitations-of-this-release-candidate)).
 
 **b) KISS over TCP, for example Direwolf**
 
@@ -332,6 +334,8 @@ speed  = 9600                # baud rate of the serial line
 baud   = 1200                # bit rate on the radio
 # txd  = 25                  # TX delay, units of 10 ms; leave out for 25
 ```
+
+A tester has confirmed 6PACK with a TNC2C at 9600 bit/s on Linux: receive, transmit, digipeating, and recovery after switching the TNC off and on or pulling the USB cable. A connect over radio is not confirmed yet.
 
 **TX delay.** This is the pause between keying the transmitter and the data. Without `txd`, a 6PACK port uses 250 ms (`txd = 25`) at every bit rate. This rests on one report from a radio at 9600 bit/s, where 100 ms was too short and 250 ms worked; where the limit lies is not known. Set `txd` if your radio needs more or less. With KISS, set the TX delay in the TNC or soundmodem itself.
 
@@ -415,9 +419,9 @@ By default the console is reachable from this computer only. To use another port
 What you see:
 
 - **Channels**: a table of your ports with name, transport, mode, status and peer (status "down" means the connection or serial line to the TNC is not open). For an AS296 modem it also shows the modem state.
-- **Links / QSOs**: the AX.25 links that are up, being set up or being closed, including those to neighbour nodes.
+- **Links / QSOs**: the AX.25 links that are up, being set up or being closed, including those to neighbour nodes, with the time since when (UTC).
 - **Monitor**: the frames FluxNet hears and sends, with a link **full trace** to a page (`/trace`) with all of them. Times are UTC.
-- **Node**: the state of the node, if you run one.
+- **Node**: your node's callsign and the number of neighbours and routes, if you run one.
 - **IP page** (`/ip`): the IP gateway, its routes and counters, if you use IP over AX.25. You can add, change and delete routes there while the station runs.
 
 ---
@@ -553,6 +557,8 @@ Users get `CONNECT`, `FIND`, `NODES`, `USERS`, `MHEARD`, `INFO`, `HELP` and `BYE
 
 Leave out `[node]` for a plain station.
 
+**(X)Net neighbours** are entered in `neighbors` like any other and need `node_ssid`. This is **not confirmed with a real (X)Net**, and FluxNet does not answer path queries, so (X)Net users see no path to or through your node.
+
 **Mixed neighbours.** If one of two neighbouring FluxNet nodes has `node_ssid` and the other has none, their link stays up but no routes are exchanged. Use it on both or on neither.
 
 **Fixed routes.** If FluxNet has not heard a station, or you want it reached in a certain way, add a route. `port` is the number of the `[[port]]` block (the first is 0). Without an SSID, `dest` covers all SSIDs.
@@ -659,7 +665,16 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 
 ## 8. Updating and uninstalling
 
-### Coming from rc.2 or rc.3: check these
+### Coming from rc.4: check these
+
+- **6PACK TX delay:** without `txd` it is now 250 ms at every bit rate. A `txd` you set (or that the FlexNet import wrote) is still used; below 25, others may not decode you.
+- **Windows service:** update with "Run as a Windows service" ticked. It then starts some minutes after boot. A service you registered by hand (ZIP) needs step 4 of `service\README.md`.
+- **Windows tray station under `C:\Program Files`:** its data is now in `%LOCALAPPDATA%\FluxNet\data`.
+- **`last-error.txt`:** look whether the station has written a warning (see [section 9](#9-troubleshooting)).
+- **Linux service:** copy the new `service/fluxnet.service` again (see below).
+- **FlexNet programs:** station and `flux_flexapi` from the same release, as below.
+
+### Coming from rc.2 or rc.3: check these too
 
 - `channel` on a KISS port now counts. A port without it hears the first radio (0) only.
 - Two `[[port]]`s on one device or one TCP connection need different channels, else the second is left out.
@@ -697,7 +712,7 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 
 **No TNC found / the serial port will not open.** Check the exact device name (`/dev/ttyUSB0`, `/dev/ttyACM0`, `/dev/tty.usbserial-XXXX`, `COM3`), that the cable is plugged in, that no other program uses the port, and that `speed` matches your TNC. A missing or unplugged port does not stop the station: the port stays "down", FluxNet retries every 5 seconds and logs only when the state changes. A long name such as `/dev/serial/by-id/usb-...` is followed to the real device on every attempt (the serial driver cannot open names longer than 63 characters); if the name is still too long, use a shorter symlink.
 
-**6PACK: the TNC receives but nothing is sent, or the log says "dropped undecodable frame(s)" with a checksum that is off by exactly 8 (0xF7).** The TNC has probably not been assigned an address. FluxNet sends the auto-config byte `0xE8` once a second and expects `0xE9` (one TNC) back. If the log warns about "no answer to the address assignment", check the cable, the TNC's power and that it runs 6PACK firmware. This was added after a first test on a real TNC and has not yet been confirmed on one.
+**6PACK: the TNC receives but nothing is sent, or the log says "dropped undecodable frame(s)" with a checksum that is off by exactly 8 (0xF7).** The TNC has probably not been assigned an address. FluxNet sends the auto-config byte `0xE8` once a second and expects `0xE9` (one TNC) back. If the log warns about "no answer to the address assignment", check the cable, the TNC's power and that it runs 6PACK firmware. One tester has confirmed on a TNC2C that the assignment works.
 
 **Linux: permission denied on the serial port.** Normal users usually may not open serial ports. On many distributions you must be in the `dialout` group: `sudo usermod -aG dialout <your user>`, then log out and in again (for a service, add the service account to the group). The group name can differ between distributions.
 
@@ -731,9 +746,13 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 
 This is a release candidate. Please tell us what works and what does not.
 
-- **Little testing on radio hardware.** No KISS or 6PACK TNC has been confirmed on real hardware. The one report from radio is for the AS296 (receive, transmit, digipeating at 9600 bit/s). 6PACK, KISS and host mode were tested with TNC3 firmware in an emulator, before the last link fixes.
+- **Little testing on radio hardware.** 6PACK is confirmed on one TNC2C (receive, transmit, digipeating), the AS296 modem by one report (receive, transmit, digipeating at 9600 bit/s). No KISS TNC is confirmed, and no connect over radio.
+- **(X)Net neighbours** are not confirmed with a real (X)Net; path queries between nodes are not answered.
+- **The Windows fixes of this release** were tried in virtual machines with test builds, not yet with the released installer or on a real PC.
 - **Several radios on one TNC** have not been tried on a real TNC.
-- **Links between nodes** were compared with FlexNet over local AXUDP, not again after the last fixes, and not on radio.
+- **Two nodes calling each other over the internet:** if a packet overtakes its own repeat just then, the link can stay down for about 3 minutes.
+- **Node users:** when an onward `CONNECT` fails or the other station disconnects, lines still waiting in the user's TNC can arrive afterwards and are read as node commands.
+- **Links between nodes** were compared with FlexNet over local AXUDP, not on radio.
 - **DAMA** has been checked over the internet (AXUDP) and in simulation, not on a radio channel.
 - **The binaries are not signed.** Windows SmartScreen shows "unknown publisher" and macOS Gatekeeper blocks the download until you clear the quarantine flag (see sections 3.1 and 3.4).
 - **Older Linux distributions** may not run the bundles (built on Ubuntu 24.04).
