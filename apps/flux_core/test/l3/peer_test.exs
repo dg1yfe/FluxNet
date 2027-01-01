@@ -483,6 +483,86 @@ defmodule FluxCore.L3.PeerTest do
     end
   end
 
+  describe "a route list without CR before the greeting" do
+    @cr_less "3N0DST 0?5 "
+
+    defp called do
+      s = station(passive: true, tick_ms: 1)
+      rx(s, Frame.sabm(true))
+      wire(:ua)
+      message("02   \r")
+      info(s, 0, 1, @cr_less)
+      s
+    end
+
+    test "a greeting that follows is taken" do
+      s = called()
+      info(s, 1, 1, "03   \r")
+      message(@ping)
+      info(s, 2, 2, "13\r")
+      assert {:ok, _} = route(s, "N0BBB")
+    end
+
+    test "none follows: the link is given up, and the next call is taken as usual" do
+      s = called()
+      refute_receive {:wire, {:ok, %Frame{type: :disc}}}, 300
+      wire(:disc, 2_000)
+      rx(s, Frame.ua(true))
+      rx(s, Frame.sabm(true))
+      wire(:ua)
+      message("02   \r")
+      info(s, 0, 1, "03   \r")
+      message(@ping)
+    end
+  end
+
+  test "damaged route lists: the good entries and the turn token are kept" do
+    decode = &PeerMessage.decode/1
+    good = [{"N0DST-1", 3, 27}, {"N0ABC", 15, 9}]
+
+    for bad <- [
+          "N0BAD 0? ",
+          "N0BAD 0?x7 ",
+          "N0BAD ",
+          "N0B 0?5 ",
+          "n0bad 0?5 ",
+          "N0BAD 507 ",
+          "\r\0\xFF ",
+          " "
+        ] do
+      list = "3N0DST 1327 " <> bad <> "N0ABC 0?9 -\r"
+      assert decode.(list) == {:routes, good, ?-, :damaged}, inspect(bad)
+    end
+
+    assert decode.("3N0DST 1327 N0BAD 0?5\r") ==
+             {:routes, [{"N0DST-1", 3, 27}], nil, :damaged}
+
+    assert decode.("3junk+\r") == {:routes, [], ?+, :damaged}
+    assert decode.("3N0DST 1327 ") == :unknown
+    assert decode.("3") == :unknown
+
+    # far longer than any real list
+    for filler <- [" ", "x", "9 ", "N0BAD 0? ", "?????? "] do
+      list = "3" <> String.duplicate(filler, div(60_000, byte_size(filler))) <> " N0ABC 0?9 -\r"
+      {time, result} = :timer.tc(fn -> decode.(list) end)
+      assert {:routes, [{"N0ABC", 15, 9}], ?-, :damaged} = result
+      assert time < 500_000
+    end
+  end
+
+  test "numbers beyond the protocol's range are cut off there" do
+    huge = String.duplicate("9", 60_000)
+    assert PeerMessage.decode("1#{huge}\r") == {:metric, 4095}
+    assert PeerMessage.decode("14096\r") == {:metric, 4095}
+    assert PeerMessage.decode("14095\r") == {:metric, 4095}
+    assert PeerMessage.decode("4#{huge}!\r") == {:ceiling, 10_000, true}
+    # a route cost stays above 10000, which withdraws
+    assert PeerMessage.decode("3N0ABC 0?#{huge} \r") ==
+             {:routes, [{"N0ABC", 15, 10_001}], nil}
+
+    assert PeerMessage.decode("3N0ABC 0?10000 \r") == {:routes, [{"N0ABC", 15, 10_000}], nil}
+  end
+
   test "a foreign PID disconnects the ordinary routing exchange" do
     s = station(passive: true)
     rx(s, Frame.sabm(true))
@@ -510,7 +590,7 @@ defmodule FluxCore.L3.PeerTest do
     assert PeerMessage.decode("3N0DST 1327 N0ABC 0?9 -\r") ==
              {:routes, [{"N0DST-1", 3, 27}, {"N0ABC", 15, 9}], ?-}
 
-    assert PeerMessage.decode("3N0DST 3027 +\r") == {:routes, [], ?+}
+    assert PeerMessage.decode("3N0DST 3027 +\r") == {:routes, [], ?+, :damaged}
     assert PeerMessage.decode("4120!\r") == {:ceiling, 120, true}
     assert PeerMessage.ceiling(120, ?!) == "4120!\r"
     assert PeerMessage.decode("+") == :unknown

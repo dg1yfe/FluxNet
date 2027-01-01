@@ -289,7 +289,7 @@ defmodule FluxCore.L3.PeerPairTest do
   end
 
   for first <- [:port_ssid_node, :plain_node] do
-    test "next to a node without node_ssid the link stays quiet, said once (#{first} first)",
+    test "next to a node without node_ssid the link is tried seldom, said once (#{first} first)",
          %{wire: wire} do
       Wire.watch(wire)
 
@@ -298,16 +298,17 @@ defmodule FluxCore.L3.PeerPairTest do
           if unquote(first) == :plain_node, do: start_plain_node(wire, @b, @a)
           start_node(wire, @a, @b)
           if unquote(first) != :plain_node, do: start_plain_node(wire, @b, @a)
-          # past the greeting's time limit and several redials of the plain node
           Process.sleep(3_000)
           wire_types()
+          # each call is held for the greeting's time limit (600 ticks), and
+          # the plain node calls again 2 s later
           Process.sleep(6_000)
         end)
 
       seen = wire_types()
-
-      assert Enum.reject(seen, &(&1 in [:i, :rr])) == [],
-             "link setup or teardown still going on: #{inspect(seen)}"
+      refute :dm in seen
+      assert Enum.count(seen, &(&1 == :sabm)) <= 2, inspect(seen)
+      assert Enum.count(seen, &(&1 == :disc)) <= 2, inspect(seen)
 
       assert [_, _] = String.split(log, "N0BBB on port 0 has no node_ssid"), log
       assert log =~ "set node_ssid on a [[port]] of that node"

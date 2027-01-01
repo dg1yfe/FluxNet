@@ -552,7 +552,7 @@ Die Benutzer haben die Befehle `CONNECT`, `FIND`, `NODES`, `USERS`, `MHEARD`, `I
 
 Ohne `[node]` hast Du eine einfache Station.
 
-**Gemischte Nachbarn.** Hat von zwei benachbarten FluxNet-Nodes einer eine `node_ssid` und der andere nicht, bleibt ihr Link stehen, aber es werden keine Routen ausgetauscht. Nimm sie auf beiden oder auf keinem.
+**Gemischte Nachbarn.** Hat von zwei benachbarten FluxNet-Nodes einer eine `node_ssid` und der andere nicht, werden keine Routen ausgetauscht. Der Node mit `node_ssid` gibt den Link nach 60 Sekunden auf, und der andere ruft erneut an. Nimm sie auf beiden oder auf keinem.
 
 **Feste Routen.** Hat FluxNet eine Station noch nicht gehört, oder soll sie auf einem bestimmten Weg erreicht werden, trage eine Route ein. `port` ist die Nummer des `[[port]]`-Blocks (der erste ist 0). Ohne SSID gilt `dest` für alle SSIDs.
 

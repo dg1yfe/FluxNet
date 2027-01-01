@@ -1508,8 +1508,9 @@ node is restarted, and within about 4 minutes after a break in the path has
 ended.
 
 **FluxNet neighbours must use `node_ssid` together.** A node without it cannot
-exchange routes with one that has it. The link between them stays up, carries no
-routes, and both logs say what to change.
+exchange routes with one that has it. The link between them carries no routes; the
+node with `node_ssid` gives it up after 60 seconds, the other calls again, and both
+logs say what to change.
 
 **(X)Net neighbours** are set up like any other: in `neighbors`, on a station with
 `node_ssid`. There is no setting for the kind of neighbour. FluxNet takes (X)Net's

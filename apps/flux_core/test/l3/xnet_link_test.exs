@@ -94,6 +94,16 @@ defmodule FluxCore.L3.XNetLinkTest do
     end
   end
 
+  # ticks until our next probe
+  defp until_probe(ctx, waited \\ 0) do
+    assert waited < 4000
+    run(ctx, 10)
+
+    if @ping in received(),
+      do: waited + 10,
+      else: until_probe(ctx, waited + 10)
+  end
+
   # the same without our probes, whose time depends on the link time measured
   defp turns, do: Enum.reject(received(), &(&1 == @ping))
 
@@ -255,6 +265,65 @@ defmodule FluxCore.L3.XNetLinkTest do
     end
   end
 
+  test "a damaged entry costs neither the good ones nor the turn, said once a minute" do
+    ctx = start(local: "N0ZZZ", xnet: [minus: false])
+    run(ctx, 100)
+    assert [@hello, @ping, @request] = received()
+
+    log =
+      capture_log(fn ->
+        say(ctx, "3NODEC 0?27 N0BAD 0?x NODED 0?30 -\r")
+        say(ctx, "3N0BAD 0?NODEE 0?31 \r")
+        say(ctx, "3NODEF 0?32 trash")
+        say(ctx, "3NODEG 0?33 N0BAD\r")
+        run(ctx, 20)
+      end)
+
+    assert cost(ctx, "NODEC") == {@xnet, 27}
+    assert cost(ctx, "NODED") == {@xnet, 30}
+    assert cost(ctx, "NODEG") == {@xnet, 33}
+    # without the closing CR it is no route list
+    assert cost(ctx, "NODEF") == nil
+    assert [_, _] = String.split(log, "route entries that cannot be read"), log
+
+    # the minus counted: the turn is ours, our own change goes out unasked
+    received()
+    other_neighbor(ctx, "N0DDD", 3, [{"N0DST-1", 3, 20}])
+    run(ctx, 100)
+    assert Enum.join(received()) =~ "N0DST 13"
+
+    later =
+      capture_log(fn ->
+        run(ctx, 600, 20)
+        say(ctx, "3rubbish \r")
+        run(ctx, 20)
+      end)
+
+    assert later =~ "route entries that cannot be read"
+    never_dropped(ctx)
+  end
+
+  test "link times and costs beyond the protocol's range" do
+    ctx = start(local: "N0AAA", xnet: [greeting: "02  !\r", metrics: []])
+    run(ctx, 20)
+    received()
+    huge = "50000000000000000001"
+
+    say(ctx, "1#{huge}\r")
+    assert {@xnet, link} = cost(ctx, @xnet)
+    assert link <= 4095
+
+    say(ctx, "3NODEC 0?27 \r")
+    assert {@xnet, 27} = cost(ctx, "NODEC")
+    # beyond 10000 it is a withdrawal, however many digits it has
+    say(ctx, "3NODEC 0?#{huge} -\r")
+    assert cost(ctx, "NODEC") == nil
+
+    say(ctx, "4#{huge}\r")
+    run(ctx, 20)
+    never_dropped(ctx)
+  end
+
   describe "the first link time of a five-byte neighbour" do
     test "600 is left out, and it is asked again after 30 s" do
       ctx = start(xnet: [metrics: [600, 10]])
@@ -279,6 +348,38 @@ defmodule FluxCore.L3.XNetLinkTest do
       run(ctx, 3000, 20)
       probes = count(received(), "2")
       assert probes in 8..10
+    end
+
+    test "600 every time: five quick probes, then as seldom as any link that slow" do
+      ctx = start(xnet: [metrics: []])
+      run(ctx, 10)
+      assert [@hello, @ping] = received()
+
+      # each answered after 10 s, so our own link time is 100 ticks
+      answer = fn value ->
+        run(ctx, 100)
+        say(ctx, "1#{value}\r")
+      end
+
+      for _ <- 1..5 do
+        answer.(600)
+        assert until_probe(ctx) in 290..330
+      end
+
+      for _ <- 1..2 do
+        answer.(600)
+        assert until_probe(ctx) in 3190..3230
+      end
+
+      assert {@xnet, cost} = cost(ctx, @xnet)
+      assert cost <= 120
+
+      # it has measured: the next 600 is asked about again
+      answer.(10)
+      until_probe(ctx)
+      answer.(600)
+      assert until_probe(ctx) in 290..330
+      never_dropped(ctx)
     end
 
     test "from a six-byte neighbour 600 is a link time like any other" do

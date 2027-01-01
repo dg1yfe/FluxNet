@@ -818,12 +818,21 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
 9. N0XNT reports a link time of 600 ticks or more, its greeting named no
    capabilities and our own mean is below 300: the value is left out of the cost
    and we probe again after 300 ticks. The value and the 30 s follow the
-   description; the limit of 300 is FluxNet's choice. A link time that arrives
-   before the greeting is ignored. We never send one unasked.
+   description; the limit of 300 is FluxNet's choice. After five such probes in
+   a row (FluxNet's choice) the usual delay applies, never less than 300 ticks.
+   A link time that arrives before the greeting is ignored. We never send one unasked.
 10. A cost limit without flag character is accepted; ours has one as before.
 11. PID CF: ignored. PID F0 with exactly a link time or a probe: as PID CE.
     Other text with another PID ends the exchange as before. A PID CE message
     that is not understood, path queries included: ignored, logged once.
+12. A route list with an entry that cannot be read: skip to the next space and
+    go on; the other entries and the closing `+`, `-`, `:` or `;` count. Logged
+    at most once in 60 s.
+13. A link time above 4095 ticks counts as 4095; a route cost above 10000
+    withdraws; a cost limit above 10000 counts as 10000.
+14. A route list without CR before the greeting (a FluxNet node without
+    `node_ssid`): no answer. A greeting that follows is taken; without one the
+    link ends after the usual 60 s, and the next call is taken as usual.
 
 - **Not done:** path queries (types 6 and 7). Answering them needs forwarding
   between neighbours, and what to answer when the query is for the node itself

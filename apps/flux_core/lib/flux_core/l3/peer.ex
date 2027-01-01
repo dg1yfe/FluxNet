@@ -26,7 +26,12 @@ defmodule FluxCore.L3.Peer do
       in 600 ticks.
     * A neighbour with a short greeting that reports 600 ticks or more while our
       own mean is below 300 has not measured the link yet: the value is left out
-      of the cost, and it is probed again after 300 ticks.
+      of the cost, and it is probed again after 300 ticks. After five such
+      quick probes in a row the usual delay applies, but not less than 300.
+    * Of a route list with entries that cannot be read, the others and the turn
+      are taken; this is logged at most once in 600 ticks.
+    * A route list without CR before the greeting is not answered. Without a
+      greeting the link ends like any other that brought none.
     * PID CF is ignored, a link time report or probe with PID F0 counts, and a
       message that is not understood is ignored. Other text with another PID
       still ends the exchange.
@@ -59,6 +64,8 @@ defmodule FluxCore.L3.Peer do
   @unmeasured_mean 600
   @small_mean 300
   @remeasure_ticks 300
+  @remeasure_tries 5
+  @damaged_log_ticks 600
   # a turn nobody asked for is passed back at most this often: two nodes that
   # both do so would otherwise answer each other for ever
   @stray_ticks 600
@@ -175,6 +182,10 @@ defmodule FluxCore.L3.Peer do
       answering: false,
       said_plain: false,
       said_unknown: false,
+      # when a damaged route list was last logged
+      damaged_at: nil,
+      # quick probes in a row after an unmeasured link time
+      remeasured: 0,
       # a greeting was exchanged at least once: this is a routing node
       negotiated: false,
       on_foreign: opts[:on_foreign]
@@ -211,9 +222,9 @@ defmodule FluxCore.L3.Peer do
   end
 
   # A route list before any greeting, without the closing CR, is what a FluxNet
-  # node without port SSIDs sends. It cannot take part in this exchange, and it
-  # calls again 2 s after every disconnect, so refusing or dropping its link
-  # only loads the channel. Keep the link, say nothing on it.
+  # node without port SSIDs sends. It cannot take part in this exchange: say
+  # nothing and go on waiting for a greeting until its time is up. The link is
+  # then set up again, as it is for any neighbour that does not greet.
   def handle_info(
         {:l2, link, {:data, <<?3, rest::binary>>, @pid}},
         %{link: link, phase: :hello} = s
@@ -227,7 +238,7 @@ defmodule FluxCore.L3.Peer do
       )
     end
 
-    {:noreply, %{s | phase: :plain, deadline: nil, said_plain: true}}
+    {:noreply, %{s | said_plain: true}}
   end
 
   def handle_info({:l2, link, {:data, bytes, @pid}}, %{link: link, phase: phase} = s)
@@ -317,6 +328,7 @@ defmodule FluxCore.L3.Peer do
         minus_mark: nil,
         stray_at: nil,
         samples: [],
+        remeasured: 0,
         setup_started: nil,
         ping_at: nil,
         ping_due: nil,
@@ -439,6 +451,19 @@ defmodule FluxCore.L3.Peer do
 
   defp note_software(s, _bytes), do: s
 
+  defp note_damaged(s) do
+    if s.damaged_at != nil and now(s) - s.damaged_at < @damaged_log_ticks do
+      s
+    else
+      Logger.info(
+        "routing neighbour #{s.neighbor} on port #{s.port} sends route entries that cannot " <>
+          "be read: skipped"
+      )
+
+      %{s | damaged_at: now(s)}
+    end
+  end
+
   defp preview(bytes), do: inspect(bytes, limit: 16, printable_limit: 16)
 
   defp receive_message(s, {:hello, hi, flags}) do
@@ -465,6 +490,7 @@ defmodule FluxCore.L3.Peer do
           peer_flags: flags && (flags &&& (local_flags ||| 0xFE)),
           no_caps: flags == nil,
           initial_ceiling: if(ceiling < 3000, do: ceiling, else: nil),
+          remeasured: 0,
           ping_at: nil,
           ping_due: now(s) + if(s.role == :incoming, do: 0, else: 50),
           reply_due: false,
@@ -505,11 +531,16 @@ defmodule FluxCore.L3.Peer do
       unmeasured? and s.ping_at == nil ->
         s
 
+      unmeasured? and s.remeasured < @remeasure_tries ->
+        price(%{s | remeasured: s.remeasured + 1}, samples, 0, @remeasure_ticks)
+
+      # asked often enough: as usual from here, but never sooner than before
       unmeasured? ->
-        price(s, samples, 0, @remeasure_ticks)
+        usual = ping_delay(cost(mean(samples), 0)) + 1
+        price(s, samples, 0, max(usual, @remeasure_ticks))
 
       true ->
-        price(s, samples, peer_mean, nil)
+        price(%{s | remeasured: 0}, samples, peer_mean, nil)
     end
   end
 
@@ -517,6 +548,9 @@ defmodule FluxCore.L3.Peer do
     :ok = Router.peer_ceiling(s.router, s.neighbor, value, refresh)
     s
   end
+
+  defp receive_message(s, {:routes, entries, suffix, :damaged}),
+    do: s |> note_damaged() |> receive_message({:routes, entries, suffix})
 
   # Routes are learned whoever has the turn.
   defp receive_message(%{phase: :ready} = s, {:routes, entries, suffix}) do
