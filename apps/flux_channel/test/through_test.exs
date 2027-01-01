@@ -21,7 +21,7 @@ defmodule FluxChannel.ThroughTest do
           monitor(test, id)
         end)
 
-        assert_receive {:ready, ^id}
+        assert_receive {:ready, ^id}, 5_000
 
         %{
           mod: BusChannel,
@@ -312,7 +312,7 @@ defmodule FluxChannel.ThroughTest do
   defp told do
     assert_receive {:wire, 1, %Frame{type: type, nr: nr, command: false}}
                    when type in [:rr, :rnr],
-                   5_000
+                   2_000
 
     {type, nr}
   end

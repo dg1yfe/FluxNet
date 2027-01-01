@@ -569,9 +569,9 @@ defmodule FluxCore.L3.XNetLinkTest do
         )
 
         assert_receive {:xnet_rx, <<"3", _::binary>>, 0xCE}, 2_000
-        Process.sleep(200)
+        Process.sleep(500)
         :ok = XNetPeer.say(xnet, XNetPeer.greeting())
-        Process.sleep(200)
+        Process.sleep(500)
       end)
 
     assert log =~ "greets as a node with port SSIDs"

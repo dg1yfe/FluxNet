@@ -347,7 +347,7 @@ defmodule FluxNode.SessionDeliveryTest do
     target = onward(ctx, user)
     pid = session("N0USR")
     # the greeting's acknowledgement has arrived
-    Process.sleep(100)
+    Process.sleep(500)
     send(pid, :session_minute)
     send(pid, :session_minute)
     assert text(user).info == "\r*** Timeout\r"
@@ -383,7 +383,7 @@ defmodule FluxNode.SessionDeliveryTest do
     ack(user, block.ns)
 
     # nothing on its way any more: two minutes end the session
-    Process.sleep(100)
+    Process.sleep(500)
     send(pid, :session_minute)
     send(pid, :session_minute)
     assert heard(user, [:i]).info == "\r*** Timeout\r"

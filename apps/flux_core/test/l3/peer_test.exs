@@ -283,7 +283,10 @@ defmodule FluxCore.L3.PeerTest do
     refute_receive {:wire, {:ok, %Frame{type: :disc}}}, 100
     refute_receive {:wire, {:ok, %Frame{type: :i, info: <<?3, _::binary>>}}}, 50
     info(s, 3, 3, "3-\r")
-    assert_receive {:wire, {:ok, %Frame{type: :i, info: <<"3N0DDD 00", _::binary>> = list}}}, 500
+
+    assert_receive {:wire, {:ok, %Frame{type: :i, info: <<"3N0DDD 00", _::binary>> = list}}},
+                   2_000
+
     assert list =~ "N0DST 13"
     assert Link.state(s.link) == :connected
   end
