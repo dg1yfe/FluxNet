@@ -93,10 +93,15 @@ defmodule FluxChannel.IP.Gateway do
 
   Routes can be changed while it runs: `put_route/2`, `delete_route/2`,
   `reset_routes/1`.
+
+  Without its host side (the sidecar missing or ended, the TUN refused or lost)
+  the gateway keeps running and forwarding between the radio ports, warns once
+  and tries again now and then (`FluxCore.AddOn`; `:retry` sets the timing).
   """
   use GenServer
   require Logger
 
+  alias FluxCore.AddOn
   alias FluxCore.AX25.{Address, Frame}
   alias FluxCore.IP.{ARP, Config, Fragment, Packet, Prefix, RouteStore, Routes, Segment, VJ}
   alias FluxCore.IP.VJEncode
@@ -166,21 +171,14 @@ defmodule FluxChannel.IP.Gateway do
       spawn_link(fn -> relay(ch, id, me) end)
     end
 
-    tun =
+    # the sidecar ends through handle_info, whatever closes its port
+    Process.flag(:trap_exit, true)
+
+    {tun, tun_exe} =
       case Keyword.get(opts, :tun) do
-        {:port, exe} when is_binary(exe) ->
-          if File.exists?(exe) do
-            {:port, FluxChannel.IP.Tun.open(exe, ip.tun, ip.mtu, ip.addresses, ip.host_routes)}
-          else
-            Logger.error("[ip] flux_tun #{inspect(exe)} not found; no host side")
-            nil
-          end
-
-        {:fake, pid} ->
-          {:fake, pid}
-
-        _ ->
-          nil
+        {:port, exe} when is_binary(exe) -> {nil, exe}
+        {:fake, pid} -> {{:fake, pid}, nil}
+        _ -> {nil, nil}
       end
 
     if clock = Keyword.get(opts, :clock), do: Process.put(@clock, clock)
@@ -199,64 +197,102 @@ defmodule FluxChannel.IP.Gateway do
       )
     end
 
-    {:ok,
-     %{
-       ip: ip,
-       link_opts: Keyword.get(opts, :link_opts, []),
-       tick_ms: tick_ms,
-       reconnect_ms:
-         Keyword.get(
-           opts,
-           :reconnect_ms,
-           Keyword.get(Keyword.get(opts, :link_opts, []), :t1, @default_t1)
-         ),
-       accept_in: ip.vc_accept and not node_call?,
-       vcs: %{},
-       links: %{},
-       queues: %{},
-       unrouted: %{},
-       icmp_buckets: %{},
-       failed: %{},
-       call: call,
-       channels: Map.new(channels, &{&1.port_id, &1}),
-       routes: RouteStore.apply_to(Routes.new(ip.routes, ip.learn), overlay),
-       route_store: store,
-       overlay: overlay,
-       tun: tun,
-       tun_state: if(tun, do: :starting, else: :none),
-       tun_stats: %{},
-       stats: %{
-         to_radio: 0,
-         fragments: 0,
-         from_radio: 0,
-         to_host: 0,
-         arp_answered: 0,
-         icmp_sent: 0,
-         no_route: 0,
-         unrouted_expired: 0,
-         oversize_dropped: 0,
-         host_source_dropped: 0,
-         forwarded: 0,
-         ttl_expired: 0,
-         loop_dropped: 0,
-         permanent_to_host: 0,
-         icmp_limited: 0,
-         not_for_us: 0,
-         bad: 0,
-         vc_connects: 0,
-         vc_failed: 0,
-         vc_dropped: 0,
-         vc_replaced: 0,
-         vc_at_limit: 0,
-         vc_refused: 0,
-         vc_bad_pid_close: 0,
-         vc_segments_rx: 0,
-         vc_reassembled: 0,
-         vj_decoded: 0,
-         vj_compressed: 0,
-         tcp_dup_suppressed: 0
-       }
-     }}
+    state =
+      %{
+        ip: ip,
+        link_opts: Keyword.get(opts, :link_opts, []),
+        tick_ms: tick_ms,
+        reconnect_ms:
+          Keyword.get(
+            opts,
+            :reconnect_ms,
+            Keyword.get(Keyword.get(opts, :link_opts, []), :t1, @default_t1)
+          ),
+        accept_in: ip.vc_accept and not node_call?,
+        vcs: %{},
+        links: %{},
+        queues: %{},
+        unrouted: %{},
+        icmp_buckets: %{},
+        failed: %{},
+        call: call,
+        channels: Map.new(channels, &{&1.port_id, &1}),
+        routes: RouteStore.apply_to(Routes.new(ip.routes, ip.learn), overlay),
+        route_store: store,
+        overlay: overlay,
+        tun: tun,
+        tun_exe: tun_exe,
+        tun_retry: AddOn.retry(Keyword.get(opts, :retry, [])),
+        tun_state: if(tun, do: :starting, else: :none),
+        tun_stats: %{},
+        stats: %{
+          to_radio: 0,
+          fragments: 0,
+          from_radio: 0,
+          to_host: 0,
+          arp_answered: 0,
+          icmp_sent: 0,
+          no_route: 0,
+          unrouted_expired: 0,
+          oversize_dropped: 0,
+          host_source_dropped: 0,
+          forwarded: 0,
+          ttl_expired: 0,
+          loop_dropped: 0,
+          permanent_to_host: 0,
+          icmp_limited: 0,
+          not_for_us: 0,
+          bad: 0,
+          vc_connects: 0,
+          vc_failed: 0,
+          vc_dropped: 0,
+          vc_replaced: 0,
+          vc_at_limit: 0,
+          vc_refused: 0,
+          vc_bad_pid_close: 0,
+          vc_segments_rx: 0,
+          vc_reassembled: 0,
+          vj_decoded: 0,
+          vj_compressed: 0,
+          tcp_dup_suppressed: 0
+        }
+      }
+
+    {:ok, if(tun_exe, do: open_tun(state), else: state)}
+  end
+
+  # ---- the host side -------------------------------------------------------------
+  defp open_tun(%{tun_exe: exe, ip: ip} = s) do
+    if File.exists?(exe) do
+      port = FluxChannel.IP.Tun.open(exe, ip.tun, ip.mtu, ip.addresses, ip.host_routes)
+      %{s | tun: {:port, port}, tun_state: :starting, tun_retry: AddOn.up(s.tun_retry)}
+    else
+      tun_down(s, "the helper #{inspect(exe)} is missing")
+    end
+  rescue
+    error -> tun_down(s, Exception.message(error))
+  end
+
+  # the helper is gone: a new one later
+  defp tun_down(s, cause) do
+    {delay, s} = tun_failed(s, cause)
+    Process.send_after(self(), :tun_reopen, delay)
+    %{s | tun: nil, tun_state: if(s.tun_state == :none, do: :none, else: :down)}
+  end
+
+  defp tun_failed(s, cause) do
+    {delay, tell?, retry} = AddOn.failed(s.tun_retry)
+
+    if tell? do
+      AddOn.tell(
+        "[ip] the host side of IP over AX.25",
+        cause,
+        "On Windows it needs the FluxNet service (administrator rights); elsewhere " <>
+          "see the install guide. Traffic forwarded between radio ports is not affected."
+      )
+    end
+
+    {delay, %{s | tun_retry: retry}}
   end
 
   # One relay per channel: subscribe to its monitor and tag frames with the port.
@@ -425,15 +461,59 @@ defmodule FluxChannel.IP.Gateway do
     do: {:noreply, on_tun(FluxChannel.IP.Tun.decode(body), s)}
 
   def handle_info({port, {:exit_status, st}}, %{tun: {:port, port}} = s),
-    do: {:stop, {:flux_tun_exited, st}, s}
+    do: {:noreply, tun_down(s, "flux_tun ended (#{inspect(st)})")}
+
+  def handle_info({:EXIT, port, reason}, %{tun: {:port, port}} = s) do
+    status = AddOn.exit_status(port, reason)
+    {:noreply, tun_down(s, "flux_tun ended (#{inspect(status)})")}
+  end
+
+  # a sidecar closed earlier; anything else that is linked takes us with it, as
+  # it would without trapping exits
+  def handle_info({:EXIT, from, _reason}, s) when is_port(from), do: {:noreply, s}
+  def handle_info({:EXIT, _from, :normal}, s), do: {:noreply, s}
+  def handle_info({:EXIT, _from, reason}, s), do: {:stop, reason, s}
+
+  def handle_info(:tun_reopen, %{tun: nil} = s), do: {:noreply, open_tun(s)}
+
+  # the helper runs but was refused the device: ask it again
+  def handle_info(:tun_retry, %{tun: {:port, port}, tun_state: :refused, ip: ip} = s) do
+    AddOn.command(
+      port,
+      FluxChannel.IP.Tun.config(ip.tun, ip.mtu, ip.addresses, ip.host_routes)
+    )
+
+    {:noreply, s}
+  end
 
   def handle_info(_other, s), do: {:noreply, s}
 
   defp on_tun({:packet, ip}, s), do: from_host(ip, s)
 
+  defp on_tun({:state, :up, info}, s) do
+    Logger.info("[ip] TUN up: #{info}")
+    %{s | tun_state: :up, tun_retry: AddOn.up(s.tun_retry)}
+  end
+
+  defp on_tun({:state, :refused, info}, s) do
+    {delay, s} = tun_failed(s, info)
+    Process.send_after(self(), :tun_retry, delay)
+    %{s | tun_state: :refused}
+  end
+
+  # the device is lost, and the helper cannot attach a second time: a new one
+  defp on_tun({:state, :down, info}, %{tun: {:port, port}} = s) do
+    try do
+      Port.close(port)
+    rescue
+      ArgumentError -> :ok
+    end
+
+    tun_down(%{s | tun_state: :down}, info)
+  end
+
   defp on_tun({:state, st, info}, s) do
-    level = if st == :up, do: :info, else: :warning
-    Logger.log(level, "[ip] TUN #{st}: #{info}")
+    Logger.warning("[ip] TUN #{st}: #{info}")
     %{s | tun_state: st}
   end
 
@@ -1120,7 +1200,7 @@ defmodule FluxChannel.IP.Gateway do
 
   defp to_tun(s, ip) do
     case s.tun do
-      {:port, p} -> Port.command(p, FluxChannel.IP.Tun.packet(ip))
+      {:port, p} -> AddOn.command(p, FluxChannel.IP.Tun.packet(ip))
       {:fake, pid} -> send(pid, {:to_tun, ip})
       nil -> :ok
     end

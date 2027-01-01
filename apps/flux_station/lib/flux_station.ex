@@ -30,6 +30,9 @@ defmodule FluxStation do
       channel via the FRAME descriptor's port byte, like the original kernel).
       Skipped (with a warning) if the sidecar isn't present.
 
+  The add-ons (the FlexNet API, IP over AX.25, host mode) run under a guard
+  (`FluxCore.AddOn`): one that fails never stops the station.
+
   Start it directly with `start_link/1`, or let `FluxStation.Application` start it
   from `:flux_station, :station` app env (set by `config/runtime.exs` from
   `FLUXNET_CONFIG`).
@@ -37,10 +40,11 @@ defmodule FluxStation do
   use Supervisor
   require Logger
   alias FluxChannel.{AS296, AXIP, AXUDP, DigipeaterNode, FlexApi, KISS, Line, LoopGuard, SixPack}
+  alias FluxCore.AddOn
   alias FluxCore.AX25.Address
   alias FluxCore.Config
   alias FluxCore.Config.Port
-  alias FluxCore.{PortHeard, Reach}
+  alias FluxCore.{PortHeard, Reach, StartError}
   alias FluxCore.L3.{Neighbor, Peer, Protocol, Router}
   alias FluxStation.Lines
 
@@ -76,7 +80,7 @@ defmodule FluxStation do
         Logger.error("no usable [[port]]: the station runs without a channel")
         []
       else
-        node_specs(config) ++ flexapi_specs(config) ++ ip_specs(config)
+        node_specs(config) ++ Enum.map(flexapi_specs(config) ++ ip_specs(config), &add_on/1)
       end
 
     children =
@@ -88,6 +92,57 @@ defmodule FluxStation do
 
     Supervisor.init(children, strategy: :one_for_one)
   end
+
+  # ---- add-ons ------------------------------------------------------------------
+  # Each under a guard: its failure is a warning, not the end of the station.
+  defp add_on({FlexApi.Gateway, opts} = spec),
+    do:
+      AddOn.wrap(spec,
+        what: "[flexapi] the FlexNet API (for FlexNet programs)",
+        explain: &flexapi_failure(&1, opts[:profile])
+      )
+
+  defp add_on({FluxChannel.IP.Gateway, _} = spec),
+    do:
+      AddOn.wrap(spec,
+        what: "[ip] IP over AX.25",
+        explain: &{StartError.describe(&1), "See the [ip] section of station.toml."}
+      )
+
+  # Exit status 77: flux_flexapi was refused access to Windows.
+  defp flexapi_failure({:shutdown, {:sidecar_exited, 77}}, "nt"),
+    do:
+      {"Windows denied access (the \"nt\" profile needs administrator rights)",
+       "Run FluxNet as the Windows service, or start it as administrator, or set " <>
+         "profile = \"legacy\" under [flexapi] in station.toml."}
+
+  defp flexapi_failure({:shutdown, {:sidecar_exited, 77}}, _profile),
+    do:
+      {"Windows denied access to FlexNet's objects",
+       "Another program holds them with more rights (a FluxNet service or a FlexNet " <>
+         "kernel?): stop it."}
+
+  defp flexapi_failure({:shutdown, {:sidecar_exited, status}}, _profile),
+    do:
+      {"flux_flexapi ended (#{inspect(status)})",
+       "Check that the program named by [flexapi] executable is the one of this FluxNet."}
+
+  defp flexapi_failure(reason, _profile),
+    do: {StartError.describe(reason), "See the [flexapi] section of station.toml."}
+
+  defp listener_failure({:shutdown, {:listen, reason}}, ip, port),
+    do:
+      {"TCP #{:inet.ntoa(ip)}:#{port} cannot be used (#{:inet.format_error(reason)})",
+       "Stop the program that uses it, or change `tcp` in [[hostmode]]."}
+
+  defp listener_failure(reason, _ip, _port),
+    do: {StartError.describe(reason), "See [[hostmode]] in station.toml."}
+
+  defp pty_failure(reason, path),
+    do:
+      {"the pty #{path} cannot be served (#{StartError.describe(reason)})",
+       "Check `pty` in [[hostmode]] (it must not name an existing file) and that flux_pty " <>
+         "is installed."}
 
   # What this station was built from, for the web console (FluxWeb.Source.Station,
   # which knows no FluxStation modules): the Agent FluxStation.Info.
@@ -555,8 +610,12 @@ defmodule FluxStation do
       case h.tcp do
         {ip, port} ->
           [
-            Supervisor.child_spec({FluxHostmode.Listener, [ip: ip, port: port] ++ session},
-              id: {:hostmode_tcp, i}
+            AddOn.wrap(
+              Supervisor.child_spec({FluxHostmode.Listener, [ip: ip, port: port] ++ session},
+                id: {:hostmode_tcp, i}
+              ),
+              what: "[hostmode] host mode over TCP",
+              explain: &listener_failure(&1, ip, port)
             )
           ]
 
@@ -575,9 +634,13 @@ defmodule FluxStation do
 
         true ->
           [
-            Supervisor.child_spec(
-              {FluxHostmode.Pty, [path: h.pty, executable: pty_executable()] ++ session},
-              id: {:hostmode_pty, i}
+            AddOn.wrap(
+              Supervisor.child_spec(
+                {FluxHostmode.Pty, [path: h.pty, executable: pty_executable()] ++ session},
+                id: {:hostmode_pty, i}
+              ),
+              what: "[hostmode] host mode over a pty",
+              explain: &pty_failure(&1, h.pty)
             )
           ]
       end
@@ -679,10 +742,9 @@ defmodule FluxStation do
         }
       ]
     else
-      Logger.warning(
-        "[flexapi] executable #{inspect(exe)} not found; skipping the FlexNet-API shim"
-      )
-
+      message = "[flexapi] executable #{inspect(exe)} not found; skipping the FlexNet-API shim"
+      Logger.warning(message)
+      StartError.warn(message)
       []
     end
   end

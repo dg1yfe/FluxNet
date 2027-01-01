@@ -31,3 +31,37 @@ pub use crate::bridge::{
 pub use crate::core::{CoreClient, MockCore};
 pub use crate::dispatch::{dispatch, serve_request, Reply};
 pub use crate::mailbox::{MailboxView, MAILBOX_SIZE};
+
+/// The exit status that tells the station Windows refused access (the `nt`
+/// profile without the right to create `Global\\` objects).
+pub const EXIT_ACCESS_DENIED: i32 = 77;
+
+/// The exit status for a server that could not set up its objects.
+pub fn setup_exit_code(error: &std::io::Error) -> i32 {
+    if error.kind() == std::io::ErrorKind::PermissionDenied {
+        EXIT_ACCESS_DENIED
+    } else {
+        1
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn access_denied_has_its_own_exit_status() {
+        let denied = Error::from(ErrorKind::PermissionDenied);
+        assert_eq!(setup_exit_code(&denied), EXIT_ACCESS_DENIED);
+        assert_eq!(setup_exit_code(&Error::from(ErrorKind::NotFound)), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn error_access_denied_is_permission_denied() {
+        // ERROR_ACCESS_DENIED
+        let denied = Error::from_raw_os_error(5);
+        assert_eq!(setup_exit_code(&denied), EXIT_ACCESS_DENIED);
+    }
+}

@@ -62,4 +62,39 @@ defmodule FluxCore.StartErrorTest do
 
     assert StartError.describe({%ArgumentError{message: "bad port"}, []}) == "bad port"
   end
+
+  test "a warning says that the station runs, and each is written once", %{tmp_dir: dir} do
+    path = Path.join(dir, "last-error.txt")
+
+    assert StartError.warn("no FlexNet API", env(dir)) == path
+    assert StartError.warn("no console", env(dir)) == path
+    assert StartError.warn("no FlexNet API", env(dir)) == path
+    text = File.read!(path)
+    assert String.split(text, ["\r\n", "\n"]) |> hd() =~ "FluxNet is running, with a warning."
+    refute text =~ "did not start"
+    assert length(String.split(text, "no FlexNet API")) == 2
+    assert text =~ "no console"
+
+    # the next start removes it
+    assert :ok = StartError.clear(env(dir))
+    refute File.exists?(path)
+  end
+
+  test "a warning goes to LOCALAPPDATA too if the config folder is read-only", %{tmp_dir: dir} do
+    blocker = Path.join(dir, "program_files")
+    File.write!(blocker, "")
+
+    env = %{
+      "FLUXNET_CONFIG" => Path.join(blocker, "station.toml"),
+      "LOCALAPPDATA" => Path.join(dir, "local")
+    }
+
+    fallback = Path.join([dir, "local", "FluxNet", "last-error.txt"])
+    assert StartError.warn("no FlexNet API", env) == fallback
+    assert File.read!(fallback) =~ "no FlexNet API"
+  end
+
+  test "a warning without a config file is not written" do
+    assert StartError.warn("x", %{}) == nil
+  end
 end

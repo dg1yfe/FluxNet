@@ -11,6 +11,7 @@ defmodule FluxHostmode.Pty do
   """
   use GenServer
   require Logger
+  alias FluxCore.AddOn
   alias FluxHostmode.Session
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
@@ -36,8 +37,7 @@ defmodule FluxHostmode.Pty do
       opts = Keyword.drop(opts, [:path, :executable, :name])
       {:ok, %{port: port, path: path, device: nil, opts: opts, session: nil}}
     else
-      Logger.error("[hostmode] pty sidecar #{exe} not found; no pty at #{path}")
-      :ignore
+      {:stop, {:shutdown, {:no_sidecar, exe}}}
     end
   end
 
@@ -60,12 +60,15 @@ defmodule FluxHostmode.Pty do
   end
 
   def handle_info({:write, bytes}, s) do
-    Port.command(s.port, <<1>> <> bytes)
+    AddOn.command(s.port, <<1>> <> bytes)
     {:noreply, s}
   end
 
   def handle_info({port, {:exit_status, st}}, %{port: port} = s),
-    do: {:stop, {:sidecar_exit, st}, s}
+    do: {:stop, {:shutdown, {:sidecar_exit, st}}, s}
+
+  def handle_info({:EXIT, port, reason}, %{port: port} = s),
+    do: {:stop, {:shutdown, {:sidecar_exit, AddOn.exit_status(port, reason)}}, s}
 
   def handle_info({:EXIT, pid, _}, %{session: pid} = s), do: {:noreply, %{s | session: nil}}
   def handle_info(_msg, s), do: {:noreply, s}

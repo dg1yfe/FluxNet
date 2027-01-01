@@ -9,6 +9,10 @@ defmodule FluxChannel.FlexApi.Gateway do
   that mirror fresh. Because the pipe carries only actions + state deltas (both
   radio-bounded), a client hammering the API never turns into pipe traffic.
 
+  A sidecar that ends takes the gateway down with
+  `{:shutdown, {:sidecar_exited, status}}`; the station starts it again
+  (`FluxCore.AddOn`).
+
   Options: `:executable` (path to the built sidecar), `:backend`
   (+ `:backend_opts`), and an optional `:name`.
 
@@ -17,6 +21,7 @@ defmodule FluxChannel.FlexApi.Gateway do
   use GenServer
 
   alias FluxChannel.FlexApi.Dispatch
+  alias FluxCore.AddOn
 
   def start_link(opts), do: GenServer.start_link(__MODULE__, opts, Keyword.take(opts, [:name]))
 
@@ -53,7 +58,7 @@ defmodule FluxChannel.FlexApi.Gateway do
     # Fill the sidecar's mirror with the port states and idents (then READY)
     # before any client's ax_init, which no longer has to fetch them.
     {push_bodies, bstate} = Dispatch.on_action(<<0x01>>, mod, bstate)
-    Enum.each(push_bodies, &Port.command(port, &1))
+    Enum.each(push_bodies, &AddOn.command(port, &1))
 
     schedule_route_refresh(refresh)
     {:ok, %{port: port, mod: mod, bstate: bstate, refresh: refresh}}
@@ -66,19 +71,23 @@ defmodule FluxChannel.FlexApi.Gateway do
   # An action from the sidecar → drive the backend → send back its pushes.
   def handle_info({port, {:data, body}}, %{port: port} = s) do
     {push_bodies, bstate} = Dispatch.on_action(body, s.mod, s.bstate)
-    Enum.each(push_bodies, &Port.command(port, &1))
+    Enum.each(push_bodies, &AddOn.command(port, &1))
     {:noreply, %{s | bstate: bstate}}
   end
 
   def handle_info({port, {:exit_status, status}}, %{port: port} = s) do
-    {:stop, {:sidecar_exited, status}, s}
+    {:stop, {:shutdown, {:sidecar_exited, status}}, s}
+  end
+
+  def handle_info({:EXIT, port, reason}, %{port: port} = s) do
+    {:stop, {:shutdown, {:sidecar_exited, AddOn.exit_status(port, reason)}}, s}
   end
 
   # Periodic route refresh: reschedule, then let the backend emit a ROUTES push.
   def handle_info(:refresh_routes, %{port: port} = s) do
     schedule_route_refresh(s.refresh)
     {push_bodies, bstate} = Dispatch.on_info(:refresh_routes, s.mod, s.bstate)
-    Enum.each(push_bodies, &Port.command(port, &1))
+    Enum.each(push_bodies, &AddOn.command(port, &1))
     {:noreply, %{s | bstate: bstate}}
   end
 
@@ -86,7 +95,7 @@ defmodule FluxChannel.FlexApi.Gateway do
   # the backend may turn it into pushes.
   def handle_info(msg, %{port: port} = s) do
     {push_bodies, bstate} = Dispatch.on_info(msg, s.mod, s.bstate)
-    Enum.each(push_bodies, &Port.command(port, &1))
+    Enum.each(push_bodies, &AddOn.command(port, &1))
     {:noreply, %{s | bstate: bstate}}
   end
 

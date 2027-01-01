@@ -23,7 +23,7 @@ fn main() {
         Ok(v) => v,
         Err(e) => {
             eprintln!("flux_flexapi: fatal: {e}");
-            std::process::exit(1);
+            std::process::exit(flux_flexapi::setup_exit_code(&e));
         }
     };
 

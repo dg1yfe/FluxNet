@@ -37,7 +37,12 @@ defmodule FluxChannel.AS296 do
       status rate)
     * `:busy_hold_ms` — the longest the not-ready bit holds TX (default 10 000;
       the device's NAK paces writes after that)
+    * `:retry` — timing of the helper's restarts (`FluxCore.AddOn`)
     * `:name`
+
+  A sidecar that is missing or ends does not take the channel with it: the port
+  is down, frames wait, one warning is given and the sidecar is started again
+  now and then.
 
   ## Status reports
   The sidecar recognises a status report only as a whole, aligned 8-byte input
@@ -64,6 +69,7 @@ defmodule FluxChannel.AS296 do
 
   alias FluxChannel.{KISS, TxQueue}
   alias FluxChannel.AS296.Protocol
+  alias FluxCore.AddOn
   alias FluxCore.AX25.Address
   alias FluxCore.Config
 
@@ -134,22 +140,54 @@ defmodule FluxChannel.AS296 do
   def init(opts) do
     FluxChannel.PortMode.put(self(), Keyword.get(opts, :port_mode, 0))
     FluxChannel.Turns.register(self())
-    exe = Keyword.fetch!(opts, :executable)
-
-    if is_binary(exe) and File.exists?(exe) do
-      start(exe, opts)
-    else
-      # Not fatal for the station: this port stays down, the others run.
-      Logger.error(
-        "[as296] sidecar #{inspect(exe)} not found; this port is not started " <>
-          "(set `executable` in its [[port]] or FLUXNET_AS296)"
-      )
-
-      :ignore
-    end
+    # the sidecar ends through handle_info, whatever closes its port
+    Process.flag(:trap_exit, true)
+    {:ok, open_sidecar(new_state(Keyword.fetch!(opts, :executable), opts))}
   end
 
-  defp start(exe, opts) do
+  defp open_sidecar(%{exe: exe} = s) do
+    if is_binary(exe) and File.exists?(exe) do
+      port =
+        Port.open(
+          {:spawn_executable, exe},
+          [:binary, :exit_status, :hide, {:packet, 4}, {:env, s.env}]
+        )
+
+      {t96, t48, t12} = s.txd
+      cfg = [txd9600: t96, txd4800: t48, txd1200: t12] ++ s.cfg
+      AddOn.command(port, Protocol.config(cfg))
+      %{s | port: port, info: "starting", retry: AddOn.up(s.retry)}
+    else
+      sidecar_down(s, "the helper #{inspect(exe)} is missing")
+    end
+  rescue
+    error -> sidecar_down(s, Exception.message(error))
+  end
+
+  # the port is down until a new sidecar runs; queued frames wait
+  defp sidecar_down(s, cause) do
+    {delay, tell?, retry} = AddOn.failed(s.retry)
+
+    if tell? do
+      AddOn.tell(
+        "[as296] the AS296 modem port",
+        cause,
+        "Check `executable` in its [[port]] (or FLUXNET_AS296) and that no virus " <>
+          "scanner blocks flux_as296."
+      )
+    end
+
+    Process.send_after(self(), :reopen, delay)
+
+    tq =
+      s.tq
+      |> TxQueue.retry(@busy_retry_ms)
+      |> TxQueue.set_state(dcd: false, ptt: false, busy: false)
+
+    %{s | port: nil, device: :down, info: cause, tq: tq, buf: <<>>, retry: retry}
+  end
+
+  defp new_state(exe, opts) do
     mode = Keyword.get(opts, :mode, 0)
 
     unless mode in 0..6 do
@@ -165,9 +203,6 @@ defmodule FluxChannel.AS296 do
 
     cfg = [
       mode: mode,
-      txd9600: t96,
-      txd4800: t48,
-      txd1200: t12,
       pid: Keyword.get(opts, :pid, 0x0296),
       usb_serial: opts[:usb_serial],
       hid_path: opts[:hid_path],
@@ -176,14 +211,6 @@ defmodule FluxChannel.AS296 do
     ]
 
     env = for {k, v} <- Keyword.get(opts, :env, []), do: {to_charlist(k), to_charlist(v)}
-
-    port =
-      Port.open(
-        {:spawn_executable, exe},
-        [:binary, :exit_status, :hide, {:packet, 4}, {:env, env}]
-      )
-
-    Port.command(port, Protocol.config(cfg))
 
     tq =
       TxQueue.new(
@@ -196,25 +223,28 @@ defmodule FluxChannel.AS296 do
         Keyword.take(opts, [:rand])
       )
 
-    {:ok,
-     %{
-       port: port,
-       mode: mode,
-       txd: txd,
-       buf: <<>>,
-       routes: %{},
-       tq: tq,
-       device: :down,
-       info: "starting",
-       fw_version: nil,
-       status: 0,
-       status_at: nil,
-       busy_since: nil,
-       status_stale_ms: Keyword.get(opts, :status_stale_ms, 10_000),
-       busy_hold_ms: Keyword.get(opts, :busy_hold_ms, 10_000),
-       check_ms: Keyword.get(opts, :status_check_ms, @status_check_ms),
-       warned_rx_only: false
-     }}
+    %{
+      exe: exe,
+      cfg: cfg,
+      env: env,
+      retry: AddOn.retry(Keyword.get(opts, :retry, [])),
+      port: nil,
+      mode: mode,
+      txd: txd,
+      buf: <<>>,
+      routes: %{},
+      tq: tq,
+      device: :down,
+      info: "starting",
+      fw_version: nil,
+      status: 0,
+      status_at: nil,
+      busy_since: nil,
+      status_stale_ms: Keyword.get(opts, :status_stale_ms, 10_000),
+      busy_hold_ms: Keyword.get(opts, :busy_hold_ms, 10_000),
+      check_ms: Keyword.get(opts, :status_check_ms, @status_check_ms),
+      warned_rx_only: false
+    }
   end
 
   defp txd(opts, k, default) do
@@ -255,7 +285,7 @@ defmodule FluxChannel.AS296 do
   def handle_cast({:tx, ax25}, s), do: {:noreply, kick(%{s | tq: TxQueue.enqueue(s.tq, ax25)})}
 
   def handle_cast({:set_txd, a, b, c}, s) do
-    Port.command(s.port, Protocol.set_txd(a, b, c))
+    if s.port, do: AddOn.command(s.port, Protocol.set_txd(a, b, c))
     tq = TxQueue.set_txd(s.tq, txd_for_mode(s.mode, a, b, c))
     {:noreply, %{s | txd: {a, b, c}, tq: tq}}
   end
@@ -265,7 +295,20 @@ defmodule FluxChannel.AS296 do
     do: {:noreply, on_sidecar(Protocol.decode(body), s)}
 
   def handle_info({port, {:exit_status, status}}, %{port: port} = s),
-    do: {:stop, {:sidecar_exited, status}, s}
+    do: {:noreply, sidecar_down(s, "flux_as296 ended (#{inspect(status)})")}
+
+  def handle_info({:EXIT, port, reason}, %{port: port} = s) do
+    status = AddOn.exit_status(port, reason)
+    {:noreply, sidecar_down(s, "flux_as296 ended (#{inspect(status)})")}
+  end
+
+  # a sidecar closed earlier; anything else that is linked takes us with it, as
+  # it would without trapping exits
+  def handle_info({:EXIT, from, _reason}, s) when is_port(from), do: {:noreply, s}
+  def handle_info({:EXIT, _from, :normal}, s), do: {:noreply, s}
+  def handle_info({:EXIT, _from, reason}, s), do: {:stop, reason, s}
+
+  def handle_info(:reopen, %{port: nil} = s), do: {:noreply, open_sidecar(s)}
 
   # port mode s: in or out of our transmitter turn
   def handle_info({:turn_blocked, b}, %{tq: tq} = s) when tq != nil,
@@ -377,7 +420,7 @@ defmodule FluxChannel.AS296 do
 
   defp sender(%{port: port}) do
     fn ax25 ->
-      Port.command(port, Protocol.tx(KISS.frame(ax25, :rmnc)))
+      AddOn.command(port, Protocol.tx(KISS.frame(ax25, :rmnc)))
       FluxChannel.Monitor.tx(ax25)
       :async
     end

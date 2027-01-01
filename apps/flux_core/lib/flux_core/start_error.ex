@@ -1,8 +1,8 @@
 defmodule FluxCore.StartError do
   @moduledoc """
-  Why the station did not start, where its operator can read it. A station run
-  by the Windows tray launcher or as a service has no console, so the reason is
-  written to `last-error.txt`:
+  Why the station did not start, or what a running one is missing (`warn/2`),
+  where its operator can read it. A station run by the Windows tray launcher or
+  as a service has no console, so the reason is written to `last-error.txt`:
 
     * next to the station config (`FLUXNET_CONFIG`);
     * if that folder is not writable (a tray station installed under
@@ -11,9 +11,14 @@ defmodule FluxCore.StartError do
   The Windows launcher shows the file. A Windows service also puts the text in
   the Application event log (source `FluxNet`). Every successful load of the
   config removes an old file. Without `FLUXNET_CONFIG` nothing is written.
+
+  The first line tells the two apart: "FluxNet did not start." for an error,
+  "FluxNet is running, with a warning." for a warning. The launcher goes by it.
   """
 
   @file_name "last-error.txt"
+  @failed "FluxNet did not start."
+  @warning "FluxNet is running, with a warning."
 
   @doc """
   The places the file is written to, the preferred one first. `env` is a map of
@@ -42,31 +47,62 @@ defmodule FluxCore.StartError do
   """
   @spec report(String.t(), %{optional(String.t()) => String.t()}) :: Path.t() | nil
   def report(message, env \\ System.get_env()) do
-    {{y, mo, d}, {h, mi, s}} = :calendar.local_time()
-    stamp = :io_lib.format("~4..0B-~2..0B-~2..0B ~2..0B:~2..0B:~2..0B", [y, mo, d, h, mi, s])
-
-    text =
-      "#{stamp} FluxNet did not start.\n\n#{message}\n\n" <>
-        "Config: #{env["FLUXNET_CONFIG"]}\n"
-
-    # CRLF for Notepad on Windows.
-    text =
-      if match?({:win32, _}, :os.type()), do: String.replace(text, "\n", "\r\n"), else: text
-
-    written =
-      Enum.find(paths(env), fn path ->
-        with :ok <- File.mkdir_p(Path.dirname(path)),
-             :ok <- File.write(path, text) do
-          true
-        else
-          _ -> false
-        end
-      end)
-
-    event_log(message, env)
+    text = entry(@failed, message, env)
+    written = Enum.find(paths(env), &write(&1, text, []))
+    event_log("ERROR", @failed <> " " <> message, env)
     written
   rescue
     _ -> nil
+  end
+
+  @doc """
+  Record that the running station is missing something. Added to the file, each
+  `message` once. Returns the path, or `nil` if none could be written. Never
+  raises.
+  """
+  @spec warn(String.t(), %{optional(String.t()) => String.t()}) :: Path.t() | nil
+  def warn(message, env \\ System.get_env()) do
+    text = entry(@warning, message, env)
+    # one add-on at a time
+    :global.trans({__MODULE__, self()}, fn -> add(paths(env), message, text, env) end, [node()])
+  rescue
+    _ -> nil
+  end
+
+  defp add(paths, message, text, env) do
+    case Enum.find(paths, &contains?(&1, message)) do
+      nil ->
+        written = Enum.find(paths, &write(&1, text <> lines("\n"), [:append]))
+        event_log("WARNING", @warning <> " " <> message, env)
+        written
+
+      path ->
+        path
+    end
+  end
+
+  # Only a warning of this run counts: every start removes the file.
+  defp contains?(path, message) do
+    case File.read(path) do
+      {:ok, old} -> String.contains?(old, lines(message))
+      _ -> false
+    end
+  end
+
+  defp entry(heading, message, env) do
+    {{y, mo, d}, {h, mi, s}} = :calendar.local_time()
+    stamp = :io_lib.format("~4..0B-~2..0B-~2..0B ~2..0B:~2..0B:~2..0B", [y, mo, d, h, mi, s])
+
+    lines("#{stamp} #{heading}\n\n#{message}\n\nConfig: #{env["FLUXNET_CONFIG"]}\n")
+  end
+
+  # CRLF for Notepad on Windows.
+  defp lines(text) do
+    if match?({:win32, _}, :os.type()), do: String.replace(text, "\n", "\r\n"), else: text
+  end
+
+  defp write(path, text, modes) do
+    File.mkdir_p(Path.dirname(path)) == :ok and File.write(path, text, modes) == :ok
   end
 
   @doc "Pass an application's start result on, recording why it failed."
@@ -113,19 +149,19 @@ defmodule FluxCore.StartError do
 
   # The service runs under erlsrv, which sets this variable; it may write to the
   # event log (it is LocalSystem).
-  defp event_log(message, %{"ERLSRV_SERVICE_NAME" => _}) do
+  defp event_log(type, message, %{"ERLSRV_SERVICE_NAME" => _}) do
     with {:win32, _} <- :os.type(),
          {:ok, windows} <- windows_dir() do
       System.cmd(
         Path.join([windows, "System32", "eventcreate.exe"]),
-        ~w(/L APPLICATION /T ERROR /SO FluxNet /ID 1 /D) ++
-          [String.slice("FluxNet did not start. " <> message, 0, 1000)],
+        ~w(/L APPLICATION /T #{type} /SO FluxNet /ID 1 /D) ++
+          [String.slice(message, 0, 1000)],
         stderr_to_stdout: true
       )
     end
   end
 
-  defp event_log(_message, _env), do: :ok
+  defp event_log(_type, _message, _env), do: :ok
 
   # Windows' folder from the registry, where Windows keeps it: this runs as
   # LocalSystem, so nothing is looked up by name or through the environment.

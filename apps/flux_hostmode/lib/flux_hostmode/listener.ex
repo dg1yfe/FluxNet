@@ -46,9 +46,8 @@ defmodule FluxHostmode.Listener do
          }}
 
       {:error, reason} ->
-        # not fatal for the station: no listener, an error in the log
-        Logger.error("[hostmode] TCP #{:inet.ntoa(ip)}: #{inspect(reason)}; not listening")
-        :ignore
+        # not fatal for the station, which says so and tries again (FluxCore.AddOn)
+        {:stop, {:shutdown, {:listen, reason}}}
     end
   end
 

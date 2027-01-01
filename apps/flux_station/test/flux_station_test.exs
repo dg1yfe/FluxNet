@@ -104,7 +104,9 @@ defmodule FluxStationTest do
 
     start_supervised!({FluxStation, config})
     assert Process.whereis(FluxStation.channel_name(0)) != nil
-    assert Process.whereis(FluxStation.channel_name(1)) == nil
+    # the port is there, down, and looks for its sidecar again later
+    assert %{device: :down, info: info} = FluxChannel.AS296.info(FluxStation.channel_name(1))
+    assert info =~ "is missing"
   end
 
   test "an as296 port starts the AS296 channel with its config" do
@@ -205,7 +207,16 @@ defmodule FluxStationTest do
     timing = [t1: 2_500, t3: 30_000, t1_max: c.t1_max, n2: 6]
     assert FluxStation.link_timing(c) == timing
     {:ok, {_flags, children}} = FluxStation.init(c)
-    opts = for %{start: {mod, :start_link, [o]}} <- children, do: {mod, o}
+    # an add-on's spec is inside its guard (FluxCore.AddOn)
+    starts =
+      for %{start: start} <- children do
+        case start do
+          {FluxCore.AddOn, :start_link, [guard]} -> guard[:start]
+          _ -> start
+        end
+      end
+
+    opts = for {mod, :start_link, [o]} <- starts, do: {mod, o}
 
     {FluxNode, node} = List.keyfind(opts, FluxNode, 0)
     assert node[:link_opts] == timing, "node sessions"
