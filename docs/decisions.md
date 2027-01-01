@@ -703,7 +703,8 @@ Tested with simulated TNCs; not confirmed on a TNC with several radios.
    keep the link, send nothing, say once in the log what to change.
 3. One side of a joined or onward connection disconnects: deliver what has been
    acknowledged to it, then DISC the other side. Give up after 60 s without an
-   acknowledgement. A caller's DISC during setup gets DM; a target that accepts
+   acknowledgement. Nothing more is acknowledged to that side: it hears RNR
+   while it is being served, and what it still has waiting is never taken. A caller's DISC during setup gets DM; a target that accepts
    afterwards gets DISC.
 4. 24 I-frames waiting for one side: send RNR to the other. While busy, its
    I-frames are not delivered, queued or acknowledged (AX.25 6.4.10). At 8

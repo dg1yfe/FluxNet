@@ -446,7 +446,7 @@ defmodule FluxChannel.ThroughTest do
     assert_receive {:wire, 0, %Frame{type: :i, ns: 0, info: "after"}}, 1_000
   end
 
-  test "one side leaves while the other is held back: the held one is released", c do
+  test "one side leaves while the other is held back: nothing of its is taken, then DISC", c do
     start_attempt(c)
     accept(c)
     send_info = fn i -> caller_frame(Frame.info(rem(i, 8), 0, "line #{i}", false)) end
@@ -458,10 +458,64 @@ defmodule FluxChannel.ThroughTest do
     end
 
     send_from(c.rx, send_info.(24))
-    assert_receive {:wire, 0, %Frame{type: :rnr}}, 1_000
+    assert_receive {:wire, 0, %Frame{type: :rnr, nr: 0}}, 1_000
     send_from(c.tx, target_frame(Frame.disc(true)))
-    assert_receive {:wire, 0, %Frame{type: :rej, command: true, pf: true, nr: 0}}, 1_000
+
+    # no word that it may send again: the DISC ends it with line 24 unacknowledged
+    assert_receive {:wire, 0, %Frame{type: type} = f} when type in [:rr, :rej, :disc], 1_000
+    assert f.type == :disc
+    send_from(c.rx, send_info.(24))
+    refute_receive {:wire, 0, %Frame{type: :rr}}, 200
+    refute_receive {:wire, 0, %Frame{type: :rej}}, 0
+    send_from(c.rx, caller_frame(Frame.ua(true)))
+    assert released?(c)
+  end
+
+  test "one side leaves: while the other is still being served, its data is not taken", c do
+    start_attempt(c)
+    accept(c)
+    send_and_leave(c, 7)
+    assert take_i(0, 4) == ["line 0", "line 1", "line 2", "line 3"]
+
+    # nobody is left to receive this: told to wait, and N(R) stays
+    send_from(c.rx, caller_frame(Frame.info(0, 0, "to nobody", false)))
+    assert_receive {:wire, 0, %Frame{type: :rnr, nr: 0}}, 1_000
+    send_from(c.rx, caller_frame(Frame.rr(4, true, true)))
+    assert_receive {:wire, 0, %Frame{type: type, nr: 0, pf: true}} when type in [:rr, :rnr], 1_000
+    assert type == :rnr
+    assert take_i(0, 3) == ["line 4", "line 5", "line 6"]
+    refute_receive {:wire, 0, %Frame{type: :rr}}, 100
+    refute_receive {:wire, 0, %Frame{type: :rej}}, 0
+
+    send_from(c.rx, caller_frame(Frame.rr(7, false, false)))
     assert_receive {:wire, 0, %Frame{type: :disc}}, 1_000
+    send_from(c.rx, caller_frame(Frame.ua(true)))
+    assert released?(c)
+  end
+
+  # a line the node is still handing on when the other side is already down
+  test "data for a side that has just gone is not taken either", c do
+    start_attempt(c)
+    accept(c)
+
+    for n <- 1..24 do
+      send_from(c.rx, caller_frame(Frame.info(rem(n - 1, 8), 0, "line #{n - 1}", false)))
+      type = if n < 24, do: :rr, else: :rnr
+      assert_receive {:wire, 0, %Frame{type: ^type, command: false}}, 1_000
+    end
+
+    through = through_of(c)
+    %{caller: caller, target: target} = :sys.get_state(through)
+    :sys.suspend(through)
+    # ahead of the news that the target is gone. Counted as delivered, sixteen
+    # of them would make room for more.
+    for _ <- 1..16, do: send(through, {:l2, caller, {:data, "late", 0xF0}})
+    Link.deliver(target, Frame.encode(target_frame(Frame.disc(true))))
+    assert eventually(fn -> Link.state(target) == :disconnected end)
+    :sys.resume(through)
+
+    assert_receive {:wire, 0, %Frame{type: type}} when type in [:rr, :rej, :disc], 1_000
+    assert type == :disc
     send_from(c.rx, caller_frame(Frame.ua(true)))
     assert released?(c)
   end

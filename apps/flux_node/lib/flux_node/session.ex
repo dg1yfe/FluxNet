@@ -18,7 +18,9 @@ defmodule FluxNode.Session do
   onward connection therefore ends it only once the target has that data
   (`FluxChannel.Drain`), and a side that takes data slowly makes the other one
   wait (RNR): each link holds no more I-frames than `FluxCore.L2.BusyLimits`
-  says for `:node`. A conversation listener too slow to keep up is removed.
+  says for `:node`. Where nobody is left to receive it (the user has gone, or
+  the session ends) nothing more is taken and it stays unacknowledged. A
+  conversation listener too slow to keep up is removed.
 
   The session is transport-agnostic: the caller (the listener) supplies `:tx`
   (channel send) and `:attach` (wire a link into the channel's routing). It is
@@ -188,6 +190,7 @@ defmodule FluxNode.Session do
     idle = if active?, do: 0, else: s.idle + 1
 
     if idle >= limit do
+      s = if s.out, do: stop_relay(s), else: s
       Link.send_data(s.user, "\r*** Timeout\r")
       Link.disconnect(s.user, :flush)
       {:noreply, %{s | mode: :closing}}
@@ -224,6 +227,10 @@ defmodule FluxNode.Session do
   defp from_user({:data, line}, %{mode: :relaying, out: out} = s) when is_pid(out),
     do: {:noreply, %{s | from_user: Relay.hand_on(s.from_user, s.user, out, line)}}
 
+  # the session ends while connected onward: nobody is left to receive it
+  defp from_user({:data, _}, %{mode: :closing, out: out} = s) when is_pid(out),
+    do: {:noreply, s}
+
   # anything else is taken as it is read
   defp from_user({:data, line}, s) do
     Link.took(s.user)
@@ -255,14 +262,23 @@ defmodule FluxNode.Session do
   # typed while a connect is under way, or while the session ends: ignored
   defp read(_line, s), do: {:noreply, s}
 
-  # one side of the onward connection is gone: nothing is held for it any more
+  # Nobody will receive what either side sends from now on: neither is taken
+  # from, and what is held stays held.
+  defp stop_relay(s) do
+    Link.set_busy(s.user, true)
+    Link.set_busy(s.out, true)
+    %{s | from_user: Relay.new(), from_out: Relay.new()}
+  end
+
+  # the onward side is gone and the user is back at the prompt: heard again
   defp drop_relayed(s),
     do: %{s | from_user: Relay.drop(s.from_user), from_out: Relay.drop(s.from_out)}
 
   # The user is gone, the target has not had everything yet: give the user's
   # call free for a new session and stay until the onward link has ended.
   defp drain_out(%{user: user} = s) do
-    s = drop_relayed(s)
+    # forgotten, not taken: a target held back stays held back until its DISC
+    s = %{s | from_user: Relay.new(), from_out: Relay.new()}
     s.detach_fun.()
 
     try do
@@ -287,11 +303,8 @@ defmodule FluxNode.Session do
     {:noreply, %{s | from_out: held, received?: true}}
   end
 
-  # nobody left to pass it to
-  defp from_out({:data, _}, s) do
-    Link.took(s.out)
-    {:noreply, s}
-  end
+  # nobody left to pass it to; not taken, so that no more is asked for
+  defp from_out({:data, _}, s), do: {:noreply, s}
 
   defp from_out({:disconnected, _reason}, %{mode: :draining} = s), do: {:stop, :normal, s}
 

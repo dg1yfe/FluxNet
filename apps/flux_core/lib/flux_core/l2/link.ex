@@ -138,7 +138,8 @@ defmodule FluxCore.L2.Link do
       `:n2` max tries (default 4)
     * `:rx_hold` — `{high, low}`: the link goes busy when `high` delivered
       I-frames have not been taken (`took/1`), and ready again at `low`. An
-      owner that hands them on to another link uses `FluxCore.L2.Relay`
+      owner that hands them on to another link uses `FluxCore.L2.Relay`. To
+      take nothing more at all it calls `set_busy/2` and no longer `took/1`
     * `:patience`, `:connect_patience` ms — how long a silent peer is
       tolerated at least (above)
     * `:connect_n2`, `:connect_t1` — max tries and T1 during connection setup
@@ -292,7 +293,7 @@ defmodule FluxCore.L2.Link do
   @doc """
   With `rx_hold`: the owner has taken one delivered I-frame off its hands. The
   link counts them, so that its limit holds however late the owner gets to its
-  messages; such an owner does not call `set_busy/2`.
+  messages; such an owner calls `set_busy/2` only to stop for good.
   """
   def took(link), do: :gen_statem.cast(link, :took)
 
