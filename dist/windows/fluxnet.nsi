@@ -611,9 +611,10 @@ Section "Uninstall"
   Sleep 1500
 
   ; The rules Windows made when it asked about "Erlang" (the program that takes
-  ; AXUDP from the network): all firewall rules for programs in this folder.
-  DetailPrint "Removing firewall rules for programs in $INSTDIR..."
-  nsExec::ExecToLog `"${POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -Command "Get-NetFirewallApplicationFilter | Where-Object { $$_.Program -like '$INSTDIR\*' } | Get-NetFirewallRule | Remove-NetFirewallRule"`
+  ; AXUDP from the network): all firewall rules for the release's programs, which
+  ; are in fluxnet\. Not the whole folder: it may hold programs that are not ours.
+  DetailPrint "Removing firewall rules for programs in $INSTDIR\fluxnet..."
+  nsExec::ExecToLog `"${POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -Command "Get-NetFirewallApplicationFilter | Where-Object { $$_.Program -like '$INSTDIR\fluxnet\*' } | Get-NetFirewallRule | Remove-NetFirewallRule"`
   Pop $0
 
   ; erlsrv leaves its keys behind, empty. Another Erlang's entries stay.

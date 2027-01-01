@@ -31,6 +31,13 @@ removes() { # removes <kind> <name>: does the section remove $INSTDIR\<name>?
   grep -qiF -- "$pat" <<<"$section"
 }
 
+# The firewall rules it removes are those of the release's own programs: a
+# match on the whole folder could take rules of programs that are not ours.
+if ! grep -qF -- "-like '\$INSTDIR\\fluxnet\\*'" <<<"$(grep -F 'NetFirewallApplicationFilter' <<<"$section")"; then
+  echo "check-uninstall: the firewall rules are not matched as \$INSTDIR\\fluxnet\\*" >&2
+  exit 1
+fi
+
 missing=()
 n=0
 for path in "$bundle"/* "$bundle"/.[!.]*; do
