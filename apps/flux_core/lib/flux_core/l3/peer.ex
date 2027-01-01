@@ -24,6 +24,9 @@ defmodule FluxCore.L3.Peer do
       with a minus, a crossed request is left unanswered, a minus while we have
       the turn is ignored. A minus nobody asked for is passed back, at most once
       in 600 ticks.
+    * A neighbour with a short greeting that reports 600 ticks or more while our
+      own mean is below 300 has not measured the link yet: the value is left out
+      of the cost, and it is probed again after 300 ticks.
     * PID CF is ignored, a link time report or probe with PID F0 counts, and a
       message that is not understood is ignored. Other text with another PID
       still ends the exchange.
@@ -51,6 +54,11 @@ defmodule FluxCore.L3.Peer do
   @setup_ticks 600
   # our greeting is not repeated sooner than this
   @rehello_ticks 600
+  # what a neighbour reports before it has measured, and the own mean below
+  # which such a report is not believed
+  @unmeasured_mean 600
+  @small_mean 300
+  @remeasure_ticks 300
   # a turn nobody asked for is passed back at most this often: two nodes that
   # both do so would otherwise answer each other for ever
   @stray_ticks 600
@@ -140,6 +148,8 @@ defmodule FluxCore.L3.Peer do
       hello_sent: false,
       hello_at: nil,
       peer_flags: nil,
+      # the neighbour's greeting named no capabilities
+      no_caps: false,
       # the link's mark of our last "-": until it is reached it is under way
       minus_mark: nil,
       stray_at: nil,
@@ -303,6 +313,7 @@ defmodule FluxCore.L3.Peer do
         hello_sent: false,
         hello_at: nil,
         peer_flags: nil,
+        no_caps: false,
         minus_mark: nil,
         stray_at: nil,
         samples: [],
@@ -452,6 +463,7 @@ defmodule FluxCore.L3.Peer do
           negotiated: true,
           hello_sent: s.hello_sent and not again?,
           peer_flags: flags && (flags &&& (local_flags ||| 0xFE)),
+          no_caps: flags == nil,
           initial_ceiling: if(ceiling < 3000, do: ceiling, else: nil),
           ping_at: nil,
           ping_due: now(s) + if(s.role == :incoming, do: 0, else: 50),
@@ -486,9 +498,19 @@ defmodule FluxCore.L3.Peer do
         do: s.samples,
         else: Enum.take(s.samples ++ [sample(now(s) - s.ping_at)], -16)
 
-    cost = cost(mean(samples), peer_mean)
-    :ok = Router.peer_metric(s.router, s.neighbor, cost)
-    %{s | samples: samples, ping_at: nil, ping_due: now(s) + ping_delay(cost) + 1, measured: true}
+    unmeasured? = s.no_caps and peer_mean >= @unmeasured_mean and mean(samples) < @small_mean
+
+    cond do
+      # not an answer, and no measurement of the neighbour's either
+      unmeasured? and s.ping_at == nil ->
+        s
+
+      unmeasured? ->
+        price(s, samples, 0, @remeasure_ticks)
+
+      true ->
+        price(s, samples, peer_mean, nil)
+    end
   end
 
   defp receive_message(s, {:ceiling, value, refresh}) do
@@ -511,6 +533,15 @@ defmodule FluxCore.L3.Peer do
   end
 
   defp receive_message(s, _), do: s
+
+  # the link cost from our samples and the neighbour's mean; `wait`: ticks to
+  # the next probe, nil for the usual
+  defp price(s, samples, peer_mean, wait) do
+    cost = cost(mean(samples), peer_mean)
+    :ok = Router.peer_metric(s.router, s.neighbor, cost)
+    wait = wait || ping_delay(cost) + 1
+    %{s | samples: samples, ping_at: nil, ping_due: now(s) + wait, measured: true}
+  end
 
   defp route_control(s, nil), do: s
   defp route_control(s, ?:), do: pause(s, false)
