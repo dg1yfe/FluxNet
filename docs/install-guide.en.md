@@ -676,7 +676,7 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 
 ### Linux and macOS
 
-- **Update:** stop FluxNet (`./stop`, or stop the service). Unpack the new bundle in a new folder and copy your `station.toml` and `data` folder from the old one. If you run it as a service from `/opt/fluxnet`, move the old folder away and put the new one there instead (the Linux service keeps its data in `/var/lib/fluxnet`, which stays). The new folder has new helper files, so repeat the one-time root steps you use (for example `setcap` for AXIP, the setuid step on macOS).
+- **Update:** stop FluxNet (`./stop`, or stop the service). Unpack the new bundle in a new folder and copy your `station.toml` and `data` folder from the old one. If you run it as a service from `/opt/fluxnet`, move the old folder away and put the new one there instead (the Linux service keeps its data in `/var/lib/fluxnet`, which stays). The new folder has new helper files, so repeat the one-time root steps you use (for example `setcap` for AXIP, the setuid step on macOS). On Linux, if you run the service, also copy the new `service/fluxnet.service` to `/etc/systemd/system/` again (or add `KillMode=mixed` to yours, then `sudo systemctl daemon-reload`): without that line systemd stops the helper programs together with the station.
 - **Uninstall:** stop and remove the service (Linux: `sudo systemctl disable --now fluxnet`, then delete `/etc/systemd/system/fluxnet.service`; macOS: `launchctl unload ~/Library/LaunchAgents/de.eligs.fluxnet.plist`, then delete that file). Then delete the bundle folder, and any root-level leftovers you created (the TUN device, `/etc/fluxnet/tun.conf`, the udev rule).
 
 ---

@@ -21,8 +21,12 @@ RestartSec=5
 # It needs to read /opt/fluxnet.
 User=fluxnet
 Group=fluxnet
-# The BEAM handles its own shutdown on SIGTERM.
+# The BEAM handles its own shutdown on SIGTERM and ends its helper programs
+# (serial port, pty, AXIP, TUN) itself. mixed: only the station gets SIGTERM,
+# what is still left afterwards SIGKILL. The default signals the helpers at the
+# same moment, and the station then reports them as failed on every stop.
 KillSignal=SIGTERM
+KillMode=mixed
 TimeoutStopSec=15
 
 [Install]
