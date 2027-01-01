@@ -3,17 +3,22 @@ defmodule FluxCore.L2.Relay do
   The I-frames one link has delivered and its owner has handed on to another.
   The receiving link (`rx_hold`) counts them until the other one has got rid of
   them: acknowledged there, or dropped. The owner of both keeps one of these per
-  direction; every frame given to `hand_on/5` is taken (`Link.took/1`) once.
+  direction. A frame given to `hand_on/5` is taken (`Link.took/1`) once it has
+  left the other link, or by `drop/1`. An owner that does not want the sender to
+  go on, because nobody would receive what it sends, forgets them (`new/0`).
   """
   alias FluxCore.L2.Link
 
-  @typedoc "`{mark, from}` of each frame still held, the oldest first."
-  @type t :: :queue.queue({pos_integer(), pid()})
+  @typedoc """
+  `{mark, from}` of each frame still held, the oldest first; `:gone` for one the
+  other link could not take, which only `drop/1` takes.
+  """
+  @type t :: :queue.queue({pos_integer() | :gone, pid()})
 
   @spec new() :: t()
   def new, do: :queue.new()
 
-  @doc "Send `data`, delivered by `from`, over `to`. Taken at once if `to` is down."
+  @doc "Send `data`, delivered by `from`, over `to`. Stays held if `to` is down."
   @spec hand_on(t(), pid(), pid(), binary(), 0..255 | nil) :: t()
   def hand_on(held, from, to, data, pid \\ nil) do
     case Link.relay(to, data, pid) do
@@ -21,8 +26,7 @@ defmodule FluxCore.L2.Relay do
         :queue.in({mark, from}, held)
 
       :not_connected ->
-        Link.took(from)
-        held
+        :queue.in({:gone, from}, held)
     end
   end
 
@@ -46,7 +50,7 @@ defmodule FluxCore.L2.Relay do
 
   defp take(held, done) do
     case :queue.peek(held) do
-      {:value, {mark, from}} when mark <= done ->
+      {:value, {mark, from}} when is_integer(mark) and mark <= done ->
         Link.took(from)
         take(:queue.drop(held), done)
 

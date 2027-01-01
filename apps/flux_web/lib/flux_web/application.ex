@@ -12,6 +12,7 @@ defmodule FluxWeb.Application do
     ]
 
     Supervisor.start_link(children, strategy: :one_for_one, name: FluxWeb.Supervisor)
+    |> FluxCore.StartError.check()
   end
 
   @impl true

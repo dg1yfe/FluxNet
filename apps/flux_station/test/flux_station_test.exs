@@ -215,6 +215,29 @@ defmodule FluxStationTest do
     assert gw[:backend_opts][:link_opts] == timing, "FlexNet-API QSOs"
   end
 
+  test "console_info/1 says what each port talks to, for the web console" do
+    c =
+      Config.from_map(%{
+        "mycall" => "N0CALL",
+        "node" => %{},
+        "port" => [
+          %{"type" => "axudp", "port" => 93, "peers" => ["example.org:10093"]},
+          %{"type" => "tcp", "host" => "10.0.0.2", "port" => 8001, "neighbors" => ["N1CALL"]},
+          %{"type" => "serial", "serial" => "COM3", "speed" => 19200},
+          # AXIP is IP protocol 93: there are no port numbers
+          %{"type" => "axip", "peers" => ["10.0.0.3", "example.org"]}
+        ]
+      })
+
+    assert %{node_call: "N0CALL", neighbors: ["N1CALL"], ports: ports} =
+             FluxStation.console_info(c)
+
+    assert ports[0] == %{transport: "AXUDP", link: "example.org:10093 (UDP 93)"}
+    assert ports[1] == %{transport: "KISS TCP", link: "10.0.0.2:8001"}
+    assert ports[2] == %{transport: "KISS", link: "COM3, 19200 baud"}
+    assert ports[3] == %{transport: "AXIP", link: "10.0.0.3, example.org"}
+  end
+
   describe "flexapi_specs/1 (the FlexNet-API shim child)" do
     import ExUnit.CaptureLog
 
@@ -252,6 +275,30 @@ defmodule FluxStationTest do
       assert [{_, opts}] = FluxStation.flexapi_specs(c)
       assert opts[:identical_strings]
       assert Enum.map(opts[:backend_opts][:channels], & &1.ident) == ["AXIP UDP", "KISS TCP"]
+    end
+
+    @tag :tmp_dir
+    test "the shim learns where each routing neighbour is", %{tmp_dir: dir} do
+      exe = Path.join(dir, "flux_flexapi")
+      File.write!(exe, "")
+
+      c =
+        Config.from_map(%{
+          "mycall" => "N0CALL",
+          "flexapi" => %{"executable" => exe},
+          "node" => %{},
+          "port" => [
+            %{"type" => "axudp", "port" => 0, "neighbors" => ["N1CALL"]},
+            %{"type" => "tcp", "neighbors" => [%{"call" => "N2CALL", "via" => ["N3CALL"]}]}
+          ]
+        })
+
+      assert [{_, opts}] = FluxStation.flexapi_specs(c)
+
+      assert opts[:backend_opts][:neighbors] == %{
+               "N1CALL" => %{port: 0, via: []},
+               "N2CALL" => %{port: 1, via: ["N3CALL"]}
+             }
     end
 
     @tag :tmp_dir

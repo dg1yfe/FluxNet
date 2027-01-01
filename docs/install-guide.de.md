@@ -109,18 +109,20 @@ Die Seite **Components** (fahre mit der Maus über eine Zeile, dann erscheint di
 | **FluxNet (required)** | immer | Die Station selbst, der Tray-Launcher und die Dateien für FlexNet-Programme. |
 | **Import my existing FlexNet config** | nur angehakt, wenn der Installer ein altes FlexNet auf dem PC findet | Liest die Kanäle Deiner alten FlexNet-Installation aus der Windows-Registry und macht daraus eine erste `station.toml`. Eine vorhandene `station.toml` wird nie überschrieben. Schlägt der Import fehl, bekommst Du die normale Startdatei und eine Meldung. Siehe Hinweis unten. |
 | **Start Menu & Desktop shortcuts** | ja | Verknüpfungen für den Launcher, die Web-Konsole, "Edit station.toml" und die Deinstallation. |
-| **Run as a Windows service (start at boot)** | nein (ja, wenn FluxNet schon als Dienst installiert ist) | FluxNet läuft dann ohne Fenster im Hintergrund und startet mit Windows. Wähle das für einen Dauerbetrieb als Node oder Digipeater. |
+| **Run as a Windows service (start at boot)** | nein (ja, wenn FluxNet schon als Dienst installiert ist) | FluxNet läuft dann ohne Fenster im Hintergrund und startet einige Minuten nach Windows. Wähle das für einen Dauerbetrieb als Node oder Digipeater. |
 | **Start the tray launcher at login** | nein | Startet das Tray-Symbol beim Anmelden. Für den Schreibtisch-Betrieb. |
 | **Support FlexNet apps (Paxon, flextalk, ...)** | nein (ja, wenn der Installer FlexNet erkennt) | Lässt unveränderte FlexNet-Programme FluxNet benutzen. Siehe [Abschnitt 6.2](#62-windows-flexnet-programme-wie-paxon). |
 
-**Dienst oder Tray-Launcher?** Such Dir **eine** Art aus, FluxNet zu betreiben, und starte nicht beide gegen dieselbe Station. Der *Launcher* ist für einen Rechner am Schreibtisch: kein Dienst, keine Administratorrechte, ein Symbol im Tray. Der *Dienst* ist für einen Rechner, der von allein laufen soll. IP über AX.25 funktioniert unter Windows nur mit dem Dienst (siehe [Abschnitt 7.2](#72-ip-über-ax25)).
+**Wo die Daten liegen** (die Liste der gehörten Stationen und was FluxNet sonst mitschreibt): Der **Dienst** legt sie in `C:\Program Files\FluxNet\data` ab. Der **Tray-Launcher** darf dort nicht schreiben und legt sie in Deinem eigenen Ordner ab, `%LOCALAPPDATA%\FluxNet\data` (so in die Adresszeile des Explorers eintippen). Dienst und Tray-Launcher haben also **getrennte Daten**; beim Wechsel wird nichts kopiert. Die Deinstallation behält beide.
+
+**Dienst oder Tray-Launcher?** Such Dir **eine** Art aus, FluxNet zu betreiben, und starte nicht beide gegen dieselbe Station. Der *Launcher* ist für einen Rechner am Schreibtisch: kein Dienst, keine Administratorrechte, ein Symbol im Tray. Der *Dienst* ist für einen Rechner, der von allein laufen soll. IP über AX.25 funktioniert unter Windows nur mit dem Dienst (siehe [Abschnitt 7.2](#72-ip-über-ax25)). Ist der Dienst eingetragen und startet von selbst, startet der Tray-Launcher keine eigene Station, solange er läuft, und fragt in den Minuten davor nach: Eine zweite Station würde ihm die Ports wegnehmen.
 
 **Zum Import einer alten FlexNet-Konfiguration.** Der Import macht aus den Kanälen, die er versteht (6PACK, KISS, AXUDP, AS296), Ports in der `station.toml`. Kanäle, die er nicht übersetzen kann (Soundkarte, IPX, Node), stehen als Kommentare zum Nachprüfen drin; nichts fällt stillschweigend weg. Sieh das Ergebnis als Ausgangspunkt und lies es durch.
 
-4. **Nach der Installation** bearbeitest Du die `station.toml` (siehe [Abschnitt 4](#4-erste-konfiguration-stationtoml)). Der Startmenü-Eintrag **Edit station.toml** öffnet sie im Editor. Die Datei liegt im Installationsordner, `C:\Program Files\FluxNet\station.toml`. Lässt Windows Dich dort nicht speichern, starte Deinen Editor als Administrator.
+4. **Nach der Installation** bearbeitest Du die `station.toml` (siehe [Abschnitt 4](#4-erste-konfiguration-stationtoml)). Der Startmenü-Eintrag **Edit station.toml** und der gleichnamige Eintrag im Menü des Tray-Symbols öffnen sie im Editor; vorher fragt Windows um Erlaubnis, denn die Datei liegt im Installationsordner, `C:\Program Files\FluxNet\station.toml`, wo nur ein Administrator speichern kann. Einen anderen Editor starte als Administrator.
 5. **FluxNet starten:**
-   - Mit Dienst: Der Installer startet ihn, danach startet er bei jedem Booten.
-   - Ohne Dienst: Nimm die Verknüpfung **FluxNet** (der Tray-Launcher). Im Tray erscheint ein Flux-Kompensator-Symbol; ein Doppelklick öffnet die Web-Konsole. Rechtsklick bietet *Open Console*, *Start Station*, *Stop Station* und *Quit Launcher*. Achtung: *Quit Launcher* entfernt nur das Symbol, die Station läuft weiter. Zum Beenden nimm *Stop Station*.
+   - Mit Dienst: Der Installer startet ihn, danach startet er nach jedem Booten. Nach dem Booten dauert das einige Minuten: Der Dienst benutzt den *verzögerten* automatischen Start von Windows, weil der gewöhnliche automatische Start unter Windows 11 fehlschlägt. Scheitert er trotzdem oder endet die Station sofort wieder, versucht Windows es noch dreimal.
+   - Ohne Dienst: Nimm die Verknüpfung **FluxNet** (der Tray-Launcher). Im Tray erscheint ein Flux-Kompensator-Symbol; ein Doppelklick öffnet die Web-Konsole. Rechtsklick bietet *Open Console*, *Start Station*, *Stop Station*, *Edit station.toml* und *Quit Launcher*. Achtung: *Quit Launcher* entfernt nur das Symbol, die Station läuft weiter. Zum Beenden nimm *Stop Station*.
 
 Wenn Du die `station.toml` änderst, während FluxNet läuft, starte FluxNet neu, damit die Datei neu gelesen wird.
 
@@ -130,8 +132,8 @@ Für alle, die keinen Installer wollen.
 
 1. Entpacke `fluxnet-26-12-01-rc.4-windows-x64.zip` in einen Ordner Deiner Wahl, zum Beispiel `C:\fluxnet`.
 2. Bearbeite die `station.toml` in diesem Ordner.
-3. Starte per Doppelklick `flux_launcher.exe` (Tray-Launcher) oder `start.bat` in einer Eingabeaufforderung (`stop.bat` beendet). Zustandsdaten liegen im Ordner `data` daneben.
-4. Für einen Dauerbetrieb als Dienst ohne Installer folge der Datei `service\README.md` im Ordner. Sie benutzt das Windows-Werkzeug `erlsrv` und braucht eine Eingabeaufforderung als Administrator.
+3. Starte per Doppelklick `flux_launcher.exe` (Tray-Launcher) oder `start.bat` in einer Eingabeaufforderung (`stop.bat` beendet). Zustandsdaten liegen im Ordner `data` daneben (lässt sich dort nicht schreiben, zum Beispiel unter `C:\Program Files`, dann in `%LOCALAPPDATA%\FluxNet\data`). Ein Dienst behält seinen eigenen Ordner `data`, getrennt von dem, was der Tray-Launcher benutzt.
+4. Für einen Dauerbetrieb als Dienst ohne Installer folge der Datei `service\README.md` im Ordner (samt ihren Starteinstellungen). Sie benutzt das Windows-Werkzeug `erlsrv` und braucht eine Eingabeaufforderung als Administrator.
 5. Für FlexNet-Programme ohne Installer musst Du einen Registry-Wert von Hand setzen, siehe [Abschnitt 6.2](#62-windows-flexnet-programme-wie-paxon).
 
 ### 3.3 Linux
@@ -412,9 +414,9 @@ Die Konsole ist standardmäßig nur von diesem Rechner aus erreichbar. Für eine
 
 Was Du siehst:
 
-- **Channels**: eine Tabelle Deiner Ports mit Name, Transport, Modus, Status und Gegenstelle. Bei einem AS296-Modem auch den Zustand des Modems.
-- **Links / QSOs**: die Verbindungen, die gerade stehen.
-- **Monitor**: die Frames, die FluxNet hört und sendet, mit einem Link **full trace** auf eine Seite (`/trace`) mit allen.
+- **Channels**: eine Tabelle Deiner Ports mit Name, Transport, Modus, Status und Gegenstelle (Status "down" heißt: Die Verbindung oder serielle Leitung zum TNC ist nicht offen). Bei einem AS296-Modem auch den Zustand des Modems.
+- **Links / QSOs**: die AX.25-Verbindungen, die stehen, gerade aufgebaut oder abgebaut werden, auch die zu Nachbar-Nodes.
+- **Monitor**: die Frames, die FluxNet hört und sendet, mit einem Link **full trace** auf eine Seite (`/trace`) mit allen. Die Zeiten sind UTC.
 - **Node**: der Zustand des Nodes, falls Du einen betreibst.
 - **IP-Seite** (`/ip`): das IP-Gateway, seine Routen und Zähler, falls Du IP über AX.25 nutzt. Dort kannst Du Routen im laufenden Betrieb hinzufügen, ändern und löschen.
 
@@ -677,14 +679,14 @@ Andere Buchstaben (`p`, `t`, `r`, `z`) werden gespeichert und angezeigt, bewirke
 
 ### Linux und macOS
 
-- **Update:** Beende FluxNet (`./stop` oder den Dienst stoppen). Entpacke das neue Paket in einen neuen Ordner und kopiere `station.toml` und den Ordner `data` aus dem alten hinein. Läuft er als Dienst aus `/opt/fluxnet`, verschiebe den alten Ordner und lege den neuen an seine Stelle (der Linux-Dienst behält seine Daten in `/var/lib/fluxnet`, die bleiben). Der neue Ordner enthält neue Hilfsprogramme, also wiederhole die einmaligen Root-Schritte, die Du benutzt (zum Beispiel `setcap` für AXIP, den setuid-Schritt unter macOS).
+- **Update:** Beende FluxNet (`./stop` oder den Dienst stoppen). Entpacke das neue Paket in einen neuen Ordner und kopiere `station.toml` und den Ordner `data` aus dem alten hinein. Läuft er als Dienst aus `/opt/fluxnet`, verschiebe den alten Ordner und lege den neuen an seine Stelle (der Linux-Dienst behält seine Daten in `/var/lib/fluxnet`, die bleiben). Der neue Ordner enthält neue Hilfsprogramme, also wiederhole die einmaligen Root-Schritte, die Du benutzt (zum Beispiel `setcap` für AXIP, den setuid-Schritt unter macOS). Läuft die Station unter Linux als Dienst, kopiere auch die neue `service/fluxnet.service` wieder nach `/etc/systemd/system/` (oder ergänze bei Deiner `KillMode=mixed`, dann `sudo systemctl daemon-reload`): Ohne diese Zeile beendet systemd die Hilfsprogramme gleichzeitig mit der Station.
 - **Deinstallieren:** Dienst stoppen und entfernen (Linux: `sudo systemctl disable --now fluxnet`, dann `/etc/systemd/system/fluxnet.service` löschen; macOS: `launchctl unload ~/Library/LaunchAgents/de.eligs.fluxnet.plist`, dann die Datei löschen). Danach den Paketordner löschen, außerdem alles, was Du als root angelegt hast (das TUN-Gerät, `/etc/fluxnet/tun.conf`, die udev-Regel).
 
 ---
 
 ## 9. Fehlersuche
 
-**Die Station startet nicht, "config error ..." erscheint.** Die `station.toml` hat einen Syntaxfehler oder ist nicht lesbar; die Meldung nennt Datei und Grund. Prüfe die Anführungszeichen um Text (`"..."`), Listen in der Form `["DB0REL-1"]` und Abschnittsköpfe wie `[transport]`.
+**Die Station startet nicht.** Der Grund steht in `last-error.txt` neben der `station.toml`; darf FluxNet dort nicht schreiben (Tray-Launcher, FluxNet unter `C:\Program Files`), in `%LOCALAPPDATA%\FluxNet\last-error.txt`. Der Tray-Launcher unter Windows zeigt den Text in einem Meldungsfenster, der Windows-Dienst schreibt ihn außerdem in das Anwendungs-Ereignisprotokoll (Quelle `FluxNet`). Meist steckt ein Fehler in der `station.toml`: Prüfe die Anführungszeichen um Text (`"..."`), Listen in der Form `["DB0REL-1"]`, Abschnittsköpfe wie `[transport]` und Deine Rufzeichen. Der nächste erfolgreiche Start entfernt die Datei.
 
 **Eine Einstellung scheint wirkungslos.** Die meisten falsch geschriebenen Schlüssel werden ohne Meldung ignoriert. Vergleiche mit den Beispielen hier. Denke auch daran, FluxNet nach dem Bearbeiten neu zu starten.
 
@@ -706,7 +708,7 @@ Andere Buchstaben (`p`, `t`, `r`, `z`) werden gespeichert und angezeigt, bewirke
 
 **Windows: SmartScreen warnt vor dem Installer.** Der Installer ist nicht signiert. Klicke auf **Weitere Informationen** und dann auf **Trotzdem ausführen**.
 
-**Windows: Firewall.** Die Web-Konsole und FluxNets interne Verbindungen bleiben auf diesem Rechner, deshalb ist keine Windows-Firewall-Abfrage für die Erlang-Laufzeit zu erwarten. Für AXUDP erlaube eingehendes UDP auf den konfigurierten `port`, falls Windows es sperrt (allgemeines Windows-Verhalten, nicht FluxNet-spezifisch).
+**Windows: Firewall.** Die Web-Konsole und FluxNets interne Verbindungen bleiben auf diesem Rechner. Ein AXUDP-Port lauscht im Netz, deshalb fragt Windows beim ersten Start einer Tray-Station, ob **Erlang** (die Laufzeit, die FluxNet benutzt) zugelassen werden soll: Lass es zu, wenn Partner Dich erreichen sollen. Beim Dienst kommt keine Frage; erlaube dort selbst eingehendes UDP auf Deinen `port`, falls Windows es sperrt. Die Deinstallation entfernt die Regeln für FluxNets Programme.
 
 **Windows: Paxon meldet "Kernel nicht geladen".** Prüfe, ob "Support FlexNet apps" installiert wurde, ob das Profil dazu passt, wie FluxNet läuft (Dienst: `nt`, Tray: `legacy`, siehe [Abschnitt 6.2](#62-windows-flexnet-programme-wie-paxon)), ob FluxNet wirklich läuft und ob der originale FlexNet-Kernel beendet ist.
 
@@ -719,7 +721,7 @@ Andere Buchstaben (`p`, `t`, `r`, `z`) werden gespeichert und angezeigt, bewirke
 - Mit `./start` oder `start.bat` gestartet: im Terminalfenster.
 - Linux-Dienst: `journalctl -u fluxnet` (das übliche systemd-Log).
 - macOS-launchd mit der Vorlage: `/opt/fluxnet/fluxnet.log` und `/opt/fluxnet/fluxnet.err`.
-- Windows-Dienst und Tray-Launcher: Wohin sie ein Log schreiben, ist noch nicht dokumentiert. Stürzt die Station als Dienst ab, wird eine Absturzdatei (`erl_crash.dump`) in den Ordner `data` geschrieben.
+- Windows-Dienst und Tray-Launcher: Ein laufendes Log gibt es nicht. Warum ein Start gescheitert ist, steht in `last-error.txt` (siehe "Die Station startet nicht" oben); die Meldung "distribution name conflict?" im System-Ereignisprotokoll sagt nur, dass der Dienst sofort wieder endete. Stürzt die Station als Dienst ab, wird eine Absturzdatei (`erl_crash.dump`) in den Ordner `data` geschrieben.
 - Die Web-Konsole zeigt den laufenden Verkehr auf den Seiten Monitor und `/trace`.
 
 ---

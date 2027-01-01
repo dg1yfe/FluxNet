@@ -179,7 +179,9 @@ defmodule FluxChannel.Line do
   defp link(opts) do
     case Keyword.fetch(opts, :device) do
       {:ok, device} ->
-        uart_mod = Keyword.get(opts, :uart_mod, UART)
+        uart_mod = Keyword.get(opts, :uart_mod, SerialPort.UART)
+        # the line sees its UART process end (SerialPort.helper_gone/2)
+        Process.flag(:trap_exit, true)
         {:ok, uart} = uart_mod.start_link()
 
         %{
@@ -250,6 +252,15 @@ defmodule FluxChannel.Line do
     do: {:noreply, tcp_lost(s, reason)}
 
   def handle_info(:reopen, %{up: false} = s), do: {:noreply, open(s)}
+
+  def handle_info({:EXIT, uart, reason}, %{kind: :serial, uart: uart} = s) when is_pid(uart) do
+    was_up = s.up
+    s = SerialPort.helper_gone(s, reason)
+    {:noreply, if(was_up, do: down(s), else: s)}
+  end
+
+  # any other linked process: as without trap_exit
+  def handle_info({:EXIT, _pid, reason}, s) when reason != :normal, do: {:stop, reason, s}
 
   def handle_info(:ring_tick, %{up: true} = s), do: {:noreply, Ring.tick(s)}
 

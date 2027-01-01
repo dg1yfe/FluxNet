@@ -7,7 +7,9 @@ defmodule FluxChannel.Through do
     * A caller's DISC before that cancels the attempt: the caller gets DM, and a
       target that accepts after all is disconnected again.
     * What one side sent has been acknowledged to it, so it is delivered before
-      the other side is disconnected (`FluxChannel.Drain`).
+      the other side is disconnected (`FluxChannel.Drain`). From then on nothing
+      more is taken from the side that is left: what it still has waiting stays
+      unacknowledged and is discarded by it at the DISC.
     * When one side takes data more slowly than the other sends it, the sender
       is told to wait (RNR): its link holds no more I-frames than
       `FluxCore.L2.BusyLimits` says for `:node`.
@@ -205,11 +207,8 @@ defmodule FluxChannel.Through do
     {:noreply, %{s | held: held}}
   end
 
-  # nowhere for it to go
-  def handle_info({:l2, link, {:data, _, _}}, s) do
-    Link.took(link)
-    {:noreply, s}
-  end
+  # nowhere for it to go; not taken, so that no more is asked for
+  def handle_info({:l2, _, {:data, _, _}}, s), do: {:noreply, s}
 
   def handle_info({:l2, link, {:disconnected, reason}}, %{phase: phase} = s)
       when phase in [:joining, :up] do
@@ -258,7 +257,8 @@ defmodule FluxChannel.Through do
     if reason in [:timeout, :error, :abort],
       do: Link.send_data(other, "Link failure with #{Address.to_string(peer)}\r", 0xF0)
 
-    held = Map.new(s.held, fn {link, frames} -> {link, Relay.drop(frames)} end)
+    # forgotten, not taken: a side held back stays held back until its DISC
+    held = Map.new(s.held, fn {link, _} -> {link, Relay.new()} end)
     Drain.start(other, s.drain_ms)
     {:noreply, %{s | phase: {:closing, ended}, held: held}}
   end

@@ -61,7 +61,10 @@ fn build_call_calc(s: &str) -> [u8; 7] {
     }
     let mut ssid: u8 = 0;
     if i < chars.len() && chars[i] == '-' {
-        let num: String = chars[i + 1..].iter().take_while(|c| c.is_ascii_digit()).collect();
+        let num: String = chars[i + 1..]
+            .iter()
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
         if let Ok(n) = num.parse::<u32>() {
             ssid = (n & 0x0F) as u8;
         }

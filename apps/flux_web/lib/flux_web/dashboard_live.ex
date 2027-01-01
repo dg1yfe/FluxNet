@@ -54,7 +54,7 @@ defmodule FluxWeb.DashboardLive do
       <h2>Links / QSOs</h2>
       <table>
         <thead>
-          <tr><th>Local</th><th></th><th>Remote</th><th>State</th><th>Since</th></tr>
+          <tr><th>Local</th><th></th><th>Remote</th><th>State</th><th>Since (UTC)</th></tr>
         </thead>
         <tbody>
           <tr :for={l <- @snapshot.links}>
@@ -70,7 +70,7 @@ defmodule FluxWeb.DashboardLive do
         </tbody>
       </table>
 
-      <h2>Monitor <a class="more" href="/trace">full trace &rarr;</a></h2>
+      <h2>Monitor (times in UTC) <a class="more" href="/trace">full trace &rarr;</a></h2>
       <ul class="monitor">
         <li :for={m <- @snapshot.monitor}>
           <span class="ts"><%= m.ts %></span>

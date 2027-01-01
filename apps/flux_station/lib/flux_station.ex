@@ -80,7 +80,7 @@ defmodule FluxStation do
       end
 
     children =
-      [{PortHeard, heard_opts(config)}, {LoopGuard, name: @loop_guard}] ++
+      [info_spec(config), {PortHeard, heard_opts(config)}, {LoopGuard, name: @loop_guard}] ++
         line_specs(lines) ++
         Enum.flat_map(ports, &port_children(&1, config, line_of[&1.id])) ++
         services ++
@@ -88,6 +88,50 @@ defmodule FluxStation do
 
     Supervisor.init(children, strategy: :one_for_one)
   end
+
+  # What this station was built from, for the web console (FluxWeb.Source.Station,
+  # which knows no FluxStation modules): the Agent FluxStation.Info.
+  defp info_spec(config) do
+    info = console_info(config)
+
+    %{
+      id: FluxStation.Info,
+      start: {Agent, :start_link, [fn -> info end, [name: FluxStation.Info]]}
+    }
+  end
+
+  @doc false
+  # Public for tests only.
+  def console_info(%Config{} = c) do
+    %{
+      node_call: if(c.node, do: node_call(c)),
+      neighbors: if(c.node, do: Enum.flat_map(Config.ports(c), & &1.neighbors), else: []),
+      ports:
+        Map.new(Config.ports(c), fn p ->
+          {p.id, %{transport: port_ident(p), link: link_text(p)}}
+        end)
+    }
+  end
+
+  # who or what a port talks to
+  defp link_text(%Port{transport: :axudp} = p),
+    do: "#{peer_list(p, fn {host, port} -> "#{peer_host(host)}:#{port}" end)} (UDP #{p.port})"
+
+  # AXIP is its own IP protocol: a peer is a host, there is no port number
+  defp link_text(%Port{transport: :axip} = p),
+    do: peer_list(p, fn {host, _} -> peer_host(host) end)
+
+  defp link_text(%Port{transport: t} = p) when t in [:serial, :sixpack],
+    do: "#{p.serial}, #{p.speed} baud"
+
+  defp link_text(%Port{transport: :tcp} = p), do: "#{p.host}:#{p.port}"
+  defp link_text(_port), do: ""
+
+  defp peer_list(%Port{peers: []}, _text), do: "no peers"
+  defp peer_list(%Port{peers: peers}, text), do: Enum.map_join(peers, ", ", text)
+
+  defp peer_host(host) when is_tuple(host), do: host |> :inet.ntoa() |> to_string()
+  defp peer_host(host), do: to_string(host)
 
   defp line_name(id), do: Module.concat(FluxStation, "Line#{id}")
 
@@ -421,6 +465,13 @@ defmodule FluxStation do
 
   defp flexapi_channels(c), do: node_channels(c)
 
+  defp flexapi_neighbors(c) do
+    for p <- Config.ports(c), nb <- p.neighbors, into: %{} do
+      via = Map.get(p.neighbor_paths, norm(nb), %{via: []}).via
+      {norm(nb), %{port: p.id, via: via}}
+    end
+  end
+
   def port_ident(p) do
     text =
       case p.transport do
@@ -617,7 +668,9 @@ defmodule FluxStation do
             # The node answers connects to its SSID range itself.
             node: flexapi_node(c),
             link_opts: link_timing(c),
-            router: router
+            router: router,
+            # where each routing neighbour is, for the apps' route table
+            neighbors: flexapi_neighbors(c)
           ],
           route_refresh_ms: if(router, do: 5_000, else: nil),
           profile: profile,

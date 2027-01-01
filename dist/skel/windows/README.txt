@@ -18,6 +18,10 @@ Command line
     console.bat          remote shell into the running node
     Web console          http://localhost:8080   (bundled; up once the daemon is)
 
+Does not start?
+    The reason is in last-error.txt next to station.toml (or, if FluxNet may
+    not write there, in %LOCALAPPDATA%\FluxNet); the tray launcher shows it.
+
 Always-on?
     Install as a Windows service (erlsrv) - see service\README.md.
 

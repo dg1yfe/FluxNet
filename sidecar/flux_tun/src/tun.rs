@@ -394,10 +394,26 @@ mod imp {
         Ok(Box::new(TunRs(dev)))
     }
 
+    /// `C:\Windows\System32`, as Windows says it. The environment is not asked:
+    /// whoever starts this program sets it, and it runs with full rights.
+    fn system_dir() -> Result<PathBuf, String> {
+        use std::os::windows::ffi::OsStringExt;
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetSystemDirectoryW(buffer: *mut u16, size: u32) -> u32;
+        }
+        let mut buf = [0u16; 260];
+        // SAFETY: the buffer is as long as the size given.
+        let n = unsafe { GetSystemDirectoryW(buf.as_mut_ptr(), buf.len() as u32) } as usize;
+        if n == 0 || n >= buf.len() {
+            return Err("Windows did not name its system folder".into());
+        }
+        Ok(std::ffi::OsString::from_wide(&buf[..n]).into())
+    }
+
     /// An on-link route to the adapter, for this boot only (`store=active`).
     fn add_route(ifx: u32, net: Ipv4Addr, len: u8) -> Result<(), String> {
-        let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        let netsh = PathBuf::from(root).join("System32").join("netsh.exe");
+        let netsh = system_dir()?.join("netsh.exe");
         let out = Command::new(netsh)
             .args([
                 "interface",

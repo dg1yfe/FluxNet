@@ -138,7 +138,8 @@ defmodule FluxCore.L2.Link do
       `:n2` max tries (default 4)
     * `:rx_hold` — `{high, low}`: the link goes busy when `high` delivered
       I-frames have not been taken (`took/1`), and ready again at `low`. An
-      owner that hands them on to another link uses `FluxCore.L2.Relay`
+      owner that hands them on to another link uses `FluxCore.L2.Relay`. To
+      take nothing more at all it calls `set_busy/2` and no longer `took/1`
     * `:patience`, `:connect_patience` ms — how long a silent peer is
       tolerated at least (above)
     * `:connect_n2`, `:connect_t1` — max tries and T1 during connection setup
@@ -292,7 +293,7 @@ defmodule FluxCore.L2.Link do
   @doc """
   With `rx_hold`: the owner has taken one delivered I-frame off its hands. The
   link counts them, so that its limit holds however late the owner gets to its
-  messages; such an owner does not call `set_busy/2`.
+  messages; such an owner calls `set_busy/2` only to stop for good.
   """
   def took(link), do: :gen_statem.cast(link, :took)
 
@@ -345,6 +346,37 @@ defmodule FluxCore.L2.Link do
   @doc "`{retries, srtt_ms}`: the link's current retry count and smoothed RTT."
   def stats(link), do: :gen_statem.call(link, :stats)
 
+  @doc """
+  The links that are not disconnected, for a display: `local`, `remote`, the
+  digipeater `path` (all as strings), the `state`, and when it was last
+  connected (`since`, Unix seconds; `nil` if it never was). A link that does not
+  answer within 200 ms is left out.
+  """
+  def active do
+    for {pid, since} <- registered(),
+        link = summary(pid, since),
+        link != nil,
+        do: link
+  end
+
+  defp registered do
+    if Process.whereis(FluxCore.Links),
+      do: Registry.select(FluxCore.Links, [{{:_, :"$1", :"$2"}, [], [{{:"$1", :"$2"}}]}]),
+      else: []
+  end
+
+  defp summary(pid, since) do
+    with state when state != :disconnected <- :gen_statem.call(pid, :state, 200),
+         {local, remote, path} <- :gen_statem.call(pid, :addresses, 200) do
+      %{local: local, remote: remote, path: path, state: state, since: since}
+    else
+      _ -> nil
+    end
+  catch
+    # it ended in the meantime, or is busy
+    :exit, _ -> nil
+  end
+
   # ---- gen_statem --------------------------------------------------------------
   @impl true
   def callback_mode, do: :state_functions
@@ -392,6 +424,9 @@ defmodule FluxCore.L2.Link do
     # shuts down: a link that is up then sends DISC instead of vanishing
     # silently (a stopped station used to leave its peer polling).
     Process.flag(:trap_exit, true)
+
+    if Process.whereis(FluxCore.Links),
+      do: {:ok, _} = Registry.register(FluxCore.Links, self(), nil)
 
     {:ok, :disconnected, data}
   end
@@ -858,6 +893,12 @@ defmodule FluxCore.L2.Link do
       )
 
     report_tx({:keep_state, %{data | sendq: queue}, [{:reply, from, :ok}]})
+  end
+
+  defp common_call(from, :addresses, data) do
+    path = Enum.map(data.path, &Address.to_string/1)
+    reply = {Address.to_string(data.local), Address.to_string(data.remote), path}
+    {:keep_state, data, [{:reply, from, reply}]}
   end
 
   defp common_call(from, _request, data),
@@ -1558,8 +1599,14 @@ defmodule FluxCore.L2.Link do
     send(data.owner, {:l2, self(), msg})
   end
 
-  defp notify_connected(%{notify_role: true} = data, role), do: notify(data, {:connected, role})
-  defp notify_connected(data, _role), do: notify(data, :connected)
+  # a connection has begun: the time goes with the link's registration (active/0)
+  defp notify_connected(data, role) do
+    if Process.whereis(FluxCore.Links) do
+      Registry.update_value(FluxCore.Links, self(), fn _ -> System.system_time(:second) end)
+    end
+
+    notify(data, if(data.notify_role, do: {:connected, role}, else: :connected))
+  end
 
   # ---- DAMA ---------------------------------------------------------------------
   # The port's DAMA context arrives with each received frame: take the role,

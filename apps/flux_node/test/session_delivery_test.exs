@@ -304,29 +304,58 @@ defmodule FluxNode.SessionDeliveryTest do
     assert eventually(fn -> held(pid, :out) == {0, false} end)
   end
 
-  test "a user who leaves while the target is held back: the target is released", ctx do
-    user = login(user(ctx))
-    target = onward(ctx, user)
-    pid = session("N0USR")
-
-    # the user takes nothing: the target's lines pile up until RNR
+  # the target fills the user's side up to RNR
+  defp fill_from_target(target) do
     for n <- 1..24 do
       say(target, n - 1, 0, "line #{n - 1}\r")
       type = if n < 24, do: :rr, else: :rnr
       assert heard(target, [:rr, :rnr], 5_000).type == type
     end
+  end
+
+  test "a user who leaves while the target is held back: nothing more of it is taken", ctx do
+    user = login(user(ctx))
+    target = onward(ctx, user)
+    pid = session("N0USR")
+    ref = Process.monitor(pid)
+    # the user takes nothing: the target's lines pile up until RNR
+    fill_from_target(target)
 
     # its own last line is still on the way, so the node stays to deliver it
     say(user, 1, 2, "last words\r")
     assert text(target).info == "last words\r"
     tx(user, Frame.disc(true))
     heard(user, [:ua])
-    f = heard(target, [:rr, :rej])
-    assert {f.command, f.pf} == {true, true}
-    assert eventually(fn -> held(pid, :out) == {0, false} end)
-    tx(target, Frame.rr(1, false, true))
-    heard(target, [:disc])
+    refute_receive {:wire, 2, %Frame{type: :rr}}, 200
+    refute_receive {:wire, 2, %Frame{type: :rej}}, 0
+    refute_receive {:wire, 2, %Frame{type: :disc}}, 0
+
+    # what waits at the target stays unacknowledged, also after the DISC
+    say(target, 24, 0, "waiting\r")
+    assert told(target) == {:rnr, 0}
+    tx(target, Frame.rr(1, false, false))
+    assert heard(target, [:rr, :rej, :disc]).type == :disc
+    say(target, 24, 1, "waiting\r")
+    refute_receive {:wire, 2, %Frame{type: :rr}}, 200
+    refute_receive {:wire, 2, %Frame{type: :rej}}, 0
     tx(target, Frame.ua(true))
+    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 2_000
+  end
+
+  test "the idle limit ends the session: the target's data is no longer taken", ctx do
+    user = login(user(ctx))
+    target = onward(ctx, user)
+    pid = session("N0USR")
+    # the greeting's acknowledgement has arrived
+    Process.sleep(100)
+    send(pid, :session_minute)
+    send(pid, :session_minute)
+    assert text(user).info == "\r*** Timeout\r"
+
+    # the user is still acknowledging the last words; nobody reads the target
+    assert told(target) == {:rnr, 0}
+    say(target, 0, 0, "too late\r")
+    assert told(target) == {:rnr, 0}
   end
 
   test "data on its way to the user counts against the idle limit", ctx do

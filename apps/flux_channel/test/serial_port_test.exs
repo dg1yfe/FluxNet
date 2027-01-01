@@ -123,6 +123,78 @@ defmodule FluxChannel.SerialPortTest do
     end
   end
 
+  describe "the serial helper ends (a service manager signalled it)" do
+    defp kill_helper(uart) do
+      %{port: port} = :sys.get_state(uart)
+      {:os_pid, os_pid} = Port.info(port, :os_pid)
+      {"", 0} = System.cmd("kill", ["-TERM", Integer.to_string(os_pid)])
+    end
+
+    test "the UART process ends without an error" do
+      Process.flag(:trap_exit, true)
+
+      log =
+        capture_log(fn ->
+          {:ok, uart} = SerialPort.UART.start_link()
+          kill_helper(uart)
+          assert_receive {:EXIT, ^uart, {:shutdown, {:helper_exit, 143}}}, 2_000
+        end)
+
+      refute log =~ "FunctionClauseError"
+      refute log =~ "terminating"
+    end
+
+    test "the port stays, and starts a new helper on its next try" do
+      log =
+        capture_log(fn ->
+          # the real library, with a device that is not there
+          {:ok, pid} =
+            FluxChannel.KISS.Serial.start_link(device: "/dev/ttyFNXnone", reopen_ms: 30)
+
+          uart = :sys.get_state(pid).uart
+          kill_helper(uart)
+
+          wait_until(fn ->
+            case :sys.get_state(pid).uart do
+              nil -> false
+              new -> new != uart and Process.alive?(new)
+            end
+          end)
+
+          GenServer.stop(pid)
+        end)
+
+      refute log =~ "FunctionClauseError"
+    end
+
+    for {name, opts} <- [
+          {"KISS", quote(do: {FluxChannel.KISS.Serial, []})},
+          {"6PACK", quote(do: {FluxChannel.SixPack.Serial, []})},
+          {"a shared line", quote(do: {FluxChannel.Line, [channels: [0]]})}
+        ] do
+      test "#{name}: down without reopening at once, then up again" do
+        {mod, extra} = unquote(opts)
+        {pid, uart} = start(mod, extra)
+        wait_until(fn -> :sys.get_state(pid).up end)
+
+        log =
+          capture_log(fn ->
+            # a long retry: nothing is reopened while the station is stopping
+            :sys.replace_state(pid, &%{&1 | reopen_ms: 400})
+            Agent.stop(uart, {:shutdown, {:helper_exit, 143}})
+            wait_until(fn -> not :sys.get_state(pid).up end)
+            assert :sys.get_state(pid).uart == nil
+            wait_until(fn -> :sys.get_state(pid).up end)
+          end)
+
+        assert Process.alive?(pid)
+        assert :sys.get_state(pid).uart != uart
+        assert length(Regex.scan(~r/the serial helper ended/, log)) == 1
+        GenServer.stop(pid)
+      end
+    end
+  end
+
   describe "6PACK address assignment" do
     test "0xE8 goes out at once and the reply is tracked" do
       log =

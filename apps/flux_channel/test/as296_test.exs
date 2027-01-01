@@ -68,9 +68,7 @@ defmodule FluxChannel.AS296Test do
   end
 
   describe "end to end through the sidecar's loopback fake" do
-    setup do
-      if File.exists?(@exe), do: :ok, else: {:skip, "flux_as296 not built (#{@exe})"}
-    end
+    unless File.exists?(@exe), do: @describetag(skip: "flux_as296 not built (#{@exe})")
 
     defp start(opts \\ []) do
       {:ok, ch} =

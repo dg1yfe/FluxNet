@@ -7,8 +7,20 @@ import Config
 # unset (dev/test, or the interactive client), the daemon starts empty and opens
 # no channel. A file that cannot be loaded aborts the boot, except for a release
 # `eval`, which never starts the station (see FluxCore.Config.from_env/1).
-case FluxCore.Config.from_env() do
+# A station run by the tray launcher or as a service has no console: why it did
+# not start also goes into last-error.txt (FluxCore.StartError).
+loaded =
+  try do
+    FluxCore.Config.from_env()
+  rescue
+    error ->
+      FluxCore.StartError.report(Exception.message(error))
+      reraise error, __STACKTRACE__
+  end
+
+case loaded do
   {:ok, station} ->
+    FluxCore.StartError.clear()
     config :flux_station, station: station
 
   {:skipped, path, reason} ->

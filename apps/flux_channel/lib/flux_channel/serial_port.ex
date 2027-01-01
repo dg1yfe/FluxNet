@@ -13,6 +13,10 @@ defmodule FluxChannel.SerialPort do
       changes are logged once, not on every retry. The resolution is repeated on
       every attempt, as a replugged USB adapter may get another target.
 
+    * `helper_gone/2` — the helper program of the serial driver ended. The owner
+      traps exits, goes down and starts a new one on its next try
+      (`FluxChannel.SerialPort.UART`).
+
   The channel state map carries `:uart_mod`, `:uart`, `:device`, `:speed`,
   `:uart_opts`, `:reopen_ms`, `:up` and `:last_err`.
   """
@@ -82,9 +86,13 @@ defmodule FluxChannel.SerialPort do
   scheduled.
   """
   def connect(s) do
+    s = with_helper(s)
+
     result =
       with {:ok, path} <- resolve(s.device) do
-        case s.uart_mod.open(s.uart, path, [speed: s.speed, active: true] ++ s.uart_opts) do
+        case call(fn ->
+               s.uart_mod.open(s.uart, path, [speed: s.speed, active: true] ++ s.uart_opts)
+             end) do
           :ok ->
             :ok
 
@@ -107,14 +115,42 @@ defmodule FluxChannel.SerialPort do
 
   @doc "The port failed while open (unplugged): close it, go down and retry."
   def lost(s, reason) do
-    _ = s.uart_mod.close(s.uart)
+    _ = call(fn -> s.uart_mod.close(s.uart) end)
     msg = "serial device #{s.device} lost: #{inspect(reason)}"
     Logger.warning("#{msg}; retrying every #{s.reopen_ms} ms")
     Process.send_after(self(), :reopen, s.reopen_ms)
     %{s | up: false, last_err: msg}
   end
 
+  @doc """
+  The helper program ended, and with it the UART process (`s.uart`). Go down;
+  `connect/1` starts a new one. A port that is down already has its retry
+  pending.
+  """
+  def helper_gone(%{up: false} = s, _reason), do: %{s | uart: nil}
+
+  def helper_gone(s, reason) do
+    msg = "serial device #{s.device}: the serial helper ended (#{inspect(reason)})"
+    Logger.warning("#{msg}; retrying every #{s.reopen_ms} ms")
+    Process.send_after(self(), :reopen, s.reopen_ms)
+    %{s | uart: nil, up: false, last_err: msg}
+  end
+
   @doc "Write to the port; a failed write is ignored (the port reports its loss itself)."
   def write(%{up: false}, _data), do: :down
-  def write(s, data), do: s.uart_mod.write(s.uart, data)
+  def write(s, data), do: call(fn -> s.uart_mod.write(s.uart, data) end)
+
+  defp with_helper(%{uart: nil} = s) do
+    {:ok, uart} = s.uart_mod.start_link()
+    %{s | uart: uart}
+  end
+
+  defp with_helper(s), do: s
+
+  # the UART process may have ended before we heard of it
+  defp call(fun) do
+    fun.()
+  catch
+    :exit, reason -> {:error, reason}
+  end
 end

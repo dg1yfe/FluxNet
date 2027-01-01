@@ -67,6 +67,16 @@ Unicode true
 ; The same on a 32-bit Windows (no WOW6432Node). _inferred_ path, not measured.
 !define VSTORE_FLEXNET_NATIVE "Software\Classes\VirtualStore\MACHINE\SOFTWARE\FlexNet"
 !define ENVKEY "SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+; The installer and uninstaller run with administrator rights: they start every
+; program by its full path, never by name, which Windows would look for next to
+; the setup program and in the current folder first (anyone can write to a
+; Downloads or Temp folder). dist/windows/check-elevated-paths.sh checks it.
+!define POWERSHELL "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+; Keeps cmd.exe, and what the .bat files run through it, from looking into the
+; current folder first.
+!macro NoCurrentFolderSearch
+  System::Call 'Kernel32::SetEnvironmentVariable(t "NoDefaultCurrentDirectoryInExePath", t "1")i'
+!macroend
 ; The Windows service. `fluxnet.bat install` (Elixir's release script) registers
 ; it with `erlsrv add "<release>_<release>"`, so the erlsrv name (= the service's
 ; display name) is fluxnet_fluxnet. The Windows (SCM) service name is erlsrv's
@@ -96,8 +106,14 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
 
 ; ---- UI ----------------------------------------------------------------------
 !define MUI_ABORTWARNING
-!define MUI_FINISHPAGE_SHOWREADME "$INSTDIR\README.txt"
+; The description under the list instead of beside it: beside it the list is so
+; narrow that the component names are cut off.
+!define MUI_COMPONENTSPAGE_SMALLDESC
+; Notepad by its path: opening the file by its type would start whatever the
+; user has registered for .txt, with the installer's rights.
+!define MUI_FINISHPAGE_SHOWREADME ""
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Open the Quick-Start (README.txt)"
+!define MUI_FINISHPAGE_SHOWREADME_FUNCTION ShowReadme
 ; No auto-run: the installer is elevated, and the tray app should run at the
 ; user's normal privilege (launch it from the Start Menu shortcut).
 
@@ -115,12 +131,25 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
 
 !insertmacro MUI_LANGUAGE "English"
 
+; Delete the registry key HKLM\<key> if it holds neither values nor subkeys
+; (NSIS has no single flag for both). Clobbers $R6, $R7.
+!macro DeleteIfEmpty key
+  ClearErrors
+  EnumRegValue $R6 HKLM "${key}" 0
+  ${If} ${Errors}
+    EnumRegKey $R7 HKLM "${key}" 0
+    ${If} $R7 == ""
+      DeleteRegKey /ifnosubkeys HKLM "${key}"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
 ; Force-kill every running process whose executable path is under `dir`. Path-scoped
 ; via PowerShell/CIM so an unrelated Erlang or epmd elsewhere on the machine is left
 ; alone; catches detached erl.exe/epmd.exe that taskkill /T (parent tree) misses.
 ; `$$_` renders as PowerShell's `$_`; the whole command is one back-quoted string.
 !macro KillUnder dir
-  nsExec::ExecToLog `powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -like '${dir}\*' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
+  nsExec::ExecToLog `"${POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -like '${dir}\*' } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"`
 !macroend
 
 ; Path of the INSTALLED release's erlsrv.exe, or "" if there is none. The erts
@@ -174,14 +203,14 @@ VIAddVersionKey "CompanyName" "${PUBLISHER}"
     ; If the Windows service is still there (erlsrv missing or failed), stop and
     ; delete it by its real name with the system's sc.exe.
     ${If} $R5 != ""
-      nsExec::Exec 'sc.exe query "$R5"'
+      nsExec::Exec '"$SYSDIR\sc.exe" query "$R5"'
       Pop $R6
       ${If} $R6 == "0"
         DetailPrint "Windows service $R5 still present; removing it with sc.exe."
-        nsExec::ExecToLog 'sc.exe stop "$R5"'
+        nsExec::ExecToLog '"$SYSDIR\sc.exe" stop "$R5"'
         Pop $R6
         Sleep 2000
-        nsExec::ExecToLog 'sc.exe delete "$R5"'
+        nsExec::ExecToLog '"$SYSDIR\sc.exe" delete "$R5"'
         Pop $R6
       ${EndIf}
     ${EndIf}
@@ -230,12 +259,12 @@ Section "FluxNet (required)" SEC_CORE
   ; re-registers it if selected (.onInit pre-selects it when one exists).
   !insertmacro RemoveService
   ${If} ${FileExists} "$INSTDIR\fluxnet\bin\fluxnet.bat"
-    nsExec::ExecToLog 'cmd.exe /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" stop"'
+    nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" stop"'
   ${EndIf}
-  nsExec::ExecToLog 'taskkill /F /T /IM flux_launcher.exe'
-  nsExec::ExecToLog 'taskkill /F /IM flux_flexapi.exe'
-  nsExec::ExecToLog 'taskkill /F /IM flux_as296.exe'
-  nsExec::ExecToLog 'taskkill /F /IM flux_tun.exe'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /IM flux_launcher.exe'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM flux_flexapi.exe'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM flux_as296.exe'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM flux_tun.exe'
   !insertmacro KillUnder "$INSTDIR"
   Sleep 1500
 
@@ -290,7 +319,7 @@ Section /o "Import my existing FlexNet config" SEC_IMPORT
   DetailPrint "Importing FlexNet config from the Windows registry..."
   System::Call 'Kernel32::SetEnvironmentVariable(t "FLUXNET_IMPORT_TARGET", t "$INSTDIR\station.toml")i'
   System::Call 'Kernel32::SetEnvironmentVariable(t "FLUXNET_CONFIG", p 0)i'
-  nsExec::ExecToLog 'cmd.exe /c ""${FLUXBAT}" eval FluxCore.FlexNetImport.cli_import()"'
+  nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""${FLUXBAT}" eval FluxCore.FlexNetImport.cli_import()"'
   Pop $0
   System::Call 'Kernel32::SetEnvironmentVariable(t "FLUXNET_IMPORT_TARGET", p 0)i'
   ${If} $0 != 0
@@ -303,7 +332,11 @@ Section "Start Menu & Desktop shortcuts" SEC_SHORTCUTS
   CreateDirectory "$SMPROGRAMS\${APPNAME}"
   CreateShortcut "$SMPROGRAMS\${APPNAME}\FluxNet (tray launcher).lnk" "$INSTDIR\flux_launcher.exe"
   WriteINIStr "$SMPROGRAMS\${APPNAME}\FluxNet Console.url" "InternetShortcut" "URL" "http://localhost:8080"
-  CreateShortcut "$SMPROGRAMS\${APPNAME}\Edit station.toml.lnk" "notepad.exe" '"$INSTDIR\station.toml"'
+  ; Through the launcher, which asks for administrator rights: without them
+  ; nothing under Program Files can be saved. (station.toml stays writable for
+  ; administrators only: it names programs that the service, running as
+  ; LocalSystem, starts.)
+  CreateShortcut "$SMPROGRAMS\${APPNAME}\Edit station.toml.lnk" "$INSTDIR\flux_launcher.exe" "--edit-config" "$SYSDIR\notepad.exe"
   CreateShortcut "$SMPROGRAMS\${APPNAME}\Uninstall FluxNet.lnk" "$INSTDIR\uninstall.exe"
   CreateShortcut "$DESKTOP\FluxNet.lnk" "$INSTDIR\flux_launcher.exe"
 SectionEnd
@@ -323,7 +356,7 @@ Section /o "Run as a Windows service (start at boot)" SEC_SERVICE
   ; -args_file vm.args (loopback epmd/dist). `add` refuses an existing name, so
   ; drop any old registration first (SEC_CORE already did; this is idempotent).
   !insertmacro RemoveService
-  nsExec::ExecToLog 'cmd.exe /c ""${FLUXBAT}" install"'
+  nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""${FLUXBAT}" install"'
   Pop $0
   !insertmacro ServiceRegistered $1
   !insertmacro FindErlsrv $R9
@@ -345,6 +378,29 @@ Section /o "Run as a Windows service (start at boot)" SEC_SERVICE
     ${If} $0 != 0
       DetailPrint "erlsrv set ${SERVICE} failed (exit code $0)."
     ${EndIf}
+    ; How Windows starts it, under its own (SCM) name. Right after boot Windows
+    ; hands out a service's internal name as its display name for some seconds
+    ; (measured on Windows 11: about 20 s), and erlsrv finds its settings by
+    ; the display name, so an ordinary automatic start fails ("Could not get
+    ; registry keys"). Delayed automatic start comes after that; should it still
+    ; fail, or the station stop at once, Windows tries again three times
+    ; (failureflag: also for a service that stops with an error, not only one
+    ; that crashes).
+    SetRegView 64
+    ReadRegStr $R5 HKLM "${ERLSRVKEY}" "InternalServiceName"
+    SetRegView default
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" config "$R5" start= delayed-auto'
+    Pop $0
+    ${If} $0 != 0
+      DetailPrint "sc config (delayed start) failed (exit code $0)."
+    ${EndIf}
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" failure "$R5" reset= 86400 actions= restart/15000/restart/30000/restart/60000//0'
+    Pop $0
+    ${If} $0 != 0
+      DetailPrint "sc failure (restart on failure) failed (exit code $0)."
+    ${EndIf}
+    nsExec::ExecToLog '"$SYSDIR\sc.exe" failureflag "$R5" 1'
+    Pop $0
     ; Started by the hidden last section, once station.toml is final.
     StrCpy $ServiceReady "1"
   ${EndIf}
@@ -433,16 +489,26 @@ Section "-Start the service"
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_CORE} "The station (bundled Erlang runtime + native NIF), the tray launcher, the FlexNet-API shim, and your config."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_IMPORT} "Migrate an existing FlexNet install: read its channels from the registry (HKLM\Software\FlexNet\Drv32, or your own UAC VirtualStore copy of it) and translate them into your station.toml. Pre-selected when FlexNet is detected. Never overwrites an existing config."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "Start Menu + Desktop shortcuts: the tray launcher, the web console, and 'edit station.toml'."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "Tier 1: register FluxNet as a Windows service (erlsrv, ${SERVICE}) that starts now and at every boot, and runs headless. Pre-selected when the service already exists."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_STARTUP} "Tier 2: launch the tray app automatically when you log in."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_FLEXAPPS} "Let unmodified FlexNet programs (Paxon, flextalk, ...) use FluxNet: enables [flexapi] in station.toml (profile 'nt' with the service, 'legacy' otherwise) and points HKLM\Software\FlexNet\Home at FluxNet (the old value is restored on uninstall). Pre-selected when FlexNet is detected."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_CORE} "The station, the tray launcher, the server for FlexNet programs and your config."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_IMPORT} "Read an installed FlexNet's channels into a new station.toml. Never overwrites one."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SHORTCUTS} "Start Menu and Desktop shortcuts: the tray launcher, the web console, Edit station.toml."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_SERVICE} "A Windows service: runs without a window, starts now and a few minutes after each boot."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_STARTUP} "Start the tray launcher when you log in."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SEC_FLEXAPPS} "Paxon, flextalk and other FlexNet programs use FluxNet. The old FlexNet registry entry is restored on uninstall."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; ---- install-time callbacks --------------------------------------------------
+Function ShowReadme
+  Exec '"$SYSDIR\notepad.exe" "$INSTDIR\README.txt"'
+FunctionEnd
+
+Function un.onInit
+  !insertmacro NoCurrentFolderSearch
+FunctionEnd
+
 Function .onInit
+  !insertmacro NoCurrentFolderSearch
+
   ; Pre-select "Import my FlexNet config" when this PC has a FlexNet install: the
   ; kernel reads HKLM\Software\FlexNet\Drv32\Channel N at boot, so Channel 0's DLL
   ; value is the tell-tale. Left unchecked otherwise (the user can still tick it;
@@ -538,11 +604,27 @@ Section "Uninstall"
   ; child BEAM), else the running files block removal. All harmless no-ops.
   ; (Elixir's fluxnet.bat has no `remove` command; erlsrv does it.)
   !insertmacro RemoveService
-  nsExec::ExecToLog 'cmd.exe /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" stop"'
-  nsExec::ExecToLog 'taskkill /F /T /IM flux_launcher.exe'
-  nsExec::ExecToLog 'taskkill /F /IM flux_flexapi.exe'
+  nsExec::ExecToLog '"$SYSDIR\cmd.exe" /c ""$INSTDIR\fluxnet\bin\fluxnet.bat" stop"'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /T /IM flux_launcher.exe'
+  nsExec::ExecToLog '"$SYSDIR\taskkill.exe" /F /IM flux_flexapi.exe'
   !insertmacro KillUnder "$INSTDIR"
   Sleep 1500
+
+  ; The rules Windows made when it asked about "Erlang" (the program that takes
+  ; AXUDP from the network): all firewall rules for the release's programs, which
+  ; are in fluxnet\. Not the whole folder: it may hold programs that are not ours.
+  DetailPrint "Removing firewall rules for programs in $INSTDIR\fluxnet..."
+  nsExec::ExecToLog `"${POWERSHELL}" -NoProfile -ExecutionPolicy Bypass -Command "Get-NetFirewallApplicationFilter | Where-Object { $$_.Program -like '$INSTDIR\fluxnet\*' } | Get-NetFirewallRule | Remove-NetFirewallRule"`
+  Pop $0
+
+  ; erlsrv leaves its keys behind, empty. Another Erlang's entries stay.
+  SetRegView 64
+  !insertmacro DeleteIfEmpty "${ERLSRVKEY}"
+  !insertmacro DeleteIfEmpty "SOFTWARE\Ericsson\Erlang\ErlSrv\1.1"
+  !insertmacro DeleteIfEmpty "SOFTWARE\Ericsson\Erlang\ErlSrv"
+  !insertmacro DeleteIfEmpty "SOFTWARE\Ericsson\Erlang"
+  !insertmacro DeleteIfEmpty "SOFTWARE\Ericsson"
+  SetRegView default
 
   Delete "$DESKTOP\FluxNet.lnk"
   Delete "$SMSTARTUP\FluxNet.lnk"
@@ -569,6 +651,10 @@ Section "Uninstall"
   Delete "$INSTDIR\VERSION"
   Delete "$INSTDIR\station.toml.example"
   Delete "$INSTDIR\uninstall.exe"
+  ; why a start failed (written by the station, not by the installer)
+  Delete "$INSTDIR\last-error.txt"
+  Delete "$LOCALAPPDATA\FluxNet\last-error.txt"
+  RMDir "$LOCALAPPDATA\FluxNet"
 
   ; Machine-wide FLUXNET_* were written by older installers (the service now
   ; carries them in its own erlsrv -env); remove them if present.

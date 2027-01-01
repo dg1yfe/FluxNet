@@ -109,18 +109,20 @@ The **Components** page (hover over a line to see its description):
 | **FluxNet (required)** | always | The station itself, the tray launcher and the files for FlexNet programs. |
 | **Import my existing FlexNet config** | only if the installer finds an old FlexNet on this PC | Reads the channels of your old FlexNet installation from the Windows registry and writes a starting `station.toml` from them. It never overwrites an existing `station.toml`. If the import fails, you get the normal starter file instead and a message. See the note below. |
 | **Start Menu & Desktop shortcuts** | yes | Shortcuts for the launcher, the web console, "Edit station.toml" and the uninstaller. |
-| **Run as a Windows service (start at boot)** | no (yes if FluxNet is already installed as a service) | FluxNet then runs in the background without a window and starts with Windows. Choose this for a permanent node or digipeater. |
+| **Run as a Windows service (start at boot)** | no (yes if FluxNet is already installed as a service) | FluxNet then runs in the background without a window and starts a few minutes after Windows. Choose this for a permanent node or digipeater. |
 | **Start the tray launcher at login** | no | Starts the tray icon when you log in. For desktop use. |
 | **Support FlexNet apps (Paxon, flextalk, ...)** | no (yes if the installer detects FlexNet) | Lets unmodified FlexNet programs use FluxNet. See [section 6.2](#62-windows-flexnet-programs-such-as-paxon). |
 
-**Service or tray launcher?** Pick one way of running FluxNet and do not run both against the same station. The *launcher* is for a PC at your desk: no service, no admin rights, a tray icon. The *service* is for a PC that should run on its own. IP over AX.25 on Windows works only with the service (see [section 7.2](#72-ip-over-ax25)).
+**Where the data is** (the heard list and other things FluxNet writes down): the **service** keeps it in `C:\Program Files\FluxNet\data`. The **tray launcher** may not write there and keeps it in your own folder, `%LOCALAPPDATA%\FluxNet\data` (type that into the Explorer's address bar). So service and tray launcher have **separate data**; if you switch from one to the other, nothing is copied. The uninstaller keeps both.
+
+**Service or tray launcher?** Pick one way of running FluxNet and do not run both against the same station. The *launcher* is for a PC at your desk: no service, no admin rights, a tray icon. The *service* is for a PC that should run on its own. IP over AX.25 on Windows works only with the service (see [section 7.2](#72-ip-over-ax25)). If the service is installed and starts by itself, the tray launcher starts no station of its own while it runs, and asks first in the minutes before: a second station would take its ports.
 
 **About the import of an old FlexNet configuration.** The importer turns the channels it understands (6PACK, KISS, AXUDP, AS296) into ports of `station.toml`. Channels it cannot translate (soundcard, IPX, node) are written as comments for you to review; nothing is silently dropped. Treat the result as a starting point and read it through.
 
-4. **After the installation**, edit `station.toml` (see [section 4](#4-first-configuration-stationtoml)). The Start Menu entry **Edit station.toml** opens it in Notepad. The file is in the install folder, `C:\Program Files\FluxNet\station.toml`. If Windows will not let you save there, start your editor as administrator.
+4. **After the installation**, edit `station.toml` (see [section 4](#4-first-configuration-stationtoml)). The Start Menu entry **Edit station.toml**, and the same entry in the tray icon's menu, open it in Notepad; Windows asks for permission first, because the file is in the install folder, `C:\Program Files\FluxNet\station.toml`, where only an administrator can save. With another editor, start it as administrator.
 5. **Start FluxNet:**
-   - With the service: it is started by the installer and at every boot.
-   - Without the service: use the **FluxNet** shortcut (the tray launcher). A flux-capacitor icon appears in the tray; double-click it to open the web console. Right-click offers *Open Console*, *Start Station*, *Stop Station* and *Quit Launcher*. Note: *Quit Launcher* only removes the icon, the station keeps running. Use *Stop Station* to stop it.
+   - With the service: it is started by the installer and after every boot. After a boot it takes a few minutes: the service uses Windows' *delayed* automatic start, because an ordinary automatic start fails on Windows 11. If it does fail or stop at once, Windows tries three more times.
+   - Without the service: use the **FluxNet** shortcut (the tray launcher). A flux-capacitor icon appears in the tray; double-click it to open the web console. Right-click offers *Open Console*, *Start Station*, *Stop Station*, *Edit station.toml* and *Quit Launcher*. Note: *Quit Launcher* only removes the icon, the station keeps running. Use *Stop Station* to stop it.
 
 If you change `station.toml` while FluxNet runs, restart FluxNet so that it reads the file again.
 
@@ -130,8 +132,8 @@ For people who do not want an installer.
 
 1. Unpack `fluxnet-26-12-01-rc.4-windows-x64.zip` into a folder of your choice, for example `C:\fluxnet`.
 2. Edit `station.toml` in that folder.
-3. Double-click `flux_launcher.exe` (tray launcher), or run `start.bat` from a command prompt (`stop.bat` stops it). State is kept in the `data` folder next to it.
-4. For an always-on service without the installer, follow `service\README.md` in the folder. It uses the Windows tool `erlsrv` and needs an administrator command prompt.
+3. Double-click `flux_launcher.exe` (tray launcher), or run `start.bat` from a command prompt (`stop.bat` stops it). State is kept in the `data` folder next to it (if that folder cannot be written, for example under `C:\Program Files`, in `%LOCALAPPDATA%\FluxNet\data`). A service keeps its own `data` folder, separate from what the tray launcher uses.
+4. For an always-on service without the installer, follow `service\README.md` in the folder (including its start settings). It uses the Windows tool `erlsrv` and needs an administrator command prompt.
 5. For FlexNet programs without the installer you have to enter one registry value by hand, see [section 6.2](#62-windows-flexnet-programs-such-as-paxon).
 
 ### 3.3 Linux
@@ -412,9 +414,9 @@ By default the console is reachable from this computer only. To use another port
 
 What you see:
 
-- **Channels**: a table of your ports with name, transport, mode, status and peer. For an AS296 modem it also shows the modem state.
-- **Links / QSOs**: the connections that are currently up.
-- **Monitor**: the frames FluxNet hears and sends, with a link **full trace** to a page (`/trace`) with all of them.
+- **Channels**: a table of your ports with name, transport, mode, status and peer (status "down" means the connection or serial line to the TNC is not open). For an AS296 modem it also shows the modem state.
+- **Links / QSOs**: the AX.25 links that are up, being set up or being closed, including those to neighbour nodes.
+- **Monitor**: the frames FluxNet hears and sends, with a link **full trace** to a page (`/trace`) with all of them. Times are UTC.
 - **Node**: the state of the node, if you run one.
 - **IP page** (`/ip`): the IP gateway, its routes and counters, if you use IP over AX.25. You can add, change and delete routes there while the station runs.
 
@@ -676,14 +678,14 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 
 ### Linux and macOS
 
-- **Update:** stop FluxNet (`./stop`, or stop the service). Unpack the new bundle in a new folder and copy your `station.toml` and `data` folder from the old one. If you run it as a service from `/opt/fluxnet`, move the old folder away and put the new one there instead (the Linux service keeps its data in `/var/lib/fluxnet`, which stays). The new folder has new helper files, so repeat the one-time root steps you use (for example `setcap` for AXIP, the setuid step on macOS).
+- **Update:** stop FluxNet (`./stop`, or stop the service). Unpack the new bundle in a new folder and copy your `station.toml` and `data` folder from the old one. If you run it as a service from `/opt/fluxnet`, move the old folder away and put the new one there instead (the Linux service keeps its data in `/var/lib/fluxnet`, which stays). The new folder has new helper files, so repeat the one-time root steps you use (for example `setcap` for AXIP, the setuid step on macOS). On Linux, if you run the service, also copy the new `service/fluxnet.service` to `/etc/systemd/system/` again (or add `KillMode=mixed` to yours, then `sudo systemctl daemon-reload`): without that line systemd stops the helper programs together with the station.
 - **Uninstall:** stop and remove the service (Linux: `sudo systemctl disable --now fluxnet`, then delete `/etc/systemd/system/fluxnet.service`; macOS: `launchctl unload ~/Library/LaunchAgents/de.eligs.fluxnet.plist`, then delete that file). Then delete the bundle folder, and any root-level leftovers you created (the TUN device, `/etc/fluxnet/tun.conf`, the udev rule).
 
 ---
 
 ## 9. Troubleshooting
 
-**The station does not start, "config error ..." is shown.** `station.toml` has a syntax problem or cannot be read; the message names the file and the reason. Check quotes around text (`"..."`), lists written as `["DB0REL-1"]`, and section headers like `[transport]`.
+**The station does not start.** The reason is written to `last-error.txt` next to `station.toml`; if FluxNet may not write there (the tray launcher with FluxNet under `C:\Program Files`), to `%LOCALAPPDATA%\FluxNet\last-error.txt`. The Windows tray launcher shows the text in a message box, and the Windows service also puts it in the Application event log (source `FluxNet`). Most often `station.toml` has a mistake: check quotes around text (`"..."`), lists written as `["DB0REL-1"]`, section headers like `[transport]`, and your callsigns. The next successful start removes the file.
 
 **A setting seems to be ignored.** Most misspelled keys are ignored without a message. Compare with the examples here. Also remember to restart FluxNet after editing.
 
@@ -705,7 +707,7 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 
 **Windows: SmartScreen warns about the installer.** The installer is not signed. Click **More info**, then **Run anyway**.
 
-**Windows: Firewall.** The web console and FluxNet's internal connections stay on this computer, so no Windows Firewall prompt for the Erlang runtime is expected. For AXUDP, allow incoming UDP on the `port` you configured if Windows blocks it (general Windows behaviour, not specific to FluxNet).
+**Windows: Firewall.** The web console and FluxNet's internal connections stay on this computer. An AXUDP port listens on the network, so at the first start of a tray station Windows asks whether to allow **Erlang** (the runtime FluxNet uses): allow it if partners must be able to reach you. The service gets no such question; for it, allow incoming UDP on your `port` yourself if Windows blocks it. The uninstaller removes the rules for FluxNet's programs.
 
 **Windows: Paxon says "Kernel nicht geladen".** Check that "Support FlexNet apps" was installed, that the profile matches how FluxNet runs (service: `nt`, tray: `legacy`, see [section 6.2](#62-windows-flexnet-programs-such-as-paxon)), that FluxNet is actually running, and that the original FlexNet kernel is stopped.
 
@@ -718,7 +720,7 @@ Other letters (`p`, `t`, `r`, `z`) are stored and shown but do nothing, and Flux
 - Started with `./start` or `start.bat`: in the terminal window.
 - Linux service: `journalctl -u fluxnet` (the standard systemd log).
 - macOS launchd with the template: `/opt/fluxnet/fluxnet.log` and `/opt/fluxnet/fluxnet.err`.
-- Windows service and tray launcher: where they write a log is not documented yet. If the station crashes as a service, a crash file (`erl_crash.dump`) is written into the `data` folder.
+- Windows service and tray launcher: no running log is kept. Why a start failed is in `last-error.txt` (see "The station does not start" above); the System event log's "distribution name conflict?" says only that the service stopped at once. If the station crashes as a service, a crash file (`erl_crash.dump`) is written into the `data` folder.
 - The web console shows live traffic on its Monitor and `/trace` pages.
 
 ---

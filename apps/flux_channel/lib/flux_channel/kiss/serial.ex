@@ -94,8 +94,10 @@ defmodule FluxChannel.KISS.Serial do
         else: nil
 
     line = Keyword.get(opts, :line)
-    uart_mod = Keyword.get(opts, :uart_mod, UART)
+    uart_mod = Keyword.get(opts, :uart_mod, SerialPort.UART)
     # a shared line has the device open, not this port
+    # a port that owns the device sees its UART process end (SerialPort.helper_gone/2)
+    unless line, do: Process.flag(:trap_exit, true)
     {:ok, uart} = if line, do: {:ok, nil}, else: uart_mod.start_link()
 
     {:ok,
@@ -131,6 +133,7 @@ defmodule FluxChannel.KISS.Serial do
   def handle_call({:attach, k, link}, _from, s),
     do: {:reply, :ok, %{s | routes: Map.put(s.routes, k, link)}}
 
+  def handle_call(:connected?, _from, s), do: {:reply, s.up, s}
   def handle_call(:ignored, _from, s), do: {:reply, s.ignored, s}
   def handle_call(:drops, _from, s), do: {:reply, s.drops, s}
 
@@ -189,6 +192,12 @@ defmodule FluxChannel.KISS.Serial do
     do: {:noreply, %{SerialPort.lost(s, reason) | buf: <<>>}}
 
   def handle_info(:reopen, %{up: false} = s), do: {:noreply, open(s)}
+
+  def handle_info({:EXIT, uart, reason}, %{uart: uart} = s) when is_pid(uart),
+    do: {:noreply, %{SerialPort.helper_gone(s, reason) | buf: <<>>}}
+
+  # any other linked process: as without trap_exit
+  def handle_info({:EXIT, _pid, reason}, s) when reason != :normal, do: {:stop, reason, s}
 
   # stale port messages (down, or a timer that fired after reconnecting)
   def handle_info(_msg, s), do: {:noreply, s}
