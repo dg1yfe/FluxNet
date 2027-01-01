@@ -359,7 +359,8 @@ defmodule FluxCore.L3.Peer do
   defp receive_message(s, {:hello, hi, flags}) do
     local_flags = flags(s)
 
-    if (local_flags &&& 2) != 0 and (flags &&& 2) == 0 do
+    # a greeting that names no capabilities is not held to ours
+    if flags != nil and (local_flags &&& 2) != 0 and (flags &&& 2) == 0 do
       retry(s)
     else
       # An accepted hello renegotiates the exchange, including the peer's
@@ -372,7 +373,7 @@ defmodule FluxCore.L3.Peer do
         s
         | phase: :ready,
           negotiated: true,
-          peer_flags: flags &&& (local_flags ||| 0xFE),
+          peer_flags: flags && (flags &&& (local_flags ||| 0xFE)),
           initial_ceiling: if(ceiling < 3000, do: ceiling, else: nil),
           ping_at: nil,
           ping_due: now(s) + if(s.role == :incoming, do: 0, else: 50),

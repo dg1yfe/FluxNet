@@ -6,7 +6,9 @@ defmodule FluxCore.L3.Protocol.FlexNetTest do
   internals.
   """
   use ExUnit.Case, async: true
+  use ExUnitProperties
   alias FluxCore.AX25.{Address, Frame}
+  alias FluxCore.L3.PeerMessage
   alias FluxCore.L3.Protocol.FlexNet, as: P
 
   describe "route entry — exact bytes (6-call | 0x30|ssid | 0x30|maxssid | decimal cost | space)" do
@@ -51,6 +53,51 @@ defmodule FluxCore.L3.Protocol.FlexNetTest do
       assert P.find?("FlexNet-Se")
       refute P.find?("FlexNet-S")
       refute P.find?("not a search")
+    end
+  end
+
+  describe "greeting, in both parsers" do
+    test "from three bytes on; the fifth byte names capabilities unless it is the CR" do
+      for {bytes, high, flags} <- [
+            # five bytes, as (X)Net sends it: software id and version, no capabilities
+            {<<0x30, 0x3F, 0x25, 0x21, 0x0D>>, 15, nil},
+            {<<0x30, 0x32, 0x20, 0x20, 0x21, 0x0D>>, 2, 0x21},
+            {"0?\r", 15, nil},
+            {"0?%\r", 15, nil},
+            {"02  \r", 2, nil},
+            {"02ab!\r", 2, ?!},
+            {"02ab!cd\r", 2, ?!}
+          ] do
+        assert P.decode(bytes) == {:hello, high, flags}, inspect(bytes)
+        assert PeerMessage.decode(bytes) == {:hello, high, flags}, inspect(bytes)
+      end
+    end
+
+    test "without CR or with an impossible SSID it is none" do
+      for bytes <- ["0", "0?", "0?%!", "0@  !\r", "0/\r"] do
+        assert P.decode(bytes) == :unknown, inspect(bytes)
+        assert PeerMessage.decode(bytes) == :unknown, inspect(bytes)
+      end
+    end
+  end
+
+  test "a cost limit with and without flag character" do
+    assert PeerMessage.decode("4120\r") == {:ceiling, 120, false}
+    assert PeerMessage.decode("4120 \r") == {:ceiling, 120, false}
+    assert PeerMessage.decode("4120!\r") == {:ceiling, 120, true}
+    assert PeerMessage.decode("4\r") == :unknown
+    assert P.decode("4120\r") == {:poll_window, 120, ?\s}
+  end
+
+  property "neither parser fails on any bytes" do
+    check all(
+            type <- StreamData.member_of(["", "0", "0?", "1", "2", "3", "3N0DST ", "4", "6"]),
+            rest <- StreamData.binary(max_length: 40),
+            tail <- StreamData.member_of(["", "\r", " \r", "0?9 \r"])
+          ) do
+      bytes = type <> rest <> tail
+      assert PeerMessage.decode(bytes)
+      assert P.decode(bytes)
     end
   end
 

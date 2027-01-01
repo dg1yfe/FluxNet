@@ -282,6 +282,21 @@ defmodule FluxCore.L3.PeerTest do
     wire(:disc)
   end
 
+  test "greetings shorter than six bytes are taken, and ours is the same six" do
+    for greeting <- ["0?\r", "0?%\r", "0?%!\r"] do
+      s = station(passive: true)
+      rx(s, Frame.sabm(true))
+      wire(:ua)
+      message("02   \r")
+      info(s, 0, 1, greeting)
+      message(@ping)
+      info(s, 1, 2, "13\r")
+      assert {:ok, _} = route(s, "N0BBB-15")
+      stop_supervised!(Peer)
+      stop_supervised!(Router)
+    end
+  end
+
   test "a request for a turn times out without a minus, even when its I-frame is acknowledged" do
     s = station(local: "N0CCC", neighbor: "N0BBB", passive: true, tick_ms: 1)
     rx(s, Frame.sabm(true))

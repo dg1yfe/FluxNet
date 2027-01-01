@@ -83,7 +83,7 @@ defmodule FluxCore.L3.Protocol.FlexNet do
   @spec decode(binary()) :: term()
   def decode(<<?3, ?-, _::binary>>), do: :full_sync_end
   def decode(<<?3, rest::binary>>), do: {:routes, parse_entries(strip_cr(rest), [])}
-  def decode(<<?0, ssid, ?\s, ?\s, flags, ?\r, _::binary>>), do: {:hello, ssid &&& 0x0F, flags}
+  def decode(<<?0, _::binary>> = bin), do: greeting(bin)
 
   def decode(<<?1, rest::binary>>) do
     case take_int(rest) do
@@ -97,6 +97,8 @@ defmodule FluxCore.L3.Protocol.FlexNet do
   def decode(<<?4, rest::binary>>) do
     case take_int(rest) do
       {"", _} -> :unknown
+      # without the flag character
+      {digits, <<?\r, _::binary>>} -> {:poll_window, String.to_integer(digits), ?\s}
       {digits, <<flag, ?\r, _::binary>>} -> {:poll_window, String.to_integer(digits), flag}
       _ -> :unknown
     end
@@ -105,6 +107,30 @@ defmodule FluxCore.L3.Protocol.FlexNet do
   def decode(<<c, _::binary>>) when c in [?-, ?+, ?:, ?;], do: {:flow, <<c>>}
   def decode(<<c, rest::binary>>) when c in [?6, ?7], do: {:relay, c, rest}
   def decode(_), do: :unknown
+
+  @doc """
+  Decode a greeting: `"0"`, `0x30 + highest SSID`, any further bytes, CR. The
+  fifth byte names capabilities, unless it is that closing CR. A greeting of
+  five bytes or fewer therefore names none (`nil`); its third and fourth byte are
+  software id and version. Returns `{:hello, ssid, flags | nil}` or `:unknown`.
+  """
+  @spec greeting(binary()) :: {:hello, 0..15, byte() | nil} | :unknown
+  # the six-byte form with two spaces, whatever follows it
+  def greeting(<<?0, high, ?\s, ?\s, flags, _::binary>>)
+      when high in 0x30..0x3F and flags != ?\r,
+      do: {:hello, high - 0x30, flags}
+
+  def greeting(<<?0, high, rest::binary>>) when high in 0x30..0x3F and rest != "" do
+    if :binary.last(rest) == ?\r,
+      do: {:hello, high - 0x30, capability_byte(rest)},
+      else: :unknown
+  end
+
+  def greeting(_), do: :unknown
+
+  # `rest` starts at the third byte and ends with the closing CR
+  defp capability_byte(<<_id, _version, flags, _, _::binary>>) when flags != ?\r, do: flags
+  defp capability_byte(_), do: nil
 
   @doc "True if `info` is a `FlexNet-Search` frame (first 10 bytes, as the legacy gate)."
   @spec find?(binary()) :: boolean()

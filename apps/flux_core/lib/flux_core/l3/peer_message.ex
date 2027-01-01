@@ -30,9 +30,12 @@ defmodule FluxCore.L3.PeerMessage do
     Enum.reverse(if current == [], do: batches, else: [Enum.reverse(current) | batches])
   end
 
-  def decode(<<?0, high, ?\s, ?\s, flags, _::binary>>) when high in 0x30..0x3F,
-    do: {:hello, high - 0x30, flags}
-
+  @doc """
+  Decode one message: `{:hello, ssid, flags | nil}` (see
+  `FluxCore.L3.Protocol.FlexNet.greeting/1`), `:ping`, `{:metric, ticks}`,
+  `{:ceiling, value, refresh?}`, `{:routes, entries, suffix}` or `:unknown`.
+  """
+  def decode(<<?0, _::binary>> = bytes), do: FlexNet.greeting(bytes)
   def decode(<<?2, _::binary>>), do: :ping
 
   def decode(<<?1, rest::binary>>) do
@@ -44,6 +47,8 @@ defmodule FluxCore.L3.PeerMessage do
 
   def decode(<<?4, rest::binary>>) do
     case decimal(rest) do
+      # the flag character may be left out
+      {value, <<?\r>>} -> {:ceiling, value, false}
       {value, <<flag, ?\r>>} when flag in [?\s, ?!] -> {:ceiling, value, flag == ?!}
       _ -> :unknown
     end
