@@ -285,6 +285,18 @@ changed while the station runs, §5.7) is saved atomically as JSON in a **data d
 - `$FLUXNET_DATA` if that environment variable is set, otherwise
 - `~/.fluxnet` (your home directory).
 
+The start scripts and services of the release bundles set `FLUXNET_DATA` themselves. On Windows:
+
+| How FluxNet runs | Data directory |
+|---|---|
+| tray launcher or `start.bat`, folder writable (ZIP) | `data` next to `start.bat` |
+| tray launcher or `start.bat`, installed under `C:\Program Files` | `%LOCALAPPDATA%\FluxNet\data` (`C:\Users\<you>\AppData\Local\FluxNet\data`) |
+| Windows service (installer) | `data` in the install folder, `C:\Program Files\FluxNet\data` |
+
+The service and the tray launcher therefore keep **separate** data, and so does each Windows user.
+Nothing is copied when you switch from one to the other; to take the data along, stop FluxNet and
+copy the files yourself.
+
 > **Honest note about `data_dir`.** The `data_dir` TOML key is parsed into the configuration, but the
 > store does **not** currently read it — the data directory is chosen only from `$FLUXNET_DATA` (else
 > `~/.fluxnet`). To relocate stored state today, set the **`FLUXNET_DATA`** environment variable.
@@ -1615,7 +1627,8 @@ key is silently ignored. Re-check the key names against the table in [§3.2](#32
 
 **Where did my saved state go?**
 Persisted state lives under `$FLUXNET_DATA`, or `~/.fluxnet` if that isn't set. (The `data_dir` TOML
-key is not consumed today — use `FLUXNET_DATA`.)
+key is not consumed today — use `FLUXNET_DATA`.) On Windows the tray launcher and the service use
+different folders ([§3.3](#33-where-fluxnet-stores-its-data)).
 
 ---
 

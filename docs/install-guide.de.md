@@ -113,6 +113,8 @@ Die Seite **Components** (fahre mit der Maus über eine Zeile, dann erscheint di
 | **Start the tray launcher at login** | nein | Startet das Tray-Symbol beim Anmelden. Für den Schreibtisch-Betrieb. |
 | **Support FlexNet apps (Paxon, flextalk, ...)** | nein (ja, wenn der Installer FlexNet erkennt) | Lässt unveränderte FlexNet-Programme FluxNet benutzen. Siehe [Abschnitt 6.2](#62-windows-flexnet-programme-wie-paxon). |
 
+**Wo die Daten liegen** (die Liste der gehörten Stationen und was FluxNet sonst mitschreibt): Der **Dienst** legt sie in `C:\Program Files\FluxNet\data` ab. Der **Tray-Launcher** darf dort nicht schreiben und legt sie in Deinem eigenen Ordner ab, `%LOCALAPPDATA%\FluxNet\data` (so in die Adresszeile des Explorers eintippen). Dienst und Tray-Launcher haben also **getrennte Daten**; beim Wechsel wird nichts kopiert. Die Deinstallation behält beide.
+
 **Dienst oder Tray-Launcher?** Such Dir **eine** Art aus, FluxNet zu betreiben, und starte nicht beide gegen dieselbe Station. Der *Launcher* ist für einen Rechner am Schreibtisch: kein Dienst, keine Administratorrechte, ein Symbol im Tray. Der *Dienst* ist für einen Rechner, der von allein laufen soll. IP über AX.25 funktioniert unter Windows nur mit dem Dienst (siehe [Abschnitt 7.2](#72-ip-über-ax25)).
 
 **Zum Import einer alten FlexNet-Konfiguration.** Der Import macht aus den Kanälen, die er versteht (6PACK, KISS, AXUDP, AS296), Ports in der `station.toml`. Kanäle, die er nicht übersetzen kann (Soundkarte, IPX, Node), stehen als Kommentare zum Nachprüfen drin; nichts fällt stillschweigend weg. Sieh das Ergebnis als Ausgangspunkt und lies es durch.
@@ -130,7 +132,7 @@ Für alle, die keinen Installer wollen.
 
 1. Entpacke `fluxnet-26-12-01-rc.4-windows-x64.zip` in einen Ordner Deiner Wahl, zum Beispiel `C:\fluxnet`.
 2. Bearbeite die `station.toml` in diesem Ordner.
-3. Starte per Doppelklick `flux_launcher.exe` (Tray-Launcher) oder `start.bat` in einer Eingabeaufforderung (`stop.bat` beendet). Zustandsdaten liegen im Ordner `data` daneben.
+3. Starte per Doppelklick `flux_launcher.exe` (Tray-Launcher) oder `start.bat` in einer Eingabeaufforderung (`stop.bat` beendet). Zustandsdaten liegen im Ordner `data` daneben (lässt sich dort nicht schreiben, zum Beispiel unter `C:\Program Files`, dann in `%LOCALAPPDATA%\FluxNet\data`). Ein Dienst behält seinen eigenen Ordner `data`, getrennt von dem, was der Tray-Launcher benutzt.
 4. Für einen Dauerbetrieb als Dienst ohne Installer folge der Datei `service\README.md` im Ordner (samt ihren Starteinstellungen). Sie benutzt das Windows-Werkzeug `erlsrv` und braucht eine Eingabeaufforderung als Administrator.
 5. Für FlexNet-Programme ohne Installer musst Du einen Registry-Wert von Hand setzen, siehe [Abschnitt 6.2](#62-windows-flexnet-programme-wie-paxon).
 

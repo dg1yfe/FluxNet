@@ -113,6 +113,8 @@ The **Components** page (hover over a line to see its description):
 | **Start the tray launcher at login** | no | Starts the tray icon when you log in. For desktop use. |
 | **Support FlexNet apps (Paxon, flextalk, ...)** | no (yes if the installer detects FlexNet) | Lets unmodified FlexNet programs use FluxNet. See [section 6.2](#62-windows-flexnet-programs-such-as-paxon). |
 
+**Where the data is** (the heard list and other things FluxNet writes down): the **service** keeps it in `C:\Program Files\FluxNet\data`. The **tray launcher** may not write there and keeps it in your own folder, `%LOCALAPPDATA%\FluxNet\data` (type that into the Explorer's address bar). So service and tray launcher have **separate data**; if you switch from one to the other, nothing is copied. The uninstaller keeps both.
+
 **Service or tray launcher?** Pick one way of running FluxNet and do not run both against the same station. The *launcher* is for a PC at your desk: no service, no admin rights, a tray icon. The *service* is for a PC that should run on its own. IP over AX.25 on Windows works only with the service (see [section 7.2](#72-ip-over-ax25)).
 
 **About the import of an old FlexNet configuration.** The importer turns the channels it understands (6PACK, KISS, AXUDP, AS296) into ports of `station.toml`. Channels it cannot translate (soundcard, IPX, node) are written as comments for you to review; nothing is silently dropped. Treat the result as a starting point and read it through.
@@ -130,7 +132,7 @@ For people who do not want an installer.
 
 1. Unpack `fluxnet-26-12-01-rc.4-windows-x64.zip` into a folder of your choice, for example `C:\fluxnet`.
 2. Edit `station.toml` in that folder.
-3. Double-click `flux_launcher.exe` (tray launcher), or run `start.bat` from a command prompt (`stop.bat` stops it). State is kept in the `data` folder next to it.
+3. Double-click `flux_launcher.exe` (tray launcher), or run `start.bat` from a command prompt (`stop.bat` stops it). State is kept in the `data` folder next to it (if that folder cannot be written, for example under `C:\Program Files`, in `%LOCALAPPDATA%\FluxNet\data`). A service keeps its own `data` folder, separate from what the tray launcher uses.
 4. For an always-on service without the installer, follow `service\README.md` in the folder (including its start settings). It uses the Windows tool `erlsrv` and needs an administrator command prompt.
 5. For FlexNet programs without the installer you have to enter one registry value by hand, see [section 6.2](#62-windows-flexnet-programs-such-as-paxon).
 

@@ -43,7 +43,8 @@ Output goes to `dist/out/fluxnet-<version>-<os>-<arch>/` (plus a matching
 
 Everything is **relative to the bundle directory**, so it runs wherever you copy
 it. The run scripts resolve their own location and default `FLUXNET_CONFIG` to the
-co-located `station.toml` and `FLUXNET_DATA` to `./data`.
+co-located `station.toml` and `FLUXNET_DATA` to `./data` (on Windows, where `data\` cannot be
+written, as under `C:\Program Files`, to `%LOCALAPPDATA%\FluxNet\data`).
 
 ### Linux / macOS — `fluxnet-<ver>-<os>-<arch>/`
 
