@@ -265,6 +265,52 @@ defmodule FluxChannel.FlexApi.LinkBackendTest do
       for dest <- ["DB0PR", "DB0XY"], do: assert(app_path(routes, dest) != :loop)
     end
 
+    test "a configured path overrides what was learned about its digipeater",
+         %{bstate: bstate} do
+      # DB0N3 is on the way to DB0N2 by configuration, and offered by DB0N2
+      router = connected_router([{"DB0N2", 10, [{"DB0N3", 0, 20}, {"DB0FAR", 0, 30}]}])
+      routes = refresh(bstate, router, %{"DB0N2" => %{port: 1, via: ["DB0N3"]}})
+
+      assert app_path(routes, "DB0N3") == {[], 1}
+      assert app_path(routes, "DB0N2") == {["DB0N3"], 1}
+      assert app_path(routes, "DB0FAR") == {["DB0N3", "DB0N2"], 1}
+    end
+
+    test "a neighbour on another one's path keeps its own port", %{bstate: bstate} do
+      router = connected_router([{"DB0AA", 10, []}, {"DB0PR", 10, []}])
+      neighbors = %{"DB0AA" => %{port: 2, via: []}, "DB0PR" => %{port: 1, via: ["DB0AA"]}}
+      routes = refresh(bstate, router, neighbors)
+
+      assert app_path(routes, "DB0AA") == {[], 2}
+      assert {["DB0AA"], _} = app_path(routes, "DB0PR")
+    end
+
+    test "no configuration makes the table go in a circle", %{bstate: bstate} do
+      # two neighbours, each configured to be reached through the other, and one
+      # through itself
+      router =
+        connected_router([
+          {"DB0AA", 10, [{"DB0BB", 0, 20}]},
+          {"DB0BB", 10, [{"DB0AA", 0, 20}]},
+          {"DB0CC", 10, [{"DB0FAR", 0, 20}]}
+        ])
+
+      neighbors = %{
+        "DB0AA" => %{port: 0, via: ["DB0BB"]},
+        "DB0BB" => %{port: 1, via: ["DB0AA"]},
+        "DB0CC" => %{port: 1, via: ["DB0CC"]}
+      }
+
+      routes = refresh(bstate, router, neighbors)
+
+      for {dest, _, _, _} <- routes, do: assert(app_path(routes, dest) != :loop)
+
+      for dest <- ["DB0AA", "DB0BB"] do
+        assert {_, port} = app_path(routes, dest)
+        assert is_integer(port)
+      end
+    end
+
     test "the simple route-list mode exports its neighbours the same way", %{bstate: bstate} do
       {:ok, router} = Router.start_link(locals: ["DB0ME"])
       :ok = Router.add_neighbor(router, "DB0PR", cost: 5)

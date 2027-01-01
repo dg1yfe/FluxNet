@@ -814,6 +814,8 @@ defmodule FluxChannel.FlexApi.LinkBackend do
   # putting it in front, until it meets a port. So no record may name its own
   # destination (a routing neighbour is "#N", or its configured digipeaters),
   # every next hop needs a record of its own, and no chain may go in a circle.
+  # What the sysop configured as the way to a neighbour goes before what was
+  # learned about its digipeaters; whatever still goes in a circle is left out.
   # Type 2: our own call; 3: a route. The cost (RTT units) is clamped into the
   # metric byte.
   defp export_routes(routes, neighbors) do
@@ -831,10 +833,14 @@ defmodule FluxChannel.FlexApi.LinkBackend do
         acc -> Map.update(acc, hop, cost, &min(&1, cost))
       end
 
+    # neighbours without digipeaters last: their own port beats a mention on
+    # another one's path
     records =
-      Enum.reduce(records, records, fn
-        {dest, {nil, cost, _}}, acc -> direct(acc, dest, cost, neighbors)
-        _, acc -> acc
+      records
+      |> Enum.filter(&match?({_, {nil, _, _}}, &1))
+      |> Enum.sort_by(fn {dest, _} -> {neighbor(neighbors, dest).via == [], dest} end)
+      |> Enum.reduce(records, fn {dest, {_, cost, _}}, acc ->
+        direct(acc, dest, cost, neighbors)
       end)
 
     hops
@@ -845,23 +851,36 @@ defmodule FluxChannel.FlexApi.LinkBackend do
         do: acc,
         else: direct(acc, hop, cost, neighbors)
     end)
+    |> without_circles()
     |> Enum.sort()
     |> Enum.map(fn {dest, {via, cost, type}} -> {dest, via, min(cost, 255), type} end)
   end
 
   # The records that take an application to a neighbour: its port, or the
-  # digipeaters of its configured path, nearest last. A digipeater that has a
-  # route of its own keeps it.
+  # digipeaters of its configured path, nearest last, each reached through the
+  # one before it. Only our own calls keep their record. Writing a whole path
+  # like this cannot close a circle unless the path names a call twice.
   defp direct(records, call, cost, neighbors) do
-    %{port: port, via: via} = Map.get(neighbors, call, %{port: 0, via: []})
+    %{port: port, via: via} = neighbor(neighbors, call)
 
     {records, last} =
       Enum.reduce(via, {records, "##{port}"}, fn digi, {acc, next} ->
-        {Map.put_new(acc, digi, {next, cost, 3}), digi}
+        acc =
+          Map.update(acc, digi, {next, cost, 3}, fn
+            {_, _, 2} = own -> own
+            {_, learned, type} -> {next, learned, type}
+          end)
+
+        {acc, digi}
       end)
 
     Map.put(records, call, {last, cost, 3})
   end
+
+  defp neighbor(neighbors, call), do: Map.get(neighbors, call, %{port: 0, via: []})
+
+  defp without_circles(records),
+    do: Map.filter(records, fn {dest, _} -> ends?(records, dest, MapSet.new()) end)
 
   # Does the chain of records from `call` reach a port (or leave the table)?
   defp ends?(records, call, seen) do
