@@ -57,6 +57,14 @@ defmodule FluxCore.L3.PeerMessage do
   def decode(<<?3, rest::binary>>), do: decode_routes(rest, [])
   def decode(_), do: :unknown
 
+  @doc """
+  Is `bytes` exactly a link time report or a probe? Some nodes send these two
+  with PID F0.
+  """
+  def link_time?(<<?1, _::binary>> = bytes), do: match?({:metric, _}, decode(bytes))
+  def link_time?(<<?2, rest::binary>>), do: Regex.match?(~r/\A *\r?\z/, rest)
+  def link_time?(_), do: false
+
   defp decode_routes(<<?\r>>, acc), do: {:routes, Enum.reverse(acc), nil}
 
   defp decode_routes(<<suffix, ?\r>>, acc) when suffix in [?+, ?-, ?:, ?;],

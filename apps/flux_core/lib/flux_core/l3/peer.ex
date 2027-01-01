@@ -11,6 +11,23 @@ defmodule FluxCore.L3.Peer do
   has already brought nothing within the last 1800 ticks. A request unanswered
   for 600 ticks is repeated once; at 3000 ticks the link is set up again.
 
+  ## What is accepted
+  There is no setting for the kind of neighbour: what any of them sends is
+  accepted, what all understand is sent.
+
+    * The greeting may be short (five bytes, as (X)Net sends it). It then names
+      no capabilities, and none is asked of it. A greeting on an established
+      link starts the exchange again; ours is repeated only if the last one is
+      more than 600 ticks old.
+    * Routes are learned whoever has the turn. A request or a minus out of turn
+      does not drop the link: a request for a turn we do not have is answered
+      with a minus, a crossed request is left unanswered, a minus while we have
+      the turn is ignored. A minus nobody asked for is passed back, at most once
+      in 600 ticks.
+    * PID CF is ignored, a link time report or probe with PID F0 counts, and a
+      message that is not understood is ignored. Other text with another PID
+      still ends the exchange.
+
   Options follow `FluxCore.L3.Neighbor`. After a failed link the peer waits
   1800 ticks before it calls again, and accepts the neighbour's call at any
   time meanwhile. `:ssid_hi` is the highest local
@@ -18,7 +35,7 @@ defmodule FluxCore.L3.Peer do
   incoming SABM without initiating connections. `:channel_status` supplies
   the channel status word (or a zero-argument function returning it).
   `:initial_dial_delay_ms` postpones the first outgoing attempt while still
-  accepting an incoming SABM.
+  accepting an incoming SABM. `:clock` (for tests) returns the time in ticks.
   """
   use GenServer
   require Logger
@@ -28,7 +45,15 @@ defmodule FluxCore.L3.Peer do
   alias FluxCore.L3.{PeerMessage, Router}
 
   @pid 0xCE
+  # another protocol on the same link
+  @foreign_ignored_pid 0xCF
+  @text_pid 0xF0
   @setup_ticks 600
+  # our greeting is not repeated sooner than this
+  @rehello_ticks 600
+  # a turn nobody asked for is passed back at most this often: two nodes that
+  # both do so would otherwise answer each other for ever
+  @stray_ticks 600
   @retry_ticks 1800
   @probe_timeout 3000
   @turn_timeout 3000
@@ -108,11 +133,16 @@ defmodule FluxCore.L3.Peer do
         System.monotonic_time(:millisecond) + Keyword.get(opts, :initial_dial_delay_ms, 0),
       status: Keyword.get(opts, :channel_status, 0),
       tick_ms: Keyword.get(opts, :tick_ms, @tick_ms),
+      clock: Keyword.get(opts, :clock),
       phase: :registering,
       deadline: nil,
       role: nil,
       hello_sent: false,
+      hello_at: nil,
       peer_flags: nil,
+      # the link's mark of our last "-": until it is reached it is under way
+      minus_mark: nil,
+      stray_at: nil,
       samples: [],
       setup_started: nil,
       ping_at: nil,
@@ -133,8 +163,8 @@ defmodule FluxCore.L3.Peer do
       reasked: false,
       # the turn is ending because the neighbour asked, and it has asked before
       answering: false,
-      granted: false,
       said_plain: false,
+      said_unknown: false,
       # a greeting was exchanged at least once: this is a routing node
       negotiated: false,
       on_foreign: opts[:on_foreign]
@@ -192,14 +222,21 @@ defmodule FluxCore.L3.Peer do
 
   def handle_info({:l2, link, {:data, bytes, @pid}}, %{link: link, phase: phase} = s)
       when phase in [:hello, :ready] do
-    {:noreply, receive_message(s, PeerMessage.decode(bytes)) |> drive()}
+    {:noreply, handle_message(s, bytes)}
   end
 
-  def handle_info({:l2, link, {:data, _, pid}}, %{link: link, phase: phase} = s)
+  def handle_info({:l2, link, {:data, _, @foreign_ignored_pid}}, %{link: link} = s),
+    do: {:noreply, s}
+
+  def handle_info({:l2, link, {:data, bytes, pid}}, %{link: link, phase: phase} = s)
       when phase in [:hello, :ready] and pid != @pid do
-    # ordinary text: whoever discovered this neighbour may want to forget it
-    if s.on_foreign && not s.negotiated, do: s.on_foreign.()
-    {:noreply, retry(s)}
+    if pid == @text_pid and PeerMessage.link_time?(bytes) do
+      {:noreply, handle_message(s, bytes)}
+    else
+      # ordinary text: whoever discovered this neighbour may want to forget it
+      if s.on_foreign && not s.negotiated, do: s.on_foreign.()
+      {:noreply, retry(s)}
+    end
   end
 
   def handle_info({:l2, link, {:disconnected, _}}, %{link: link, phase: phase} = s)
@@ -264,7 +301,10 @@ defmodule FluxCore.L3.Peer do
       s
       | role: nil,
         hello_sent: false,
+        hello_at: nil,
         peer_flags: nil,
+        minus_mark: nil,
+        stray_at: nil,
         samples: [],
         setup_started: nil,
         ping_at: nil,
@@ -282,8 +322,7 @@ defmodule FluxCore.L3.Peer do
         ask_at: nil,
         asked_at: nil,
         reasked: false,
-        answering: false,
-        granted: false
+        answering: false
     }
 
   defp connected(s, role) do
@@ -356,6 +395,41 @@ defmodule FluxCore.L3.Peer do
 
   defp drive(s), do: s
 
+  defp handle_message(s, bytes) do
+    case PeerMessage.decode(bytes) do
+      :unknown -> note_unknown(s, bytes)
+      {:hello, _, _} = hello -> s |> note_software(bytes) |> receive_message(hello) |> drive()
+      message -> receive_message(s, message) |> drive()
+    end
+  end
+
+  defp note_unknown(%{said_unknown: true} = s, _bytes), do: s
+
+  defp note_unknown(s, bytes) do
+    what =
+      case bytes do
+        <<type, _::binary>> when type in [?6, ?7] -> "a path query, which FluxNet does not answer"
+        _ -> "a message FluxNet does not understand (#{preview(bytes)})"
+      end
+
+    Logger.info("routing neighbour #{s.neighbor} on port #{s.port} sends #{what}: ignored")
+    %{s | said_unknown: true}
+  end
+
+  # the third and fourth byte of a greeting that are not spaces
+  defp note_software(s, <<?0, _, id, version, _, _::binary>>) when {id, version} != {?\s, ?\s} do
+    Logger.info(
+      "routing neighbour #{s.neighbor} on port #{s.port} greets with software id " <>
+        "#{inspect(<<id>>)}, version #{inspect(<<version>>)}"
+    )
+
+    s
+  end
+
+  defp note_software(s, _bytes), do: s
+
+  defp preview(bytes), do: inspect(bytes, limit: 16, printable_limit: 16)
+
   defp receive_message(s, {:hello, hi, flags}) do
     local_flags = flags(s)
 
@@ -368,11 +442,15 @@ defmodule FluxCore.L3.Peer do
       Link.drop_queued(s.link, @pid, "3")
       ceiling = Router.peer_hello(s.router, s.neighbor, hi)
       turn = if order(s.local) < order(s.neighbor), do: :accumulate, else: :need
+      # greeted again on an established link, and ours is old: say it again
+      again? =
+        s.phase == :ready and s.hello_at != nil and now(s) - s.hello_at > @rehello_ticks
 
       %{
         s
         | phase: :ready,
           negotiated: true,
+          hello_sent: s.hello_sent and not again?,
           peer_flags: flags && (flags &&& (local_flags ||| 0xFE)),
           initial_ceiling: if(ceiling < 3000, do: ceiling, else: nil),
           ping_at: nil,
@@ -383,18 +461,22 @@ defmodule FluxCore.L3.Peer do
           ending_visits: 0,
           final_batches: nil,
           batch_due: nil,
+          minus_mark: nil,
+          stray_at: nil,
           measured: false,
           ask: :connect,
           ask_at: nil,
           asked_at: nil,
           reasked: false,
-          answering: false,
-          granted: false
+          answering: false
       }
     end
   end
 
   defp receive_message(s, :ping), do: %{s | reply_due: true}
+
+  # before the greeting there is nothing to price
+  defp receive_message(%{phase: :hello} = s, {:metric, _}), do: s
 
   defp receive_message(s, {:metric, peer_mean}) do
     # Unsolicited metrics are accepted. Without a recorded ping there is no
@@ -414,21 +496,18 @@ defmodule FluxCore.L3.Peer do
     s
   end
 
-  defp receive_message(%{phase: :ready, turn: turn} = s, {:routes, entries, suffix}) do
-    if entries != [] and turn in [:accumulate, :ending] do
-      retry(s)
-    else
-      s =
-        if entries != [] do
-          Router.peer_learn(s.router, s.neighbor, entries)
-          # it does send: what a request of ours was for is here
-          %{s | ask: if(s.ask == :followup, do: nil, else: s.ask), asked_at: nil}
-        else
-          s
-        end
+  # Routes are learned whoever has the turn.
+  defp receive_message(%{phase: :ready} = s, {:routes, entries, suffix}) do
+    s =
+      if entries != [] do
+        Router.peer_learn(s.router, s.neighbor, entries)
+        # it does send: what a request of ours was for is here
+        %{s | ask: if(s.ask == :followup, do: nil, else: s.ask), asked_at: nil}
+      else
+        s
+      end
 
-      route_control(s, suffix)
-    end
+    route_control(s, suffix)
   end
 
   defp receive_message(s, _), do: s
@@ -437,6 +516,7 @@ defmodule FluxCore.L3.Peer do
   defp route_control(s, ?:), do: pause(s, false)
   defp route_control(s, ?;), do: pause(s, true)
 
+  # "+": the neighbour asks for the turn
   defp route_control(%{turn: :accumulate} = s, ?+) do
     updates = updates(s)
 
@@ -449,15 +529,44 @@ defmodule FluxCore.L3.Peer do
     }
   end
 
+  # asked while we are ending it: the one "-" answers both
+  defp route_control(%{turn: :ending} = s, ?+), do: %{s | answering: true}
+
+  # our requests crossed: it answers ours and asks again later
+  defp route_control(%{turn: :waiting} = s, ?+), do: s
+
+  # we do not have it: say so, unless a "-" of ours is still on its way
+  defp route_control(%{turn: :need} = s, ?+),
+    do: if(minus_under_way?(s), do: s, else: pass_turn(s))
+
+  # "-": the neighbour passes the turn
   defp route_control(%{turn: :waiting} = s, ?-), do: %{s | turn: :accumulate, turn_due: nil}
 
-  defp route_control(%{turn: :need} = s, ?-),
-    do: %{s | turn: :ending, ending_visits: 0, answering: false}
+  # unasked: pass it back
+  defp route_control(%{turn: :need} = s, ?-) do
+    if s.stray_at != nil and now(s) - s.stray_at < @stray_ticks,
+      do: s,
+      else: %{s | turn: :ending, ending_visits: 0, answering: false, stray_at: now(s)}
+  end
 
-  # the request repeated, our minus not yet with the neighbour
-  defp route_control(%{turn: :ending, answering: true} = s, ?+), do: s
-  defp route_control(%{turn: :need, granted: true} = s, ?+), do: s
-  defp route_control(s, _), do: retry(s)
+  # we have it already
+  defp route_control(s, ?-), do: s
+
+  defp pass_turn(s) do
+    case Link.relay(s.link, PeerMessage.routes([], ?-), @pid) do
+      {:ok, mark} -> %{s | minus_mark: mark}
+      :not_connected -> s
+    end
+  end
+
+  defp minus_under_way?(%{minus_mark: nil}), do: false
+
+  defp minus_under_way?(s) do
+    case Link.dequeued(s.link) do
+      n when is_integer(n) -> n < s.minus_mark
+      :not_connected -> false
+    end
+  end
 
   defp pause(s, paused) do
     :ok = Router.peer_pause(s.router, s.neighbor, paused)
@@ -467,7 +576,9 @@ defmodule FluxCore.L3.Peer do
   defp send_hello(%{hello_sent: true} = s), do: s
 
   defp send_hello(s) do
-    if queue(s, PeerMessage.hello(s.ssid_hi, flags(s))), do: %{s | hello_sent: true}, else: s
+    if queue(s, PeerMessage.hello(s.ssid_hi, flags(s))),
+      do: %{s | hello_sent: true, hello_at: now(s)},
+      else: s
   end
 
   defp send_ceiling(%{hello_sent: false} = s), do: s
@@ -544,7 +655,7 @@ defmodule FluxCore.L3.Peer do
     due = s.batch_due || now(s) + @batch_ticks
     batches = PeerMessage.batches(entries)
     ready = if now(s) >= due, do: batches, else: Enum.drop(batches, -1)
-    complete? = queue_batches(s, ready, nil) == []
+    complete? = match?({[], _}, queue_batches(s, ready, nil))
     %{s | batch_due: if(complete? and ready == batches, do: nil, else: due)}
   end
 
@@ -598,8 +709,11 @@ defmodule FluxCore.L3.Peer do
 
   defp finish_turn(s, batches) do
     case queue_batches(s, batches, ?-) do
-      [] -> gave_turn(%{s | turn: :need, ending_visits: 0, final_batches: nil})
-      pending -> %{s | ending_visits: 0, final_batches: pending}
+      {[], mark} ->
+        gave_turn(%{s | turn: :need, ending_visits: 0, final_batches: nil, minus_mark: mark})
+
+      {pending, _mark} ->
+        %{s | ending_visits: 0, final_batches: pending}
     end
   end
 
@@ -607,7 +721,7 @@ defmodule FluxCore.L3.Peer do
   defp gave_turn(%{answering: false} = s), do: s
 
   defp gave_turn(s) do
-    s = %{s | answering: false, granted: true}
+    s = %{s | answering: false}
 
     cond do
       s.ask != nil -> %{s | ask_at: nil}
@@ -616,16 +730,20 @@ defmodule FluxCore.L3.Peer do
     end
   end
 
-  defp queue_batches(_s, [], _suffix), do: []
+  # Queue batches while there is room, the last of all with `suffix`. Returns
+  # those left over and the link's mark of the last one queued.
+  defp queue_batches(s, batches, suffix, mark \\ nil)
+  defp queue_batches(_s, [], _suffix, mark), do: {[], mark}
 
-  defp queue_batches(s, [entries | rest] = batches, suffix) do
+  defp queue_batches(s, [entries | rest] = batches, suffix, mark) do
     flag = if rest == [], do: suffix
 
-    if room?(s) and queue(s, PeerMessage.routes(entries, flag)) do
+    with true <- room?(s),
+         {:ok, mark} <- Link.relay(s.link, PeerMessage.routes(entries, flag), @pid) do
       if entries != [], do: Router.peer_sent(s.router, s.neighbor, entries)
-      queue_batches(s, rest, suffix)
+      queue_batches(s, rest, suffix, mark)
     else
-      batches
+      _ -> {batches, mark}
     end
   end
 
@@ -636,7 +754,8 @@ defmodule FluxCore.L3.Peer do
   defp flags(s),
     do: capabilities(s.local, if(is_function(s.status, 0), do: s.status.(), else: s.status))
 
-  defp now(s), do: div(System.monotonic_time(:millisecond), s.tick_ms)
+  defp now(%{clock: nil} = s), do: div(System.monotonic_time(:millisecond), s.tick_ms)
+  defp now(%{clock: clock}), do: clock.()
   defp schedule(s), do: Process.send_after(self(), :tick, s.tick_ms)
 
   defp order(call) do

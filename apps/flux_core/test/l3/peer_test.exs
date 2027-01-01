@@ -264,7 +264,7 @@ defmodule FluxCore.L3.PeerTest do
     message("3N0DST 13#{offered} -\r")
   end
 
-  test "higher address requests its own turn, waits for minus and resets on unexpected plus" do
+  test "requests that cross: the higher address keeps waiting for the minus, then sends" do
     s = station(local: "N0CCC", neighbor: "N0BBB", passive: true)
     rx(s, Frame.sabm(true))
     wire(:ua)
@@ -278,8 +278,93 @@ defmodule FluxCore.L3.PeerTest do
     :ok = Router.peer_metric(s.router, "N0DDD", 3)
     :ok = Router.peer_learn(s.router, "N0DDD", [{"N0DST-1", 3, 20}])
     message("3+\r", 500)
+    # (X)Net answers our request and asks again later: nothing to send, no DISC
     info(s, 2, 3, "3+\r")
-    wire(:disc)
+    refute_receive {:wire, {:ok, %Frame{type: :disc}}}, 100
+    refute_receive {:wire, {:ok, %Frame{type: :i, info: <<?3, _::binary>>}}}, 50
+    info(s, 3, 3, "3-\r")
+    assert_receive {:wire, {:ok, %Frame{type: :i, info: <<"3N0DDD 00", _::binary>> = list}}}, 500
+    assert list =~ "N0DST 13"
+    assert Link.state(s.link) == :connected
+  end
+
+  describe "out of turn: the link stays up" do
+    # a routing link on a clock that stands still, so that nothing the node does
+    # by time gets in the way; frames 0 and 1 of ours are greeting and probe
+    defp linked(local, opts \\ []) do
+      clock = :atomics.new(1, signed: true)
+
+      s =
+        station([local: local, passive: true, clock: fn -> :atomics.get(clock, 1) end] ++ opts)
+
+      rx(s, Frame.sabm(true))
+      wire(:ua)
+      message("02   \r")
+      info(s, 0, 1, "03   \r")
+      message(@ping)
+      info(s, 1, 2, "13\r")
+      assert {:ok, _} = route(s, "N0BBB")
+      # the link time has been acted on, at tick 0
+      true = Peer.negotiated?(s.peer)
+      Map.put(s, :clock, clock)
+    end
+
+    defp no_route_frames(ms),
+      do: refute_receive({:wire, {:ok, %Frame{type: :i, info: <<?3, _::binary>>}}}, ms)
+
+    test "we have the turn: a minus is ignored, entries with it count" do
+      s = linked("N0AAA")
+      info(s, 2, 2, "3-\r")
+      info(s, 3, 2, "3N0DST 1327 -\r")
+      assert {:ok, %{cost: 27}} = route(s, "N0DST-2")
+      no_route_frames(100)
+      refute_received {:wire, {:ok, %Frame{type: :disc}}}
+    end
+
+    test "we are ending our turn: entries count, one minus answers a second request" do
+      s = linked("N0AAA", tick_ms: 50)
+      info(s, 2, 2, "3+\r")
+      info(s, 3, 2, "3N0DST 1327 \r")
+      info(s, 4, 2, "3+\r")
+      info(s, 5, 2, "3-\r")
+      assert {:ok, _} = route(s, "N0DST-2")
+      message("3-\r", 2_000)
+      no_route_frames(700)
+      refute_received {:wire, {:ok, %Frame{type: :disc}}}
+    end
+
+    test "we do not have the turn: a request is answered with a minus, once while under way" do
+      s = linked("N0CCC", neighbor: "N0BBB")
+      info(s, 2, 2, "3+\r")
+      message("3-\r")
+      # repeated before our minus has arrived: that one answers it
+      info(s, 3, 2, "3+\r")
+      no_route_frames(100)
+      # the minus has arrived, and it asks once more
+      info(s, 4, 3, "3+\r")
+      message("3-\r")
+      refute_received {:wire, {:ok, %Frame{type: :disc}}}
+    end
+
+    test "a minus nobody asked for is passed back, at most once a minute" do
+      s = linked("N0CCC", neighbor: "N0BBB")
+      # our one request after the greeting first, and the turn back
+      :atomics.put(s.clock, 1, 60)
+      message("3+\r")
+      info(s, 2, 3, "3-\r")
+      info(s, 3, 3, "3+\r")
+      message("3-\r")
+
+      info(s, 4, 4, "3-\r")
+      message("3-\r")
+      info(s, 5, 5, "3-\r")
+      no_route_frames(150)
+      :atomics.put(s.clock, 1, 700)
+      message(@ping)
+      info(s, 6, 6, "3-\r")
+      message("3-\r")
+      refute_received {:wire, {:ok, %Frame{type: :disc}}}
+    end
   end
 
   test "greetings shorter than six bytes are taken, and ours is the same six" do
@@ -392,6 +477,7 @@ defmodule FluxCore.L3.PeerTest do
       info(s, 2, 2, "3+\r")
       message("3-\r")
       info(s, 3, 3, "3+\r")
+      message("3-\r")
       refute_receive {:wire, {:ok, %Frame{type: :disc}}}, 100
       assert Link.state(s.link) == :connected
     end

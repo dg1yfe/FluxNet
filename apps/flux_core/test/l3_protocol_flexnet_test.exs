@@ -89,6 +89,14 @@ defmodule FluxCore.L3.Protocol.FlexNetTest do
     assert P.decode("4120\r") == {:poll_window, 120, ?\s}
   end
 
+  test "link time and probe, the two that also count with PID F0" do
+    for bytes <- ["10\r", "1600\r", "2", "2\r", "2   ", "2" <> String.duplicate(" ", 240)],
+        do: assert(PeerMessage.link_time?(bytes), inspect(bytes))
+
+    for bytes <- ["1", "10", "1x\r", "2x", "2 \r ", "3+\r", "hello", ""],
+        do: refute(PeerMessage.link_time?(bytes), inspect(bytes))
+  end
+
   property "neither parser fails on any bytes" do
     check all(
             type <- StreamData.member_of(["", "0", "0?", "1", "2", "3", "3N0DST ", "4", "6"]),
@@ -98,6 +106,7 @@ defmodule FluxCore.L3.Protocol.FlexNetTest do
       bytes = type <> rest <> tail
       assert PeerMessage.decode(bytes)
       assert P.decode(bytes)
+      assert is_boolean(PeerMessage.link_time?(bytes))
     end
   end
 
