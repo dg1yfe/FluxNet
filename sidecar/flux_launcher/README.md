@@ -33,6 +33,9 @@ If the station ends with an error, a message box shows why: the text the station
 file, it says to run `start.bat` in a command window, unless the console on port 8080 answers
 (then another station, the service, runs already).
 
+While the station runs, a warning it writes to the same file (an extra such as the FlexNet API
+failed; the station runs without it) is shown once in a warning box.
+
 > **Quit ≠ Stop.** Quitting the launcher leaves the station up (service-like), so
 > closing the tray never silently drops your links. Use **Stop Station** to actually
 > take it down.

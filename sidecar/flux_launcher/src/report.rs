@@ -1,5 +1,5 @@
-//! What the launcher tells the operator when the station ends with an error:
-//! the station writes why it did not start to `last-error.txt`
+//! What the launcher tells the operator: the station writes why it did not
+//! start, or what it runs without, to `last-error.txt`
 //! (`FluxCore.StartError`), next to its config or, if that folder is not
 //! writable, in `%LOCALAPPDATA%\FluxNet`. Plain file logic, testable anywhere.
 
@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 const FILE_NAME: &str = "last-error.txt";
+/// In the first line of a running station's warnings.
+const WARNING: &str = "FluxNet is running, with a warning.";
 /// A message box has no scroll bar.
 const MAX_CHARS: usize = 1500;
 
@@ -22,9 +24,23 @@ pub fn error_files(config: &Path, local_app_data: Option<&Path>) -> Vec<PathBuf>
     files
 }
 
+/// Why the station did not start, if it said so since `since`.
+pub fn fresh_error(files: &[PathBuf], since: SystemTime) -> Option<String> {
+    fresh_text(files, since).filter(|text| !is_warning(text))
+}
+
+/// What the running station has warned of since `since`.
+pub fn fresh_warning(files: &[PathBuf], since: SystemTime) -> Option<String> {
+    fresh_text(files, since).filter(|text| is_warning(text))
+}
+
+fn is_warning(text: &str) -> bool {
+    text.lines().next().is_some_and(|l| l.contains(WARNING))
+}
+
 /// The text of the newest of `files` written since `since`; an older one is a
 /// past start's and is left alone.
-pub fn fresh_text(files: &[PathBuf], since: SystemTime) -> Option<String> {
+fn fresh_text(files: &[PathBuf], since: SystemTime) -> Option<String> {
     // file times are coarser than the clock
     let since = since - Duration::from_secs(2);
     let (_, newest) = files
@@ -83,6 +99,32 @@ mod tests {
         // the same file, seen by a later start
         let later = SystemTime::now() + Duration::from_secs(60);
         assert_eq!(fresh_text(&files, later), None);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn a_warning_is_not_taken_for_a_failed_start() {
+        let d = dir("warning");
+        let files = error_files(&d.join("station.toml"), None);
+        let start = SystemTime::now();
+
+        std::fs::write(
+            &files[0],
+            "2027-01-01 12:00:00 FluxNet is running, with a warning.\r\n\r\nno FlexNet API",
+        )
+        .unwrap();
+        assert!(fresh_warning(&files, start)
+            .unwrap()
+            .contains("no FlexNet API"));
+        assert_eq!(fresh_error(&files, start), None);
+
+        std::fs::write(
+            &files[0],
+            "2027-01-01 12:00:01 FluxNet did not start.\r\n\r\nno callsign",
+        )
+        .unwrap();
+        assert!(fresh_error(&files, start).unwrap().contains("no callsign"));
+        assert_eq!(fresh_warning(&files, start), None);
         std::fs::remove_dir_all(d).unwrap();
     }
 

@@ -7,7 +7,8 @@
 //! window, no admin rights.
 //!
 //! A station that ends with an error (a mistake in `station.toml`, a port in
-//! use) is reported in a message box, see [`report`]. "Edit station.toml" (menu,
+//! use) is reported in a message box, and so, as a warning, is what a running
+//! station has to do without, see [`report`]. "Edit station.toml" (menu,
 //! and `flux_launcher.exe --edit-config` for the Start Menu shortcut) asks for
 //! administrator rights if the file can only be saved with them.
 //!
@@ -64,8 +65,8 @@ mod win {
         AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
         DispatchMessageW, GetCursorPos, GetMessageW, LoadImageW, MessageBoxW, PostQuitMessage,
         RegisterClassW, SetForegroundWindow, TrackPopupMenu, TranslateMessage, IDYES,
-        MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_OK, MB_SETFOREGROUND,
-        MB_TOPMOST, MB_YESNO, MSG, WNDCLASSW,
+        MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONQUESTION, MB_ICONWARNING, MB_OK,
+        MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MSG, WNDCLASSW,
     };
 
     // ---- constants (windows-sys exposes these as plain integer aliases) --------
@@ -429,7 +430,8 @@ mod win {
         (found == 0).then_some(start)
     }
 
-    /// Start the station and watch it: if it ends with an error, say so.
+    /// Start the station and watch it: say what it warns of, and if it ends
+    /// with an error.
     fn start_station() {
         let started = SystemTime::now();
         let Some(mut child) = run_release("start") else {
@@ -437,16 +439,32 @@ mod win {
             return;
         };
         std::thread::spawn(move || {
-            // waits as long as the station runs; "Stop Station" ends it with 0
-            let Ok(status) = child.wait() else { return };
-            if status.success() {
-                return;
-            }
             let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
             let files = config_path()
                 .map(|c| report::error_files(&c, local.as_deref()))
                 .unwrap_or_default();
-            match report::fresh_text(&files, started) {
+            // watches as long as the station runs; "Stop Station" ends it with 0
+            let mut shown = None;
+            let status = loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => break status,
+                    Ok(None) => {}
+                    Err(_) => return,
+                }
+                // what it runs without, once
+                let warning = report::fresh_warning(&files, started);
+                if warning.is_some() && warning != shown {
+                    shown = warning;
+                    if let Some(text) = &shown {
+                        show_warning(text);
+                    }
+                }
+                std::thread::sleep(Duration::from_secs(2));
+            };
+            if status.success() {
+                return;
+            }
+            match report::fresh_error(&files, started) {
                 Some(text) => show_error(&text),
                 // no reason on file and the console answers: a station runs
                 // already (the service), and this one only could not join it
@@ -470,6 +488,10 @@ mod win {
 
     fn show_error(text: &str) {
         message(text, MB_OK | MB_ICONERROR);
+    }
+
+    fn show_warning(text: &str) {
+        message(text, MB_OK | MB_ICONWARNING);
     }
 
     /// A message box in front of everything; returns the button pressed.
