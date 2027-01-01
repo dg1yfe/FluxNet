@@ -67,6 +67,11 @@ release 26-12-01-rc.4. The levels of compatibility with FlexNet are in
 - **Slow other side:** when one side of a connection through your node has left, FluxNet still
   delivers what it has taken. If the other side takes nothing for 60 seconds, the rest is
   dropped and that side is disconnected.
+- **Typed for a station that has just left:** when the station a node user is connected to
+  disconnects, lines the user typed for it that had not reached your node yet (the node had
+  asked him to wait, or they were still on the way) arrive after the return to the node and
+  are read as node commands. AX.25 does not say when a line was typed. _Workaround:_ none;
+  the node answers what is no command with an error.
 - **Missing commands:** administrative commands and parts of the FlexNet command shell,
   a separate TALK function, sysop privileges. _Affected:_ node users and sysops.
   _Workaround:_ use the configuration file for administration.
