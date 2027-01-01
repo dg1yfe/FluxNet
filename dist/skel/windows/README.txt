@@ -9,7 +9,7 @@ fluxnet\.
 EASIEST - double-click
     flux_launcher.exe    Starts the station hidden and puts a flux-capacitor
                          icon in the system tray. Right-click the icon for a
-                         menu (Open Console / Start / Stop / Quit); double-click
+                         menu (Open Console / Start / Stop / Edit station.toml / Quit); double-click
                          it to open the web console.
 
 Command line

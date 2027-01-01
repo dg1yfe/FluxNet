@@ -17,9 +17,10 @@ FlexNet code.
 
 The name is a nod to the flux capacitor: a 1990s protocol carried into the present.
 
-> **Status: release candidate 26-12-01-rc.4, for testing.**
-> FluxNet runs, but it has hardly been tried on radio. **No KISS or 6PACK TNC has been confirmed on
-> real hardware yet.** Try it on a quiet channel first and watch the log.
+> **Status: release candidate 26-12-01-rc.5, for testing.**
+> FluxNet runs, but it has hardly been tried on radio. **6PACK is confirmed on one TNC (a TNC2C).
+> No KISS TNC is confirmed, and no connect over radio yet.** Try it on a quiet channel first and
+> watch the log.
 
 ## What you can do with it
 
@@ -33,7 +34,7 @@ The name is a nod to the flux capacitor: a 1990s protocol carried into the prese
   an independent program, not part of FluxNet and not included in it.
 - **DAMA**, as master and as slave.
 - **TCP/IP over AX.25** (IPv4).
-- **Watch in the browser:** the web console shows ports, monitor, trace and IP routes.
+- **Watch in the browser:** the web console shows ports, links, the node, monitor, trace and IP routes.
 - **Take over old FlexNet settings:** the Windows installer turns them into a first draft of your
   configuration. Check it.
 
@@ -58,7 +59,7 @@ Not covered: Windows 7 and 8, Intel Macs, 32-bit systems.
 | Way on air or into the net | Note |
 |---|---|
 | **TNC with KISS** (serial) | also with RMNC or SMACK checksum; not yet confirmed on real hardware |
-| **TNC with 6PACK** | not yet confirmed on real hardware |
+| **TNC with 6PACK** | confirmed on one TNC2C (receive, transmit, digipeating) |
 | **Soundmodem** over KISS/TCP | tested with Direwolf, without a radio |
 | **AATiS AS296** (USB modem) | there is one report from radio |
 | **AXUDP** (internet) | how FlexNet/32 talks over the net too |
@@ -68,10 +69,10 @@ Other modems, for example BayCom, are not supported.
 
 ## What it looks like
 
-![Overview page of the web console with two ports and the latest frames in the monitor](docs/images/console-dashboard.png)
+![Overview page of the web console with two ports, three links, the monitor and the node line](docs/images/console-dashboard.png)
 
-*The overview with ports and monitor. In rc.4 the list of links stays empty, and "Transport" and
-"Peer" show something for the AS296 only.*
+*The overview: ports, links, monitor and node. A user has connected to the node and gone on to a
+neighbour node. (Test setup on one computer, with invented callsigns.)*
 
 ![IP page of the web console with two routes and the form to change them](docs/images/console-ip-routes.png)
 
@@ -104,12 +105,13 @@ For Direwolf, 6PACK, AS296 and AXUDP examples see the
 [guide](docs/install-guide.en.md#4-first-configuration-stationtoml).
 
 **3. Start** and open <http://localhost:8080> in a browser on the same computer. Linux and macOS:
-`./start`. Windows: best with the tray launcher, that is the "FluxNet" shortcut. We do not recommend
-the Windows service at the moment: in a test it did not come up by itself after a reboot.
+`./start`. Windows: at your desk use the tray launcher, that is the "FluxNet" shortcut. For a station
+that runs on its own, install the Windows service. It starts some minutes after Windows (4 to 11 in
+our test machines).
 
 ![Right-click menu of the FluxNet tray launcher: Open Console, Start Station, Stop Station, Quit Launcher](docs/images/windows-tray-menu.png)
 
-*The menu of the tray launcher on Windows.*
+*The menu of the tray launcher on Windows. (Picture from rc.4: rc.5 also has "Edit station.toml".)*
 
 <!-- PICTURE: Paxon on FluxNet (waits for a decision) -->
 
@@ -117,30 +119,36 @@ the Windows service at the moment: in a test it did not come up by itself after 
 
 **Tried:**
 
-- **Radio:** one report with the AS296 at 9600 bit/s (receive, transmit, digipeating). Nothing new
-  in rc.4 has been on radio.
+- **6PACK on a TNC2C** (a tester, rc.4, 9600 bit/s, Linux): receive, transmit, digipeating, and
+  recovery after switching the TNC off and on or pulling the USB cable.
+- **AS296 modem:** one report from radio at 9600 bit/s (receive, transmit, digipeating).
 - **Direwolf 1.8.1:** connections over KISS/TCP, with an audio loopback instead of a radio.
 - **A FlexNet node (FlexNet/32):** forwarding, connects, `FIND`, conversation channels and route
-  exchange, over AXUDP on the bench only. Not compared again after the last fixes.
+  exchange, over AXUDP on the bench only. For rc.5 the link between two nodes (restarts, cuts,
+  calls that cross, routes) was compared again, the rest was not.
 - **TNT 1.9.2:** host mode over TCP and over a virtual serial port.
 - **TNC3 firmware in an emulator:** KISS, 6PACK and host mode, before the last link fixes.
 - **DAMA:** over AXUDP and in simulation.
 - **Paxon 2.00 (beta)** with rc.4 on Windows 11 (ARM): a connect to the node of a second station and
-  node commands. No other FlexNet program has been checked.
+  node commands. With the node enabled in Paxon's own station, rc.4 could not connect to neighbour
+  nodes; the fix in rc.5 has not been tried with Paxon yet. No other FlexNet program has been checked.
+- **Windows service and installer fixes of rc.5:** in Windows 11 virtual machines, with test builds.
 
 **Not tried yet:**
 
-- KISS and 6PACK TNCs on real hardware
+- KISS TNCs on real hardware, other 6PACK TNCs
+- a connect over radio
 - several radios on one TNC
 - the node and DAMA on radio
 - the AS607 variant of the AS296
+- a real (X)Net as neighbour node
 
 **Good to know:**
 
 - If you enable digipeating on an internet port and on a radio port, partners on the internet can
   key your transmitter.
 - The node still lacks commands, for example for administration. Compressed routing links to
-  FlexNet nodes do not work.
+  FlexNet nodes do not work, and path queries from neighbour nodes are not answered.
 
 The full lists: [known issues](docs/known-issues.md) and
 [compatibility with FlexNet](docs/compatibility.md).

@@ -15,9 +15,10 @@ Sie bringt vieles von dem, was Du von PC/FlexNet und FlexNet/32 kennst, auf aktu
 Das Ziel: mit FlexNet-Stationen zusammenarbeiten und FlexNet ersetzen können. Noch ist nicht alles
 da. Code von FlexNet steckt nicht drin.
 
-> **Stand: Release Candidate 26-12-01-rc.4, zum Testen.**
-> FluxNet läuft, ist aber kaum auf Funk erprobt. Noch ist **kein KISS- oder 6PACK-TNC an echter
-> Hardware bestätigt**. Probier es erst auf einer ruhigen Frequenz aus und schau ins Log.
+> **Stand: Release Candidate 26-12-01-rc.5, zum Testen.**
+> FluxNet läuft, ist aber kaum auf Funk erprobt. **6PACK ist an einem TNC bestätigt (ein TNC2C).
+> Noch ist kein KISS-TNC bestätigt und kein Connect über Funk.** Probier es erst auf einer ruhigen
+> Frequenz aus und schau ins Log.
 
 ## Was Du damit machen kannst
 
@@ -32,7 +33,8 @@ da. Code von FlexNet steckt nicht drin.
   DG1FAZ). Paxon ist ein eigenständiges Programm, nicht Teil von FluxNet und nicht enthalten.
 - **DAMA** als Master und als Slave.
 - **TCP/IP über AX.25** (IPv4).
-- **Im Browser zuschauen:** Die Web-Konsole zeigt Ports, Monitor, Trace und IP-Routen.
+- **Im Browser zuschauen:** Die Web-Konsole zeigt Ports, Verbindungen, Node, Monitor, Trace und
+  IP-Routen.
 - **Alte FlexNet-Einstellungen übernehmen:** Der Windows-Installer macht daraus einen ersten
   Vorschlag für Deine Konfiguration. Bitte prüfen.
 
@@ -57,7 +59,7 @@ Nicht dabei: Windows 7 und 8, Intel-Macs, 32-Bit-Systeme.
 | Weg in die Luft oder ins Netz | Hinweis |
 |---|---|
 | **TNC mit KISS** (seriell) | auch mit RMNC- oder SMACK-Prüfsumme; an echter Hardware noch nicht bestätigt |
-| **TNC mit 6PACK** | an echter Hardware noch nicht bestätigt |
+| **TNC mit 6PACK** | an einem TNC2C bestätigt (Empfang, Senden, Digipeaten) |
 | **Soundmodem** über KISS/TCP | mit Direwolf getestet, ohne Funk |
 | **AATiS AS296** (USB-Modem) | ein Bericht vom Funk liegt vor |
 | **AXUDP** (Internet) | so spricht auch FlexNet/32 übers Netz |
@@ -67,10 +69,10 @@ Andere Modems, zum Beispiel BayCom, werden nicht unterstützt.
 
 ## So sieht es aus
 
-![Übersichtsseite der Web-Konsole mit zwei Ports und den letzten Frames im Monitor](docs/images/console-dashboard.png)
+![Übersichtsseite der Web-Konsole mit zwei Ports, drei Verbindungen, Monitor und Node-Zeile](docs/images/console-dashboard.png)
 
-*Die Übersicht mit Ports und Monitor. Die Verbindungsliste bleibt in rc.4 noch leer, „Transport“
-und „Peer“ zeigen nur beim AS296 etwas an.*
+*Die Übersicht: Ports, Verbindungen, Monitor und Node. Ein Benutzer hat den Node connectet und ist
+weiter zu einem Nachbar-Node gegangen. (Testaufbau auf einem Rechner, mit erfundenen Rufzeichen.)*
 
 ![IP-Seite der Web-Konsole mit zwei Routen und dem Formular zum Ändern](docs/images/console-ip-routes.png)
 
@@ -103,13 +105,13 @@ Beispiele für Direwolf, 6PACK, AS296 und AXUDP findest Du in der
 [Anleitung](docs/install-guide.de.md#4-erste-konfiguration-stationtoml).
 
 **3. Starten** und im Browser auf demselben Rechner <http://localhost:8080> öffnen. Linux und macOS:
-`./start`. Windows: am besten mit dem Tray-Launcher, also der Verknüpfung „FluxNet“. Den
-Windows-Dienst empfehlen wir im Moment nicht: Im Test ist er nach einem Neustart nicht von selbst
-angelaufen.
+`./start`. Windows: am Schreibtisch mit dem Tray-Launcher, also der Verknüpfung „FluxNet“. Für eine
+Station, die von allein laufen soll, installiere den Windows-Dienst. Er startet einige Minuten nach
+Windows (in unseren Testrechnern 4 bis 11).
 
 ![Rechtsklick-Menü des FluxNet-Tray-Launchers: Open Console, Start Station, Stop Station, Quit Launcher](docs/images/windows-tray-menu.png)
 
-*Das Menü des Tray-Launchers unter Windows.*
+*Das Menü des Tray-Launchers unter Windows. (Bild von rc.4: rc.5 hat zusätzlich „Edit station.toml“.)*
 
 <!-- BILD: Paxon am FluxNet (wartet auf Entscheidung) -->
 
@@ -117,30 +119,38 @@ angelaufen.
 
 **Ausprobiert:**
 
-- **Funk:** ein Bericht mit dem AS296 bei 9600 bit/s (Empfang, Senden, Digipeaten). Neues aus rc.4
-  war noch nicht auf Funk.
+- **6PACK an einem TNC2C** (ein Tester, rc.4, 9600 bit/s, Linux): Empfang, Senden, Digipeaten und
+  Wiederanlauf nach Aus- und Einschalten des TNC oder Ziehen des USB-Kabels.
+- **AS296-Modem:** ein Bericht vom Funk bei 9600 bit/s (Empfang, Senden, Digipeaten).
 - **Direwolf 1.8.1:** Connects über KISS/TCP, mit einer Audio-Schleife statt Funkgerät.
 - **FlexNet-Node (FlexNet/32):** Weiterleiten, Connects, `FIND`, Convers und Routenaustausch, nur
-  über AXUDP im Labor. Nach den letzten Korrekturen wurde nicht erneut verglichen.
+  über AXUDP im Labor. Für rc.5 wurde der Link zwischen zwei Nodes (Neustarts, Unterbrechungen,
+  gleichzeitige Anrufe, Routen) erneut verglichen, der Rest nicht.
 - **TNT 1.9.2:** Host-Mode über TCP und über eine virtuelle serielle Schnittstelle.
 - **TNC3-Firmware im Emulator:** KISS, 6PACK und Host-Mode, vor den letzten Link-Korrekturen.
 - **DAMA:** über AXUDP und in der Simulation.
 - **Paxon 2.00 (Beta)** mit rc.4 unter Windows 11 (ARM): Connect zum Node einer zweiten Station und
-  Node-Befehle. Andere FlexNet-Programme sind nicht geprüft.
+  Node-Befehle. Mit eingeschaltetem Node in Paxons eigener Station konnte rc.4 keine Nachbar-Nodes
+  connecten; die Korrektur in rc.5 ist noch nicht mit Paxon erprobt. Andere FlexNet-Programme sind
+  nicht geprüft.
+- **Korrekturen an Windows-Dienst und Installer in rc.5:** in virtuellen Maschinen mit Windows 11,
+  mit Testbauten.
 
 **Noch nicht ausprobiert:**
 
-- KISS- und 6PACK-TNCs an echter Hardware
+- KISS-TNCs an echter Hardware, andere 6PACK-TNCs
+- ein Connect über Funk
 - mehrere Funkgeräte an einem TNC
 - der Node und DAMA auf Funk
 - die AS607-Variante des AS296
+- ein echtes (X)Net als Nachbar-Node
 
 **Gut zu wissen:**
 
 - Schaltest Du Digipeaten auf einem Internet-Port und auf einem Funkport ein, können Partner aus dem
   Internet Deinen Sender tasten.
 - Am Node fehlen noch Befehle, etwa zur Verwaltung. Komprimierte Routing-Links zu FlexNet-Nodes
-  gehen nicht.
+  gehen nicht, und Pfadabfragen von Nachbar-Nodes werden nicht beantwortet.
 
 Die ganze Liste: [bekannte Probleme](docs/known-issues.md) (englisch) und
 [Kompatibilität mit FlexNet](docs/compatibility.md) (englisch).
